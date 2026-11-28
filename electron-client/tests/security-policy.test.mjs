@@ -396,6 +396,80 @@ test('pruneUnprotectedRecords keeps v10 entries on win32 (os_crypt protected)', 
   assert.deepEqual(Object.keys(store), ['https://a::u1', 'https://a::u2']);
 });
 
+// ---------------------------------------------------------------------------
+// Remember-me IPC handler platform guard (darwin/win32)
+// ---------------------------------------------------------------------------
+
+// These tests run the same platform check that the real IPC handlers call:
+// identity:store-unlock-key (main.js:633) and identity:get-unlock-key (main.js:676)
+// both invoke pruneUnprotectedRecords(store, process.platform).
+//
+// On darwin/win32, os_crypt uses the "v10" prefix for properly protected data,
+// so v10 records must NEVER be deleted or refused on those platforms.
+//
+// These tests FAIL if the platform check is removed from pruneUnprotectedRecords,
+// because then v10 records would be pruned on every platform.
+test('remember-me IPC: v10 records kept on darwin (platform guard present)', () => {
+  const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
+  try {
+    Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true });
+
+    // Simulate what identity:store-unlock-key does: pruneUnprotectedRecords(store, process.platform)
+    const store = {
+      'https://server::user1': Buffer.from('v10legacy').toString('base64'),
+      'https://server::user2': Buffer.from('v11protected').toString('base64'),
+    };
+    const removed = pruneUnprotectedRecords(store, process.platform);
+
+    assert.equal(removed, 0, 'darwin must not prune v10 records');
+    assert.deepEqual(Object.keys(store), ['https://server::user1', 'https://server::user2']);
+  } finally {
+    if (originalPlatform) {
+      Object.defineProperty(process, 'platform', originalPlatform);
+    }
+  }
+});
+
+test('remember-me IPC: v10 records kept on win32 (platform guard present)', () => {
+  const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
+  try {
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+
+    const store = {
+      'https://server::user1': Buffer.from('v10legacy').toString('base64'),
+      'https://server::user2': Buffer.from('v11protected').toString('base64'),
+    };
+    const removed = pruneUnprotectedRecords(store, process.platform);
+
+    assert.equal(removed, 0, 'win32 must not prune v10 records');
+    assert.deepEqual(Object.keys(store), ['https://server::user1', 'https://server::user2']);
+  } finally {
+    if (originalPlatform) {
+      Object.defineProperty(process, 'platform', originalPlatform);
+    }
+  }
+});
+
+test('remember-me IPC: v10 records pruned on linux (platform guard present)', () => {
+  const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
+  try {
+    Object.defineProperty(process, 'platform', { value: 'linux', configurable: true });
+
+    const store = {
+      'https://server::user1': Buffer.from('v10legacy').toString('base64'),
+      'https://server::user2': Buffer.from('v11protected').toString('base64'),
+    };
+    const removed = pruneUnprotectedRecords(store, process.platform);
+
+    assert.equal(removed, 1, 'linux must prune v10 records');
+    assert.deepEqual(Object.keys(store), ['https://server::user2']);
+  } finally {
+    if (originalPlatform) {
+      Object.defineProperty(process, 'platform', originalPlatform);
+    }
+  }
+});
+
 test('pruneUnprotectedRecords tolerates junk and non-objects', () => {
   assert.equal(pruneUnprotectedRecords(null, 'linux'), 0);
   assert.equal(pruneUnprotectedRecords('nope', 'linux'), 0);

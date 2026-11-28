@@ -27,7 +27,7 @@ Phase numbers are used throughout this document:
 | 3 | Prepare `public/` for a separate server origin (injectable server base, absolute URLs) |
 | 4 | Build the bundled client (protocol handler, integrity manifest, CSP injection) |
 | 5 | Server changes (Socket.IO CORS for bundled origin, version endpoint behaviour) |
-| 6 | User migration (log in again, restore identity from server) |
+| 6 | User migration (log in again, restore identity from server) | — | **Dropped:** no desktop build was ever distributed, so there is no installed base to migrate. If a build is distributed before the bundled release, migration must be reconsidered — old server-origin storage (peer pins, verified marks, old DM keys, group sender keys, KDF pin) is not visible to the bundled origin (§5.4). |
 | 7 | Release (code signing, packaging, update notices) |
 
 ---
@@ -41,9 +41,9 @@ These are accepted; later phases implement them. They are not options in the tab
 | D1 | The bundled client connects to the server **directly**, restricted by an app-enforced CSP. | 4 | No main-process network bridge in Phase 2. The Q2 experiment showed direct `fetch()` and WebSocket work from the bundled scheme. The CSP is the control that limits where the page may connect. |
 | D2 | **HTTPS only**, and `wss://` for sockets. | 4 | Plain HTTP/WS is allowed **only** in unpackaged development/test builds (`app.isPackaged === false`), and only to `localhost`, `127.0.0.1` or `[::1]`. No user setting and no environment variable may enable HTTP in a packaged build. Saved addresses and redirects are covered. Certificate validation is never disabled globally. |
 | D3 | One **persistent session partition per server**. | 4 | Protocol handler, CSP header injection and permission handlers are registered on every partition, not just the default one. |
-| D4 | Existing users **log in again** and restore their identity from the server, and are **told** that this happens. | 6 | Conditional on the Phase 6 inventory of device-only data (peer pins, verified state, old DM keys, group sender keys, KDF pin). Do **not** claim nothing is lost. |
+| D4 | **Dropped:** no desktop build was ever distributed, so there is no installed base to migrate. If a build is distributed before the bundled release, migration must be reconsidered — old server-origin storage (peer pins, verified marks, old DM keys, group sender keys, KDF pin) is not visible to the bundled origin (§5.4). | — | Users are told to log in again against the server; nothing is promised as preserved. |
 | D5 | Updates are a **notification only**, with a fixed link inside the app. App code is **never** downloaded from the server. | 7 | The server's version endpoint may only cause a notice. |
-| D6 | Permissions: **microphone only**, and only for the allowed app origin; notifications through the main process; **screen sharing and everything else denied**. | 4 | Enforced in both `setPermissionRequestHandler` and `setPermissionCheckHandler` per partition. |
+| D6 | Permissions: **microphone, clipboard write and fullscreen** for the allowed app origin only; notifications through the main process; **clipboard-read, automatic-fullscreen, camera, screen capture and the rest denied**. | 4 | Enforced in both `setPermissionRequestHandler` and `setPermissionCheckHandler` per partition. |
 | D7 | **Code signing: still open.** | 7 | No signing/notarization decision is made by this document. |
 
 ---
@@ -245,10 +245,7 @@ cannot be read from `wire-bundled://app`. The executable's `safeStorage` file
 (`electron-client/main.js:452-480`) is outside the browser store, so it **can** survive —
 but its record key currently depends on the broken `.origin` comparison above.
 
-Consequence for D4: users must log in again against the server and restore the identity
-from the encrypted blob. Peer pins, verified marks, old DM keys, group sender keys and the
-KDF pin may be lost unless Phase 6 finds and migrates them. The UI must say so; the design
-must not promise "nothing is lost".
+Consequence for D4 (dropped): no desktop build was ever distributed, so there is no installed base to migrate. Old server-origin storage (peer pins, verified marks, old DM keys, group sender keys, KDF pin) is not visible to the bundled origin. If a build is distributed before the bundled release, migration must be reconsidered — the UI must tell users to log in again; the design must not promise "nothing is lost".
 
 ---
 
@@ -349,8 +346,8 @@ added explicitly per directive:
 |---|---|---|
 | `default-src` | `'self'` | Baseline; `'self'` is `wire-bundled://app`. |
 | `script-src` | `'self'` | Bundled module scripts only; no inline/eval. |
-| `style-src` | `'self' https://fonts.googleapis.com` | `public/index.html` links Google Fonts (`middleware/csp.js:21-24,41`). No `'unsafe-inline'`. |
-| `font-src` | `'self' https://fonts.gstatic.com` | Actual font files (`middleware/csp.js:42`). |
+| `style-src` | `'self'` | Fonts are self-hosted under `/fonts/` (`public/index.html` links `css/fonts.css`, not Google Fonts). No `'unsafe-inline'`. |
+| `font-src` | `'self'` | Font files are bundled locally (`public/fonts/`); no `fonts.gstatic.com` reference is needed in the bundled client CSP. |
 | `img-src` | `'self' data: blob: https://<server>` (+ loopback `http://localhost`/`127.0.0.1` in unpackaged dev) | Avatars/banners via `blob:` (fetched over `connect-src` — `avatar.js:146,180` then `URL.createObjectURL`; `avatar.js:227,271` assign blob: URLs, **not** server URLs), plus direct server image URLs set on `img.src` from `media.url` produced at `files.js:829-838` (`viewer.js:217,356`). |
 | `media-src` | `'self' blob: https://<server>` (+ loopback `http://localhost`/`127.0.0.1` in unpackaged dev) | Audio/video via `blob:` (fetched over `connect-src`), plus direct server media URLs set on `audio.src`/`video.src` (`audio-player.js:1111`, `video-player.js`, `viewer.js:249,285`). Message sounds are bundled app assets, so they are `'self'`, not the server origin. |
 | `connect-src` | `'self' https://<server> wss://<server>` (+ loopback `http://`/`ws://` only in unpackaged dev) | Both HTTPS and WSS origins are required; `https://host` does **not** authorize `wss://host`. Socket.IO starts with `websocket` and may fall back to `polling` (`public/js/core/socket.js:110`), so both the HTTP(S) and WS(S) origins of the server are needed. |
@@ -394,12 +391,16 @@ service workers are impossible on the scheme.
   and all other media types are denied. The comparison uses the frame's normalized
   `protocol + '//' + host`, **not** `URL.origin` (which is `"null"` for `wire-bundled://`
   — see section 5.2).
+- `clipboard-write` / `clipboard-sanitized-write`: allow for the bundled app origin only
+  (the web UI calls `navigator.clipboard.writeText()`). `clipboard-read` is **denied**.
+- `fullscreen`: allow for the bundled app origin only.
 - `notifications`: **deny** in the renderer. Notifications go through the main process
   (`dm-notification:show`, already validated in `electron-client/main.js:621-656`). The web
   path currently calls `Notification.requestPermission()` / `new Notification()`
   (`public/js/notifications/web-notifications.js:31,50`); in the bundled client that path
   must be routed to the main process.
 - `display-capture` (screen sharing): **deny**.
+- `automatic-fullscreen`: **denied** (only user-gesture fullscreen is allowed).
 - Everything else: deny by default.
 
 Both `setPermissionRequestHandler` and `setPermissionCheckHandler` must implement the same
@@ -875,7 +876,7 @@ tests, not claims.
 | Navigation lock | 2 | `will-navigate` cancels disallowed targets; `window.open` is denied and opened externally only for allowed schemes. |
 | Socket.IO CORS | 5 | `wire-bundled://app` allowed; arbitrary origins rejected; `CLIENT_URL` or explicit allowlist, not blanket `origin: true`. |
 | Update notice | 7 | A newer `/api/version` produces only a notice; no fetch of app code/installer from the server. |
-| Migration | 6 | Old server-origin storage is not assumed; user is told to log in and restore; Phase 6 inventory drives the exact message. |
+| Migration | — | **Dropped:** no desktop build was ever distributed, so there is no installed base to migrate. |
 | Certificate strategy | — (§13, open question) | Whatever the owner picks in section 13 is tested: self-signed fails closed by default; a pinned cert only matches the stored fingerprint. Not assigned to a numbered phase; owner decision pending (D7). |
 
 ---

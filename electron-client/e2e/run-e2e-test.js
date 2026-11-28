@@ -263,21 +263,6 @@ async function waitForBridge(target, cdpPort, bridgeExpr, timeoutMs) {
 // Evaluate on a target, tolerating "navigated or closed" errors for calls that
 // trigger navigation. On such an error, re-find the matching target and retry
 // once with the new target's page-ready wait applied.
-async function evaluateOnTargetNav(target, cdpPort, urlPredicate, expression, timeoutMs, bridgeExpr) {
-  try {
-    return await cdpEvaluate(target.webSocketDebuggerUrl, expression, timeoutMs);
-  } catch (e) {
-    const msg = e && e.message ? e.message : String(e);
-    if (!msg.includes('navigated or closed')) throw e;
-    const newTarget = await waitForTarget(cdpPort, urlPredicate, timeoutMs, 'target after navigation');
-    await waitForPageReady(newTarget, cdpPort, timeoutMs);
-    if (bridgeExpr) {
-      await waitForBridge(newTarget, cdpPort, bridgeExpr, timeoutMs);
-    }
-    return cdpEvaluate(newTarget.webSocketDebuggerUrl, expression, timeoutMs);
-  }
-}
-
 // ---------------------------------------------------------------------------
 // Processes
 // ---------------------------------------------------------------------------

@@ -38,10 +38,11 @@ export function isNativeApp() {
 // read and validated ONCE at module evaluation. It must never come from the
 // URL, localStorage, user content or a server response.
 //
-// Remote mode is decided by PRESENCE, not validity: it is on if
-// window.wireHost is defined (any value) OR location.protocol is
-// "wire-bundled:". Missing, empty, non-string or invalid serverEndpoint
-// then means remote mode WITH an error: getServerEndpoint() and
+// Remote mode is decided by PRESENCE, not validity or readability: it is
+// on if window.wireHost is defined (any value other than undefined) OR
+// location.protocol is "wire-bundled:". Any non-object value, a throwing
+// getter, or a missing/empty/invalid serverEndpoint on an object then
+// means remote mode WITH an error: getServerEndpoint() and
 // resolveServerUrl() throw (fail closed) and no request may be sent.
 //
 // In remote mode with a valid endpoint:
@@ -103,22 +104,35 @@ function validateBareOrigin(endpoint) {
 }
 
 function captureWireHost() {
+  let whAccessible = false;
+  let whValue;
   try {
-    const wh = window.wireHost;
-    // Presence of window.wireHost (any value) means remote mode is ON.
-    if (wh && typeof wh === 'object') {
-      remoteMode = true;
-      const endpoint = wh.serverEndpoint;
-      const validation = validateBareOrigin(endpoint);
-      if (validation.ok) {
-        remoteEndpointOrigin = validation.origin;
-      } else {
-        remoteModeError = validation.error;
-      }
-      return;
-    }
+    whAccessible = true;
+    whValue = window.wireHost;
   } catch {
-    // window.wireHost may not be accessible in some contexts; ignore.
+    // A throwing getter means remote mode is ON -- the host cannot be
+    // read, so this cannot be treated as web mode. Fail closed.
+    remoteMode = true;
+    remoteModeError = 'wireHost is not readable';
+    return;
+  }
+
+  // Presence of window.wireHost (any value other than undefined) means
+  // remote mode is ON -- null, a string, a number, a boolean, an object
+  // with no/invalid serverEndpoint, or a throwing getter all land here.
+  if (whAccessible && whValue !== undefined) {
+    remoteMode = true;
+    const endpoint =
+      whValue !== null && typeof whValue === 'object'
+        ? whValue.serverEndpoint
+        : undefined;
+    const validation = validateBareOrigin(endpoint);
+    if (validation.ok) {
+      remoteEndpointOrigin = validation.origin;
+    } else {
+      remoteModeError = validation.error;
+    }
+    return;
   }
 
   // wire-bundled: protocol implies remote mode

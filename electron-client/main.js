@@ -28,9 +28,10 @@ const {
   senderIsTrusted,
   isPermissionAllowed,
   isUnprotectedStorageBackend,
-  hasV10Prefix,
-  pruneUnprotectedRecords,
 } = require('./security-policy');
+const {
+  createUnlockKeyHandlers,
+} = require('./identity-unlock-keys');
 
 // ---------------------------------------------------------------------------
 // E2E diagnostics
@@ -534,18 +535,6 @@ function buildAppMenu() {
 
 const UNLOCK_KEYS_PATH = path.join(app.getPath('userData'), 'identity-unlock-keys.json');
 
-function unlockKeyStoreOrigin(event) {
-  try {
-    return originKey(event.senderFrame.url);
-  } catch (e) {
-    return null;
-  }
-}
-
-function unlockKeyRecordId(origin, userId) {
-  return `${origin}::${userId}`;
-}
-
 function loadUnlockKeyStore() {
   try {
     const raw = fs.readFileSync(UNLOCK_KEYS_PATH, 'utf-8');
@@ -560,9 +549,6 @@ function saveUnlockKeyStore(store) {
   fs.mkdirSync(path.dirname(UNLOCK_KEYS_PATH), { recursive: true });
   fs.writeFileSync(UNLOCK_KEYS_PATH, JSON.stringify(store), 'utf-8');
 }
-
-const SECURE_STORAGE_UNAVAILABLE =
-  'OS-level secure storage is not available on this system.';
 
 // Linux only: safeStorage.getSelectedStorageBackend() reports which secret
 // store Electron picked. `basic_text` means Chromium's public hardcoded
@@ -580,155 +566,29 @@ function hasUnprotectedStorage() {
   return isUnprotectedStorageBackend(process.platform, selectedStorageBackend());
 }
 
-// Remove records encrypted with the unprotected "v10" format. Called whenever
-// the app detects that the current backend cannot protect them (and on read,
-// so a stale record cannot be served even after the keyring comes back).
-function dropUnprotectedRecords() {
-  try {
-    const store = loadUnlockKeyStore();
-    if (pruneUnprotectedRecords(store, process.platform) > 0) {
-      saveUnlockKeyStore(store);
-      console.warn('Removed unprotected identity unlock key records');
-    }
-  } catch (e) {
-    // best effort; never fail an IPC call because cleanup failed
-  }
-}
+// The real handler logic lives in identity-unlock-keys.js, which takes every
+// piece of Electron/filesystem state as an argument so it can be exercised by
+// unit tests. main.js wires in the real values here.
+const unlockKeyHandlers = createUnlockKeyHandlers({
+  safeStorage,
+  platform: process.platform,
+  loadStore: loadUnlockKeyStore,
+  saveStore: saveUnlockKeyStore,
+  getStoreOrigin: () => currentServerOrigin,
+  isTrustedSender: (event) => senderIsTrusted(event, [currentServerOrigin].filter(Boolean), CONNECT_SCREEN_PATHNAME),
+  hasUnprotectedStorage,
+});
 
 ipcMain.handle('identity:store-unlock-key', async (event, claimedOrigin, userId, unlockKey) => {
-  if (!senderIsTrusted(event, [currentServerOrigin].filter(Boolean), CONNECT_SCREEN_PATHNAME) ||
-      !currentServerOrigin) {
-    return { success: false, error: 'Origin mismatch' };
-  }
-
-  // The bucket is derived from the origin the main process connected to,
-  // never from a renderer-supplied claimedOrigin.
-  const storeOrigin = currentServerOrigin;
-
-  if (typeof unlockKey !== 'string' || !unlockKey) {
-    return { success: false, error: 'Invalid unlock key' };
-  }
-
-  if (userId == null) {
-    return { success: false, error: 'Invalid user id' };
-  }
-
-  // Without an OS keyring, safeStorage still reports the *async* API as
-  // available and encrypts with Chromium's public hardcoded password ("v10"),
-  // which anyone can decrypt. Refuse exactly like the pre-Phase-2 sync check
-  // did, and delete any such records already on disk.
-  if (hasUnprotectedStorage()) {
-    dropUnprotectedRecords();
-    return { success: false, error: SECURE_STORAGE_UNAVAILABLE };
-  }
-
-  if (!(await safeStorage.isAsyncEncryptionAvailable())) {
-    return { success: false, error: SECURE_STORAGE_UNAVAILABLE };
-  }
-
-  try {
-    const store = loadUnlockKeyStore();
-    // Any record that is already unprotected must not survive a successful
-    // keyring store either: prune before writing the new one.
-    const pruned = pruneUnprotectedRecords(store, process.platform);
-    const encrypted = await safeStorage.encryptStringAsync(unlockKey);
-
-    // Second line of defence: never persist the unprotected v10 format on
-    // Linux, even if the backend check above was fooled.
-    if (process.platform === 'linux' && hasV10Prefix(encrypted)) {
-      if (pruned > 0) {
-        try { saveUnlockKeyStore(store); } catch (e) { /* ignore */ }
-      }
-      return { success: false, error: SECURE_STORAGE_UNAVAILABLE };
-    }
-
-    store[unlockKeyRecordId(storeOrigin, userId)] = encrypted.toString('base64');
-    saveUnlockKeyStore(store);
-    return { success: true };
-  } catch (err) {
-    console.error('Failed to persist identity unlock key:', err);
-    return { success: false, error: 'Failed to persist unlock key' };
-  }
+  return unlockKeyHandlers.storeUnlockKey(event, claimedOrigin, userId, unlockKey);
 });
 
 ipcMain.handle('identity:get-unlock-key', async (event, claimedOrigin, userId) => {
-  if (!senderIsTrusted(event, [currentServerOrigin].filter(Boolean), CONNECT_SCREEN_PATHNAME) ||
-      !currentServerOrigin) {
-    return null;
-  }
-
-  const storeOrigin = currentServerOrigin;
-
-  if (hasUnprotectedStorage()) {
-    dropUnprotectedRecords();
-    return null;
-  }
-
-  if (!(await safeStorage.isAsyncEncryptionAvailable())) {
-    return null;
-  }
-
-  const store = loadUnlockKeyStore();
-
-  // A record written by an unprotected backend is not safe to return, even if
-  // the keyring is available now. Drop every v10 record and ask the user to
-  // log in again.
-  if (pruneUnprotectedRecords(store, process.platform) > 0) {
-    try { saveUnlockKeyStore(store); } catch (e) { /* ignore */ }
-  }
-
-  const record = store[unlockKeyRecordId(storeOrigin, userId)];
-
-  if (!record) {
-    return null;
-  }
-
-  try {
-    // decryptStringAsync resolves to { result, shouldReEncrypt }.
-    const { result: unlockKey, shouldReEncrypt } = await safeStorage.decryptStringAsync(
-      Buffer.from(record, 'base64')
-    );
-
-    if (shouldReEncrypt) {
-      // A failed re-encrypt must not lose the key we just decrypted: keep the
-      // old record and return the key. A re-encrypt that would produce the
-      // unprotected v10 format is also refused.
-      try {
-        const reEncrypted = await safeStorage.encryptStringAsync(unlockKey);
-        if (!(process.platform === 'linux' && hasV10Prefix(reEncrypted))) {
-          const latest = loadUnlockKeyStore();
-          latest[unlockKeyRecordId(storeOrigin, userId)] = reEncrypted.toString('base64');
-          saveUnlockKeyStore(latest);
-        }
-      } catch (reEncryptErr) {
-        console.error('Failed to re-encrypt identity unlock key:', reEncryptErr);
-      }
-    }
-
-    return { unlockKey };
-  } catch (err) {
-    console.error('Failed to decrypt identity unlock key:', err);
-    return null;
-  }
+  return unlockKeyHandlers.getUnlockKey(event, claimedOrigin, userId);
 });
 
 ipcMain.handle('identity:clear-unlock-key', async (event, claimedOrigin, userId) => {
-  if (!senderIsTrusted(event, [currentServerOrigin].filter(Boolean), CONNECT_SCREEN_PATHNAME) ||
-      !currentServerOrigin) {
-    return false;
-  }
-
-  const storeOrigin = currentServerOrigin;
-
-  try {
-    const store = loadUnlockKeyStore();
-    delete store[unlockKeyRecordId(storeOrigin, userId)];
-    saveUnlockKeyStore(store);
-    return true;
-  } catch (err) {
-    console.error('Failed to clear identity unlock key:', err);
-    return false;
-  }
+  return unlockKeyHandlers.clearUnlockKey(event, claimedOrigin, userId);
 });
 
 

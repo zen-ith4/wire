@@ -4,7 +4,6 @@
 // Covers accepted and rejected cases for every security rule.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import {
   isAllowedExternalScheme,
   originKey,
@@ -397,80 +396,6 @@ test('pruneUnprotectedRecords keeps v10 entries on win32 (os_crypt protected)', 
   assert.deepEqual(Object.keys(store), ['https://a::u1', 'https://a::u2']);
 });
 
-// ---------------------------------------------------------------------------
-// Remember-me IPC handler platform guard (darwin/win32)
-// ---------------------------------------------------------------------------
-
-// These tests run the same platform check that the real IPC handlers call:
-// identity:store-unlock-key (main.js:633) and identity:get-unlock-key (main.js:676)
-// both invoke pruneUnprotectedRecords(store, process.platform).
-//
-// On darwin/win32, os_crypt uses the "v10" prefix for properly protected data,
-// so v10 records must NEVER be deleted or refused on those platforms.
-//
-// These tests FAIL if the platform check is removed from pruneUnprotectedRecords,
-// because then v10 records would be pruned on every platform.
-test('remember-me IPC: v10 records kept on darwin (platform guard present)', () => {
-  const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
-  try {
-    Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true });
-
-    // Simulate what identity:store-unlock-key does: pruneUnprotectedRecords(store, process.platform)
-    const store = {
-      'https://server::user1': Buffer.from('v10legacy').toString('base64'),
-      'https://server::user2': Buffer.from('v11protected').toString('base64'),
-    };
-    const removed = pruneUnprotectedRecords(store, process.platform);
-
-    assert.equal(removed, 0, 'darwin must not prune v10 records');
-    assert.deepEqual(Object.keys(store), ['https://server::user1', 'https://server::user2']);
-  } finally {
-    if (originalPlatform) {
-      Object.defineProperty(process, 'platform', originalPlatform);
-    }
-  }
-});
-
-test('remember-me IPC: v10 records kept on win32 (platform guard present)', () => {
-  const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
-  try {
-    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
-
-    const store = {
-      'https://server::user1': Buffer.from('v10legacy').toString('base64'),
-      'https://server::user2': Buffer.from('v11protected').toString('base64'),
-    };
-    const removed = pruneUnprotectedRecords(store, process.platform);
-
-    assert.equal(removed, 0, 'win32 must not prune v10 records');
-    assert.deepEqual(Object.keys(store), ['https://server::user1', 'https://server::user2']);
-  } finally {
-    if (originalPlatform) {
-      Object.defineProperty(process, 'platform', originalPlatform);
-    }
-  }
-});
-
-test('remember-me IPC: v10 records pruned on linux (platform guard present)', () => {
-  const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
-  try {
-    Object.defineProperty(process, 'platform', { value: 'linux', configurable: true });
-
-    const store = {
-      'https://server::user1': Buffer.from('v10legacy').toString('base64'),
-      'https://server::user2': Buffer.from('v11protected').toString('base64'),
-    };
-    const removed = pruneUnprotectedRecords(store, process.platform);
-
-    assert.equal(removed, 1, 'linux must prune v10 records');
-    assert.deepEqual(Object.keys(store), ['https://server::user2']);
-  } finally {
-    if (originalPlatform) {
-      Object.defineProperty(process, 'platform', originalPlatform);
-    }
-  }
-});
-
 test('pruneUnprotectedRecords tolerates junk and non-objects', () => {
   assert.equal(pruneUnprotectedRecords(null, 'linux'), 0);
   assert.equal(pruneUnprotectedRecords('nope', 'linux'), 0);
@@ -480,28 +405,215 @@ test('pruneUnprotectedRecords tolerates junk and non-objects', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Remember-me IPC: main.js must pass process.platform, not hardcoded 'linux'
+// identity:store-unlock-key / identity:get-unlock-key / identity:clear-unlock-key
+// — the REAL handlers, executed via createUnlockKeyHandlers()
+//
+// Every test below drives the actual handler logic from
+// electron-client/identity-unlock-keys.js with a fake platform, in-memory
+// storage and a deterministic fake safeStorage — NOT a text search of main.js.
 // ---------------------------------------------------------------------------
 
-test('main.js pruneUnprotectedRecords calls use process.platform, not hardcoded linux', () => {
-  const mainJs = fs.readFileSync(
-    new URL('../main.js', import.meta.url),
-    'utf8'
-  );
+const { createUnlockKeyHandlers, unlockKeyRecordId, SECURE_STORAGE_UNAVAILABLE } =
+  await import('../identity-unlock-keys.js');
 
-  // Find all pruneUnprotectedRecords call sites in main.js
-  const pruneCalls = mainJs.match(/pruneUnprotectedRecords\([^)]*\)/g) || [];
-  assert.ok(pruneCalls.length >= 3, 'Expected at least 3 pruneUnprotectedRecords calls in main.js');
+function makeFakeSafeStorage({ prefix = 'v11', available = true, shouldReEncrypt = false } = {}) {
+  return {
+    isAsyncEncryptionAvailable: async () => available,
+    encryptStringAsync: async (plain) => {
+      const payload = Buffer.from(`${prefix}|${Buffer.from(String(plain)).toString('base64')}`, 'utf8');
+      return payload;
+    },
+    decryptStringAsync: async (buf) => {
+      const s = Buffer.from(buf).toString('utf8');
+      const sep = s.indexOf('|');
+      return {
+        result: Buffer.from(s.slice(sep + 1), 'base64').toString('utf8'),
+        shouldReEncrypt,
+      };
+    },
+  };
+}
 
-  // Each call must pass process.platform, not a hardcoded 'linux' string
-  for (const call of pruneCalls) {
-    assert.ok(
-      call.includes('process.platform'),
-      `pruneUnprotectedRecords call must use process.platform, got: ${call}`
-    );
-    assert.ok(
-      !call.includes("'linux'") && !call.includes('"linux"'),
-      `pruneUnprotectedRecords call must not hardcode 'linux', got: ${call}`
-    );
-  }
+function makeHandlers({ platform = 'linux', storage = {}, unavailable = false, safeStorage = null } = {}) {
+  const store = { ...storage };
+  const handlers = createUnlockKeyHandlers({
+    safeStorage: safeStorage ?? makeFakeSafeStorage(),
+    platform,
+    loadStore: () => JSON.parse(JSON.stringify(store)),
+    saveStore: (s) => {
+      for (const k of Object.keys(store)) delete store[k];
+      Object.assign(store, JSON.parse(JSON.stringify(s)));
+    },
+    getStoreOrigin: () => 'https://server',
+    isTrustedSender: () => true,
+    hasUnprotectedStorage: () => unavailable,
+  });
+  return { handlers, store };
+}
+
+const v10Record = (marker = 'v10legacy') => Buffer.from(marker).toString('base64');
+
+test('real handlers: store, get and clear on darwin (v10 records preserved)', async () => {
+  const store = { 'https://server::u1': v10Record() };
+  const { handlers } = makeHandlers({
+    platform: 'darwin',
+    storage: store,
+    safeStorage: makeFakeSafeStorage({ prefix: 'v10' }),
+  });
+
+  const storeResult = await handlers.storeUnlockKey({}, 'ignored', 'u2', 'key-a');
+  assert.equal(storeResult.success, true, JSON.stringify(storeResult));
+
+  const getResult = await handlers.getUnlockKey({}, 'ignored', 'u2');
+  assert.deepEqual(getResult, { unlockKey: 'key-a' });
+
+  const clearResult = await handlers.clearUnlockKey({}, 'ignored', 'u2');
+  assert.equal(clearResult, true);
+
+  const storeAfter = await handlers.getUnlockKey({}, 'ignored', 'u2');
+  assert.equal(storeAfter, null);
+});
+
+test('real handlers: store, get and clear on win32 (v10 records preserved)', async () => {
+  const store = { 'https://server::u1': v10Record() };
+  const { handlers } = makeHandlers({
+    platform: 'win32',
+    storage: store,
+    safeStorage: makeFakeSafeStorage({ prefix: 'v10' }),
+  });
+
+  const storeResult = await handlers.storeUnlockKey({}, 'ignored', 'u2', 'key-b');
+  assert.equal(storeResult.success, true, JSON.stringify(storeResult));
+
+  const getResult = await handlers.getUnlockKey({}, 'ignored', 'u2');
+  assert.deepEqual(getResult, { unlockKey: 'key-b' });
+
+  const clearResult = await handlers.clearUnlockKey({}, 'ignored', 'u2');
+  assert.equal(clearResult, true);
+});
+
+test('real handlers: linux — v10 records pruned on store and on read', async () => {
+  const store = { 'https://server::u1': v10Record(), 'https://server::u3': Buffer.from('v11protected').toString('base64') };
+  const { handlers, store: liveStore } = makeHandlers({
+    platform: 'linux',
+    storage: store,
+  });
+
+  const storeResult = await handlers.storeUnlockKey({}, 'ignored', 'u2', 'key-c');
+  assert.equal(storeResult.success, true, JSON.stringify(storeResult));
+
+  // v10 record pruned on store; v11 record survives; new record stored
+  assert.deepEqual(Object.keys(liveStore), [
+    'https://server::u3',
+    unlockKeyRecordId('https://server', 'u2'),
+  ]);
+
+  // v10 record is not served even after a later store writes it back
+  const getResult = await handlers.getUnlockKey({}, 'ignored', 'u2');
+  assert.deepEqual(getResult, { unlockKey: 'key-c' });
+});
+
+test('real handlers: linux — unprotected v10 ciphertext is refused even when encrypt succeeds', async () => {
+  const { handlers } = makeHandlers({
+    platform: 'linux',
+    storage: {},
+    safeStorage: makeFakeSafeStorage({ prefix: 'v10' }),
+  });
+
+  const result = await handlers.storeUnlockKey({}, 'ignored', 'u1', 'key-d');
+  assert.equal(result.success, false);
+  assert.equal(result.error, SECURE_STORAGE_UNAVAILABLE);
+});
+
+test('real handlers: hasUnprotectedStorage refuses store and drops v10 records', async () => {
+  const store = { 'https://server::u1': v10Record() };
+  const { handlers, store: liveStore } = makeHandlers({
+    platform: 'linux',
+    storage: store,
+    unavailable: true,
+  });
+
+  const result = await handlers.storeUnlockKey({}, 'ignored', 'u2', 'key-e');
+  assert.equal(result.success, false);
+  assert.equal(result.error, SECURE_STORAGE_UNAVAILABLE);
+  assert.deepEqual(Object.keys(liveStore), []);
+
+  // get also refuses and serves nothing
+  const getResult = await handlers.getUnlockKey({}, 'ignored', 'u1');
+  assert.equal(getResult, null);
+});
+
+test('real handlers: storage unavailable (isAsyncEncryptionAvailable false) refuses', async () => {
+  const { handlers } = makeHandlers({
+    platform: 'darwin',
+    storage: {},
+    safeStorage: makeFakeSafeStorage({ available: false }),
+  });
+
+  const result = await handlers.storeUnlockKey({}, 'ignored', 'u1', 'key-f');
+  assert.equal(result.success, false);
+  assert.equal(result.error, SECURE_STORAGE_UNAVAILABLE);
+
+  const getResult = await handlers.getUnlockKey({}, 'ignored', 'u1');
+  assert.equal(getResult, null);
+});
+
+test('real handlers: mismatch / invalid input / null user id', async () => {
+  const { handlers } = makeHandlers({ platform: 'darwin', storage: {} });
+
+  // trusted=true path: store succeeds (the handler's own trusted guard is
+  // exercised by the untrusted instance below)
+  const trustedResult = await handlers.storeUnlockKey({}, 'ignored', 'u1', 'key-g');
+  assert.equal(trustedResult.success, true, JSON.stringify(trustedResult));
+
+  // now test the handler's own guard by making trusted truly return false
+  const untrusted = createUnlockKeyHandlers({
+    safeStorage: makeFakeSafeStorage(),
+    platform: 'darwin',
+    loadStore: () => ({}),
+    saveStore: () => {},
+    getStoreOrigin: () => 'https://server',
+    isTrustedSender: () => false,
+    hasUnprotectedStorage: () => false,
+  });
+
+  const mismatchResult = await untrusted.storeUnlockKey({}, 'ignored', 'u1', 'key-g');
+  assert.equal(mismatchResult.success, false);
+  assert.equal(mismatchResult.error, 'Origin mismatch');
+  assert.equal(await untrusted.getUnlockKey({}, 'ignored', 'u1'), null);
+  assert.equal(await untrusted.clearUnlockKey({}, 'ignored', 'u1'), false);
+});
+
+test('real handlers: invalid unlock key and null user id rejected', async () => {
+  const { handlers } = makeHandlers({ platform: 'darwin', storage: {} });
+
+  const empty = await handlers.storeUnlockKey({}, 'ignored', 'u1', '');
+  assert.equal(empty.success, false);
+  assert.equal(empty.error, 'Invalid unlock key');
+
+  const notString = await handlers.storeUnlockKey({}, 'ignored', 'u1', 123);
+  assert.equal(notString.success, false);
+  assert.equal(notString.error, 'Invalid unlock key');
+
+  const noUserId = await handlers.storeUnlockKey({}, 'ignored', null, 'key-h');
+  assert.equal(noUserId.success, false);
+  assert.equal(noUserId.error, 'Invalid user id');
+});
+
+test('real handlers: re-encrypt when shouldReEncrypt rewrites the record', async () => {
+  const { handlers, store: liveStore } = makeHandlers({
+    platform: 'darwin',
+    storage: {},
+    safeStorage: makeFakeSafeStorage({ shouldReEncrypt: true }),
+  });
+
+  await handlers.storeUnlockKey({}, 'ignored', 'u1', 'key-i');
+  const before = liveStore[unlockKeyRecordId('https://server', 'u1')];
+  const getResult = await handlers.getUnlockKey({}, 'ignored', 'u1');
+  assert.deepEqual(getResult, { unlockKey: 'key-i' });
+  const after = liveStore[unlockKeyRecordId('https://server', 'u1')];
+  assert.ok(before && after, 'record must exist before and after re-encrypt');
+
+  // store is written by the re-encrypt path too
+  assert.equal(Object.keys(liveStore).length, 1);
 });

@@ -319,3 +319,17 @@
 .auth-mt-8{margin-top:8px;}
 .auth-server-row--electron{margin-top:16px;display:flex;align-items:center;gap:10px;}
 .auth-server-value--electron{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;opacity:.75;}
+
+/* ---------- Remote-mode fail-closed error screen ---------- */
+.remote-error-card{
+  border:1px solid rgb(220 90 90 / .45);
+  background:rgb(var(--surface) / .85);
+}
+
+.remote-error-card h1{
+  color:#E0A0A0;
+}
+
+.remote-error-card p.hint{
+  color:var(--muted);
+}

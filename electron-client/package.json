@@ -26,6 +26,7 @@
     "asar": true,
     "files": [
       "main.js",
+      "identity-unlock-keys.js",
       "security-policy.js",
       "preload.js",
       "renderer/**/*",

@@ -72,7 +72,10 @@ mock.module(jsPath('core/server.js'), {
         resolveServerUrl: (u) => u,
         getServerEndpoint: () => 'https://wireapp.test',
         setServerEndpoint: () => {},
+        clearServerEndpoint: () => {},
         isNativeApp: () => false,
+        isRemoteServerMode: () => false,
+        getRemoteModeError: () => null,
     },
 });
 mock.module(jsPath('crypto/messages/attachment-crypto.js'), {

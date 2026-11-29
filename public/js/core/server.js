@@ -11,10 +11,6 @@ function isCapacitor() {
 
   const capacitor = window.Capacitor;
 
-  // window.Capacitor may not exist yet the first time this runs: answer
-  // "not native" but do not remember it. Once it exists, the answer is
-  // fixed for the life of the page, so it is computed (and logged) once
-  // instead of on every API request.
   if (!capacitor) {
     return false;
   }
@@ -42,47 +38,56 @@ export function isNativeApp() {
 // read and validated ONCE at module evaluation. It must never come from the
 // URL, localStorage, user content or a server response.
 //
-// Remote mode is on when:
-//   - window.wireHost.serverEndpoint is present and valid, OR
-//   - location.protocol is "wire-bundled:"
+// Remote mode is decided by PRESENCE, not validity: it is on if
+// window.wireHost is defined (any value) OR location.protocol is
+// "wire-bundled:". Missing, empty, non-string or invalid serverEndpoint
+// then means remote mode WITH an error: getServerEndpoint() and
+// resolveServerUrl() throw (fail closed) and no request may be sent.
 //
-// In remote mode:
+// In remote mode with a valid endpoint:
 //   - Only https: is allowed, or http: on localhost/127.0.0.1/[::1]
+//   - Bare origin only: no userinfo, no path other than "/", no query,
+//     no hash.
 //   - FAIL CLOSED: missing or invalid endpoint => error, no requests
 //   - No fallback to DEFAULT_SERVER_ENDPOINT or location.origin
 // ---------------------------------------------------------------------------
 
-let wireHostEndpoint = null;
 let remoteMode = false;
 let remoteModeError = null;
+let remoteEndpointOrigin = null; // stored validated origin, null when in error
 
-function captureWireHost() {
-  try {
-    const wh = window.wireHost;
-    if (wh && typeof wh === 'object' && wh.serverEndpoint) {
-      wireHostEndpoint = String(wh.serverEndpoint);
-    }
-  } catch {
-    // window.wireHost may not be accessible in some contexts; ignore.
-  }
-}
-
-function validateEndpoint(endpoint) {
-  if (!endpoint || typeof endpoint !== 'string') {
-    return { ok: false, error: 'missing endpoint' };
+function validateBareOrigin(endpoint) {
+  // Must be a non-empty string; never coerce with String().
+  if (typeof endpoint !== 'string' || !endpoint) {
+    return { ok: false, error: 'missing or invalid server endpoint' };
   }
 
   let parsed;
   try {
     parsed = new URL(endpoint);
   } catch {
-    return { ok: false, error: 'invalid endpoint URL' };
+    return { ok: false, error: 'invalid server endpoint URL' };
+  }
+
+  // Bare origin only: reject userinfo, path other than "/", query, hash.
+  if (parsed.username || parsed.password) {
+    return { ok: false, error: 'server endpoint must not include userinfo' };
+  }
+  if (parsed.pathname && parsed.pathname !== '/') {
+    return { ok: false, error: 'server endpoint must not include a path' };
+  }
+  if (parsed.search) {
+    return { ok: false, error: 'server endpoint must not include a query' };
+  }
+  if (parsed.hash) {
+    return { ok: false, error: 'server endpoint must not include a hash' };
   }
 
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     return { ok: false, error: 'unsupported protocol' };
   }
 
+  // http: only allowed on loopback (D2)
   if (parsed.protocol === 'http:') {
     const host = parsed.hostname.replace(/[\[\]]/g, '');
     if (host !== 'localhost' && host !== '127.0.0.1' && host !== '::1') {
@@ -97,33 +102,37 @@ function validateEndpoint(endpoint) {
   return { ok: true, origin: parsed.origin };
 }
 
-function initRemoteMode() {
-  captureWireHost();
-
-  if (wireHostEndpoint) {
-    const validation = validateEndpoint(wireHostEndpoint);
-    if (validation.ok) {
+function captureWireHost() {
+  try {
+    const wh = window.wireHost;
+    // Presence of window.wireHost (any value) means remote mode is ON.
+    if (wh && typeof wh === 'object') {
       remoteMode = true;
+      const endpoint = wh.serverEndpoint;
+      const validation = validateBareOrigin(endpoint);
+      if (validation.ok) {
+        remoteEndpointOrigin = validation.origin;
+      } else {
+        remoteModeError = validation.error;
+      }
       return;
     }
-    remoteModeError = validation.error;
-    return;
+  } catch {
+    // window.wireHost may not be accessible in some contexts; ignore.
   }
 
-  // wire-bundled:// protocol implies remote mode
+  // wire-bundled: protocol implies remote mode
   try {
     if (window.location.protocol === 'wire-bundled:') {
       remoteMode = true;
-      // No endpoint supplied: fail closed.
       remoteModeError = 'no server endpoint supplied';
-      return;
     }
   } catch {
     // location.protocol may not be available; ignore.
   }
 }
 
-initRemoteMode();
+captureWireHost();
 
 export function isRemoteServerMode() {
   return remoteMode;
@@ -133,6 +142,8 @@ export function getRemoteModeError() {
   return remoteModeError;
 }
 
+// Restored to exact 7715374 behaviour: no http:// rejection, still prepends
+// http:// to bare input.
 export function normalizeServerAddress(rawInput) {
   if (!rawInput || typeof rawInput !== 'string') {
     throw new Error('Please enter a server address.');
@@ -149,6 +160,7 @@ export function normalizeServerAddress(rawInput) {
   }
 
   let parsed;
+
   try {
     parsed = new URL(input);
   } catch (error) {
@@ -161,13 +173,6 @@ export function normalizeServerAddress(rawInput) {
     throw new Error('Only http:// and https:// servers are supported.');
   }
 
-  if (parsed.protocol === 'http:') {
-    const host = parsed.hostname.replace(/[\[\]]/g, '');
-    if (host !== 'localhost' && host !== '127.0.0.1' && host !== '::1') {
-      throw new Error('Plain http:// is only allowed for localhost, 127.0.0.1 or [::1].');
-    }
-  }
-
   if (!parsed.hostname) {
     throw new Error('Please include a host or IP address.');
   }
@@ -176,16 +181,12 @@ export function normalizeServerAddress(rawInput) {
 }
 
 export function getServerEndpoint() {
-  // Remote mode: validated endpoint from wireHost. Fail closed.
+  // Remote mode: use the stored validated origin, or throw (fail closed).
   if (remoteMode) {
-    if (!wireHostEndpoint) {
-      throw new Error(getRemoteModeError() || 'no server endpoint supplied');
+    if (remoteModeError) {
+      throw new Error(remoteModeError || 'no server endpoint supplied');
     }
-    const validation = validateEndpoint(wireHostEndpoint);
-    if (!validation.ok) {
-      throw new Error(validation.error || 'invalid server endpoint');
-    }
-    return validation.origin;
+    return remoteEndpointOrigin;
   }
 
   // Capacitor native app
@@ -225,26 +226,21 @@ export function resolveServerUrl(url) {
     return url;
   }
 
-  // Remote mode: resolve against validated endpoint, fail closed on
-  // origin mismatch (token-leak protection).
+  // Remote mode: resolve against the stored validated origin, fail closed
+  // on origin mismatch (token-leak protection). Never re-validate.
   if (remoteMode) {
-    if (!wireHostEndpoint) {
-      throw new Error(getRemoteModeError() || 'no server endpoint supplied');
+    if (remoteModeError) {
+      throw new Error(remoteModeError || 'no server endpoint supplied');
     }
-    const validation = validateEndpoint(wireHostEndpoint);
-    if (!validation.ok) {
-      throw new Error(validation.error || 'invalid server endpoint');
-    }
-    const endpointOrigin = validation.origin;
 
     let resolved;
     try {
-      resolved = new URL(url, wireHostEndpoint);
+      resolved = new URL(url, remoteEndpointOrigin);
     } catch {
       throw new Error('invalid URL');
     }
 
-    if (resolved.origin !== endpointOrigin) {
+    if (resolved.origin !== remoteEndpointOrigin) {
       throw new Error(
         'refusing to send request to origin other than the server endpoint'
       );

@@ -27,7 +27,7 @@ Phase numbers are used throughout this document:
 | 3 | Prepare `public/` for a separate server origin (injectable server base, absolute URLs) |
 | 4 | Build the bundled client (protocol handler, integrity manifest, CSP injection) |
 | 5 | Server changes (Socket.IO CORS for bundled origin, version endpoint behaviour) |
-| 6 | User migration (log in again, restore identity from server) | — | **Dropped:** no desktop build was ever distributed, so there is no installed base to migrate. If a build is distributed before the bundled release, migration must be reconsidered — old server-origin storage (peer pins, verified marks, old DM keys, group sender keys, KDF pin) is not visible to the bundled origin (§5.4). |
+| 6 | User migration (log in again, restore identity from server) — **Dropped:** no desktop build was ever distributed, so there is no installed base to migrate. If a build is distributed before the bundled release, migration must be reconsidered — old server-origin storage (peer pins, verified marks, old DM keys, group sender keys, KDF pin) is not visible to the bundled origin (§5.4). |
 | 7 | Release (code signing, packaging, update notices) |
 
 ---
@@ -41,7 +41,7 @@ These are accepted; later phases implement them. They are not options in the tab
 | D1 | The bundled client connects to the server **directly**, restricted by an app-enforced CSP. | 4 | No main-process network bridge in Phase 2. The Q2 experiment showed direct `fetch()` and WebSocket work from the bundled scheme. The CSP is the control that limits where the page may connect. |
 | D2 | **HTTPS only**, and `wss://` for sockets. | 4 | Plain HTTP/WS is allowed **only** in unpackaged development/test builds (`app.isPackaged === false`), and only to `localhost`, `127.0.0.1` or `[::1]`. No user setting and no environment variable may enable HTTP in a packaged build. Saved addresses and redirects are covered. Certificate validation is never disabled globally. |
 | D3 | One **persistent session partition per server**. | 4 | Protocol handler, CSP header injection and permission handlers are registered on every partition, not just the default one. |
-| D4 | **Dropped:** no desktop build was ever distributed, so there is no installed base to migrate. If a build is distributed before the bundled release, migration must be reconsidered — old server-origin storage (peer pins, verified marks, old DM keys, group sender keys, KDF pin) is not visible to the bundled origin (§5.4). | — | Users are told to log in again against the server; nothing is promised as preserved. |
+| D4 | **Dropped:** no migration path or tools exist; no desktop build was ever distributed. | — | If a build is distributed before the bundled release, users would be told to log in again against the server; nothing is promised as preserved. |
 | D5 | Updates are a **notification only**, with a fixed link inside the app. App code is **never** downloaded from the server. | 7 | The server's version endpoint may only cause a notice. |
 | D6 | Permissions: **microphone, clipboard write and fullscreen** for the allowed app origin only; notifications through the main process; **clipboard-read, automatic-fullscreen, camera, screen capture and the rest denied**. | 4 | Enforced in both `setPermissionRequestHandler` and `setPermissionCheckHandler` per partition. |
 | D7 | **Code signing: still open.** | 7 | No signing/notarization decision is made by this document. |

@@ -4,6 +4,7 @@
 // Covers accepted and rejected cases for every security rule.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import {
   isAllowedExternalScheme,
   originKey,
@@ -476,4 +477,31 @@ test('pruneUnprotectedRecords tolerates junk and non-objects', () => {
   const store = { 'x::y': 'not-base64-@@@' };
   assert.equal(pruneUnprotectedRecords(store, 'linux'), 0);
   assert.deepEqual(Object.keys(store), ['x::y']);
+});
+
+// ---------------------------------------------------------------------------
+// Remember-me IPC: main.js must pass process.platform, not hardcoded 'linux'
+// ---------------------------------------------------------------------------
+
+test('main.js pruneUnprotectedRecords calls use process.platform, not hardcoded linux', () => {
+  const mainJs = fs.readFileSync(
+    new URL('../main.js', import.meta.url),
+    'utf8'
+  );
+
+  // Find all pruneUnprotectedRecords call sites in main.js
+  const pruneCalls = mainJs.match(/pruneUnprotectedRecords\([^)]*\)/g) || [];
+  assert.ok(pruneCalls.length >= 3, 'Expected at least 3 pruneUnprotectedRecords calls in main.js');
+
+  // Each call must pass process.platform, not a hardcoded 'linux' string
+  for (const call of pruneCalls) {
+    assert.ok(
+      call.includes('process.platform'),
+      `pruneUnprotectedRecords call must use process.platform, got: ${call}`
+    );
+    assert.ok(
+      !call.includes("'linux'") && !call.includes('"linux"'),
+      `pruneUnprotectedRecords call must not hardcode 'linux', got: ${call}`
+    );
+  }
 });

@@ -866,26 +866,12 @@ if (!gotSingleInstanceLock) {
 }
 
 // ---------------------------------------------------------------------------
-// Test hooks: expose the real IPC handler wiring so unit tests can verify
-// it without importing Electron. These exports are harmless in production
-// (they are simply additional properties on module.exports).
+// Test hook: set the current server origin for unit tests.
+// Only used by tests that exercise IPC handlers with a mocked electron.
 // ---------------------------------------------------------------------------
-
-function getWiredUnlockKeyHandlers() {
-  return createUnlockKeyHandlers({
-    safeStorage,
-    platform: process.platform,
-    loadStore: loadUnlockKeyStore,
-    saveStore: saveUnlockKeyStore,
-    getStoreOrigin: () => currentServerOrigin,
-    isTrustedSender: (event) => senderIsTrusted(event, [currentServerOrigin].filter(Boolean), CONNECT_SCREEN_PATHNAME),
-    hasUnprotectedStorage,
-  });
-}
 
 function setCurrentServerOriginForTest(origin) {
   currentServerOrigin = origin;
 }
 
-module.exports.getWiredUnlockKeyHandlers = getWiredUnlockKeyHandlers;
 module.exports.setCurrentServerOriginForTest = setCurrentServerOriginForTest;

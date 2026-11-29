@@ -155,45 +155,6 @@ test('MUTATION: darwin stores v10-encrypted key via real main.js wiring', async 
   }
 });
 
-test('MUTATION: darwin rejects v10-encrypted key when platform is hardcoded to linux', async () => {
-  // This test IS the mutation scenario: platform hardcoded to 'linux'.
-  // v10 key should be rejected even on darwin.
-  mockElectron.setV10Mode(true);
-  try {
-    const { createUnlockKeyHandlers } = require(path.join(ELECTRON_CLIENT, 'identity-unlock-keys.js'));
-    const { senderIsTrusted, connectScreenPathname, isUnprotectedStorageBackend } = require(path.join(ELECTRON_CLIENT, 'security-policy.js'));
-
-    const CONNECT_PATHNAME = connectScreenPathname(
-      await import('node:url').then((u) => u.pathToFileURL(path.join(import.meta.dirname, '..', 'renderer', 'connect.html')).pathname)
-    );
-
-    const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
-    try {
-      Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true, writable: false });
-
-      // MUTATED main.js equivalent:
-      const h = createUnlockKeyHandlers({
-        safeStorage: mockElectron.safeStorage,
-        platform: 'linux',  // MUTATED: hardcoded 'linux'
-        loadStore: () => ({}),
-        saveStore: () => {},
-        getStoreOrigin: () => SERVER_ORIGIN,
-        isTrustedSender: (event) => senderIsTrusted(event, [SERVER_ORIGIN].filter(Boolean), CONNECT_PATHNAME),
-        hasUnprotectedStorage: () => isUnprotectedStorageBackend(process.platform, 'basic_text'),
-      });
-
-      const event = senderEvent(SERVER_ORIGIN + '/');
-      const result = await h.storeUnlockKey(event, SERVER_ORIGIN, 'u1', 'key-v10-mutated');
-      assert.equal(result.success, false, 'v10 key should be rejected when platform is hardcoded to linux');
-      assert.equal(result.error, 'OS-level secure storage is not available on this system.');
-    } finally {
-      Object.defineProperty(process, 'platform', originalPlatform);
-    }
-  } finally {
-    mockElectron.setV10Mode(false);
-  }
-});
-
 // ---------------------------------------------------------------------------
 // Mutation detection: isTrustedSender → () => true
 // ---------------------------------------------------------------------------

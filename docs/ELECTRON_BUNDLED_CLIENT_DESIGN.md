@@ -4,7 +4,8 @@
 **Base:** main at `998fa50a6476693a6b7b7646424d7ccfeb8aabad`  
 **Phase:** 1 (Feasibility + Design) — NOT implementation  
 **Spike Results:** `docs/ELECTRON_BUNDLED_SPIKE_RESULTS.md`  
-**Security audit of the current app:** `docs/ELECTRON_SECURITY_AUDIT.md` (read-only; diffs are PROPOSED, not applied)
+**Security audit of the current app:** `docs/ELECTRON_SECURITY_AUDIT.md` (read-only; diffs are PROPOSED, not applied)  
+**Re-verified against code at:** `7af3627` for §2, §5 and the §10 summary list. Sections not re-verified in that pass are listed in the *Review log* at the end of this file; treat their line numbers as stale.
 
 > **Status legend used throughout**
 >
@@ -15,9 +16,11 @@
 > - **Dropped** — a claim from an earlier draft that the code or a later decision contradicts; it is not restored.
 
 The existing `electron-client/` is **not** the bundled client. It is a thin shell that loads
-the chosen server's own web UI (`electron-client/main.js:380`). Everything below about
-`wire-bundled://app`, app-enforced CSP, partitions and permission handlers is therefore
-**Planned** unless marked otherwise.
+the chosen server's own web UI (`electron-client/main.js:464`, `loadURL(serverUrl)`).
+Everything below about `wire-bundled://app`, app-enforced CSP and per-server partitions is
+therefore **Planned** unless marked otherwise. The Phase 2 hardening (address policy,
+navigation lock, external-link allowlist, IPC sender checks and a default-session permission
+handler) **is** implemented; §2 and §10 say where.
 
 Phase numbers are used throughout this document:
 
@@ -52,6 +55,20 @@ These are accepted; later phases implement them. They are not options in the tab
 
 | Area | Reality in this tree | Status |
 |------|----------------------|--------|
+| Bundled UI | `electron-client/package.json:27-36` packages `main.js`, `identity-unlock-keys.js`, `security-policy.js`, `preload.js`, `renderer/**/*`, `build/icon.png` and `package.json` (minus `*.map`). **`public/` is not included.** | Not bundled |
+| Page origin | The window loads the remote server (`electron-client/main.js:464`, `loadURL(serverUrl)`); the local connect screen is `loadFile` (`main.js:459`). | Server-loaded UI |
+| Custom protocol | Only in `electron-client/spike/`; `main.js` has no `protocol.registerSchemesAsPrivileged` / `protocol.handle`. | Spike only |
+| App CSP | `main.js` has no `webRequest.onHeadersReceived`; the page receives the **server's** CSP. | Not implemented |
+| Session partition | `BrowserWindow` is created without `partition` (`main.js:369-382`) and the handlers below are registered on `session.defaultSession`, so every server uses the default session. | Not implemented |
+| Permission handler | `setPermissionRequestHandler` and `setPermissionCheckHandler` exist, on the **default session only** (`main.js:801-830`), deciding with `isPermissionAllowed()` (`security-policy.js`) against the current server origin. Not per partition. | Partial (default session) |
+| Navigation / external links | `will-navigate` and `will-redirect` handlers, `setWindowOpenHandler`, and `openExternalSafely()` (`main.js:173`, scheme allowlist `isAllowedExternalScheme`, `security-policy.js:33`). A blocked in-window navigation is **cancelled**; it is not handed to the OS browser. | Implemented (Phase 2) |
+| IPC sender checks | Every `ipcMain.handle`/`on` handler in `main.js` checks `senderIsTrusted(event)`; the three identity unlock-key handlers get the same check through the injected `isTrustedSender` (`identity-unlock-keys.js:60-62`). | Implemented (Phase 2) |
+| Update flow | `checkServerVersion()` calls `/api/version` (`main.js:250-`), then emits `app-update:available` (`main.js:477`). The renderer (`public/js/core/app.js`, `window.electronAPI.onUpdateAvailable`) shows a confirmation; in remote server mode `updateServiceWorker()` only logs and does nothing (`public/js/core/pwa.js`). No download link, no installer execution. | Partial (notice only) |
+| Code signing | No signing/notarization keys in `electron-client/package.json`. | Open |
+| HTTPS enforcement (main process) | `normalizeServerAddress()` (`main.js:164`) delegates to `normalizeAddressPolicy(raw, app.isPackaged)` (`security-policy.js`): a bare address defaults to `https://`; **packaged** builds accept `https:` only; **unpackaged** builds also accept `http:` for `localhost`, `127.0.0.1` and `[::1]` only; redirects are re-checked against the same rule. | Implemented (Phase 2) |
+| HTTPS enforcement (UI in remote server mode) | `public/js/core/server.js` `validateBareOrigin()` (`:60`): the endpoint must be a bare origin; `https:` always, `http:` only for loopback hosts, no credentials, path, query or fragment. Independent of `app.isPackaged` (the page cannot know it). Invalid values fail closed (§5.5). Note the legacy Capacitor `normalizeServerAddress()` in the same file (`:161`) is unchanged and does **not** apply this rule. | Implemented (Phase 3) |
+
+------|----------------------|--------|
 | Bundled UI | `electron-client/package.json:25-32` packages only `main.js`, `preload.js`, `renderer/**/*`, an icon and `package.json`. **`public/` is not included.** | Not bundled |
 | Page origin | The window loads the remote server (`electron-client/main.js:380`). | Server-loaded UI |
 | Custom protocol | Only in `electron-client/spike/`; `main.js` has no `protocol.registerSchemesAsPrivileged` / `protocol.handle`. | Spike only |
@@ -175,22 +192,24 @@ Phase 2.
 
 ## 5. Origin, URLs and storage — corrections checked against the code
 
-### 5.1 Changing `getServerEndpoint()` alone is not enough
+### 5.1 `getServerEndpoint()` and `resolveServerUrl()` in remote server mode
 
-**Verified (code).** `getServerEndpoint()` returns `window.location.origin` outside
-Capacitor (`public/js/core/server.js:73-76`). But `resolveServerUrl()` returns the input
-unchanged when not Capacitor (`public/js/core/server.js:104-111`):
+**Verified (code, and by `tests/remote-mode-exit.test.mjs` plus the `tests/remote-two-origin-*.test.mjs` files).**
+Both functions live in `public/js/core/server.js` and now have a *remote server mode*
+(`isRemoteServerMode()`, `:151`; contract in §5.5):
 
-```js
-if (!isCapacitor()) {
-  return url;      // stays relative
-}
-```
+- `getServerEndpoint()` (`:197`) returns the validated `window.wireHost.serverEndpoint` in
+  remote mode, `window.location.origin` on the web and the stored server address on
+  Capacitor. In remote mode it never falls back to `window.location.origin`.
+- `resolveServerUrl(url)` (`:238`) in remote mode joins a relative URL against that
+  endpoint and **throws** if the result is not on the endpoint's origin
+  ("refusing to send request to origin other than the server endpoint"). On the web (same
+  origin) and in server-loaded Electron it still returns the input unchanged; on Capacitor
+  it joins against the stored address.
 
-So with the bundled origin, a relative `/api/...` would be resolved by the renderer against
-`wire-bundled://app`, not against the server. Both functions must change together (or
-`resolveServerUrl()` must always join against the injected endpoint). The design previously
-listed only the `getServerEndpoint()` change.
+The earlier worry (a relative `/api/...` resolving against `wire-bundled://app`) is handled
+only for code that goes through `resolveServerUrl()`, `api()`, `fetchBlob()` or a local
+`blob:` URL. Any new code that builds a server URL by hand reintroduces it.
 
 ### 5.2 `URL.origin` is `"null"` for `wire-bundled://app` in Node — do not compare it
 
@@ -204,22 +223,29 @@ The spike observed the renderer origin as `wire-bundled://app` (Q1), so the two 
 disagree about `.origin`. The main process must compare a normalized
 `scheme://host` string (e.g. `url.protocol + '//' + url.host`), not `url.origin`.
 
-This matters in existing code:
+This mattered in the code at Phase 1. **Current state (verified):**
 
-- `unlockKeyStoreOrigin()` returns `new URL(event.sender.getURL()).origin`
-  (`electron-client/main.js:456`). For the bundled scheme that is `"null"`.
-- The remember-me IPC handlers then compare it with the renderer-supplied
-  `claimedOrigin` and reject on mismatch (`main.js:481-486`, `515-519`, `542-546`).
-- The renderer's claimed origin comes from `getIdentityStorageOrigin()`, which returns
-  `getServerEndpoint()` (`public/js/core/auth.js:282-284`) — the **server** origin, not the
-  page origin.
+- `unlockKeyStoreOrigin()` **no longer exists**. The three unlock-key IPC handlers live in
+  `electron-client/identity-unlock-keys.js` and take their origin from an injected
+  `getStoreOrigin()`, which `main.js:577` wires to `currentServerOrigin` (set from the
+  server URL the window loads, `main.js:463`/`:874`). The record id is
+  `"<origin>::<userId>"` derived from that main-process value, **never** from the
+  renderer-supplied `claimedOrigin` (`identity-unlock-keys.js:32-33,66`).
+- Each handler first requires a trusted sender and a known store origin
+  (`identity-unlock-keys.js:60-62`) and returns `Origin mismatch` otherwise.
+- The renderer side keys its own records by `getIdentityStorageOrigin()`, which returns
+  `getServerEndpoint()` (`public/js/core/auth.js:282-284`): the **server** origin, never the
+  page origin. `tests/remote-two-origin-scoping.test.mjs` shows the real IndexedDB record is
+  `"<server>::<userId>"` after a remember-me login.
 
-**Not verified inside Electron:** the exact string `event.sender.getURL()` returns for the
-custom scheme in this Electron version, and whether `claimedOrigin === serverOrigin` is the
-right pairing. The design requirement is: derive the server origin from the app's own
-per-partition mapping, normalize both sides identically, and add a test for the custom
-scheme. Until that test exists, remember-me under `wire-bundled://` must be treated as
-**broken/planned**, not as working.
+So the `.origin === "null"` problem no longer sits in the unlock-key path, because the
+page's origin is not compared. It still applies to any new code that compares page origins
+in the main process: use `originKey()` (`security-policy.js:46`, `protocol + '//' + host`).
+
+**Not verified inside Electron:** how the main process learns `currentServerOrigin` once
+the UI is loaded from `wire-bundled://app` rather than from the server (Phase 4). The
+requirement stands: derive it from the app's own per-partition server mapping, and add a
+test for the custom scheme before relying on remember-me there.
 
 ### 5.3 All servers share one bundled origin → shared storage
 
@@ -227,14 +253,23 @@ scheme. Until that test exists, remember-me under `wire-bundled://` must be trea
 selected. Therefore `localStorage` and IndexedDB are shared unless the app separates them.
 Some stores are namespaced by server endpoint:
 
-- peer pins: `public/js/crypto/keys/peer-key-gate.js:143-151` + `peer-trust.js:191-193,225-229`
-- scheme-2 KDF pins: `public/js/crypto/account-kdf.js:28-35`
-- DM replay/pin scope: `public/js/crypto/messages/dm-v2-wire.js:157-165`
+- peer pins: `public/js/crypto/keys/peer-key-gate.js:143-151` + `peer-trust.js` (IndexedDB `wire-peer-trust`/`peer-pins`, key `"<server>::<own>::<peer>"`)
+- scheme-2 KDF pins: `public/js/crypto/account-kdf.js:28-35` (localStorage `wire.auth.scheme2.pins`, key `"<server>|<username>"`)
+- DM version pin and replay scope: `public/js/crypto/messages/dm-v2-wire.js` (localStorage `wire.dm.v2.pins` and `wire.dm.v2.replay.v2`, key `"<server>|<own>|<peer>"`)
+- identity unlock key: `public/js/core/auth.js:282-284` + `crypto/keys/unlock-key-store.js` (IndexedDB `wire-e2ee-store`/`unlock-keys`, key `"<server>::<userId>"`)
 
-Others are not, e.g. the session token key `'token'` (`public/js/core/auth.js:51,81`) and
-UI preferences (`theme.js`, `emoji-picker.js`, `message-sounds.js`). D3 (one persistent
-partition per server) is what isolates them; the endpoint-prefixed keys are defence in
-depth inside a partition, not a substitute for it.
+These five scopes are **proven by behaviour** in `tests/remote-two-origin-scoping.test.mjs`:
+the real records written after real flows carry the server endpoint and never the UI
+origin, and a second server behind the same UI origin does not inherit them.
+
+Others are not scoped, e.g. the session token key `'token'` (`public/js/core/auth.js`) and
+UI preferences (`theme.js`, `emoji-picker.js`, `message-sounds.js`). **Observed in that
+test:** a page whose `wireHost.serverEndpoint` is changed to a second server, under the same
+UI origin, sends the *first* server's session token to the second server on its first
+`GET /api/me` (the same browser storage holds one `'token'`). With one fixed endpoint per
+install that is harmless; if a build can switch servers under one origin, D3 (one
+persistent partition per server) is what prevents it, and the endpoint-prefixed keys above
+are defence in depth inside a partition, not a substitute for it. Phase 4/5 item.
 
 ### 5.4 Data under the old server origin is invisible to the bundled origin
 
@@ -246,6 +281,32 @@ cannot be read from `wire-bundled://app`. The executable's `safeStorage` file
 but its record key currently depends on the broken `.origin` comparison above.
 
 Consequence for D4 (dropped): no desktop build was ever distributed, so there is no installed base to migrate. Old server-origin storage (peer pins, verified marks, old DM keys, group sender keys, KDF pin) is not visible to the bundled origin. If a build is distributed before the bundled release, migration must be reconsidered — the UI must tell users to log in again; the design must not promise "nothing is lost".
+
+### 5.5 The `window.wireHost` contract (Phase 3, implemented)
+
+**Verified (code: `public/js/core/server.js:34-149`; behaviour: `tests/remote-mode-exit.test.mjs` and the `tests/remote-two-origin-*.test.mjs` files).**
+
+`window.wireHost` is how the host (the Phase 4 preload; tests inject it) tells the UI which
+server to talk to when the UI itself is not served by that server.
+
+| Item | Rule |
+|------|------|
+| Shape | `window.wireHost = { serverEndpoint: "<bare origin string>" }`, defined **before any app module runs**. Nothing else on the object is read. |
+| Source | Host-supplied only. It must never be derived from the URL, `localStorage`, user content or a server response. |
+| Read | Once, at evaluation of `core/server.js` (`captureWireHost()`, called at `:149`). Later changes to `window.wireHost` have no effect. |
+| Remote mode on | `window.wireHost !== undefined` (**any** value, including `null`, a string, a number, a boolean, an object without a valid endpoint, or a getter that throws), **or** `location.protocol === "wire-bundled:"`. Presence decides, not validity. |
+| Remote mode off | Otherwise: web (same origin) and Capacitor behave exactly as before. |
+| Valid endpoint | A non-empty **string** (never coerced) that parses as a URL, with protocol `https:`, or `http:` only for `localhost`, `127.0.0.1` or `[::1]`; no userinfo; path `/` only; no query; no hash. The stored value is `new URL(x).origin`. |
+| Invalid or missing | Remote mode **with an error**: `getServerEndpoint()` and `resolveServerUrl()` throw, no request is sent, and `public/js/core/app.js:591` shows a blocking error screen. No fallback to `DEFAULT_SERVER_ENDPOINT` or `location.origin`. |
+| `getServerEndpoint()` | Returns the stored origin in remote mode. |
+| `resolveServerUrl(url)` | Joins `url` against the stored origin; throws if the result is on any other origin (so a token cannot be sent elsewhere); throws `invalid URL` if it cannot be parsed. |
+| Service worker | Not registered in remote mode (`public/js/core/pwa.js`, `registerServiceWorker()`); media falls back to `blob:` URLs. `updateServiceWorker()` only logs. |
+| Server side | The real server must allow the UI origin: set `CLIENT_URL` to it (HTTP CORS and Socket.IO CORS). The tests run with it set; behaviour without it was not tested. The UI origin itself must have no `/api` or `/socket.io`. |
+| Socket.IO | `core/socket.js` connects to `getServerEndpoint()` with `transports: ['websocket','polling']` and no `tryAllTransports`. Observed: with no `WebSocket` in the browser it does not fall back to polling (existing behaviour, same on the web). Polling itself works cross-origin (tested with the vendored client). |
+
+Not covered by this contract: how the host learns the endpoint (Phase 4), per-server storage
+separation beyond the endpoint-prefixed keys in §5.3 (D3), and any code that builds a
+server URL without `resolveServerUrl()`, `api()` or `fetchBlob()`.
 
 ---
 
@@ -424,16 +485,30 @@ still origin- and main-frame-scoped. The check handler decides `media` from
 
 ## 10. IPC hardening, openExternal, navigation (requirement c)
 
-**Verified (code, as a gap):** the security audit (`docs/ELECTRON_SECURITY_AUDIT.md`)
-documents the following gaps in the current `electron-client/` — none are fixed yet, all
-are Planned for Phase 2:
+**Status at `7af3627` (re-verified).** `docs/ELECTRON_SECURITY_AUDIT.md` listed four gaps in
+`electron-client/` at Phase 1. They are **fixed** (Phase 2); the code blocks in 10.1-10.3
+below are the original *proposals* and differ in detail from what shipped:
 
-- No `event.senderFrame` check on any IPC handler (`main.js:481,515,542,571,575,583,598,621,662,667,672`).
-- `setWindowOpenHandler` passes **any** URL to `shell.openExternal(url)` (`main.js:329-332`).
-- `will-navigate` passes every non-`file:`, non-server-origin target to `shell.openExternal(targetUrl)` with no scheme check (`main.js:338-347`); `new URL(targetUrl)` is not wrapped in try/catch.
-- `app:relaunch`, `app:hardware-acceleration:set` and other handlers have no origin check at all.
+- IPC sender check: every `ipcMain.handle`/`on` handler in `main.js` calls
+  `senderIsTrusted(event, ...)` (`security-policy.js:188`: top frame only, exact connect-screen
+  path, otherwise `originKey(frame.url)` must be an allowed origin). The three identity
+  unlock-key handlers get the same check via the injected `isTrustedSender`
+  (`identity-unlock-keys.js:60-62`).
+- `setWindowOpenHandler` (`main.js:393`) denies the window and calls `openExternalSafely()`
+  (`main.js:173`), which applies a scheme allowlist (`isAllowedExternalScheme`,
+  `security-policy.js:33`) instead of passing any URL to `shell.openExternal`.
+- `will-navigate` (`main.js:402`) **cancels** every navigation except the connect screen and
+  the current server origin; invalid URLs are blocked inside a `try/catch`. It does not hand
+  the target to the OS browser (the proposal in 10.3 did). `will-redirect` (`main.js:417`)
+  adds the same-origin and HTTPS rule for server redirects.
+- `app:relaunch`, `app:hardware-acceleration:set` and the other handlers have the sender check.
+
+**Still open for Phase 4:** the navigation check compares `target.origin` (`main.js:406`),
+which is `"null"` for `wire-bundled://app` (§5.2); and none of this runs per partition (§2).
 
 ### 10.1 IPC hardening with `senderFrame` checks
+
+> **Implemented (Phase 2)** as `senderIsTrusted()` in `electron-client/security-policy.js:188`; see the status list above. The block below is the original proposal.
 
 Every `ipcMain.handle`/`ipcMain.on` must validate the caller's frame before acting.
 **`URL.origin` must NOT be used:** `new URL('wire-bundled://app/index.html').origin === 'null'`
@@ -537,6 +612,8 @@ main process already knows the real frame origin (`docs/ELECTRON_SECURITY_AUDIT.
 
 ### 10.2 `openExternal` allowlist
 
+> **Implemented (Phase 2)** as `openExternalSafely()` (`main.js:173`) with `isAllowedExternalScheme` (`security-policy.js:33`). The block below is the original proposal.
+
 Only `http:` and `https:` may be handed to the OS; every other scheme is denied:
 
 ```js
@@ -552,6 +629,8 @@ with an arbitrary scheme (`file:`, `smb:`, `ms-*`, custom app protocols, etc.) i
 allowed.
 
 ### 10.3 Navigation lock / window open handler
+
+> **Implemented (Phase 2)** at `main.js:393-430`. Differs from the proposal: a blocked `will-navigate` is cancelled, not offered to the OS browser. The block below is the original proposal.
 
 **Phase 2 — current server-loaded app.** Only the exact connect-screen `file:` URL may
 load locally; server pages load via `loadURL(serverUrl)`. `will-navigate` allows only the
@@ -936,3 +1015,33 @@ Not removed as "claimed by the old draft" because the old draft does not contain
 *Phase 1 only. No Electron implementation, no packaging change and no server change is made
 by this document. Windows/macOS builds, a real microphone in Electron, CSP enforcement on the
 custom scheme and permission-handler behaviour remain unverified.*
+
+---
+
+## Review log (re-verification against `7af3627`)
+
+Changes made to this document in that pass:
+
+1. Header: added the *Re-verified against code at* line.
+2. Introduction: `main.js:380` corrected to `main.js:464`; the claim that permission handlers
+   are all Planned was narrowed (a default-session handler is implemented).
+3. §2 table rewritten: packaged file list (adds `identity-unlock-keys.js`, `security-policy.js`);
+   page origin line number; session partition line numbers; **permission handler now exists
+   (default session only)**; new rows for navigation/external links and IPC sender checks;
+   update flow (renderer confirmation, remote-mode `updateServiceWorker()` is a no-op);
+   HTTPS enforcement split into the main-process policy (`normalizeAddressPolicy`,
+   packaged = https only, unpackaged adds loopback http, redirects covered) and the UI-side
+   remote-mode rule.
+4. §5.1 rewritten: `getServerEndpoint()` and `resolveServerUrl()` **do** have remote mode now.
+5. §5.2: removed the `unlockKeyStoreOrigin()` bullets (function no longer exists); described
+   `identity-unlock-keys.js` and `getStoreOrigin()`.
+6. §5.3: replaced stale line numbers with the storage names and key formats; added the
+   behavioural test reference and the observed unscoped `'token'` leak between servers under
+   one UI origin.
+7. New §5.5: the `window.wireHost` contract.
+8. §10 intro: the four "gaps" are fixed; status notes added to §10.1, §10.2 and §10.3.
+
+**Not re-verified in that pass** (line numbers and statements may be stale): §1, §3, §4, §6,
+§7, §8, §9, §10.4, §10.5, §11 and later. In particular §10.5 (Socket.IO CORS) was only
+touched by the tests, which run with `CLIENT_URL` set to the UI origin and show that setting is
+sufficient for both HTTP and Socket.IO polling.

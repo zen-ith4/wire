@@ -105,8 +105,13 @@ export function initSocket(token) {
       });
     },
 
-    // Prefer WebSocket, fall back to polling.
-    transports: ['websocket', 'polling'],
+    // Prefer WebSocket, fall back to polling. When WebSocket is unavailable
+    // (blocked or undefined) use polling only, so the connection still works.
+    transports:
+      typeof WebSocket !== 'undefined'
+        ? ['websocket', 'polling']
+        : ['polling'],
+    tryAllTransports: true,
 
     timeout: 10000,
 

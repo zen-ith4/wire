@@ -10,7 +10,7 @@ import { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  startWorld, defineWorldTests, registerThroughUi, unlockThroughUi, uniqueName, socketReady,
+  startWorld, defineWorldTests, registerThroughUi, unlockThroughUi, uniqueName, socketReady, newUser,
   socketTransport, until, clickReal, startDmThroughUi, sendDmText, threadText, sessionOf, sleep,
 } from './_two-origin-env.mjs';
 
@@ -142,4 +142,28 @@ e2e('Electron update event: confirmation only, accepting it performs no service 
   const newReqs = user.log.requests.slice(before).filter((r) => r.origin !== user.serverOrigin || !/\/api\/|\/socket\.io\//.test(r.pathname));
   assert.deepEqual(newReqs.map((r) => r.url), [], 'accepting the update must cause no static/worker request');
   assert.equal(await user.page.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).length), 0);
+});
+
+
+// Bug 2 reproduction: socket must fall back to polling when WebSocket is blocked.
+e2e('socket falls back to polling when WebSocket is unavailable', async ({ twoUsers }) => {
+  const { alice, names } = await twoUsers();
+  // Create a second user whose browser has no WebSocket constructor.
+  const wsBlocked = await newUser(world, 'wsblocked', { blockWebSocket: true });
+  await registerThroughUi(wsBlocked, uniqueName('wb'));
+  // The app socket should connect via polling (not hang on websocket).
+  await until(async () => {
+    try {
+      return await wsBlocked.page.evaluate(async () => {
+        const s = (await import('/js/core/socket.js')).getSocket();
+        return s && s.connected === true;
+      });
+    } catch { return false; }
+  }, { timeout: 30000, what: 'the socket to connect via polling' });
+  const transport = await wsBlocked.page.evaluate(async () => {
+    const s = (await import('/js/core/socket.js')).getSocket();
+    return s?.io?.engine?.transport?.name || null;
+  });
+  assert.equal(transport, 'polling', 'socket must fall back to polling when WebSocket is blocked');
+
 });

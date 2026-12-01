@@ -81,7 +81,7 @@ export function formatFullDateTime(iso) {
 
 // role="separator" + aria-label announces the date once; the visible
 // text is aria-hidden so it isn't read a second time.
-function buildDateSeparatorEl(iso) {
+export function buildDateSeparatorEl(iso) {
   const label = formatDayLabel(iso);
   const el = document.createElement('div');
   el.className = `${DIVIDER} ${DIVIDER}--date`;

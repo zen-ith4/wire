@@ -126,9 +126,11 @@ function renderMoreMenu(adminItems, navigate) {
 /**
  * Build the bottom tab bar (+ admin menu). `tabs` is the same list
  * that builds the sidebar, so the two can never drift apart.
- * `groupsTab` is the Groups nav item (the very object the desktop
- * sidebar uses) or null; core/app.js passes it only when the server
- * reports groups_enabled, and it is appended after the primary tabs.
+ * core/app.js already puts Groups (when groups_enabled) between
+ * Messages and Settings, so the bar order is simply the list order.
+ * `groupsTab` is kept for backwards compatibility: if a caller still
+ * passes it, it is inserted before the Settings tab instead of being
+ * appended after it.
  */
 export function renderMobileNav({ tabs, groupsTab = null, adminItems, navigate }) {
   const bar = document.getElementById('bottom-nav');
@@ -136,7 +138,16 @@ export function renderMobileNav({ tabs, groupsTab = null, adminItems, navigate }
   if (bar) {
     bar.innerHTML = '';
 
-    (groupsTab ? [...tabs, groupsTab] : tabs).forEach((item) => {
+    const ordered = !groupsTab || tabs.some((t) => t.view === groupsTab.view)
+      ? tabs
+      : (() => {
+          const i = tabs.findIndex((t) => t.view === 'settings');
+          return i < 0
+            ? [...tabs, groupsTab]
+            : [...tabs.slice(0, i), groupsTab, ...tabs.slice(i)];
+        })();
+
+    ordered.forEach((item) => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'bottom-nav-item';

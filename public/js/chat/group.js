@@ -31,6 +31,7 @@ import {
     emptyState,
     loadingState,
     showToast,
+    formatDate,
 } from '../core/utils.js';
 import { ICONS } from '../icons.js';
 import { avatarHtml } from '../ui/avatar.js';
@@ -70,6 +71,8 @@ import { createTypingEmitter, createTypingIndicator, wireTypingInput } from './t
 import { getSocket } from '../core/socket.js';
 import { createComposer } from './composer.js';
 import { createMessageThread, wirePasteImage } from './thread.js';
+import { bindTapReveal } from './tap-reveal.js';
+import { bindSwipeToReply } from './swipe-reply.js';
 import { isGroupAttachmentsUiEnabled } from './group-attachments-flag.js';
 import {
     prepareGroupAttachmentUpload,
@@ -486,26 +489,62 @@ function getOrCreateThread(groupId) {
 
 // ---------- Group list ----------
 
+let groupsLoadError = null;
+
 export async function loadGroupsList() {
+    groupsLoadError = null;
     try {
         groupsList = await api('/api/groups');
         groupsLoaded = true;
     } catch (e) {
         console.error('[group] failed to load group list:', e);
+        groupsLoadError = e.message || 'Something went wrong';
     }
     paintGroupList();
+}
+
+// Last readable message of a group, from the thread cache of this session only
+// (messages are end-to-end encrypted, so the server can't supply a preview).
+function groupLastMessage(groupId) {
+    const msgs = groupThreads.get(groupId)?.cache?.messages;
+    if (!msgs || !msgs.length) return null;
+    for (let i = msgs.length - 1; i >= 0; i--) {
+        const m = msgs[i];
+        if (m.__placeholder) continue;
+        const text = m.content == null ? '' : String(m.content).replace(/\s+/g, ' ').trim();
+        if (!text && !m.has_attachment) continue;
+        const own = Number(m.sender_id) === Number(getCurrentUser()?.id);
+        const who = own ? 'You' : (m.sender_username || '');
+        return { text: text || 'Attachment', who, ts: m.timestamp };
+    }
+    return null;
+}
+
+function groupRolePreview(g) {
+    return g.role === 'owner' ? 'Owner' : g.role === 'admin' ? 'Admin' : 'Member';
 }
 
 function paintGroupList() {
     const list = document.getElementById('group-list');
     if (!list) return;
 
+    if (!groupsLoaded && groupsLoadError) {
+        list.innerHTML = `
+            ${emptyState(ICONS.empty, 'Couldn’t load groups', escapeHtml(groupsLoadError))}
+            <div class="grp-empty-actions"><button type="button" class="btn btn-primary btn-sm" data-action="group-reload">Try again</button></div>
+        `;
+        return;
+    }
+
     if (groupsList.length === 0) {
-        list.innerHTML = emptyState(
-            ICONS.users || ICONS.chat,
-            'No groups yet',
-            'Create a group to start an encrypted conversation.'
-        );
+        list.innerHTML = `
+            ${emptyState(
+                ICONS.users || ICONS.chat,
+                'No groups yet',
+                'Create a group to start an encrypted conversation.'
+            )}
+            <div class="grp-empty-actions"><button type="button" class="btn btn-primary btn-sm" data-action="group-new">New group</button></div>
+        `;
         return;
     }
 
@@ -518,15 +557,22 @@ function paintGroupList() {
     }
 
     list.innerHTML = shown
-        .map((g) => `
-            <div class="dm-conv group-row${g.id === activeGroupId ? ' active' : ''}" data-group-id="${Number(g.id)}" role="option" tabindex="0">
+        .map((g) => {
+            const last = groupLastMessage(g.id);
+            const preview = last
+                ? `${last.who ? `${escapeHtml(last.who)}: ` : ''}${escapeHtml(last.text)}`
+                : groupRolePreview(g);
+            return `
+            <div class="dm-conv group-row${g.id === activeGroupId ? ' active' : ''}" data-group-id="${Number(g.id)}" role="option" tabindex="0" aria-selected="${g.id === activeGroupId}">
                 ${groupAvatarHtml(g, 'conv-avatar')}
                 <div class="conv-info">
                     <div class="dm-conv-name">${escapeHtml(g.name)}</div>
-                    <div class="dm-conv-preview">${g.role === 'owner' ? 'Owner' : g.role === 'admin' ? 'Admin' : 'Member'}</div>
+                    <div class="dm-conv-preview" dir="auto">${preview}</div>
                 </div>
+                ${last?.ts ? `<div class="conv-meta"><span class="conv-time">${formatDate(last.ts)}</span></div>` : ''}
             </div>
-        `)
+        `;
+        })
         .join('');
 
     list.querySelectorAll('.group-row').forEach((row) => {
@@ -684,6 +730,14 @@ export async function openGroup(groupId) {
 
     renderActiveGroupShell(group);
 
+    // Touch tap-to-reveal action bar, desktop right-click menu and swipe-to-reply on
+    // the fresh #group-messages element (listeners go away with it on the next rebuild).
+    const msgsEl = document.getElementById('group-messages');
+    if (msgsEl) {
+        bindTapReveal(msgsEl);
+        bindSwipeToReply(msgsEl, { onReply: (id) => window.threadReply('group', id) });
+    }
+
     // Make THIS group's thread the target of the delegated Reply/Delete
     // buttons (see thread.js activate()); must happen before any await
     // so a click during load can't reach a previously-opened group.
@@ -734,6 +788,8 @@ export async function openGroup(groupId) {
         // After the paint: only the rows that did not come back (the group
         // we left, a deleted message) are still detached.
         if (activeGroupId === groupId) abortDetachedGroupAttachments();
+        // The thread cache now holds this group's latest messages: refresh its list preview.
+        if (document.getElementById('group-list')) paintGroupList();
     }
 }
 
@@ -750,7 +806,7 @@ function renderActiveGroupShell(group) {
         <div class="chat-top-bar">
             <button type="button" class="icon-btn dm-back-btn" title="Back" aria-label="Back" data-action="group-back">${ICONS.arrowLeft}</button>
             ${groupAvatarHtml(group, 'chat-top-avatar')}
-            <div class="grp-top-main">
+            <div class="grp-top-main" data-action="group-settings" data-group-id="${Number(group?.id)}" title="Group info">
                 <div class="chat-top-name">${escapeHtml(group?.name || 'Group')}</div>
                 <div class="chat-top-status" id="group-member-bar"></div>
             </div>
@@ -953,80 +1009,160 @@ export async function showGroups() {
     }
 }
 
+// ---------- Shared people picker (create group + add member) ----------
+// Search box + removable chips of the current selection + a list of rows.
+// Rows are .grp-picker-row (same markup the DM "new chat" picker uses). Only
+// classes and data-* attributes: the app CSP drops inline styles/handlers.
+
+function pickerHtml(prefix) {
+    return `
+        <div class="grp-chips" id="${prefix}-chips" hidden></div>
+        <div class="conv-search-wrap grp-picker-search">
+            <span class="conv-search-icon">${ICONS.search}</span>
+            <input type="text" class="conv-search-input" id="${prefix}-search" placeholder="Search people…" autocomplete="off" aria-label="Search people">
+        </div>
+        <div class="grp-picker-list" id="${prefix}-list" role="listbox" aria-multiselectable="true">${loadingState()}</div>
+    `;
+}
+
+function wirePicker(panel, prefix, { emptyTitle, emptySubtitle = '', onChange = () => {} } = {}) {
+    const listEl = panel.querySelector(`#${prefix}-list`);
+    const searchEl = panel.querySelector(`#${prefix}-search`);
+    const chipsEl = panel.querySelector(`#${prefix}-chips`);
+    const countEl = panel.querySelector(`#${prefix}-count`);
+    const selected = new Map(); // user id -> user
+    let users = [];
+
+    function paintChips() {
+        chipsEl.hidden = selected.size === 0;
+        chipsEl.innerHTML = [...selected.values()]
+            .map((u) => `
+                <button type="button" class="grp-chip" data-chip-user="${Number(u.id)}" aria-label="Remove ${escapeHtmlAttr(u.username)}">
+                    ${avatarHtml(u.id, u.username, 'conv-avatar grp-chip-avatar', false, true)}
+                    <span class="grp-chip-name">${escapeHtml(u.username)}</span>
+                    <span class="grp-chip-x" aria-hidden="true">×</span>
+                </button>
+            `)
+            .join('');
+        if (countEl) countEl.textContent = selected.size ? `· ${selected.size} selected` : '';
+    }
+
+    function paint() {
+        paintChips();
+        const q = searchEl.value.trim().toLowerCase();
+        const rows = users.filter((u) => !q || String(u.username || '').toLowerCase().includes(q));
+        if (rows.length === 0) {
+            listEl.innerHTML = emptyState(ICONS.users, q ? 'No matches' : emptyTitle, q ? '' : emptySubtitle);
+            return;
+        }
+        listEl.innerHTML = rows
+            .map((u) => {
+                const on = selected.has(Number(u.id));
+                return `
+                <div class="dm-picker-row grp-picker-row${on ? ' selected' : ''}" role="option" tabindex="0" aria-selected="${on}" data-user-id="${Number(u.id)}">
+                    ${avatarHtml(u.id, u.username, 'conv-avatar dm-picker-avatar', false, true)}
+                    <div class="dm-picker-info"><div class="dm-picker-name">${escapeHtml(u.username)}</div></div>
+                    <span class="grp-picker-check">${ICONS.check || '✓'}</span>
+                </div>`;
+            })
+            .join('');
+    }
+
+    function toggle(id) {
+        if (selected.has(id)) selected.delete(id);
+        else {
+            const u = users.find((x) => Number(x.id) === id);
+            if (u) selected.set(id, u);
+        }
+        paint();
+        onChange(selected);
+    }
+
+    listEl.addEventListener('click', (e) => {
+        const row = e.target.closest('.grp-picker-row');
+        if (row) toggle(Number(row.dataset.userId));
+    });
+    listEl.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        const row = e.target.closest('.grp-picker-row');
+        if (!row) return;
+        e.preventDefault();
+        toggle(Number(row.dataset.userId));
+        listEl.querySelector(`[data-user-id="${row.dataset.userId}"]`)?.focus();
+    });
+    chipsEl.addEventListener('click', (e) => {
+        const chip = e.target.closest('[data-chip-user]');
+        if (chip) toggle(Number(chip.dataset.chipUser));
+    });
+    searchEl.addEventListener('input', paint);
+
+    return {
+        selected,
+        setUsers(list) { users = list; paint(); },
+        fail(title, subtitle = '') { listEl.innerHTML = emptyState(ICONS.empty, title, subtitle); },
+    };
+}
+
 // ---------- Create group ----------
 
 window.openCreateGroupDialog = async function () {
-    const { panel, close } = openDialog({ label: 'Create group' });
-    const selected = new Set();
-    let users = [];
+    const { panel, close } = openDialog({ label: 'Create group', className: 'grp-dialog' });
+    panel.classList.add('grp-dialog-panel');
 
     panel.innerHTML = `
-        <h3>New group</h3>
-        <input type="text" id="new-group-name" placeholder="Group name" maxlength="100" class="input grp-name-input" autocomplete="off">
-        <div class="grp-picker-label">Add people <span class="grp-picker-count" id="new-group-count"></span></div>
-        <div class="conv-search-wrap grp-picker-search">
-            <span class="conv-search-icon">${ICONS.search}</span>
-            <input type="text" class="conv-search-input" id="new-group-search" placeholder="Search people…" autocomplete="off">
+        <h3 class="grp-dialog-title">New group</h3>
+        <div class="grp-field">
+            <div class="grp-field-head">
+                <label class="grp-picker-label" for="new-group-name">Group name</label>
+                <span class="grp-char-count" id="new-group-name-count">0/100</span>
+            </div>
+            <input type="text" id="new-group-name" placeholder="e.g. Weekend plans" maxlength="100" class="input grp-name-input" autocomplete="off" aria-describedby="new-group-name-error">
+            <div class="grp-field-error" id="new-group-name-error" role="alert" hidden>Give your group a name.</div>
         </div>
-        <div class="grp-picker-list" id="new-group-list">${loadingState()}</div>
+        <div class="grp-picker-label">Add people <span class="grp-picker-count" id="new-group-count"></span></div>
+        ${pickerHtml('new-group')}
         <div class="grp-dialog-actions">
             <button type="button" class="btn btn-ghost" id="new-group-cancel">Cancel</button>
             <button type="button" class="btn btn-primary" id="new-group-create">Create</button>
         </div>
     `;
 
-    const listEl = panel.querySelector('#new-group-list');
-    const countEl = panel.querySelector('#new-group-count');
-    const searchEl = panel.querySelector('#new-group-search');
     const meId = Number(getCurrentUser()?.id);
+    const picker = wirePicker(panel, 'new-group', {
+        emptyTitle: 'No one to add yet',
+        emptySubtitle: 'You can add people later from group settings.',
+    });
+    const selected = picker.selected;
 
-    function paintPeople() {
-        const q = searchEl.value.trim().toLowerCase();
-        const rows = users.filter((u) => !q || String(u.username || '').toLowerCase().includes(q));
-        countEl.textContent = selected.size ? `· ${selected.size} selected` : '';
-        if (rows.length === 0) {
-            listEl.innerHTML = emptyState(ICONS.users, q ? 'No matches' : 'No one to add yet', q ? '' : 'You can add people later from group settings.');
-            return;
+    const nameEl = panel.querySelector('#new-group-name');
+    const nameCountEl = panel.querySelector('#new-group-name-count');
+    const nameErrEl = panel.querySelector('#new-group-name-error');
+    const createBtn = panel.querySelector('#new-group-create');
+
+    nameEl.addEventListener('input', () => {
+        nameCountEl.textContent = `${nameEl.value.length}/100`;
+        if (nameEl.value.trim()) {
+            nameErrEl.hidden = true;
+            nameEl.classList.remove('has-error');
         }
-        listEl.innerHTML = rows
-            .map((u) => `
-                <div class="dm-picker-row grp-picker-row${selected.has(Number(u.id)) ? ' selected' : ''}" role="option" tabindex="0" aria-selected="${selected.has(Number(u.id))}" data-user-id="${Number(u.id)}">
-                    ${avatarHtml(u.id, u.username, 'conv-avatar dm-picker-avatar', false, true)}
-                    <div class="dm-picker-info"><div class="dm-picker-name">${escapeHtml(u.username)}</div></div>
-                    <span class="grp-picker-check">${ICONS.check || '✓'}</span>
-                </div>
-            `)
-            .join('');
-    }
-
-    function toggleRow(row) {
-        const id = Number(row.dataset.userId);
-        if (selected.has(id)) selected.delete(id); else selected.add(id);
-        paintPeople();
-    }
-
-    listEl.addEventListener('click', (e) => {
-        const row = e.target.closest('.grp-picker-row');
-        if (row) toggleRow(row);
     });
-    listEl.addEventListener('keydown', (e) => {
-        if (e.key !== 'Enter' && e.key !== ' ') return;
-        const row = e.target.closest('.grp-picker-row');
-        if (row) { e.preventDefault(); toggleRow(row); const again = listEl.querySelector(`[data-user-id="${row.dataset.userId}"]`); again?.focus(); }
+    nameEl.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); createBtn.click(); }
     });
-    searchEl.addEventListener('input', paintPeople);
 
     panel.querySelector('#new-group-cancel').addEventListener('click', close);
 
-    const createBtn = panel.querySelector('#new-group-create');
     createBtn.addEventListener('click', async () => {
-        const name = panel.querySelector('#new-group-name').value.trim();
+        const name = nameEl.value.trim();
         if (!name) {
-            showToast('Group name is required', 'error');
+            nameErrEl.hidden = false;
+            nameEl.classList.add('has-error');
+            nameEl.focus();
             return;
         }
 
         createBtn.disabled = true;
+        createBtn.textContent = 'Creating…';
         try {
             const group = await api('/api/groups', {
                 method: 'POST',
@@ -1035,7 +1171,7 @@ window.openCreateGroupDialog = async function () {
             });
 
             const failed = [];
-            for (const userId of selected) {
+            for (const userId of selected.keys()) {
                 try {
                     await api(`/api/groups/${group.id}/members`, {
                         method: 'POST',
@@ -1053,11 +1189,12 @@ window.openCreateGroupDialog = async function () {
             await openGroup(group.id);
         } catch (e) {
             createBtn.disabled = false;
+            createBtn.textContent = 'Create';
             showToast(e.message, 'error');
         }
     });
 
-    panel.querySelector('#new-group-name').focus();
+    nameEl.focus();
 
     // The loaded people list is shorter/taller than the loading state, and the dialog
     // is vertically centred on desktop, so the Create button moves when the list
@@ -1068,13 +1205,10 @@ window.openCreateGroupDialog = async function () {
 
     try {
         const all = await api('/api/share/users');
-        users = all.filter((u) => Number(u.id) !== meId);
+        picker.setUsers(all.filter((u) => Number(u.id) !== meId));
     } catch (e) {
-        listEl.innerHTML = emptyState(ICONS.empty, 'Couldn’t load people', escapeHtml(e.message));
-        createBtn.disabled = false;
-        return;
+        picker.fail('Couldn’t load people', escapeHtml(e.message));
     }
-    paintPeople();
     createBtn.disabled = false;
 };
 
@@ -1087,6 +1221,9 @@ if (typeof document !== 'undefined') document.addEventListener('click', async (e
     if (!btn) return;
 
     switch (btn.dataset.action) {
+        case 'group-reload':
+            await loadGroupsList();
+            break;
         case 'group-new':
             window.openCreateGroupDialog();
             break;
@@ -1174,26 +1311,30 @@ window.openGroupSettings = async function (groupId) {
 
     const membership = myMembership(groupId);
     const canManage = membership && isElevated(membership.role);
+    const meId = Number(getCurrentUser()?.id);
 
-    const { panel, close } = openDialog({ label: 'Group settings' });
+    const { panel, close } = openDialog({ label: 'Group settings', className: 'grp-dialog' });
+    panel.classList.add('grp-dialog-panel');
+
+    const KNOWN_ROLES = new Set(['owner', 'admin', 'member']);
 
     function renderPanel() {
         const memberIds = new Set(activeGroupMembers.map((m) => Number(m.user_id)));
         const addable = allUsers.filter((u) => !memberIds.has(Number(u.id)));
 
         panel.innerHTML = `
-            <h3>Group members</h3>
+            <h3 class="grp-dialog-title">Group members <span class="grp-dialog-sub">${activeGroupMembers.length}</span></h3>
             <div class="member-list grp-member-list">
                 ${activeGroupMembers
                     .map((m) => `
                         <div class="member-row grp-member-row">
                             ${avatarHtml(m.user_id, m.username, 'conv-avatar', false, true)}
                             <div class="grp-member-main">
-                                <div>${escapeHtml(m.username)}</div>
-                                <div class="text-muted grp-member-role">${escapeHtml(m.role)}</div>
+                                <div class="grp-member-name">${escapeHtml(m.username)}${Number(m.user_id) === meId ? ' <span class="grp-you">you</span>' : ''}</div>
                             </div>
+                            <span class="grp-member-role grp-role-badge grp-role-${KNOWN_ROLES.has(m.role) ? m.role : 'other'}">${escapeHtml(m.role)}</span>
                             ${canManage && m.role !== 'owner'
-                                ? `<button type="button" class="btn btn-ghost btn-sm" data-remove-user="${Number(m.user_id)}">Remove</button>`
+                                ? `<button type="button" class="btn btn-ghost btn-sm grp-remove-btn" data-remove-user="${Number(m.user_id)}" aria-label="Remove ${escapeHtmlAttr(m.username)}">Remove</button>`
                                 : ''}
                         </div>
                     `)
@@ -1201,16 +1342,15 @@ window.openGroupSettings = async function (groupId) {
             </div>
             ${canManage
                 ? `
-                    <h4>Add member</h4>
-                    <select id="add-member-select" class="input grp-add-select">
-                        <option value="">Choose someone…</option>
-                        ${addable.map((u) => `<option value="${Number(u.id)}">${escapeHtml(u.username)}</option>`).join('')}
-                    </select>
-                    <button type="button" class="btn btn-primary btn-sm" id="add-member-btn">Add</button>
+                    <div class="grp-section">
+                        <div class="grp-picker-label">Add people <span class="grp-picker-count" id="add-member-count"></span></div>
+                        ${pickerHtml('add-member')}
+                        <button type="button" class="btn btn-primary grp-add-btn" id="add-member-btn" disabled${addable.length ? '' : ' hidden'}>Add</button>
+                    </div>
                 `
                 : ''}
             <div class="grp-settings-footer">
-                <button type="button" class="btn btn-ghost" id="leave-group-btn">Leave group</button>
+                <button type="button" class="btn btn-danger" id="leave-group-btn">Leave group</button>
                 <button type="button" class="btn btn-ghost" id="group-settings-close">Close</button>
             </div>
         `;
@@ -1235,22 +1375,41 @@ window.openGroupSettings = async function (groupId) {
 
         const addBtn = panel.querySelector('#add-member-btn');
         if (addBtn) {
+            const picker = wirePicker(panel, 'add-member', {
+                emptyTitle: 'Everyone is already here',
+                emptySubtitle: 'There is no one left to add.',
+                onChange: (sel) => {
+                    addBtn.disabled = sel.size === 0;
+                    addBtn.textContent = sel.size > 1 ? `Add ${sel.size} people` : 'Add';
+                },
+            });
+            picker.setUsers(addable);
+
             addBtn.addEventListener('click', async () => {
-                const select = panel.querySelector('#add-member-select');
-                const userId = Number(select.value);
-                if (!Number.isInteger(userId) || userId <= 0) return;
+                const ids = [...picker.selected.keys()].filter((n) => Number.isInteger(n) && n > 0);
+                if (!ids.length) return;
+                addBtn.disabled = true;
+                addBtn.textContent = 'Adding…';
+                const failed = [];
+                for (const userId of ids) {
+                    try {
+                        await api(`/api/groups/${groupId}/members`, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ user_id: userId }),
+                        });
+                    } catch (e) {
+                        failed.push(e.message);
+                    }
+                }
+                if (failed.length) showToast(failed.length === ids.length ? failed[0] : `Couldn't add ${failed.length} of ${ids.length} people`, 'error');
                 try {
-                    await api(`/api/groups/${groupId}/members`, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ user_id: userId }),
-                    });
                     await loadMembers(groupId);
                     renderMemberBar();
-                    renderPanel();
                 } catch (e) {
                     showToast(e.message, 'error');
                 }
+                renderPanel();
             });
         }
 
@@ -1281,7 +1440,9 @@ window.openGroupSettings = async function (groupId) {
 export function addGroupMessage(msg) {
     const thread = groupThreads.get(msg.group_id);
     if (!thread) return; // haven't opened this group this session — nothing to render into
-    void thread.addLiveMessage(msg);
+    void thread.addLiveMessage(msg).then(() => {
+        if (document.getElementById('group-list')) paintGroupList();
+    });
 }
 
 export function removeGroupMessage(groupId, id) {

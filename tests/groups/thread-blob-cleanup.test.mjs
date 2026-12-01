@@ -35,7 +35,7 @@ mock.module(jsPath('core/auth.js'), {
 mock.module(jsPath('ui/avatar.js'), { namedExports: { avatarHtml: () => '<div class="avatar-stub"></div>' } });
 mock.module(jsPath('ui/confirm.js'), { namedExports: { showConfirm: async () => true } });
 mock.module(jsPath('chat/reactions.js'), {
-    namedExports: { renderReactionsRow: () => '', updateMessageReactions: () => {}, onReactionsUpdated: () => {} },
+    namedExports: { renderReactionsRow: () => '', reactButtonHtml: () => '', updateMessageReactions: () => {}, onReactionsUpdated: () => {} },
 });
 mock.module(jsPath('chat/reply.js'), {
     namedExports: { buildReplyQuoteHtml: () => '', buildReplyPreview: (m) => ({ id: m.id }) },

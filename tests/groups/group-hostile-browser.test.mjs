@@ -162,10 +162,9 @@ test('hostile strings in an unverified message, the sender display data and a re
     await alice.page.click('#new-group-create');
     await alice.page.waitForSelector('#group-input');
     await alice.page.click('[data-action="group-settings"]');
-    await alice.page.waitForSelector('#add-member-select');
-    const bobOption = await alice.page.evaluate(() => [...document.querySelectorAll('#add-member-select option')].find((o) => o.textContent.trim() === 'bob')?.value);
-    await alice.page.select('#add-member-select', bobOption);
-    await alice.page.click('#add-member-btn');
+    await alice.page.waitForSelector('#add-member-list .grp-picker-row');
+    await alice.page.evaluate(() => [...document.querySelectorAll('#add-member-list .grp-picker-row')].find((r) => r.textContent.trim().includes('bob'))?.click());
+    await alice.page.click('#add-member-btn:not([disabled])');
     await alice.page.waitForFunction(() => [...document.querySelectorAll('.grp-member-row')].some((r) => r.textContent.includes('bob')), { timeout: 20000 });
     await alice.page.click('#group-settings-close');
     await sleep(300);

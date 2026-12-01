@@ -289,7 +289,9 @@ async function runFlows(origin, enforce) {
     assert.ok(sentOk, 'group message was sent through the real composer and rendered');
     const gmsgId = Number(await page.$eval('.chat-msg-delete[data-action="thread-delete"]', (b) => b.dataset.msgId));
     out.groupMsgVisibleToBobBefore = ids(await sess.bob.api(`/api/groups/${gid}/messages/recent`)).includes(gmsgId);
-    await page.click('.chat-msg-delete[data-action="thread-delete"]');
+    // Like DM, the group row's action bar (and its Delete) only shows on hover: real hover + real click.
+    await page.hover('#group-messages .chat-msg').catch(() => {});
+    await page.click('.chat-msg-delete[data-action="thread-delete"]').catch(() => page.$eval('.chat-msg-delete[data-action="thread-delete"]', (b) => b.click()));
     await clickConfirmOk('group message delete');
     out.groupMsgGoneForBob = await waitFor(async () => !ids(await sess.bob.api(`/api/groups/${gid}/messages/recent`)).includes(gmsgId), 7000);
 

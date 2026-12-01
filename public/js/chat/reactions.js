@@ -91,24 +91,13 @@ export function renderReactionsRow(msg, scope) {
     `;
   }).join('');
 
-  // chat/dm keep X's design: the React button lives in the message's
-  // action bar (reactButtonHtml), so a message without reactions has no
-  // row. The group thread (chat/thread.js) has no such button, so for
-  // scope 'group' the row always carries its own add-reaction button.
-  const isGroup = scope === 'group';
-  if (!reactions.length && !isGroup) return '';
-
-  const addBtn = isGroup
-    ? `<button type="button" class="reaction-add-btn" title="Add reaction"
-        data-action="open-reaction-picker" data-scope="${escapeHtmlAttr(scope)}" data-msg-id="${Number(msg.id)}">
-        ${ICONS.emoji}
-      </button>`
-    : '';
+  // The React button lives in the message's action bar (reactButtonHtml)
+  // for chat, DM and group alike, so a message without reactions has no row.
+  if (!reactions.length) return '';
 
   return `
     <div class="reactions-row" data-msg-id="${Number(msg.id)}">
       ${pillsHtml}
-      ${addBtn}
     </div>
   `;
 }

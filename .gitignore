@@ -51,3 +51,7 @@ zip_tmp/
 # User-generated media
 avatars/
 banners/
+
+Caddyfile
+
+.playwright-mcp/

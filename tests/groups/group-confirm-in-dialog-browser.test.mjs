@@ -132,11 +132,14 @@ test('group settings: the Remove-member confirmation is visible, topmost and wor
     await page.waitForSelector('#group-input');
 
     await page.click('[data-action="group-settings"]');
-    await page.waitForSelector('#add-member-select');
-    const bobOption = await page.evaluate(() => [...document.querySelectorAll('#add-member-select option')].find((o) => o.textContent.trim() === 'bob')?.value);
-    assert.ok(bobOption, 'bob is offered as an addable member');
-    await page.select('#add-member-select', bobOption);
-    await page.click('#add-member-btn');
+    await page.waitForSelector('#add-member-list .grp-picker-row');
+    const bobRow = await page.evaluate(() => {
+        const row = [...document.querySelectorAll('#add-member-list .grp-picker-row')].find((r) => r.textContent.trim().includes('bob'));
+        row?.click();
+        return !!row;
+    });
+    assert.ok(bobRow, 'bob is offered as an addable member');
+    await page.click('#add-member-btn:not([disabled])');
     await page.waitForFunction(() => [...document.querySelectorAll('.grp-member-row')].some((r) => r.textContent.includes('bob')));
 
     await page.click('[data-remove-user]');

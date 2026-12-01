@@ -1,0 +1,88 @@
+/* public/css/april-fools.css
+ * April Fools "End-to-End Confusion" edition.
+ * No inline styles or handlers anywhere — kept CSP-clean like the rest of the app.
+ */
+
+.april-banner {
+    width: 100%;
+    box-sizing: border-box;
+    background: linear-gradient(90deg, #7c3aed, #2563eb);
+    color: #fff;
+    font-size: 0.85rem;
+    padding: 0.5rem 2rem 0.55rem 0.9rem;
+    border-bottom: 2px solid #fde68a;
+    position: relative;
+    z-index: 60;
+}
+
+.april-banner__close {
+    position: absolute;
+    top: 0.4rem;
+    right: 0.6rem;
+    background: none;
+    border: none;
+    color: #fff;
+    cursor: pointer;
+    font-size: 0.9rem;
+    line-height: 1;
+    opacity: 0.85;
+}
+
+.april-banner__close:hover { opacity: 1; }
+
+.april-banner__eyebrow {
+    display: block;
+    font-size: 0.68rem;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    opacity: 0.9;
+    margin-bottom: 0.12rem;
+}
+
+.april-banner__title {
+    margin: 0;
+    font-size: 0.95rem;
+    font-weight: 600;
+}
+
+.april-banner__body {
+    margin: 0.25rem 0 0;
+    max-width: 60ch;
+    opacity: 0.95;
+}
+
+.april-banner__foot {
+    margin: 0.3rem 0 0;
+    font-size: 0.72rem;
+    opacity: 0.75;
+    font-style: italic;
+}
+
+/* Easter-egg spin on the brand mark. */
+.april-spin {
+    display: inline-block;
+    animation: april-spin 0.9s ease;
+}
+
+@keyframes april-spin {
+    0% { transform: rotate(0deg) scale(1); }
+    35% { transform: rotate(-18deg) scale(1.12); }
+    70% { transform: rotate(14deg) scale(1.05); }
+    100% { transform: rotate(0deg) scale(1); }
+}
+
+/* Settings joke section. */
+.april-confusion {
+    border: 1px dashed #7c3aed;
+    border-radius: 12px;
+    padding: 0.75rem;
+    margin-top: 0.75rem;
+    opacity: 0.95;
+}
+
+.april-confusion .april-footnote {
+    margin-top: 0.6rem;
+    font-size: 0.72rem;
+    color: #6b21a8;
+    font-style: italic;
+}

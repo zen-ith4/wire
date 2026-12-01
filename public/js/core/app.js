@@ -104,11 +104,11 @@ const NAV_ITEMS = [
 
 // Not in NAV_ITEMS itself (that array is a static constant): this entry
 // only appears once the server's GROUPS_ENABLED flag comes back true on
-// /api/me (controllers/me.controller.js). Merged in by buildNav() below,
-// the same way ADMIN_NAV_ITEMS is conditionally merged by user.is_admin.
-// It also becomes the 4th phone tab: buildNav() hands the same item to
-// renderMobileNav() (ui/mobile-shell.js), which navigates with the same
-// navigate(). The admin "More" menu is unchanged.
+// /api/me (controllers/me.controller.js). buildNav() below splices it in
+// between Messages and Settings, so the primary order is always
+// Files, Messages, Groups, Settings - top to bottom in the sidebar and
+// left to right in the phone bottom bar (same list feeds both). The
+// admin "More" menu is unchanged.
 const GROUPS_NAV_ITEM = {
   view: 'groups',
   label: 'Groups',
@@ -182,10 +182,20 @@ function buildNav(user) {
       : [];
 
 
+  // Primary tabs: Groups sits right after Messages, before Settings.
+  const primaryItems =
+    groupsItems.length
+      ? [
+          ...NAV_ITEMS.filter(i => i.view !== 'settings'),
+          ...groupsItems,
+          ...NAV_ITEMS.filter(i => i.view === 'settings')
+        ]
+      : NAV_ITEMS;
+
+
   const items =
     [
-      ...NAV_ITEMS,
-      ...groupsItems,
+      ...primaryItems,
       ...adminItems
     ];
 
@@ -230,8 +240,7 @@ function buildNav(user) {
    * the same navigate().
    */
   renderMobileNav({
-    tabs: NAV_ITEMS,
-    groupsTab: groupsItems[0] || null,
+    tabs: primaryItems,
     adminItems,
     navigate
   });

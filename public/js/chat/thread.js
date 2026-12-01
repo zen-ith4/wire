@@ -36,7 +36,16 @@ import {
 import { ICONS } from '../icons.js';
 import { avatarHtml } from '../ui/avatar.js';
 import { showConfirm } from '../ui/confirm.js';
-import { renderReactionsRow, updateMessageReactions } from './reactions.js';
+import { renderReactionsRow, reactButtonHtml, updateMessageReactions } from './reactions.js';
+import {
+    formatTime,
+    formatFullDateTime,
+    joinsPrevious,
+    messageTime,
+    dayKey,
+    buildDateSeparatorEl,
+} from './dm-layout.js';
+import { copyText } from '../files/links.js';
 import { buildReplyQuoteHtml, buildReplyPreview } from './reply.js';
 import { setMessageAccent } from './message-accent.js';
 import {
@@ -231,24 +240,79 @@ export function createMessageThread(config) {
         setMessageAccent(div);
 
         const messageText = msg.content == null ? '' : String(msg.content);
+        const sc = escapeHtmlAttr(scope);
+        const id = Number(msg.id);
+        const ts = escapeHtmlAttr(msg.timestamp || '');
+        const fullTs = escapeHtmlAttr(formatFullDateTime(msg.timestamp));
+        const timeText = formatTime(msg.timestamp);
+        // Stable per-sender name colour (8 CSS classes in features/groups.css).
+        const senderClass = own ? '' : ` chat-sender--c${Math.abs(Number(senderId) || 0) % 8}`;
 
         div.innerHTML = `
             ${avatarHtml(senderId, senderName, 'chat-avatar', false, true)}
             <div class="chat-msg-content">
                 <div class="chat-meta">
-                    <span class="chat-sender">${escapeHtml(senderName || '')}</span>
-                    <span class="chat-time">${formatDate(msg.timestamp)}</span>
-                    ${getComposer() ? `<button type="button" class="chat-msg-reply" title="Reply" data-action="thread-reply" data-scope="${escapeHtmlAttr(scope)}" data-msg-id="${Number(msg.id)}">${ICONS.reply}</button>` : ''}
-                    ${allowDelete ? `<button type="button" class="chat-msg-delete" title="Delete message" data-action="thread-delete" data-scope="${escapeHtmlAttr(scope)}" data-msg-id="${Number(msg.id)}">${ICONS.trash}</button>` : ''}
+                    <span class="chat-sender${senderClass}">${escapeHtml(senderName || '')}</span>
+                    <time class="chat-time" datetime="${ts}" title="${fullTs}">${timeText}</time>
                 </div>
                 ${buildReplyQuoteHtml(msg, scope)}
-                ${messageText ? `<div class="chat-bubble">${linkifyHtml(messageText)}</div>` : ''}
+                ${messageText ? `<div class="chat-bubble" dir="auto">${linkifyHtml(messageText)}</div>` : ''}
                 ${msg.has_attachment ? (msg.__groupAttachmentHtml || unsupportedAttachmentHtml(msg)) : ''}
+                <div class="chat-msg-actions" role="toolbar" aria-label="Message actions">
+                    <div class="chat-msg-actions-bar">
+                        ${getComposer() ? `<button type="button" class="chat-msg-reply" title="Reply" aria-label="Reply" data-action="thread-reply" data-scope="${sc}" data-msg-id="${id}">${ICONS.reply}</button>` : ''}
+                        ${reactButtonHtml(msg, scope)}
+                        ${messageText ? `<button type="button" class="chat-msg-copy" title="Copy message text" aria-label="Copy message text" data-action="thread-copy" data-scope="${sc}" data-msg-id="${id}">${ICONS.copy}</button>` : ''}
+                        ${allowDelete ? `<button type="button" class="chat-msg-delete" title="Delete message" aria-label="Delete message" data-action="thread-delete" data-scope="${sc}" data-msg-id="${id}">${ICONS.trash}</button>` : ''}
+                    </div>
+                </div>
                 ${renderReactionsRow(msg, scope)}
             </div>
+            <time class="chat-time chat-time-side" datetime="${ts}" title="${fullTs}" aria-hidden="true">${timeText}</time>
         `;
 
         return div;
+    }
+
+    // Sender grouping + date separators, same rules and classes as the DM
+    // list (dm-layout.js): consecutive messages from one sender join into a
+    // run (hidden avatar/name, tighter corners) and a divider introduces
+    // each new calendar day. Pure presentation, derived from the cache, so
+    // it is safe to re-run after any DOM change.
+    function relayout() {
+        const el = container();
+        if (!el || !isMounted()) return;
+        const myId = getCurrentUser()?.id ?? null;
+
+        el.querySelectorAll(':scope > .dm-divider--date').forEach((n) => n.remove());
+
+        let prev = null;
+        let prevEl = null;
+        let prevStart = NaN;
+
+        for (const row of el.querySelectorAll(':scope > .chat-msg[data-msg-id]')) {
+            row.classList.remove('chat-msg--joined-prev', 'chat-msg--joined-next');
+            const msg = cache.byId.get(Number(row.dataset.msgId));
+            if (!msg || !msg.timestamp) {
+                prev = null;
+                prevEl = null;
+                continue;
+            }
+
+            if (!prev || dayKey(prev.timestamp) !== dayKey(msg.timestamp)) {
+                el.insertBefore(buildDateSeparatorEl(msg.timestamp), row);
+            }
+
+            const join = joinsPrevious(prev, prevStart, msg, { myId });
+            if (join) {
+                row.classList.add('chat-msg--joined-prev');
+                prevEl.classList.add('chat-msg--joined-next');
+            } else {
+                prevStart = messageTime(msg);
+            }
+            prev = msg;
+            prevEl = row;
+        }
     }
 
     function buildLoadMoreEl(onClick) {
@@ -312,6 +376,7 @@ export function createMessageThread(config) {
 
         el.innerHTML = '';
         el.appendChild(frag);
+        relayout();
 
         // The elements are in the DOM now, so a row can be observed.
         notifyRendered(built);
@@ -428,6 +493,7 @@ export function createMessageThread(config) {
             if (el && isMounted()) {
                 if (fresh.length > 0) el.querySelector('.empty-state')?.remove();
                 el.insertBefore(frag, el.firstChild);
+                relayout();
                 notifyRendered(built);
                 el.scrollTop = oldTop + (el.scrollHeight - prevHeight);
             }
@@ -548,6 +614,7 @@ export function createMessageThread(config) {
         const node = buildMessageEl(finalMsg);
         node.classList.add('msg-enter');
         el.appendChild(node);
+        relayout();
         notifyRendered([[finalMsg, node]]);
 
         const currentUser = getCurrentUser();
@@ -591,7 +658,7 @@ export function createMessageThread(config) {
                             const el = container();
                             if (el && isMounted()) {
                                 const old = el.querySelector(`.chat-msg[data-msg-id="${Number(ph.id)}"]`);
-                                if (old) old.replaceWith(buildMessageEl(next));
+                                if (old) { old.replaceWith(buildMessageEl(next)); relayout(); }
                             }
                         }
                     }
@@ -610,7 +677,7 @@ export function createMessageThread(config) {
             const el = container();
             if (el && isMounted()) {
                 const old = el.querySelector(`.chat-msg[data-msg-id="${Number(ph.id)}"]`);
-                if (old) old.replaceWith(buildMessageEl(decorated));
+                if (old) { old.replaceWith(buildMessageEl(decorated)); relayout(); }
             }
         }
 
@@ -636,6 +703,7 @@ export function createMessageThread(config) {
         revokeMediaPlayerBlobUrls(node);
         animateRemoval(node, () => {
             if (!el.querySelector('.chat-msg')) renderEmptyState();
+            else relayout();
         });
     }
 
@@ -674,6 +742,38 @@ export function createMessageThread(config) {
             const composer = getComposer();
             if (!msg || !composer) return;
             composer.setReplyTo(buildReplyPreview(msg));
+        },
+
+        // Copies the decrypted plain text of one message (never ids, names
+        // or timestamps), same behaviour as the DM copy button.
+        async copyMessageText(id, btn = null) {
+            const msg = cache.byId.get(id);
+            const text = msg && msg.content != null ? String(msg.content) : '';
+            if (!text) {
+                showToast('Nothing to copy', 'info');
+                return;
+            }
+            const field = document.createElement('textarea');
+            field.value = text;
+            field.setAttribute('readonly', '');
+            field.setAttribute('aria-hidden', 'true');
+            field.className = 'u-offscreen-copy';
+            document.body.appendChild(field);
+            let result;
+            try {
+                result = await copyText(text, field);
+            } finally {
+                field.remove();
+            }
+            if (result === 'copied') {
+                showToast('Message copied', 'success');
+                if (btn) {
+                    btn.innerHTML = ICONS.check;
+                    setTimeout(() => { if (btn.isConnected) btn.innerHTML = ICONS.copy; }, 1200);
+                }
+            } else {
+                showToast('Couldn\u2019t copy automatically', 'error');
+            }
         },
 
         async deleteMessage(id) {
@@ -737,10 +837,11 @@ window.threadDelete = function (scope, id) {
 // be inert in a real browser (audit CSP finding). Delegated instead,
 // like dm.js/reactions.js/reply.js.
 if (typeof document !== 'undefined') document.addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-action="thread-reply"], [data-action="thread-delete"]');
+    const btn = e.target.closest('[data-action="thread-reply"], [data-action="thread-delete"], [data-action="thread-copy"]');
     if (!btn) return;
     const { action, scope, msgId } = btn.dataset;
     if (action === 'thread-reply') window.threadReply(scope, Number(msgId));
+    else if (action === 'thread-copy') void registry.get(scope)?.copyMessageText(Number(msgId), btn);
     else window.threadDelete(scope, Number(msgId));
 });
 

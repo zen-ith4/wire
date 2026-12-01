@@ -394,7 +394,7 @@ test('group UI: Send / Emoji / Manage / + New work via delegated listeners', asy
     assert.equal(panel.querySelectorAll('script,img,iframe').length, 0);
     const roles = [...panel.querySelectorAll('.grp-member-role')].map((n) => n.textContent);
     assert.ok(roles.includes(HOSTILE_ROLE), 'role must render as text (previously interpolated raw)');
-    const opt = [...panel.querySelectorAll('#add-member-select option')].find((o) => o.value === '3');
+    const opt = panel.querySelector('#add-member-list .grp-picker-row[data-user-id="3"] .dm-picker-name');
     assert.equal(opt.textContent, HOSTILE_USER_OPT);
     panel.remove();
 });

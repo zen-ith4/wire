@@ -160,14 +160,17 @@ test('group lifecycle in real Chromium: create, send, receive, reply, delete, ad
     }
     async function openSettings(page) {
         await page.click('[data-action="group-settings"]');
-        await page.waitForSelector('#add-member-select');
+        await page.waitForSelector('#add-member-list');
     }
     async function addMember(page, name) {
         await openSettings(page);
-        const value = await page.evaluate((n) => [...document.querySelectorAll('#add-member-select option')].find((o) => o.textContent.trim() === n)?.value, name);
-        assert.ok(value, `${name} is offered as an addable member`);
-        await page.select('#add-member-select', value);
-        await page.click('#add-member-btn');
+        const picked = await page.evaluate((n) => {
+            const row = [...document.querySelectorAll('#add-member-list .grp-picker-row')].find((r) => r.querySelector('.dm-picker-name')?.textContent.trim() === n);
+            row?.click();
+            return !!row;
+        }, name);
+        assert.ok(picked, `${name} is offered as an addable member`);
+        await page.click('#add-member-btn:not([disabled])');
         await page.waitForFunction((n) => [...document.querySelectorAll('.grp-member-row')].some((r) => r.textContent.includes(n)), { timeout: 20000 }, name);
         await page.click('#group-settings-close');
         await sleep(300);

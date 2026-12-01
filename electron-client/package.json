@@ -12,7 +12,8 @@
     "dist": "electron-builder --win nsis --linux AppImage deb",
     "dist:win": "electron-builder --win nsis",
     "dist:linux": "electron-builder --linux AppImage deb",
-    "dist:dir": "electron-builder --dir",
+    "dist:dir": "npm run build:public && electron-builder --dir",
+    "build:public": "node scripts/copy-public.js",
     "test": "node --test \"tests/*.test.mjs\"",
     "test:e2e": "node e2e/run-e2e-test.js"
   },
@@ -29,6 +30,8 @@
       "identity-unlock-keys.js",
       "security-policy.js",
       "preload.js",
+      "protocol-handler.js",
+      "public/**/*",
       "renderer/**/*",
       "build/icon.png",
       "package.json",

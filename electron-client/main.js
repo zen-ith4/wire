@@ -13,7 +13,7 @@
  * never bundled, imported, or started here.
  */
 
-const { app, BrowserWindow, ipcMain, net, shell, Menu, safeStorage, Notification, session } = require('electron');
+const { app, BrowserWindow, ipcMain, net, shell, Menu, safeStorage, Notification, session, protocol } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const {
@@ -441,6 +441,15 @@ function createMainWindow() {
   buildAppMenu();
 }
 
+// Register wire-bundled:// as a privileged scheme (must be before app.ready).
+try {
+  protocol.registerSchemesAsPrivileged([
+    { scheme: 'wire-bundled', privileges: { secure: true, standard: true, supportFetchAPI: true, corsEnabled: true } },
+  ]);
+} catch (e) {
+  // Already registered or not available in test environment
+}
+
 let currentServerOrigin = null;
 
 // Determine whether a URL is allowed to be navigated to in-process.
@@ -804,6 +813,17 @@ if (!gotSingleInstanceLock) {
     }
 
     createMainWindow();
+
+    // Register the wire-bundled:// protocol handler (Phase 4a).
+    // Serves a read-only copy of public/ shipped inside the app.
+    try {
+      const { createProtocolHandler } = require('./protocol-handler.js');
+      const publicDir = path.join(__dirname, 'public');
+      const cspHeader = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' https: wss:; font-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'";
+      protocol.handle('wire-bundled', createProtocolHandler(publicDir, cspHeader));
+    } catch (e) {
+      // Protocol handler not available (e.g., in test environment)
+    }
 
     // Permission handlers (Phase 2, D6): allow only microphone for the
     // current server origin's main frame; deny camera, screen sharing

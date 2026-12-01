@@ -16,6 +16,7 @@ import {
 import {
   clearPersistedUnlockKey,
   getCurrentUser,
+  getToken,
   setToken
 } from '../core/auth.js';
 
@@ -124,7 +125,7 @@ async function changePassword() {
       await prepareCredentialChange(
         currentPassword,
         newPassword,
-        localStorage.getItem('token')
+        getToken()
       );
 
     // This write makes the cached settings data stale (see settings.js).

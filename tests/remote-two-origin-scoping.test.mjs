@@ -20,7 +20,7 @@ import assert from 'node:assert/strict';
 
 import {
   startWorld, startExtraServer, defineWorldTests, twoUsers, newUser, registerThroughUi, loginThroughUi,
-  until, clickReal, sessionOf, startDmThroughUi, sendDmText, threadText, socketReady, idbKeys, lsJson,
+  until, clickReal, sessionOf, startDmThroughUi, sendDmText, threadText, socketReady, idbKeys, lsJson, sleep,
 } from './_two-origin-env.mjs';
 
 let world = null;
@@ -100,17 +100,26 @@ e2e('a second server behind the SAME UI origin does not inherit pins, replay sta
     assert.equal(control.replayVerdict, 'replay', 'control: a seen IV is a replay on server 1');
     assert.equal(control.peerPin, true, 'control: the peer pin is visible on server 1');
     assert.equal(control.ctxOrigin, S1);
-    const tokenOnS1 = await alice.page.evaluate(() => localStorage.getItem('token'));
+    // Token is now scoped to the server endpoint.
+    const tokenOnS1 = await alice.page.evaluate(() => {
+      // Find the scoped token key for server 1
+      const keys = Object.keys(localStorage).filter(k => k.startsWith('token::'));
+      return keys.length ? localStorage.getItem(keys[0]) : localStorage.getItem('token');
+    });
 
     // Same browser storage (same context, same UI origin), a different server.
     const other = await newUser(world, 'alice-on-s2', { context: alice.ctx, wireHost: { serverEndpoint: s2.origin }, serverOrigin: s2.origin });
-    // FINDING (diagnostic, not asserted): the session token is ONE unscoped localStorage key
-    // ('token'), so this page presents server 1's token to server 2 on its first request.
-    const meOnS2 = await until(() => other.requestsTo(s2.origin, '/api/me').find((r) => r.authorization) || null, { what: 'the first authenticated request to server 2' });
-    t.diagnostic(`session token sent to the second server on first load: ${meOnS2.authorization === `Bearer ${tokenOnS1}` ? "YES, server 1's token" : 'a different token'}`);
+    // The token from server 1 must NOT be sent to server 2.
+    // Wait a bit for any requests to be made.
+    await sleep(3000);
+    const leakedRequests = other.requestsTo(s2.origin, '/api').filter(r => r.authorization === `Bearer ${tokenOnS1}`);
+    assert.equal(leakedRequests.length, 0, 'server 1 token must not be sent to server 2');
 
-    // Clear it (the way a user would have to) and start clean against server 2.
-    await other.page.evaluate(() => { localStorage.removeItem('token'); });
+    // Clear any token for server 2 (shouldn't exist, but just in case).
+    await other.page.evaluate(() => {
+      Object.keys(localStorage).filter(k => k.startsWith('token::')).forEach(k => localStorage.removeItem(k));
+      localStorage.removeItem('token');
+    });
     await other.page.reload({ waitUntil: 'domcontentloaded' });
     await other.page.waitForSelector('#auth-username', { timeout: 60000 });
 

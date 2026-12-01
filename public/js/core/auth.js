@@ -48,7 +48,44 @@ import {
 } from '../crypto/keys/unlock-key-store.js';
 
 let currentUser = null;
-let token = localStorage.getItem('token');
+
+/*
+ * Per-server token scoping: the auth token is stored under a key that
+ * includes the server endpoint, so a token minted for server A is never
+ * sent to server B. In web same-origin mode the endpoint is the page origin,
+ * so behaviour is unchanged for existing users (migration below).
+ */
+function tokenStorageKey() {
+  try {
+    return 'token::' + getServerEndpoint();
+  } catch {
+    return 'token';
+  }
+}
+
+// Migrate legacy unscoped 'token' key to the scoped key (once).
+(function migrateTokenKey() {
+  try {
+    const scoped = tokenStorageKey();
+    if (scoped === 'token') return;
+    if (localStorage.getItem(scoped)) return; // already migrated
+    const legacy = localStorage.getItem('token');
+    if (legacy) {
+      localStorage.setItem(scoped, legacy);
+      localStorage.removeItem('token');
+    }
+  } catch {
+    // fail closed: leave token as-is
+  }
+})();
+
+let token = (function () {
+  try {
+    return localStorage.getItem(tokenStorageKey());
+  } catch {
+    return localStorage.getItem('token');
+  }
+})();
 
 /*
  * Password is kept only in memory while the user
@@ -77,10 +114,12 @@ export function getToken() {
 export function setToken(newToken) {
   token = newToken;
 
+  const key = tokenStorageKey();
+
   if (newToken) {
-    localStorage.setItem('token', newToken);
+    localStorage.setItem(key, newToken);
   } else {
-    localStorage.removeItem('token');
+    localStorage.removeItem(key);
   }
 }
 

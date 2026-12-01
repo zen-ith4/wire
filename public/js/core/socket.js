@@ -74,7 +74,7 @@ export function initSocket(token) {
     return socket;
   }
 
-  const initialToken = getToken() || token;
+  const initialToken = getToken();
 
   if (!initialToken) {
     socketWarn('Socket not initialized: no authentication token.');
@@ -93,8 +93,7 @@ export function initSocket(token) {
 
     // Always use the newest token for new connections/reconnections.
     auth: (cb) => {
-      const currentToken =
-        getToken() || localStorage.getItem('token');
+      const currentToken = getToken();
 
       socketLog(
         'Providing auth token:',

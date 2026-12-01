@@ -399,16 +399,12 @@ function createMainWindow() {
   // Block in-app navigation to anywhere except the current server origin
   // and the exact connect screen. Invalid URLs are blocked. Redirects are
   // handled separately by will-redirect (see below).
+  // For custom schemes (wire-bundled://) URL.origin is the string "null",
+  // so compare protocol + host instead.
+
   mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
-    try {
-      const target = new URL(targetUrl);
-      const isConnectScreen = isConnectScreenUrl(targetUrl, CONNECT_SCREEN_PATHNAME);
-      const isCurrentServer = currentServerOrigin && target.origin === currentServerOrigin;
-      if (!isConnectScreen && !isCurrentServer) {
-        event.preventDefault(); // cancel: never followed in-process
-      }
-    } catch {
-      event.preventDefault(); // invalid URL: block
+    if (!isAllowedNavigationUrl(targetUrl, currentServerOrigin)) {
+      event.preventDefault();
     }
   });
 
@@ -446,6 +442,24 @@ function createMainWindow() {
 }
 
 let currentServerOrigin = null;
+
+// Determine whether a URL is allowed to be navigated to in-process.
+// For custom schemes (wire-bundled://) URL.origin is the string "null",
+// so compare protocol + host instead.
+function isAllowedNavigationUrl(targetUrl, serverOrigin) {
+  try {
+    const target = new URL(targetUrl);
+    const isConnectScreen = isConnectScreenUrl(targetUrl, CONNECT_SCREEN_PATHNAME);
+    const targetOriginKey = target.origin === 'null'
+      ? target.protocol + '//' + target.host
+      : target.origin;
+    const isCurrentServer = serverOrigin && targetOriginKey === serverOrigin;
+    const isBundledApp = target.protocol === 'wire-bundled:' && target.host === 'app';
+    return isConnectScreen || isCurrentServer || isBundledApp;
+  } catch {
+    return false;
+  }
+}
 
 const CONNECT_SCREEN_PATHNAME = connectScreenPathname(
   path.join(__dirname, 'renderer', 'connect.html')
@@ -875,3 +889,4 @@ function setCurrentServerOriginForTest(origin) {
 }
 
 module.exports.setCurrentServerOriginForTest = setCurrentServerOriginForTest;
+module.exports.isAllowedNavigationUrl = isAllowedNavigationUrl;

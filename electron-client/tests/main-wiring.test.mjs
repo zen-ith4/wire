@@ -83,7 +83,8 @@ async function loadMainWithPlatform(platform) {
 
   const handlers = new Map(mockElectron.__handlers);
   const setOrigin = mainModule.setCurrentServerOriginForTest;
-  return { handlers, setOrigin };
+  const isAllowed = mainModule.isAllowedNavigationUrl;
+  return { handlers, setOrigin, isAllowed };
 }
 
 // ---------------------------------------------------------------------------
@@ -188,4 +189,30 @@ test('MUTATION: trusted sender is accepted via real main.js wiring (darwin)', as
   const event = senderEvent(SERVER_ORIGIN + '/');
   const result = await storeHandler(event, SERVER_ORIGIN, 'u1', 'key-trusted');
   assert.equal(result.success, true, JSON.stringify(result));
+});
+
+test('will-navigate: allows bundled app URL', async () => {
+  const { isAllowed } = await loadMainWithPlatform('linux');
+  assert.equal(isAllowed('wire-bundled://app/index.html', SERVER_ORIGIN), true);
+});
+
+test('will-navigate: blocks different wire-bundled host', async () => {
+  const { isAllowed } = await loadMainWithPlatform('linux');
+  assert.equal(isAllowed('wire-bundled://evil/index.html', SERVER_ORIGIN), false);
+});
+
+test('will-navigate: blocks http(s) URL', async () => {
+  const { isAllowed } = await loadMainWithPlatform('linux');
+  assert.equal(isAllowed('https://evil.example.com/', SERVER_ORIGIN), false);
+  assert.equal(isAllowed('http://evil.example.com/', SERVER_ORIGIN), false);
+});
+
+test('will-navigate: blocks file: URL', async () => {
+  const { isAllowed } = await loadMainWithPlatform('linux');
+  assert.equal(isAllowed('file:///etc/passwd', SERVER_ORIGIN), false);
+});
+
+test('will-navigate: allows server origin', async () => {
+  const { isAllowed } = await loadMainWithPlatform('linux');
+  assert.equal(isAllowed(SERVER_ORIGIN + '/some/path', SERVER_ORIGIN), true);
 });

@@ -176,6 +176,10 @@ export async function startWorld({ serverEnv = {}, work = null } = {}) {
       CLIENT_URL: ui.origin,
       JWT_SECRET: 'two-origin-test-jwt-secret-' + crypto.randomBytes(24).toString('hex'),
       EMAIL_VERIFICATION_SECRET: 'two-origin-test-email-secret-' + crypto.randomBytes(24).toString('hex'),
+      // The suite must not depend on the repo's .env (which may define
+      // DEFAULT_ADMIN_USER/PASS and create an admin row that shifts user IDs).
+      DEFAULT_ADMIN_USER: '',
+      DEFAULT_ADMIN_PASS: '',
       ...serverEnv,
     },
   });
@@ -204,6 +208,10 @@ export async function startExtraServer(world, { serverEnv = {} } = {}) {
       CLIENT_URL: world.ui.origin,
       JWT_SECRET: 'two-origin-test-jwt-secret-' + crypto.randomBytes(24).toString('hex'),
       EMAIL_VERIFICATION_SECRET: 'two-origin-test-email-secret-' + crypto.randomBytes(24).toString('hex'),
+      // The suite must not depend on the repo's .env (which may define
+      // DEFAULT_ADMIN_USER/PASS and create an admin row that shifts user IDs).
+      DEFAULT_ADMIN_USER: '',
+      DEFAULT_ADMIN_PASS: '',
       ...serverEnv,
     },
   });

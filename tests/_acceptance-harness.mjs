@@ -154,6 +154,11 @@ export function serverEnv({
         EMAIL_ENABLED: 'false',
         CSP_ENFORCE: csp,
         ALLOWED_SUBNET: '0.0.0.0/0',
+        // Prevent the repo's .env from creating a default admin user (which would
+        // shift user IDs and break per-server scoping assertions). dotenv does not
+        // override variables already present in the environment.
+        DEFAULT_ADMIN_USER: '',
+        DEFAULT_ADMIN_PASS: '',
         // --- the eight, always, from `dirs`
         DB_PATH: path.join(dirs.db, 'wire.db'),
         USER_DATA_ROOT: dirs.ud,

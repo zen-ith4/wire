@@ -15,7 +15,7 @@ import assert from 'node:assert/strict';
 import {
   startWorld, defineWorldTests, registerThroughUi, loginThroughUi, uniqueName,
   socketReady, until, clickReal, sessionOf, UI_PASSWORD,
-  startDmThroughUi, sendDmText, threadText,
+  startDmThroughUi, sendDmText, threadText, lsToken,
 } from './_two-origin-env.mjs';
 
 let world = null;
@@ -36,7 +36,7 @@ e2e('register through the UI, session survives reload, logout, login again - all
   assert.equal(reg[0].method, 'POST');
   assert.equal(user.requestsTo(user.uiOrigin, '/api').length, 0);
 
-  const tokenBefore = await user.page.evaluate(() => localStorage.getItem('token'));
+  const tokenBefore = await lsToken(user.page, user.serverOrigin);
   assert.ok(tokenBefore, 'a session token must be stored after registration');
 
   // Reload: the session survives (token kept), the E2EE identity is locked, so
@@ -45,7 +45,7 @@ e2e('register through the UI, session survives reload, logout, login again - all
   await user.page.reload({ waitUntil: 'domcontentloaded' });
   await user.page.waitForSelector('#unlock-password', { timeout: 60000 });
   assert.equal(await user.page.$('#auth-username'), null, 'a surviving session must not fall back to the login form');
-  assert.equal(await user.page.evaluate(() => localStorage.getItem('token')), tokenBefore, 'the session token must survive the reload');
+  assert.equal(await lsToken(user.page, user.serverOrigin), tokenBefore, 'the session token must survive the reload');
 
   await user.page.type('#unlock-password', UI_PASSWORD);
   await user.page.click('#unlock-form button[type="submit"]');
@@ -72,7 +72,7 @@ e2e('register through the UI, session survives reload, logout, login again - all
     }
     return false;
   }, { timeout: 30000, what: 'the login form after signing out' });
-  assert.equal(await user.page.evaluate(() => localStorage.getItem('token')), null, 'logout must remove the session token');
+  assert.equal(await lsToken(user.page, user.serverOrigin), null, 'logout must remove the session token');
   assert.equal(await user.page.$('.nav-link'), null, 'the app shell must be gone after logout');
 
   // The old token no longer opens anything it was not meant to; log in again.

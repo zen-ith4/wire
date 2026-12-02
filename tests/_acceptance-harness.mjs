@@ -558,7 +558,7 @@ export async function loginUi(page, origin, username) {
     await page.type('#auth-password', PASSWORD);
     await page.click('#auth-form button');
     await page.waitForSelector('.nav-link', { timeout: 30000 });
-    await waitFor(() => page.evaluate(() => !!localStorage.getItem('token')), 15000, 50);
+    await waitFor(() => page.evaluate(() => !!localStorage.getItem('token') || !!localStorage.getItem(`token::${location.origin}`)), 15000, 50);
 }
 
 export async function socketConnected(page) {

@@ -439,6 +439,17 @@ export function idbKeys(page, dbName, storeName) {
 /** A localStorage JSON object, or {} when absent. */
 export const lsJson = (page, key) => page.evaluate((k) => { try { return JSON.parse(localStorage.getItem(k) || '{}'); } catch { return {}; } }, key);
 
+/**
+ * The localStorage key the app stores the session token under: per-server
+ * scoped (`token::<server endpoint>`), so a token minted for one server is
+ * never sent to another (public/js/core/auth.js, tokenStorageKey).
+ */
+export const tokenStorageKey = (serverOrigin) => `token::${serverOrigin}`;
+
+/** The session token this page holds in localStorage, or null. */
+export const lsToken = (page, serverOrigin) =>
+  page.evaluate((k) => { try { return localStorage.getItem(k); } catch { return null; } }, tokenStorageKey(serverOrigin));
+
 /** After a reload the session survives but the E2EE identity is locked: type the password. */
 export async function unlockThroughUi(user, password = UI_PASSWORD) {
   const { page } = user;

@@ -229,10 +229,19 @@ async function createPage(browser, uiOrigin, { wireHost, token, capacitorSavedEn
 
   await page.evaluateOnNewDocument((wireHostValue, tokenValue, capacitorEndpointValue) => {
     try {
+      // Clear every session token the app may have stored: the legacy unscoped
+      // key and the per-server scoped keys (`token::<endpoint>`). The browser
+      // context is shared by every page in this file, so a token left behind by
+      // an earlier test would otherwise be picked up at boot and the app would
+      // show the unlock screen instead of the login form.
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const k = localStorage.key(i);
+        if (k === 'token' || k.startsWith('token::')) localStorage.removeItem(k);
+      }
+      // Seed through the legacy key on purpose: auth.js migrates it to the
+      // scoped key at module load (migrateTokenKey).
       if (tokenValue) {
         localStorage.setItem('token', tokenValue);
-      } else {
-        localStorage.removeItem('token');
       }
     } catch { /* storage disabled */ }
     if (capacitorEndpointValue) {

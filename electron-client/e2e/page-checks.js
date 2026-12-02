@@ -153,15 +153,14 @@ module.exports = String.raw`
   deniedPopup('window-open:smb-denied', 'smb://server/share');
 
   // --- 7. Clipboard write (allowed for the current server origin) --------
-  // In a headless sandbox without a clipboard backend this is environmental;
-  // the runner sets environmentalPermissions so it is SKIPPED with the reason
-  // instead of failing (it still PASSes where the OS provides a clipboard).
+  // A permission check may SKIP only when it first FAILED with a known
+  // headless-sandbox message (printed verbatim); any other failure still FAILs.
   try {
     await withTimeout(navigator.clipboard.writeText('wire-e2e-clipboard'), 5000, 'clipboard.writeText');
     ok('permission:clipboard-write', 'writeText resolved');
   } catch (e) {
     const msg = e && e.message ? e.message : String(e);
-    if (cfg.environmentalPermissions) skip('permission:clipboard-write', 'environmental (headless sandbox): ' + msg);
+    if (/Write permission denied|Permissions check failed|Document is not focused/i.test(msg)) skip('permission:clipboard-write', 'environmental (known sandbox message): ' + msg);
     else bad('permission:clipboard-write', msg);
   }
 
@@ -185,7 +184,7 @@ module.exports = String.raw`
     }
   } catch (e) {
     const msg = e && e.message ? e.message : String(e);
-    if (cfg.environmentalPermissions) skip('permission:fullscreen', 'environmental (headless sandbox): ' + msg);
+    if (/Write permission denied|Permissions check failed|Document is not focused/i.test(msg)) skip('permission:fullscreen', 'environmental (known sandbox message): ' + msg);
     else bad('permission:fullscreen', msg);
   }
 

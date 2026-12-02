@@ -8,8 +8,6 @@
 # Usage: e2e/run-no-keyring.sh
 
 set -u
-# Headless sandbox: clipboard/fullscreen may have no OS backend.
-export E2E_ENVIRONMENTAL_PERMISSIONS=1
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 

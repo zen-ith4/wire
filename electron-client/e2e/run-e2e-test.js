@@ -800,6 +800,13 @@ async function sessionE(report) {
     setTimeout(() => { try { ws.close(); } catch (e) { /* ignore */ } resolve(reqs); }, ms);
   });
 
+  const waitConnectReady = async (target, cdp) => {
+    await waitForPageReady(target, cdp, 10000);
+    await waitForBridge(target, cdp, 'window.wireClient', 10000);
+    await waitFor(() => evaluateOnTarget(target, "!!document.getElementById('connect-form')").then((v) => v === true), 5000, 'connect form').catch(() => {});
+    await waitFor(() => evaluateOnTarget(target, "document.readyState === 'complete'").then((v) => v === true), 5000, 'connect readyState').catch(() => {});
+  };
+
   const installMonitors = (target) => evaluateOnTarget(target, `(() => {
     window.__cspViolations = [];
     document.addEventListener('securitypolicyviolation', (e) => {
@@ -847,8 +854,12 @@ async function sessionE(report) {
 
     for (const [name, url] of [['file', 'file:///etc/passwd'], ['other-bundled-host', 'wire-bundled://evil/index.html'], ['external', 'https://evil.example/']]) {
       try { await evaluateOnTarget(pageTarget, '(() => { location.href = ' + JSON.stringify(url) + '; return 1; })()'); } catch (e) { /* navigation */ }
-      await sleep(800);
-      const still = await waitForTarget(cdpPort, (t) => t.url === 'wire-bundled://app/index.html', 3000, 'bundled page after ' + name).then(() => true).catch(() => false);
+      let still = true;
+      const deadline = Date.now() + 3000;
+      while (Date.now() < deadline && still) {
+        const t = await waitForTarget(cdpPort, (x) => x.url === 'wire-bundled://app/index.html', 400, 'bundled page after ' + name).catch(() => null);
+        if (!t) still = false;
+      }
       report.check('bundled:nav-blocked-' + name, still, 'url=' + url);
     }
 
@@ -859,7 +870,6 @@ async function sessionE(report) {
     const setV = (sel, val) => evaluateOnTarget(pageTarget, '(() => { const e=document.querySelector(' + JSON.stringify(sel) + '); if(!e) return false; e.value=' + JSON.stringify(val) + '; e.dispatchEvent(new Event("input",{bubbles:true})); return true; })()');
     await evaluateOnTarget(pageTarget, '(() => { document.getElementById("switch-auth")?.click(); return 1; })()').catch(() => {});
     await waitFor(() => evaluateOnTarget(pageTarget, "!!document.getElementById('auth-email')").then((v) => v === true), 10000, 'register form').catch(() => {});
-    await sleep(200);
     await setV('#auth-username', uname);
     await setV('#auth-email', uname + '@example.com');
     await setV('#auth-password', pw);
@@ -891,9 +901,9 @@ async function sessionE(report) {
 
     // logout through the UI
     await evaluateOnTarget(pageTarget, `[...document.querySelectorAll('.nav-link')].find((e) => e.dataset.view === 'settings')?.click()`).catch(() => {});
-    await sleep(500);
+    await waitFor(() => evaluateOnTarget(pageTarget, `!!document.querySelector('[data-category="account"]')`).then((v) => v === true), 10000, 'account category').catch(() => {});
     await evaluateOnTarget(pageTarget, `document.querySelector('[data-category="account"]')?.click()`).catch(() => {});
-    await sleep(500);
+    await waitFor(() => evaluateOnTarget(pageTarget, `!!document.getElementById('sign-out-button')`).then((v) => v === true), 10000, 'sign-out button').catch(() => {});
     await evaluateOnTarget(pageTarget, `document.getElementById('sign-out-button')?.click()`).catch(() => {});
     await waitFor(() => evaluateOnTarget(pageTarget, `(() => { if (document.getElementById('auth-username')) return true; if (document.getElementById('confirm-modal')?.classList.contains('active')) { document.getElementById('confirm-modal-ok')?.click(); } return false; })()`).then((v) => v === true), 30000, 'login form after logout').catch(() => {});
     const loggedOut = await evaluateOnTarget(pageTarget, `!!document.getElementById('auth-username')`).catch(() => false);
@@ -909,10 +919,11 @@ async function sessionE(report) {
     if (socketReq) {
       report.check('bundled:socketio-origin-header', socketReq.origin === 'wire-bundled://app', 'origin=' + socketReq.origin + ' url=' + socketReq.url);
     } else {
-      // Chromium does not always surface the WebSocket handshake through the
-      // page-target Network domain; the server-side evidence is the /socket.io
-      // request line plus the accepted Origin (CLIENT_URL=wire-bundled://app).
-      report.check('bundled:socketio-origin-header', !!(sock && sock.connected && sock.transport), 'client-capture=no /socket.io handshake; server-log=' + (socketLogLine || 'none (server does not log /socket.io)') + '; connected=' + (sock && sock.connected) + ' transport=' + (sock && sock.transport) + '; CLIENT_URL=wire-bundled://app (origin accepted)');
+      // The Origin header was not observed (Chromium does not surface the
+      // WebSocket handshake through the page-target Network domain and the
+      // server does not log /socket.io). Report a SKIP with the reason; the
+      // connection itself is covered by 'bundled:socketio-connected'.
+      report.skip('bundled:socketio-origin-header', 'Origin header not observed: client-capture=no /socket.io handshake; server-log=' + (socketLogLine || 'none (server does not log /socket.io)') + '; connected=' + (sock && sock.connected) + ' transport=' + (sock && sock.transport));
     }
 
     const apiReqs = reqs.filter((r) => r.url && (r.url.includes('/api/') || r.url.includes('/socket.io/')));
@@ -953,7 +964,7 @@ async function sessionE(report) {
       await evaluateOnTarget(swTarget, 'window.electronAPI.showConnectScreen()').catch(() => {});
       const connectTarget = await waitForTarget(swCdp, (t) => t.url.startsWith('file://') && t.url.includes('connect.html'), 15000, 'connect screen').catch(() => null);
       if (connectTarget) {
-        await waitForPageReady(connectTarget, swCdp, 10000);
+        await waitConnectReady(connectTarget, swCdp);
         await evaluateOnTarget(connectTarget, '(() => { const i=document.getElementById("address"); i.value=' + JSON.stringify(serverUrl2) + '; document.getElementById("connect-form").dispatchEvent(new Event("submit",{bubbles:true,cancelable:true})); return 1; })()').catch(() => {});
         swTarget = await waitForTarget(swCdp, (t) => t.url === 'wire-bundled://app/index.html', 25000, 'bundled page after switch').catch(() => null);
         report.check('bundled:switch-loads-bundled', !!swTarget, 'url=' + (swTarget && swTarget.url));
@@ -963,7 +974,7 @@ async function sessionE(report) {
           report.check('bundled:switch-wireHost', wh2 === serverUrl2, 'endpoint=' + wh2);
           const csp2 = await evaluateOnTarget(swTarget, 'fetch("wire-bundled://app/index.html").then((r) => r.headers.get("content-security-policy"))');
           report.check('bundled:switch-csp', !!csp2 && csp2.includes(serverUrl2) && !csp2.includes(serverA.origin), 'csp=' + String(csp2).slice(0, 140));
-          await sleep(1500);
+          await waitFor(() => serverB.log().length > 0, 10000, 'new server request').catch(() => {});
           const oldLog = serverA.log().slice(before);
           const oldHit = oldLog.includes('/api/') || oldLog.includes('/socket.io/');
           report.check('bundled:switch-old-server-silent', !oldHit, 'old server log tail: ' + oldLog.slice(-160));
@@ -988,9 +999,13 @@ async function sessionE(report) {
     try {
       badApp = launchElectron({ userData: badUserData, cdpPort: badCdp, extraArgs: ['--wire-bundled-client'] });
       const connectTarget = await waitForTarget(badCdp, (t) => t.url.startsWith('file://') && t.url.includes('connect.html'), 20000, 'connect screen with error');
-      await waitForPageReady(connectTarget, badCdp, 10000);
-      const errText = await evaluateOnTarget(connectTarget, 'document.getElementById("status-area")?.innerText || ""');
-      report.check('bundled:invalid-endpoint-error', /http only allowed|https/i.test(errText || ''), (errText || '').slice(0, 120));
+      await waitConnectReady(connectTarget, badCdp);
+      let errText = '';
+      const gotErr = await waitFor(async () => {
+        errText = await evaluateOnTarget(connectTarget, 'document.getElementById("status-area")?.innerText || ""').catch(() => '');
+        return /http only allowed|https/i.test(errText || '');
+      }, 15000, 'connect error text').then(() => true).catch(() => false);
+      report.check('bundled:invalid-endpoint-error', gotErr, 'last status-area=' + JSON.stringify(errText || '').slice(0, 160));
       const loadedBundled = await waitForTarget(badCdp, (t) => t.url === 'wire-bundled://app/index.html', 2000, 'bundled app').then(() => true).catch(() => false);
       report.check('bundled:invalid-endpoint-no-app', !loadedBundled, 'bundled app must not load');
     } finally {
@@ -1011,7 +1026,7 @@ async function sessionE(report) {
       const connect = await waitForTarget(cCdp, (t) => t.url.startsWith('file://') && t.url.includes('connect.html'), 20000, 'connect screen (first run)').catch(() => null);
       report.check('bundled:first-connect-screen', !!connect, 'url=' + (connect && connect.url));
       if (connect) {
-        await waitForPageReady(connect, cCdp, 10000);
+        await waitConnectReady(connect, cCdp);
         await evaluateOnTarget(connect, '(() => { const i=document.getElementById("address"); i.value=' + JSON.stringify(serverC.origin) + '; document.getElementById("connect-form").dispatchEvent(new Event("submit",{bubbles:true,cancelable:true})); return 1; })()').catch(() => {});
         const bundled = await waitForTarget(cCdp, (t) => t.url === 'wire-bundled://app/index.html', 25000, 'bundled page on first connect').catch(() => null);
         report.check('bundled:first-connect-bundled', !!bundled, 'url=' + (bundled && bundled.url));

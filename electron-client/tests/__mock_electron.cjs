@@ -86,12 +86,24 @@ const mockElectron = {
     listenerCount: () => 0,
   },
   net: {
-    request: () => ({
-      on: noop,
-      abort: noop,
-      end: noop,
-      followRedirect: noop,
-    }),
+    request: () => {
+      const handlers = {};
+      const req = {
+        on: (ev, cb) => { handlers[ev] = cb; return req; },
+        abort: noop,
+        followRedirect: noop,
+        end: () => {
+          setImmediate(() => {
+            const res = {
+              statusCode: 200,
+              on: (ev, cb) => { if (ev === 'end') setImmediate(cb); return res; },
+            };
+            if (handlers.response) handlers.response(res);
+          });
+        },
+      };
+      return req;
+    },
   },
   protocol: {
     registerSchemesAsPrivileged: noop,

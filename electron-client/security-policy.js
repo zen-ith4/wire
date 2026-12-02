@@ -179,19 +179,23 @@ function isConnectScreenUrl(targetUrl, connectScreenPathname) {
 /**
  * Whether an IPC sender frame is trusted.
  *
- * Phase 2: allowedOrigins = [originKey(currentServerOrigin)] plus the
- * connect screen matched by exact file path (isConnectScreenSender).
- * Phase 4: allowedOrigins = ['wire-bundled://app'] only.
+ * Phase 2 (server-loaded): allowedOrigins = [originKey(currentServerOrigin)]
+ * plus the connect screen matched by exact file path.
+ *
+ * Phase 4 (bundled): bundledAppOrigin is passed (only in bundled mode) and
+ * ONLY the exact app origin (wire-bundled://app) is accepted, in addition to
+ * the connect screen (exact file path) which is needed to change servers.
+ * A bundled page in server-loaded mode, the server origin's own pages in
+ * bundled mode, other wire-bundled hosts and arbitrary file: URLs are denied.
  *
  * WebFrameMain has no "protocol" property; protocol is derived from f.url.
  */
-function senderIsTrusted(event, allowedOrigins, connectScreenPathname) {
+function senderIsTrusted(event, allowedOrigins, connectScreenPathname, bundledAppOrigin) {
   const f = event.senderFrame;
   if (!f || f !== event.sender.mainFrame) return false; // top frame only
 
   // Connect screen: exact file path, never originKey (file:// collapses
-  // every local file to the same opaque origin). Derive protocol from f.url
-  // since WebFrameMain has no .protocol property.
+  // every local file to the same opaque origin). Needed in both modes.
   if (connectScreenPathname) {
     try {
       const url = new URL(f.url);
@@ -203,6 +207,16 @@ function senderIsTrusted(event, allowedOrigins, connectScreenPathname) {
     }
   }
 
+  // Bundled mode: exactly the app origin, nothing else.
+  if (bundledAppOrigin) {
+    try {
+      return originKey(f.url) === bundledAppOrigin;
+    } catch {
+      return false;
+    }
+  }
+
+  // Server-loaded mode: the current server origin only.
   try {
     return allowedOrigins.includes(originKey(f.url));
   } catch {
@@ -213,15 +227,19 @@ function senderIsTrusted(event, allowedOrigins, connectScreenPathname) {
 /**
  * Whether a permission request should be allowed.
  *
- * Phase 2:
+ * Phase 2 (server-loaded):
  * - media: allow only `audio` (microphone), only when the requesting
  *   frame's origin equals the current server origin (top frame only).
  * - clipboard write (Electron reports it as `clipboard-read`) and fullscreen:
  *   allow narrowly for current server origin main frame.
  * - camera, screen sharing (display-capture), notifications in the
  *   renderer, and everything else: denied.
+ *
+ * Phase 4 (bundled): bundledAppOrigin is passed (only in bundled mode) and
+ * the exact app origin (wire-bundled://app) is accepted in addition to the
+ * server origin. Camera, display-capture and notifications stay denied.
  */
-function isPermissionAllowed(permission, details, currentServerOrigin) {
+function isPermissionAllowed(permission, details, currentServerOrigin, bundledAppOrigin) {
   // Main frame only: a cross-origin iframe embedded by the server must never
   // inherit the app's microphone/clipboard/fullscreen grants.
   if (!details || details.isMainFrame === false) return false;
@@ -237,7 +255,14 @@ function isPermissionAllowed(permission, details, currentServerOrigin) {
     return false;
   }
 
-  if (origin !== currentServerOrigin) return false;
+  const isBundledApp = !!bundledAppOrigin && origin === bundledAppOrigin;
+  if (bundledAppOrigin) {
+    // Bundled mode: only the exact app origin; the server's own pages are
+    // never allowed (they never load in the bundled window).
+    if (!isBundledApp) return false;
+  } else if (origin !== currentServerOrigin) {
+    return false;
+  }
 
   if (permission === 'media') {
     const mediaTypes = details.mediaTypes || [];
@@ -245,12 +270,11 @@ function isPermissionAllowed(permission, details, currentServerOrigin) {
   }
 
   // Clipboard write and fullscreen: allowed narrowly for the current server
-  // origin main frame.
+  // origin or the bundled app origin main frame.
   //
-  // Clipboard write and fullscreen: allowed narrowly for the current server
-  // origin main frame. `clipboard-read` is intentionally NOT granted: the web
-  // UI only calls navigator.clipboard.writeText(), and granting clipboard-read
-  // would let the page read arbitrary clipboard contents from outside the page.
+  // `clipboard-read` is intentionally NOT granted: the web UI only calls
+  // navigator.clipboard.writeText(), and granting clipboard-read would let
+  // the page read arbitrary clipboard contents from outside the page.
   if (
     permission === 'clipboard-write' ||
     permission === 'clipboard-sanitized-write' ||

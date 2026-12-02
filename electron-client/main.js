@@ -541,44 +541,56 @@ function showBundledError(message) {
   }
 }
 
-/** Register the wire-bundled:// handler with the per-server CSP. */
-function registerBundledProtocol(cspHeader) {
+/** Register the wire-bundled:// handler once; the CSP is read per request. */
+let bundledProtocolRegistered = false;
+let currentCsp = null;
+
+function registerBundledProtocol() {
+  if (bundledProtocolRegistered) return;
   const { createProtocolHandler } = require('./protocol-handler.js');
   const publicDir = path.join(__dirname, 'public');
-  protocol.handle('wire-bundled', createProtocolHandler(publicDir, cspHeader));
+  protocol.handle('wire-bundled', createProtocolHandler(publicDir, () => currentCsp));
+  bundledProtocolRegistered = true;
 }
 
-async function startBundledMode() {
-  const { serverUrl } = loadConfig();
+/** The app origin trusted in bundled mode (design §10.1). */
+const BUNDLED_APP_ORIGIN = 'wire-bundled://app';
 
-  let endpoint;
+/** The bundled origin to pass to trust/permission helpers (bundled mode only). */
+function bundledAppOrigin() {
+  return BUNDLED_MODE ? BUNDLED_APP_ORIGIN : undefined;
+}
+
+/**
+ * (Re)create the bundled window for `endpoint`: new additionalArguments,
+ * new CSP, no trace of the previous server.
+ */
+async function startBundledWindow(endpoint) {
+  currentServerOrigin = endpoint;
+
   try {
-    endpoint = validateServerEndpoint(serverUrl, { isPackaged: app.isPackaged });
+    currentCsp = buildCsp(endpoint, { isPackaged: app.isPackaged });
   } catch (err) {
-    // No/invalid saved endpoint: show the connect screen with the reason.
-    createMainWindow({ autoConnect: false });
-    showConnectScreen({ autoAttempt: false, errorMessage: err.message });
+    currentCsp = null;
+    showBundledError('The server address is not usable: ' + err.message);
     return;
   }
+
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.close();
+  }
+  mainWindow = null;
 
   createMainWindow({
     additionalArguments: [WIRE_HOST_ARG_PREFIX + endpoint],
     autoConnect: false,
   });
-  currentServerOrigin = endpoint;
-
-  let csp;
-  try {
-    csp = buildCsp(endpoint, { isPackaged: app.isPackaged });
-  } catch (err) {
-    showBundledError('The server address is not usable: ' + err.message);
-    return;
-  }
 
   try {
-    registerBundledProtocol(csp);
+    registerBundledProtocol();
   } catch (err) {
     // Do not swallow: the app cannot work without its own origin.
+    currentCsp = null;
     showBundledError('Could not start the bundled client: ' + err.message);
     return;
   }
@@ -595,6 +607,24 @@ async function startBundledMode() {
       serverVersion,
     });
   }
+}
+
+async function startBundledMode({ endpoint: explicitEndpoint } = {}) {
+  let endpoint = explicitEndpoint;
+
+  if (!endpoint) {
+    const { serverUrl } = loadConfig();
+    try {
+      endpoint = validateServerEndpoint(serverUrl, { isPackaged: app.isPackaged });
+    } catch (err) {
+      // No/invalid saved endpoint: show the connect screen with the reason.
+      createMainWindow({ autoConnect: false });
+      showConnectScreen({ autoAttempt: false, errorMessage: err.message });
+      return;
+    }
+  }
+
+  await startBundledWindow(endpoint);
 }
 
 function buildAppMenu() {
@@ -690,7 +720,7 @@ const unlockKeyHandlers = createUnlockKeyHandlers({
   loadStore: loadUnlockKeyStore,
   saveStore: saveUnlockKeyStore,
   getStoreOrigin: () => currentServerOrigin,
-  isTrustedSender: (event) => senderIsTrusted(event, [currentServerOrigin].filter(Boolean), CONNECT_SCREEN_PATHNAME),
+  isTrustedSender: (event) => senderIsTrusted(event, [currentServerOrigin].filter(Boolean), CONNECT_SCREEN_PATHNAME, bundledAppOrigin()),
   hasUnprotectedStorage,
 });
 
@@ -714,14 +744,14 @@ ipcMain.handle('identity:clear-unlock-key', async (event, claimedOrigin, userId)
 // `electronAPI` branch), same as the identity-unlock-key handlers above.
 // Only the connected server's frame may read/write this local preference.
 ipcMain.handle('app:hardware-acceleration:get', (event) => {
-  if (!senderIsTrusted(event, [currentServerOrigin].filter(Boolean), CONNECT_SCREEN_PATHNAME)) {
+  if (!senderIsTrusted(event, [currentServerOrigin].filter(Boolean), CONNECT_SCREEN_PATHNAME, bundledAppOrigin())) {
     return undefined;
   }
   return loadAppSettings().hardwareAccelerationEnabled;
 });
 
 ipcMain.handle('app:hardware-acceleration:set', (event, enabled) => {
-  if (!senderIsTrusted(event, [currentServerOrigin].filter(Boolean), CONNECT_SCREEN_PATHNAME)) {
+  if (!senderIsTrusted(event, [currentServerOrigin].filter(Boolean), CONNECT_SCREEN_PATHNAME, bundledAppOrigin())) {
     return { success: false, error: 'Origin mismatch' };
   }
   const value = enabled !== false;
@@ -732,7 +762,7 @@ ipcMain.handle('app:hardware-acceleration:set', (event, enabled) => {
 });
 
 ipcMain.handle('app:relaunch', (event) => {
-  if (!senderIsTrusted(event, [currentServerOrigin].filter(Boolean), CONNECT_SCREEN_PATHNAME)) {
+  if (!senderIsTrusted(event, [currentServerOrigin].filter(Boolean), CONNECT_SCREEN_PATHNAME, bundledAppOrigin())) {
     return false;
   }
   app.relaunch();
@@ -750,7 +780,7 @@ ipcMain.handle('app:relaunch', (event) => {
 // ---------------------------------------------------------------------------
 
 ipcMain.handle('server:show-connect-screen', (event) => {
-  if (!senderIsTrusted(event, [currentServerOrigin].filter(Boolean), CONNECT_SCREEN_PATHNAME)) {
+  if (!senderIsTrusted(event, [currentServerOrigin].filter(Boolean), CONNECT_SCREEN_PATHNAME, bundledAppOrigin())) {
     return false;
   }
   showConnectScreen({ autoAttempt: false });
@@ -781,7 +811,7 @@ ipcMain.on('dm-notification:show', (event, payload) => {
   // Notification API; the renderer's Web Notification path is denied by
   // the permission handler (§6 D6) and is not used by Electron.
   if (
-    !senderIsTrusted(event, [currentServerOrigin].filter(Boolean), CONNECT_SCREEN_PATHNAME)
+    !senderIsTrusted(event, [currentServerOrigin].filter(Boolean), CONNECT_SCREEN_PATHNAME, bundledAppOrigin())
   ) return;
   if (!payload || typeof payload !== 'object') return;
 
@@ -844,7 +874,7 @@ ipcMain.on('dm-notification:show', (event, payload) => {
 // ---------------------------------------------------------------------------
 
 ipcMain.handle('server:get-saved', (event) => {
-  if (!senderIsTrusted(event, [], CONNECT_SCREEN_PATHNAME)) {
+  if (!senderIsTrusted(event, [], CONNECT_SCREEN_PATHNAME, bundledAppOrigin())) {
     return null;
   }
   const { serverUrl } = loadConfig();
@@ -852,7 +882,7 @@ ipcMain.handle('server:get-saved', (event) => {
 });
 
 ipcMain.handle('server:forget', (event) => {
-  if (!senderIsTrusted(event, [], CONNECT_SCREEN_PATHNAME)) {
+  if (!senderIsTrusted(event, [], CONNECT_SCREEN_PATHNAME, bundledAppOrigin())) {
     return false;
   }
   clearConfig();
@@ -860,7 +890,7 @@ ipcMain.handle('server:forget', (event) => {
 });
 
 ipcMain.handle('server:connect', async (event, rawAddress) => {
-  if (!senderIsTrusted(event, [], CONNECT_SCREEN_PATHNAME)) {
+  if (!senderIsTrusted(event, [], CONNECT_SCREEN_PATHNAME, bundledAppOrigin())) {
     return { success: false, error: 'Origin mismatch' };
   }
   let normalized;
@@ -877,7 +907,13 @@ ipcMain.handle('server:connect', async (event, rawAddress) => {
   }
 
   saveConfig(normalized);
-  loadRemoteServer(normalized);
+  if (BUNDLED_MODE) {
+    // Recreate the bundled window for the new server: new endpoint, new CSP,
+    // no trace of the previous server.
+    await startBundledMode({ endpoint: normalized });
+  } else {
+    loadRemoteServer(normalized);
+  }
   return { success: true, url: normalized };
 });
 
@@ -922,7 +958,7 @@ if (!gotSingleInstanceLock) {
     ses.setPermissionRequestHandler((webContents, permission, callback, details) => {
       const allowed =
         currentServerOrigin &&
-        isPermissionAllowed(permission, details, currentServerOrigin);
+        isPermissionAllowed(permission, details, currentServerOrigin, bundledAppOrigin());
       if (e2eLoggingEnabled()) {
         console.log(
           '[e2e] permission-request ' + permission +
@@ -939,7 +975,12 @@ if (!gotSingleInstanceLock) {
       try {
         const origin = originKey(requestingOrigin);
         const decide = () => {
-          if (origin !== currentServerOrigin) return false;
+          const isBundledApp = !!bundledAppOrigin() && origin === bundledAppOrigin();
+          if (bundledAppOrigin()) {
+            if (!isBundledApp) return false;
+          } else if (origin !== currentServerOrigin) {
+            return false;
+          }
           if (details && details.isMainFrame === false) return false;
 
           // The check handler receives details.mediaType ('audio' | 'video' |

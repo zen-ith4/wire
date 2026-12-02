@@ -12,6 +12,7 @@ import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 const require = createRequire(import.meta.url);
 const ELECTRON_CLIENT = path.resolve(import.meta.dirname, '..');
@@ -139,6 +140,55 @@ test('bundled: a protocol.handle failure shows a visible error and loads no app'
     assert.ok(query && query.query && query.query.error, 'the error must be visible');
   } finally {
     mockElectron.protocol.handle = originalHandle;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+// ---------------------------------------------------------------------------
+// Connect flow (Task 2)
+// ---------------------------------------------------------------------------
+
+const CONNECT_PATH = pathToFileURL(path.join(ELECTRON_CLIENT, 'renderer', 'connect.html')).pathname;
+const connectEvent = () => {
+  const frame = { url: 'file://' + CONNECT_PATH };
+  return { senderFrame: frame, sender: { mainFrame: frame } };
+};
+
+test('bundled: server:connect switches the bundled window to the new server', async () => {
+  const dir = freshUserData('http://127.0.0.1:3001');
+  try {
+    const wins = await loadMain({ bundled: true, serverUrl: 'http://127.0.0.1:3001' });
+    assert.equal(wins.length, 1);
+    const connect = mockElectron.ipcMain.handlers.get('server:connect');
+    const res = await connect(connectEvent(), 'http://127.0.0.1:3002');
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+    assert.equal(res.success, true, JSON.stringify(res));
+    assert.equal(wins.length, 2, 'a new window must be created');
+    assert.deepEqual(wins[1].opts.webPreferences.additionalArguments, [
+      '--wire-server-endpoint=http://127.0.0.1:3002',
+    ]);
+    assert.deepEqual(wins[1].loadURLCalls[0], ['wire-bundled://app/index.html']);
+    const handler = mockElectron.protocol.handlers.get('wire-bundled');
+    const page = await handler({ url: 'wire-bundled://app/index.html' });
+    const csp = page.headers.get('content-security-policy');
+    assert.ok(csp.includes('http://127.0.0.1:3002'), 'CSP must belong to the new server');
+    assert.ok(!csp.includes('3001'), 'CSP must not keep the old server');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('bundled: without the flag server:connect loads the server UI (unchanged)', async () => {
+  const dir = freshUserData(undefined);
+  try {
+    const wins = await loadMain({ bundled: false, serverUrl: undefined });
+    const connect = mockElectron.ipcMain.handlers.get('server:connect');
+    const res = await connect(connectEvent(), 'http://127.0.0.1:3003');
+    await new Promise((r) => setImmediate(r));
+    assert.equal(res.success, true, JSON.stringify(res));
+    assert.deepEqual(wins[0].loadURLCalls[0], ['http://127.0.0.1:3003']);
+    assert.equal(mockElectron.protocol.handlers.has('wire-bundled'), false);
+  } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

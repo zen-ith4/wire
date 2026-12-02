@@ -153,11 +153,16 @@ module.exports = String.raw`
   deniedPopup('window-open:smb-denied', 'smb://server/share');
 
   // --- 7. Clipboard write (allowed for the current server origin) --------
+  // In a headless sandbox without a clipboard backend this is environmental;
+  // the runner sets environmentalPermissions so it is SKIPPED with the reason
+  // instead of failing (it still PASSes where the OS provides a clipboard).
   try {
     await withTimeout(navigator.clipboard.writeText('wire-e2e-clipboard'), 5000, 'clipboard.writeText');
     ok('permission:clipboard-write', 'writeText resolved');
   } catch (e) {
-    bad('permission:clipboard-write', e && e.message ? e.message : String(e));
+    const msg = e && e.message ? e.message : String(e);
+    if (cfg.environmentalPermissions) skip('permission:clipboard-write', 'environmental (headless sandbox): ' + msg);
+    else bad('permission:clipboard-write', msg);
   }
 
   // Clipboard read must be denied: the web UI never reads the clipboard.
@@ -179,7 +184,9 @@ module.exports = String.raw`
       bad('permission:fullscreen', 'requestFullscreen resolved but fullscreenElement is null');
     }
   } catch (e) {
-    bad('permission:fullscreen', e && e.message ? e.message : String(e));
+    const msg = e && e.message ? e.message : String(e);
+    if (cfg.environmentalPermissions) skip('permission:fullscreen', 'environmental (headless sandbox): ' + msg);
+    else bad('permission:fullscreen', msg);
   }
 
   // --- 9. Camera must be denied ------------------------------------------

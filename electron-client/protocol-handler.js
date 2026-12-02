@@ -38,10 +38,14 @@ const MIME_TYPES = {
  */
 function createProtocolHandler(publicDir, cspHeader) {
   const resolvedPublicDir = path.resolve(publicDir);
-  // Every response, including 4xx/5xx, carries the app CSP.
-  const baseHeaders = cspHeader ? { 'Content-Security-Policy': cspHeader } : {};
+  // cspHeader may be a string or a function returning the current header
+  // (bundled mode rebuilds it when the server changes).
+  const cspFor = () => (typeof cspHeader === 'function' ? cspHeader() : cspHeader);
 
   return async function handleProtocol(request) {
+    // Every response, including 4xx/5xx, carries the current app CSP.
+    const csp = cspFor();
+    const baseHeaders = csp ? { 'Content-Security-Policy': csp } : {};
     const url = new URL(request.url);
 
     // Only serve from wire-bundled://app

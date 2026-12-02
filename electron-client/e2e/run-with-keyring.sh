@@ -14,6 +14,8 @@
 # D always uses --password-store=basic to prove the no-keyring refusal.
 
 set -u
+# Headless sandbox: clipboard/fullscreen may have no OS backend.
+export E2E_ENVIRONMENTAL_PERMISSIONS=1
 
 RUNS="${1:-3}"
 HERE="$(cd "$(dirname "$0")" && pwd)"

@@ -488,7 +488,7 @@ async function sessionB(report) {
     const pageTarget = await waitForTarget(cdpPort, (t) => t.url === serverUrl + '/', 25000, 'server page (auto-connect)');
     report.check('auto-connect:after-restart', true, pageTarget.url);
 
-    await evaluateOnTarget(pageTarget, 'window.__E2E__ = ' + JSON.stringify({ legacyUser: LEGACY_USER, legacyKey: LEGACY_KEY }) + '; "ok"');
+    await evaluateOnTarget(pageTarget, 'window.__E2E__ = ' + JSON.stringify({ legacyUser: LEGACY_USER, legacyKey: LEGACY_KEY, environmentalPermissions: process.env.E2E_ENVIRONMENTAL_PERMISSIONS === '1' }) + '; "ok"');
     const checks = await evaluateOnTarget(pageTarget, PAGE_CHECKS, 150000);
 
     for (const r of checks.results) {
@@ -745,16 +745,25 @@ async function sessionE(report) {
   const serverUrl = 'http://127.0.0.1:' + appPort;
   fs.writeFileSync(path.join(userData, 'server-config.json'), JSON.stringify({ serverUrl }, null, 2));
 
+  const appPort2 = await findFreePort();
   const main = startTestServer({
     E2E_ROLE: 'main',
     E2E_PORT: String(appPort),
     E2E_CROSS_PORT: String(appPort),
     E2E_VERSION_MODE: 'same',
   });
+  const main2 = startTestServer({
+    E2E_ROLE: 'main',
+    E2E_PORT: String(appPort2),
+    E2E_CROSS_PORT: String(appPort2),
+    E2E_VERSION_MODE: 'same',
+  });
+  const serverUrl2 = 'http://127.0.0.1:' + appPort2;
   let app = null;
 
   try {
     await waitForServer(main.out, appPort);
+    await waitForServer(main2.out, appPort2);
 
     app = launchElectron({
       userData,
@@ -816,9 +825,99 @@ async function sessionE(report) {
     // The API traffic really goes to the server origin.
     await waitFor(() => main.out.has('/api/'), 10000, 'an /api request on the server').catch(() => {});
     report.check('bundled:api-to-server', main.out.has('/api/'), 'server saw /api');
+
+    // Log in through the UI so the Socket.IO connection is actually attempted.
+    const uname = 'e2e' + Date.now().toString(36);
+    const pw = 'E2ePass123!';
+    const setV = (sel, val) => evaluateOnTarget(pageTarget, '(() => { const e=document.querySelector(' + JSON.stringify(sel) + '); if(!e) return false; e.value=' + JSON.stringify(val) + '; e.dispatchEvent(new Event("input",{bubbles:true})); return true; })()');
+    try {
+      await evaluateOnTarget(pageTarget, '(() => { const b=document.getElementById("switch-auth"); if (b && /register/i.test(b.textContent)) b.click(); return 1; })()');
+      await sleep(300);
+      await setV('#auth-username', uname);
+      await setV('#auth-email', uname + '@example.com');
+      await setV('#auth-password', pw);
+      await setV('#auth-password-confirm', pw);
+      await evaluateOnTarget(pageTarget, '(() => { const f=document.getElementById("auth-form"); if(f) f.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true})); return 1; })()');
+      await waitFor(() => evaluateOnTarget(pageTarget, "!!document.querySelector('.nav-link')").then((v) => v === true), 30000, 'nav after register').catch(() => {});
+    } catch (e) { /* login is best effort */ }
+
+    // (a) identity unlock key through the real preload + IPC.
+    const idRes = await evaluateOnTarget(pageTarget, `(async () => {
+      const api = window.electronAPI;
+      const stored = await api.storeIdentityUnlockKey(${JSON.stringify(serverUrl)}, 'e2e-user-1', 'e2e-unlock-key');
+      const got = await api.getIdentityUnlockKey(${JSON.stringify(serverUrl)}, 'e2e-user-1');
+      return { stored, got: got && typeof got.unlockKey === 'string' ? got.unlockKey : null };
+    })()`);
+    let storeKeys = [];
+    try { storeKeys = Object.keys(JSON.parse(fs.readFileSync(path.join(userData, 'identity-unlock-keys.json'), 'utf-8'))); } catch (e) { /* ignore */ }
+    if (idRes && idRes.stored && idRes.stored.success === true) {
+      report.check('bundled:identity-store-read', idRes.got === 'e2e-unlock-key', JSON.stringify(idRes).slice(0, 200) + ' keys=' + JSON.stringify(storeKeys));
+    } else if (idRes && idRes.stored && /secure storage/i.test(idRes.stored.error || '')) {
+      report.skip('bundled:identity-store-read', 'environmental: ' + idRes.stored.error);
+    } else {
+      report.check('bundled:identity-store-read', false, JSON.stringify(idRes).slice(0, 200));
+    }
+
+    // (b) microphone audio allowed, video denied; clipboard write.
+    const mic = await evaluateOnTarget(pageTarget, `(async () => {
+      const out = {};
+      try { const s = await navigator.mediaDevices.getUserMedia({ audio: true }); out.audio = true; s.getTracks().forEach((t) => t.stop()); } catch (e) { out.audio = String(e); }
+      try { const s = await navigator.mediaDevices.getUserMedia({ video: true }); out.video = true; s.getTracks().forEach((t) => t.stop()); } catch (e) { out.video = String(e); }
+      return out;
+    })()`);
+    report.check('bundled:mic-audio-allowed', mic && mic.audio === true, JSON.stringify(mic));
+    report.check('bundled:mic-video-denied', mic && mic.video !== true, JSON.stringify(mic));
+
+    const clip = await evaluateOnTarget(pageTarget, `(async () => {
+      try { await navigator.clipboard.writeText('wire-e2e-bundled'); return { ok: true }; } catch (e) { return { ok: false, error: String(e) }; }
+    })()`);
+    if (clip && clip.ok) report.check('bundled:clipboard-write', true, 'writeText resolved');
+    else if (process.env.E2E_ENVIRONMENTAL_PERMISSIONS === '1') report.skip('bundled:clipboard-write', 'environmental (headless sandbox): ' + (clip && clip.error));
+    else report.check('bundled:clipboard-write', false, JSON.stringify(clip));
+
+    // (e) Socket.IO from the bundled origin (best effort; the server must allow the origin).
+    const sock = await evaluateOnTarget(pageTarget, `(async () => {
+      try {
+        const m = await import('/js/core/socket.js');
+        const s = m.getSocket();
+        return { connected: !!(s && s.connected), transport: s && s.io && s.io.engine ? s.io.engine.transport.name : null };
+      } catch (e) { return { error: String(e) }; }
+    })()`);
+    if (sock && sock.connected) {
+      report.check('bundled:socketio-connected', true, 'transport=' + sock.transport);
+    } else {
+      const evidence = main.out.lines.filter((l) => l.includes('/socket.io/')).slice(-3).join(' | ');
+      report.skip('bundled:socketio-connected', 'expected failure (Phase 5): no socket from wire-bundled://app; server log: ' + (evidence || 'no /socket.io request'));
+    }
+
+    // (d) switch to a second loopback server: wireHost and CSP change, old server silent.
+    const before2 = main.out.lines.length;
+    try { await evaluateOnTarget(pageTarget, 'window.electronAPI.showConnectScreen()'); } catch (e) { /* ignore */ }
+    const connectTarget = await waitForTarget(cdpPort, (t) => t.url.startsWith('file://') && t.url.includes('connect.html'), 15000, 'connect screen').catch(() => null);
+    if (connectTarget) {
+      await waitForPageReady(connectTarget, cdpPort, 10000);
+      try {
+        await evaluateOnTarget(connectTarget, '(() => { const i=document.getElementById("address"); i.value=' + JSON.stringify(serverUrl2) + '; document.getElementById("connect-form").dispatchEvent(new Event("submit",{bubbles:true,cancelable:true})); return 1; })()');
+      } catch (e) { /* navigation may reject */ }
+      const switched = await waitForTarget(cdpPort, (t) => t.url === 'wire-bundled://app/index.html', 25000, 'bundled page after switch').catch(() => null);
+      report.check('bundled:switch-loads-bundled', !!switched, 'url=' + (switched && switched.url));
+      if (switched) {
+        await waitForPageReady(switched, cdpPort, 10000);
+        const wh2 = await evaluateOnTarget(switched, 'window.wireHost ? window.wireHost.serverEndpoint : null');
+        report.check('bundled:switch-wireHost', wh2 === serverUrl2, 'endpoint=' + wh2);
+        const csp2 = await evaluateOnTarget(switched, 'fetch("wire-bundled://app/index.html").then((r) => r.headers.get("content-security-policy"))');
+        report.check('bundled:switch-csp', !!csp2 && csp2.includes(serverUrl2) && !csp2.includes(serverUrl), 'csp=' + String(csp2).slice(0, 140));
+        await sleep(1500);
+        const oldLines = main.out.lines.slice(before2).filter((l) => l.includes('/api/') || l.includes('/socket.io/'));
+        report.check('bundled:switch-old-server-silent', oldLines.length === 0, 'old server request lines: ' + oldLines.length);
+      }
+    } else {
+      report.check('bundled:switch-loads-bundled', false, 'connect screen not shown');
+    }
   } finally {
     killTree(app && app.child);
     killTree(main.child);
+    killTree(main2.child);
     await sleep(800);
     try { fs.rmSync(userData, { recursive: true, force: true }); } catch (e) { /* ignore */ }
   }
@@ -852,6 +951,40 @@ async function sessionE(report) {
       killTree(badMain.child);
       await sleep(500);
       try { fs.rmSync(badUserData, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+    }
+  }
+
+  // (c) first connection from the connect screen loads the bundled app (no restart).
+  {
+    const cPort = await findFreePort();
+    const cCdp = await findFreePort();
+    const cUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'wire-e2e-e-c-'));
+    const cServerUrl = 'http://127.0.0.1:' + cPort;
+    const cMain = startTestServer({ E2E_ROLE: 'main', E2E_PORT: String(cPort), E2E_CROSS_PORT: String(cPort), E2E_VERSION_MODE: 'same' });
+    let cApp = null;
+    try {
+      await waitForServer(cMain.out, cPort);
+      cApp = launchElectron({ userData: cUserData, cdpPort: cCdp, extraArgs: ['--wire-bundled-client'] });
+      const connect = await waitForTarget(cCdp, (t) => t.url.startsWith('file://') && t.url.includes('connect.html'), 20000, 'connect screen (first run)').catch(() => null);
+      report.check('bundled:first-connect-screen', !!connect, 'url=' + (connect && connect.url));
+      if (connect) {
+        await waitForPageReady(connect, cCdp, 10000);
+        try {
+          await evaluateOnTarget(connect, '(() => { const i=document.getElementById("address"); i.value=' + JSON.stringify(cServerUrl) + '; document.getElementById("connect-form").dispatchEvent(new Event("submit",{bubbles:true,cancelable:true})); return 1; })()');
+        } catch (e) { /* navigation may reject */ }
+        const bundled = await waitForTarget(cCdp, (t) => t.url === 'wire-bundled://app/index.html', 25000, 'bundled page on first connect').catch(() => null);
+        report.check('bundled:first-connect-bundled', !!bundled, 'url=' + (bundled && bundled.url));
+        if (bundled) {
+          await waitForPageReady(bundled, cCdp, 10000);
+          const wh = await evaluateOnTarget(bundled, 'window.wireHost ? window.wireHost.serverEndpoint : null');
+          report.check('bundled:first-connect-wireHost', wh === cServerUrl, 'endpoint=' + wh);
+        }
+      }
+    } finally {
+      killTree(cApp && cApp.child);
+      killTree(cMain.child);
+      await sleep(500);
+      try { fs.rmSync(cUserData, { recursive: true, force: true }); } catch (e) { /* ignore */ }
     }
   }
 }

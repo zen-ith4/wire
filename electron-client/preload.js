@@ -2,6 +2,21 @@
 
 const { contextBridge, ipcRenderer } = require('electron');
 
+// ---------------------------------------------------------------------------
+// Bundled mode: expose the server endpoint chosen on the connect screen.
+//
+// The value comes from main (process.argv additionalArguments set when the
+// window is created), never from the page, the URL or storage. It is frozen
+// and exposed through contextBridge, so the page cannot replace or mutate it.
+// It exists before any page script runs (preload executes first).
+// ---------------------------------------------------------------------------
+const WIRE_HOST_ARG_PREFIX = '--wire-server-endpoint=';
+const wireHostArg = (process.argv || []).find((a) => a.startsWith(WIRE_HOST_ARG_PREFIX));
+if (wireHostArg && window.location.protocol === 'wire-bundled:') {
+  const serverEndpoint = wireHostArg.slice(WIRE_HOST_ARG_PREFIX.length);
+  contextBridge.exposeInMainWorld('wireHost', Object.freeze({ serverEndpoint }));
+}
+
 // Only expose the connect-screen API when we're actually on the local
 // connect.html page (file:// protocol). If this preload script ever
 // runs alongside the remote website (it doesn't, by design — see

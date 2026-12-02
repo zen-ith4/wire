@@ -107,3 +107,19 @@ test('protocol: blocks wrong host', async () => {
   assert.equal(res.status, 404);
   cleanup(dir);
 });
+test('protocol: every response carries the CSP header (success and error)', async () => {
+  const dir = makePublicDir();
+  const csp = "default-src 'self'; connect-src 'self' https://wire.example.com wss://wire.example.com";
+  const handler = createProtocolHandler(dir, csp);
+  const urls = [
+    'wire-bundled://app/index.html',
+    'wire-bundled://app/missing.js',
+    'wire-bundled://app/../etc/passwd',
+    'wire-bundled://evil/index.html',
+  ];
+  for (const url of urls) {
+    const res = await handler({ url });
+    assert.equal(res.headers.get('content-security-policy'), csp, 'missing CSP on ' + url);
+  }
+  cleanup(dir);
+});

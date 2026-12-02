@@ -38,19 +38,21 @@ const MIME_TYPES = {
  */
 function createProtocolHandler(publicDir, cspHeader) {
   const resolvedPublicDir = path.resolve(publicDir);
+  // Every response, including 4xx/5xx, carries the app CSP.
+  const baseHeaders = cspHeader ? { 'Content-Security-Policy': cspHeader } : {};
 
   return async function handleProtocol(request) {
     const url = new URL(request.url);
 
     // Only serve from wire-bundled://app
     if (url.host !== 'app') {
-      return new Response('Not found', { status: 404 });
+      return new Response('Not found', { status: 404, headers: baseHeaders });
     }
 
     // Check raw URL for traversal before URL normalization
     const rawPath = request.url.replace(/^wire-bundled:\/\/[^/]+/, '');
     if (rawPath.includes('..') || rawPath.includes('\\') || rawPath.includes('%2e') || rawPath.includes('%2E')) {
-      return new Response('Path traversal blocked', { status: 403 });
+      return new Response('Path traversal blocked', { status: 403, headers: baseHeaders });
     }
 
     let filePath = url.pathname;
@@ -67,7 +69,7 @@ function createProtocolHandler(publicDir, cspHeader) {
     try {
       filePath = decodeURIComponent(filePath);
     } catch {
-      return new Response('Bad request', { status: 400 });
+      return new Response('Bad request', { status: 400, headers: baseHeaders });
     }
 
     // Path traversal protection
@@ -82,19 +84,19 @@ function createProtocolHandler(publicDir, cspHeader) {
       normalized.split(path.sep).some(seg => seg === '..') ||
       normalized.split('/').some(seg => seg === '..')
     ) {
-      return new Response('Path traversal blocked', { status: 403 });
+      return new Response('Path traversal blocked', { status: 403, headers: baseHeaders });
     }
 
     // Also check the raw filePath for encoded traversal
     if (filePath.includes('..') || filePath.includes('\\')) {
-      return new Response('Path traversal blocked', { status: 403 });
+      return new Response('Path traversal blocked', { status: 403, headers: baseHeaders });
     }
 
     const fullPath = path.resolve(resolvedPublicDir, normalized);
 
     // Ensure the resolved path is within publicDir
     if (!fullPath.startsWith(resolvedPublicDir + path.sep) && fullPath !== resolvedPublicDir) {
-      return new Response('Path traversal blocked', { status: 403 });
+      return new Response('Path traversal blocked', { status: 403, headers: baseHeaders });
     }
 
     // Check if file exists and is a file
@@ -102,11 +104,11 @@ function createProtocolHandler(publicDir, cspHeader) {
     try {
       stats = fs.statSync(fullPath);
     } catch {
-      return new Response('Not found', { status: 404 });
+      return new Response('Not found', { status: 404, headers: baseHeaders });
     }
 
     if (!stats.isFile()) {
-      return new Response('Not found', { status: 404 });
+      return new Response('Not found', { status: 404, headers: baseHeaders });
     }
 
     // Read and serve the file
@@ -117,14 +119,12 @@ function createProtocolHandler(publicDir, cspHeader) {
 
       const headers = {
         'Content-Type': contentType,
+        ...baseHeaders,
       };
-      if (cspHeader) {
-        headers['Content-Security-Policy'] = cspHeader;
-      }
 
       return new Response(content, { status: 200, headers });
     } catch {
-      return new Response('Internal error', { status: 500 });
+      return new Response('Internal error', { status: 500, headers: baseHeaders });
     }
   };
 }

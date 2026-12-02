@@ -32,6 +32,20 @@ const {
 const {
   createUnlockKeyHandlers,
 } = require('./identity-unlock-keys');
+const { buildCsp } = require('./csp');
+const { validateServerEndpoint } = require('./server-endpoint');
+
+// ---------------------------------------------------------------------------
+// Bundled mode (opt-in)
+//
+// Bundled mode is on ONLY when the app is started with the explicit switch
+// --wire-bundled-client. Without it the app behaves exactly as the current
+// server-loaded client. The endpoint is never taken from the page, the URL or
+// storage: it is the connect screen's validated choice, re-validated here.
+// ---------------------------------------------------------------------------
+const BUNDLED_MODE = process.argv.includes('--wire-bundled-client');
+const BUNDLED_APP_URL = 'wire-bundled://app/index.html';
+const WIRE_HOST_ARG_PREFIX = '--wire-server-endpoint=';
 
 // ---------------------------------------------------------------------------
 // E2E diagnostics
@@ -365,7 +379,21 @@ let mainWindow = null;
 // build.win.icon / build.linux.icon settings in package.json.
 const APP_ICON_PATH = path.join(__dirname, 'build', 'icon.png');
 
-function createMainWindow() {
+function createMainWindow({ additionalArguments, autoConnect = true } = {}) {
+  const webPreferences = {
+    // --- Secure Electron settings ---
+    contextIsolation: true,
+    nodeIntegration: false,
+    sandbox: true,
+    webviewTag: false,
+    preload: path.join(__dirname, 'preload.js'),
+  };
+  if (additionalArguments) {
+    // Bundled mode: the endpoint reaches the preload through argv, set by
+    // main when the window is created (never from the page/URL/storage).
+    webPreferences.additionalArguments = additionalArguments;
+  }
+
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 800,
@@ -375,14 +403,7 @@ function createMainWindow() {
     backgroundColor: '#060608',
     autoHideMenuBar: true,
     icon: APP_ICON_PATH,
-    webPreferences: {
-      // --- Secure Electron settings ---
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-      webviewTag: false,
-      preload: path.join(__dirname, 'preload.js'),
-    },
+    webPreferences,
   });
 
   mainWindow.once('ready-to-show', () => mainWindow.show());
@@ -436,7 +457,9 @@ function createMainWindow() {
     });
   });
 
-  showConnectScreen({ autoAttempt: true });
+  if (autoConnect) {
+    showConnectScreen({ autoAttempt: true });
+  }
 
   buildAppMenu();
 }
@@ -502,6 +525,75 @@ async function loadRemoteServer(serverUrl) {
         serverVersion,
       });
     }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Bundled mode (opt-in, --wire-bundled-client)
+// ---------------------------------------------------------------------------
+
+/** Visible, blocking error: never load the bundled app after a failure. */
+function showBundledError(message) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.loadFile(path.join(__dirname, 'renderer', 'connect.html'), {
+      query: { error: message },
+    });
+  }
+}
+
+/** Register the wire-bundled:// handler with the per-server CSP. */
+function registerBundledProtocol(cspHeader) {
+  const { createProtocolHandler } = require('./protocol-handler.js');
+  const publicDir = path.join(__dirname, 'public');
+  protocol.handle('wire-bundled', createProtocolHandler(publicDir, cspHeader));
+}
+
+async function startBundledMode() {
+  const { serverUrl } = loadConfig();
+
+  let endpoint;
+  try {
+    endpoint = validateServerEndpoint(serverUrl, { isPackaged: app.isPackaged });
+  } catch (err) {
+    // No/invalid saved endpoint: show the connect screen with the reason.
+    createMainWindow({ autoConnect: false });
+    showConnectScreen({ autoAttempt: false, errorMessage: err.message });
+    return;
+  }
+
+  createMainWindow({
+    additionalArguments: [WIRE_HOST_ARG_PREFIX + endpoint],
+    autoConnect: false,
+  });
+  currentServerOrigin = endpoint;
+
+  let csp;
+  try {
+    csp = buildCsp(endpoint, { isPackaged: app.isPackaged });
+  } catch (err) {
+    showBundledError('The server address is not usable: ' + err.message);
+    return;
+  }
+
+  try {
+    registerBundledProtocol(csp);
+  } catch (err) {
+    // Do not swallow: the app cannot work without its own origin.
+    showBundledError('Could not start the bundled client: ' + err.message);
+    return;
+  }
+
+  mainWindow.loadURL(BUNDLED_APP_URL);
+
+  // Non-fatal version notice, same as server-loaded mode.
+  const serverVersion = await checkServerVersion(endpoint);
+  if (!serverVersion) return;
+  const clientVersion = app.getVersion();
+  if (isNewerVersion(serverVersion, clientVersion) && mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('app-update:available', {
+      currentVersion: clientVersion,
+      serverVersion,
+    });
   }
 }
 
@@ -812,17 +904,11 @@ if (!gotSingleInstanceLock) {
       e2eLog('safe-storage-backend=' + selectedStorageBackend());
     }
 
-    createMainWindow();
-
-    // Register the wire-bundled:// protocol handler (Phase 4a).
-    // Serves a read-only copy of public/ shipped inside the app.
-    try {
-      const { createProtocolHandler } = require('./protocol-handler.js');
-      const publicDir = path.join(__dirname, 'public');
-      const cspHeader = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' https: wss:; font-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'";
-      protocol.handle('wire-bundled', createProtocolHandler(publicDir, cspHeader));
-    } catch (e) {
-      // Protocol handler not available (e.g., in test environment)
+    if (BUNDLED_MODE) {
+      startBundledMode();
+    } else {
+      // Server-loaded mode (default): exactly the current behaviour.
+      createMainWindow();
     }
 
     // Permission handlers (Phase 2, D6): allow only microphone for the
@@ -910,3 +996,6 @@ function setCurrentServerOriginForTest(origin) {
 
 module.exports.setCurrentServerOriginForTest = setCurrentServerOriginForTest;
 module.exports.isAllowedNavigationUrl = isAllowedNavigationUrl;
+module.exports.isBundledMode = () => BUNDLED_MODE;
+module.exports.BUNDLED_APP_URL = BUNDLED_APP_URL;
+module.exports.WIRE_HOST_ARG_PREFIX = WIRE_HOST_ARG_PREFIX;

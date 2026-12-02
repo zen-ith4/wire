@@ -299,7 +299,7 @@ function electronEnv(extraEnv) {
   return env;
 }
 
-function launchElectron({ userData, cdpPort, extraEnv, passwordStore }) {
+function launchElectron({ userData, cdpPort, extraEnv, passwordStore, extraArgs = [] }) {
   const args = [
     '--disable-gpu',
     '--disable-gpu-compositing',
@@ -314,6 +314,7 @@ function launchElectron({ userData, cdpPort, extraEnv, passwordStore }) {
     '--user-data-dir=' + userData,
   ];
   if (passwordStore) args.push('--password-store=' + passwordStore);
+  args.push(...extraArgs);
   args.push(MAIN_JS);
   const { cmd, args: fullArgs } = electronCommand(args);
   const child = spawn(cmd, fullArgs, {
@@ -732,13 +733,137 @@ async function sessionD(report) {
 }
 
 // ---------------------------------------------------------------------------
+// E. bundled mode (--wire-bundled-client)
+// ---------------------------------------------------------------------------
+
+async function sessionE(report) {
+  report.section('E. bundled mode (--wire-bundled-client)');
+
+  const appPort = await findFreePort();
+  const cdpPort = await findFreePort();
+  const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'wire-e2e-e-'));
+  const serverUrl = 'http://127.0.0.1:' + appPort;
+  fs.writeFileSync(path.join(userData, 'server-config.json'), JSON.stringify({ serverUrl }, null, 2));
+
+  const main = startTestServer({
+    E2E_ROLE: 'main',
+    E2E_PORT: String(appPort),
+    E2E_CROSS_PORT: String(appPort),
+    E2E_VERSION_MODE: 'same',
+  });
+  let app = null;
+
+  try {
+    await waitForServer(main.out, appPort);
+
+    app = launchElectron({
+      userData,
+      cdpPort,
+      passwordStore: process.env.E2E_PASSWORD_STORE || null,
+      extraArgs: ['--wire-bundled-client'],
+    });
+
+    const pageTarget = await waitForTarget(
+      cdpPort,
+      (t) => t.url === 'wire-bundled://app/index.html',
+      25000,
+      'bundled app page'
+    );
+    report.check('bundled:loads-bundled-origin', true, pageTarget.url);
+    await waitForPageReady(pageTarget, cdpPort, 10000);
+
+    // window.wireHost is frozen and equals the validated endpoint.
+    const wireHost = await evaluateOnTarget(
+      pageTarget,
+      '(() => { const w = window.wireHost; return w ? { endpoint: w.serverEndpoint, frozen: Object.isFrozen(w) } : null; })()'
+    );
+    report.check('bundled:wireHost-endpoint', !!wireHost && wireHost.endpoint === serverUrl, JSON.stringify(wireHost));
+    report.check('bundled:wireHost-frozen', !!wireHost && wireHost.frozen === true, 'frozen=' + (wireHost && wireHost.frozen));
+
+    // The page cannot replace it.
+    const tamper = await evaluateOnTarget(
+      pageTarget,
+      '(() => { try { window.wireHost = { serverEndpoint: "https://evil.example" }; } catch (e) {} ' +
+      'try { Object.defineProperty(window.wireHost, "serverEndpoint", { value: "https://evil.example" }); } catch (e) {} ' +
+      'return window.wireHost.serverEndpoint; })()'
+    );
+    report.check('bundled:wireHost-immutable', tamper === serverUrl, 'endpoint after tamper=' + tamper);
+
+    // Path traversal is refused by the protocol handler.
+    const traversal = await evaluateOnTarget(
+      pageTarget,
+      'fetch("wire-bundled://app/%2e%2e/etc/passwd").then((r) => r.status).catch((e) => "ERR:" + e)'
+    );
+    report.check('bundled:traversal-blocked', traversal === 403 || traversal === 404, 'status=' + traversal);
+
+    // In-window navigation to file:, another wire-bundled host and an external
+    // http(s) URL is cancelled; the bundled page stays.
+    for (const [name, url] of [
+      ['file', 'file:///etc/passwd'],
+      ['other-bundled-host', 'wire-bundled://evil/index.html'],
+      ['external', 'https://evil.example/'],
+    ]) {
+      try {
+        await evaluateOnTarget(pageTarget, '(() => { location.href = ' + JSON.stringify(url) + '; return 1; })()');
+      } catch (e) {
+        // navigation may reject as "navigated or closed"; that is fine
+      }
+      await sleep(800);
+      const still = await waitForTarget(cdpPort, (t) => t.url === 'wire-bundled://app/index.html', 3000, 'bundled page after ' + name).then(() => true).catch(() => false);
+      report.check('bundled:nav-blocked-' + name, still, 'url=' + url);
+    }
+
+    // The API traffic really goes to the server origin.
+    await waitFor(() => main.out.has('/api/'), 10000, 'an /api request on the server').catch(() => {});
+    report.check('bundled:api-to-server', main.out.has('/api/'), 'server saw /api');
+  } finally {
+    killTree(app && app.child);
+    killTree(main.child);
+    await sleep(800);
+    try { fs.rmSync(userData, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+  }
+
+  // Negative: an invalid (non-loopback http) endpoint is refused before anything loads.
+  {
+    const badPort = await findFreePort();
+    const badCdp = await findFreePort();
+    const badUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'wire-e2e-e-bad-'));
+    const badServerUrl = 'http://example.com';
+    fs.writeFileSync(path.join(badUserData, 'server-config.json'), JSON.stringify({ serverUrl: badServerUrl }, null, 2));
+    const badMain = startTestServer({ E2E_ROLE: 'main', E2E_PORT: String(badPort), E2E_CROSS_PORT: String(badPort), E2E_VERSION_MODE: 'same' });
+    let badApp = null;
+    try {
+      await waitForServer(badMain.out, badPort);
+      badApp = launchElectron({ userData: badUserData, cdpPort: badCdp, extraArgs: ['--wire-bundled-client'] });
+      const connectTarget = await waitForTarget(
+        badCdp,
+        (t) => t.url.startsWith('file://') && t.url.includes('connect.html'),
+        20000,
+        'connect screen with error'
+      );
+      await waitForPageReady(connectTarget, badCdp, 10000);
+      const errText = await evaluateOnTarget(connectTarget, 'document.getElementById("status-area")?.innerText || ""');
+      report.check('bundled:invalid-endpoint-error', /http only allowed|https/i.test(errText || ''), (errText || '').slice(0, 120));
+      report.check('bundled:invalid-endpoint-zero-requests', !badMain.out.has('/api/'), 'server saw no /api');
+      const loadedBundled = await waitForTarget(badCdp, (t) => t.url === 'wire-bundled://app/index.html', 2000, 'bundled app').then(() => true).catch(() => false);
+      report.check('bundled:invalid-endpoint-no-app', !loadedBundled, 'bundled app must not load');
+    } finally {
+      killTree(badApp && badApp.child);
+      killTree(badMain.child);
+      await sleep(500);
+      try { fs.rmSync(badUserData, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
 // main
 // ---------------------------------------------------------------------------
 
 async function main() {
   const report = makeReporter();
-  const all = { A: sessionA, B: sessionB, C: sessionC, D: sessionD };
-  const wanted = (process.env.E2E_SESSIONS || 'A,B,C,D').split(',').map((s) => s.trim().toUpperCase());
+  const all = { A: sessionA, B: sessionB, C: sessionC, D: sessionD, E: sessionE };
+  const wanted = (process.env.E2E_SESSIONS || 'A,B,C,D,E').split(',').map((s) => s.trim().toUpperCase());
   const sessions = wanted.map((k) => all[k]).filter(Boolean);
   let crashed = 0;
 

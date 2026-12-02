@@ -37,11 +37,21 @@ const mockElectron = {
     listenerCount: () => 0,
   },
   BrowserWindow: class {
-    constructor() {}
-    loadFile() { return promiseResolve(); }
-    loadURL() { return promiseResolve(); }
-    webContents = { send: noop, setWindowOpenHandler: noop, on: noop }
-    static getAllWindows() { return [] }
+    constructor(opts) {
+      this.opts = opts;
+      this.loadFileCalls = [];
+      this.loadURLCalls = [];
+      this.webContents = {
+        send: noop,
+        setWindowOpenHandler: noop,
+        on: noop,
+        loadURL: (...a) => this.loadURLCalls.push(a),
+      };
+      mockElectron.BrowserWindow.instances.push(this);
+    }
+    loadFile(...a) { this.loadFileCalls.push(a); return promiseResolve(); }
+    loadURL(...a) { this.loadURLCalls.push(a); return promiseResolve(); }
+    static getAllWindows() { return mockElectron.BrowserWindow.instances; }
     on() { return this; }
     once() { return this; }
     removeListener() { return this; }
@@ -55,6 +65,7 @@ const mockElectron = {
     removeMenu() {}
     setAutoHideMenuBar() {}
     isMenuBarAutoHide() { return false; }
+    isDestroyed() { return false; }
     setProgressBar() {}
     setRepresentedFilename() {}
     setDocumentEdited() {}
@@ -74,7 +85,19 @@ const mockElectron = {
     listeners: () => [],
     listenerCount: () => 0,
   },
-  net: {},
+  net: {
+    request: () => ({
+      on: noop,
+      abort: noop,
+      end: noop,
+      followRedirect: noop,
+    }),
+  },
+  protocol: {
+    registerSchemesAsPrivileged: noop,
+    handle: (scheme, handler) => { mockElectron.protocol.handlers.set(scheme, handler); },
+    handlers: new Map(),
+  },
   shell: {},
   Menu: { buildFromTemplate: noop, setApplicationMenu: noop },
   safeStorage: {
@@ -105,6 +128,7 @@ const mockElectron = {
 };
 
 mockElectron.ipcMain.handlers = handlers;
+mockElectron.BrowserWindow.instances = [];
 mockElectron.setV10Mode = setV10Mode;
 
 module.exports = mockElectron;

@@ -10,7 +10,7 @@
 #   e2e/run-with-keyring.sh            # 3 full runs (default)
 #   e2e/run-with-keyring.sh 1          # one run
 #
-# Every run executes sessions A,B,C,D. A/B/C use --password-store=gnome-libsecret;
+# Every run executes sessions A,B,C,D,E. A/B/C use --password-store=gnome-libsecret;
 # D always uses --password-store=basic to prove the no-keyring refusal.
 
 set -u
@@ -48,7 +48,7 @@ echo "[keyring] throwaway keyring unlocked (HOME=$HOME, runtime=$XDG_RUNTIME_DIR
 for i in $(seq 1 "$RUNS"); do
   echo ""
   echo "===== KEYRING RUN $i/$RUNS ====="
-  E2E_PASSWORD_STORE=gnome-libsecret E2E_SESSIONS=A,B,C,D \
+  E2E_PASSWORD_STORE=gnome-libsecret E2E_SESSIONS=A,B,C,D,E \
     timeout -k 10 1200 node "$HERE/run-e2e-test.js"
   rc=$?
   echo "===== KEYRING RUN $i/$RUNS exit=$rc ====="

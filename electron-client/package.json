@@ -30,6 +30,8 @@
       "identity-unlock-keys.js",
       "security-policy.js",
       "preload.js",
+      "csp.js",
+      "server-endpoint.js",
       "protocol-handler.js",
       "public/**/*",
       "renderer/**/*",

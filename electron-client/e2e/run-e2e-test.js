@@ -26,6 +26,7 @@ const TEST_SERVER_JS = path.join(__dirname, 'test-server.js');
 const SEED_JS = path.join(__dirname, 'seed-legacy-key.js');
 const PAGE_CHECKS = require('./page-checks.js');
 const NO_KEYRING_CHECKS = require('./no-keyring-checks.js');
+const { buildServerEnv } = require('./server-env.js');
 
 const LEGACY_USER = 'e2e-legacy-user';
 const LEGACY_KEY = 'e2e-legacy-key-123';
@@ -750,27 +751,7 @@ async function sessionE(report) {
   const startReal = async (clientUrl) => {
     const port = await findFreePort();
     const work = fs.mkdtempSync(path.join(os.tmpdir(), 'wire-e2e-real-'));
-    const dirs = {
-      db: path.join(work, 'db'), ud: path.join(work, 'user-data'), tmp: path.join(work, 'tmp'),
-      chat: path.join(work, 'chat-uploads'), dm: path.join(work, 'dm-uploads'),
-      group: path.join(work, 'group-uploads'), avatars: path.join(work, 'avatars'),
-      banners: path.join(work, 'banners'),
-    };
-    for (const d of Object.values(dirs)) fs.mkdirSync(d, { recursive: true });
-    const env = {
-      ...process.env,
-      NODE_ENV: 'development', PORT: String(port), HOST: '127.0.0.1',
-      SETUP_COMPLETED: 'true', GROUPS_ENABLED: 'true', EMAIL_ENABLED: 'false',
-      CSP_ENFORCE: 'false', ALLOWED_SUBNET: '127.0.0.1/32',
-      DEFAULT_ADMIN_USER: '', DEFAULT_ADMIN_PASS: '',
-      DB_PATH: path.join(dirs.db, 'wire.db'), USER_DATA_ROOT: dirs.ud, TMPDIR: dirs.tmp,
-      CHAT_UPLOAD_DIR: dirs.chat, DM_UPLOAD_DIR: dirs.dm, GROUP_UPLOAD_DIR: dirs.group,
-      AVATAR_DIR: dirs.avatars, BANNER_DIR: dirs.banners,
-      JWT_SECRET: 'e2e-bundled-jwt-secret-0123456789abcdef0123456789abcdef',
-      EMAIL_VERIFICATION_SECRET: 'e2e-bundled-email-secret-0123456789abcdef0123456789abcdef',
-      CLIENT_URL: clientUrl, USE_HTTPS: 'false',
-    };
-    delete env.WAYLAND_DISPLAY;
+    const { env } = buildServerEnv({ port, clientUrl, work });
     const child = spawn(process.execPath, ['server.js'], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
     let log = '';
     child.stdout.on('data', (d) => { log += d; });
@@ -805,6 +786,38 @@ async function sessionE(report) {
       }
     };
     setTimeout(() => { try { ws.close(); } catch (e) { /* ignore */ } resolve(reqs); }, ms);
+  });
+
+  // Capture /socket.io HTTP requests AND responses (Origin request header +
+  // Access-Control-Allow-Origin response header) for the polling-only check.
+  // The Origin header is not surfaced by requestWillBeSent for XHR/fetch; it
+  // arrives in requestWillBeSentExtraInfo, correlated by requestId.
+  const captureHttp = (wsUrl, ms) => new Promise((resolve) => {
+    const reqs = [];
+    const originByReqId = new Map();
+    let ws;
+    try { ws = new WebSocket(wsUrl); } catch (e) { resolve(reqs); return; }
+    ws.onopen = () => { try { ws.send(JSON.stringify({ id: 1, method: 'Network.enable' })); } catch (e) { /* ignore */ } };
+    ws.onmessage = (ev) => {
+      let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
+      if (m.method === 'Network.requestWillBeSent') {
+        const r = m.params.request || {};
+        if (r.url && r.url.includes('/socket.io/')) reqs.push({ kind: 'request', requestId: m.params.requestId, url: r.url, type: m.params.type || null });
+      } else if (m.method === 'Network.requestWillBeSentExtraInfo') {
+        const h = m.params.headers || {};
+        const origin = h.Origin || h.origin || null;
+        if (origin) originByReqId.set(m.params.requestId, origin);
+      } else if (m.method === 'Network.responseReceived') {
+        const r = m.params.response || {};
+        const h = r.headers || {};
+        if (r.url && r.url.includes('/socket.io/')) reqs.push({ kind: 'response', requestId: m.params.requestId, url: r.url, acao: h['Access-Control-Allow-Origin'] || h['access-control-allow-origin'] || null, status: r.status });
+      }
+    };
+    setTimeout(() => {
+      try { ws.close(); } catch (e) { /* ignore */ }
+      for (const r of reqs) { if (r.kind === 'request') r.origin = originByReqId.get(r.requestId) || null; }
+      resolve(reqs);
+    }, ms);
   });
 
   const waitConnectReady = async (target, cdp) => {
@@ -1050,6 +1063,74 @@ async function sessionE(report) {
       try { fs.rmSync(cUserData, { recursive: true, force: true }); } catch (e) { /* ignore */ }
     }
   }
+
+  // ---- CLIENT_URL unset (''): bundled socket uses websocket; polling-only is
+  // observed with Origin + ACAO (a missing observation is a FAIL, never a SKIP) ----
+  {
+    const serverU = await startReal(''); // CLIENT_URL unset, represented as ''
+    const uCdp = await findFreePort();
+    const uUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'wire-e2e-e-u-'));
+    fs.writeFileSync(path.join(uUserData, 'server-config.json'), JSON.stringify({ serverUrl: serverU.origin }, null, 2));
+    let uApp = null;
+    try {
+      uApp = launchElectron({ userData: uUserData, cdpPort: uCdp, extraArgs: ['--wire-bundled-client'] });
+      const uTarget = await waitForTarget(uCdp, (t) => t.url === 'wire-bundled://app/index.html', 25000, 'bundled page (CLIENT_URL unset)').catch(() => null);
+      report.check('bundled-unset:loads', !!uTarget, 'url=' + (uTarget && uTarget.url));
+      if (uTarget) {
+        await waitForPageReady(uTarget, uCdp, 10000);
+        const uUname = 'eu' + Date.now().toString(36);
+        const setVu = (sel, val) => evaluateOnTarget(uTarget, '(() => { const e=document.querySelector(' + JSON.stringify(sel) + '); if(!e) return false; e.value=' + JSON.stringify(val) + '; e.dispatchEvent(new Event("input",{bubbles:true})); return true; })()');
+        await evaluateOnTarget(uTarget, 'document.getElementById("switch-auth")?.click()').catch(() => {});
+        await waitFor(() => evaluateOnTarget(uTarget, "!!document.getElementById('auth-email')").then((v) => v === true), 10000, 'register form').catch(() => {});
+        await setVu('#auth-username', uUname);
+        await setVu('#auth-email', uUname + '@example.com');
+        await setVu('#auth-password', 'E2ePass1234!');
+        await setVu('#auth-password-confirm', 'E2ePass1234!');
+        await evaluateOnTarget(uTarget, 'document.getElementById("auth-form")?.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}))').catch(() => {});
+        const regU = await waitFor(() => evaluateOnTarget(uTarget, "!!document.querySelector('.nav-link')").then((v) => v === true), 40000, 'main UI after register (unset)').then(() => true).catch(() => false);
+        report.check('bundled-unset:register', regU, 'user=' + uUname);
+
+        // Default socket (the app's own) must use the websocket transport.
+        const sockU = await waitFor(async () => {
+          const v = await evaluateOnTarget(uTarget, `(async () => { try { const m = await import('/js/core/socket.js'); const s = m.getSocket(); return { connected: !!(s && s.connected), transport: s && s.io && s.io.engine ? s.io.engine.transport.name : null }; } catch (e) { return { error: String(e) }; } })()`).catch((e) => ({ error: String(e) }));
+          return v && v.connected ? v : null;
+        }, 30000, 'socket connect (unset)').then((v) => v).catch(() => ({ connected: false }));
+        report.check('bundled-unset:socketio-connected', !!(sockU && sockU.connected), JSON.stringify(sockU));
+        report.check('bundled-unset:transport-websocket', !!(sockU && sockU.transport === 'websocket'), 'transport=' + (sockU && sockU.transport));
+
+        // Polling-only: a fresh socket.io connection forced onto polling. Capture
+        // the /socket.io request Origin and response ACAO over CDP.
+        const httpCapP = captureHttp(uTarget.webSocketDebuggerUrl, 15000);
+        const pollRes = await evaluateOnTarget(uTarget, `(async () => {
+          try {
+            const { io } = await import('/js/vendor/socket.io-client.js');
+            const token = Object.keys(localStorage).filter(k => k.startsWith('token::')).map(k => localStorage.getItem(k))[0];
+            const s = io(${JSON.stringify(serverU.origin)}, { transports: ['polling'], reconnection: false, forceNew: true, auth: { token } });
+            const ok = await new Promise((res) => { s.on('connect', () => res(true)); s.on('connect_error', () => res(false)); setTimeout(() => res(false), 8000); });
+            s.close();
+            return ok;
+          } catch (e) { return 'err:' + e; }
+        })()`).catch((e) => 'probe-error:' + e);
+        const httpReqs = await httpCapP;
+        const pollReq = httpReqs.find((r) => r.kind === 'request' && r.url && r.url.includes('/socket.io/'));
+        const pollResp = httpReqs.find((r) => r.kind === 'response' && r.url && r.url.includes('/socket.io/'));
+        report.check('bundled-unset:polling-connected', pollRes === true, 'polling connect=' + pollRes);
+        if (pollReq && pollResp) {
+          report.check('bundled-unset:polling-origin-observed', pollReq.origin === 'wire-bundled://app', 'origin=' + pollReq.origin + ' url=' + pollReq.url);
+          report.check('bundled-unset:polling-acao-observed', pollResp.acao === 'wire-bundled://app', 'acao=' + pollResp.acao + ' status=' + pollResp.status);
+        } else {
+          // The request/response was NOT observed: this is a FAIL, never a SKIP.
+          report.check('bundled-unset:polling-origin-observed', false, 'request not observed: req=' + JSON.stringify(pollReq) + ' resp=' + JSON.stringify(pollResp));
+          report.check('bundled-unset:polling-acao-observed', false, 'response not observed: resp=' + JSON.stringify(pollResp));
+        }
+      }
+    } finally {
+      try { await uApp && uApp.child && uApp.child.kill('SIGKILL'); } catch (e) { /* ignore */ }
+      await serverU.stop();
+      await sleep(400);
+      try { fs.rmSync(uUserData, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1101,27 +1182,13 @@ async function sessionF(report) {
   const startReal = async (clientUrl) => {
     const port = await findFreePort();
     const work = fs.mkdtempSync(path.join(os.tmpdir(), 'wire-e2e-f-'));
-    const dirs = {
-      db: path.join(work, 'db'), ud: path.join(work, 'user-data'), tmp: path.join(work, 'tmp'),
-      chat: path.join(work, 'chat-uploads'), dm: path.join(work, 'dm-uploads'),
-      group: path.join(work, 'group-uploads'), avatars: path.join(work, 'avatars'),
-      banners: path.join(work, 'banners'),
-    };
-    for (const d of Object.values(dirs)) fs.mkdirSync(d, { recursive: true });
-    const env = {
-      ...process.env,
-      NODE_ENV: 'development', PORT: String(port), HOST: '127.0.0.1',
-      SETUP_COMPLETED: 'true', GROUPS_ENABLED: 'true', EMAIL_ENABLED: 'false',
-      CSP_ENFORCE: 'false', ALLOWED_SUBNET: '127.0.0.1/32',
-      DEFAULT_ADMIN_USER: '', DEFAULT_ADMIN_PASS: '',
-      DB_PATH: path.join(dirs.db, 'wire.db'), USER_DATA_ROOT: dirs.ud, TMPDIR: dirs.tmp,
-      CHAT_UPLOAD_DIR: dirs.chat, DM_UPLOAD_DIR: dirs.dm, GROUP_UPLOAD_DIR: dirs.group,
-      AVATAR_DIR: dirs.avatars, BANNER_DIR: dirs.banners,
-      JWT_SECRET: 'e2e-f-jwt-secret-0123456789abcdef0123456789abcdef',
-      EMAIL_VERIFICATION_SECRET: 'e2e-f-email-secret-0123456789abcdef0123456789abcdef',
-      CLIENT_URL: clientUrl, USE_HTTPS: 'false',
-    };
-    delete env.WAYLAND_DISPLAY;
+    const { env } = buildServerEnv({
+      port, clientUrl, work,
+      extraEnv: {
+        JWT_SECRET: 'e2e-f-jwt-secret-0123456789abcdef0123456789abcdef',
+        EMAIL_VERIFICATION_SECRET: 'e2e-f-email-secret-0123456789abcdef0123456789abcdef',
+      },
+    });
     const child = spawn(process.execPath, ['server.js'], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
     let log = '';
     child.stdout.on('data', (d) => { log += d; });

@@ -736,10 +736,19 @@ comes from bundling the client at all.
   reflects the request Origin; `credentials:false` means no
   `Access-Control-Allow-Credentials` is ever sent. This already works for the bundled
   origin — **no server change is needed** for the HTTP middleware.
-- `config/socket.js:19-21`: Socket.IO uses `origin: process.env.CLIENT_URL || false`. With
-  `CLIENT_URL` unset (`false`), the polling fallback has no CORS headers. For the bundled
-  origin, either set `CLIENT_URL` to the bundled origin or configure Socket.IO CORS to
-  allow `wire-bundled://app` only — **not** `origin: true` (which would reflect any origin).
+- `config/socket.js:19,32-46`: Socket.IO CORS is `origin: allowedSocketOrigins(process.env.CLIENT_URL)`
+  (`config/socket.js:46`). `allowedSocketOrigins()` (`config/socket.js:32`) always includes
+  the bundled origin `wire-bundled://app` (`BUNDLED_APP_ORIGIN`, `config/socket.js:19`) and adds
+  `CLIENT_URL` only when it is a non-empty string that is not already the bundled origin. So with
+  `CLIENT_URL` unset the bundled origin is **still allowed** (the earlier `origin: process.env.CLIENT_URL || false`,
+  which left the polling fallback with no CORS headers, is gone). It is deliberately **not** `origin: true`,
+  which would reflect any origin: hostile origins get no `Access-Control-Allow-Origin`.
+  **Proof (token/origin comparison):** `tests/socket-cors-bundled.test.mjs` T1 (CLIENT_URL unset → bundled
+  origin gets ACAO), T2 (CLIENT_URL set → both allowed), T3 (hostile origins → no ACAO), T4 (authenticated
+  polling-only connects with a valid session token; a bad token is refused), T5 (a `.env` `CLIENT_URL` does
+  not leak through `CLIENT_URL=''`), T6 (explicit `CLIENT_URL` wins over `.env`); and the bundled E2E
+  `bundled-unset:*` checks (default socket transport `websocket`; polling-only request observed with
+  `Origin: wire-bundled://app` and `Access-Control-Allow-Origin: wire-bundled://app`).
 
 ---
 

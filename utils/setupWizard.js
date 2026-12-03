@@ -430,15 +430,15 @@ class SetupWizard {
                 console.log(`  ${tlsFingerprint}\n`);
 
                 console.log(
-                    'Give this fingerprint to anyone connecting with the'
+                    'The fingerprint is printed for the operator\'s reference.'
                 );
 
                 console.log(
-                    'Electron client - it lets them verify the server on'
+                    'A self-signed certificate is not supported by the desktop'
                 );
 
                 console.log(
-                    'first connect without installing anything (see GUIDE.md).'
+                    'app yet (see GUIDE.md).'
                 );
 
                 console.log(

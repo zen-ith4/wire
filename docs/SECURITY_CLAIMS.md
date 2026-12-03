@@ -65,10 +65,25 @@ for completeness, not as a live revocation path.
 
 **Claim A (isolation).** Two servers A and B loaded in the bundled client use
 different session partitions (`persist:wire-server:<sha256(origin)>`,
-`electron-client/server-session.js:22-25`), so localStorage and IndexedDB are
-isolated: after logging in on A and switching to B, B sees none of A's `token::`
-records or IndexedDB, and returning to A shows A's data unchanged
-(`electron-client/e2e/run-e2e-test.js` session F, `partitionF:*`).
+`electron-client/server-session.js:22-25`; the window's `webPreferences.partition`
+is set from it at `electron-client/main.js:402-406`). Per partition: the protocol
+handler is registered once (`electron-client/server-session.js:56`,
+`ses.protocol.handle('wire-bundled', …)`); the permission handlers are per
+partition (`electron-client/server-session.js:59` request, `:65` check); and the
+CSP is per partition (`electron-client/server-session.js:51-52` buildCsp/cspFn,
+delivered in the protocol handler's response headers at `:56`). So localStorage
+and IndexedDB are isolated: after logging in on A and switching to B, B sees none
+of A's `token::` records or IndexedDB, and returning to A shows A's data
+unchanged. **Tests (named, `electron-client/e2e/run-e2e-test.js` session F):**
+`partitionF:A-token-exists`, `partitionF:A-indexedDB-exists`,
+`partitionF:A-marker-value`, `partitionF:B-no-A-token`,
+`partitionF:B-no-A-indexedDB`, `partitionF:B-own-token-present`,
+`partitionF:B-own-marker-present`, `partitionF:return-to-A`,
+`partitionF:A-token-still-there`, `partitionF:A-marker-still-there`,
+`partitionF:A-indexedDB-still-there`, `partitionF:A-no-B-token`,
+`partitionF:A-no-B-marker`, plus the per-partition CSP fetch checks
+`partitionF:A-csp-own-origin-loads`, `partitionF:A-csp-fetch-B-blocked`,
+`partitionF:B-csp-own-origin-loads`, `partitionF:B-csp-fetch-A-blocked`.
 **Limit:** this claim covers localStorage and IndexedDB only. **Cookies were
 not investigated** and are not part of this claim.
 

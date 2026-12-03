@@ -18,7 +18,7 @@ function setV10Mode(enabled) {
 
 const mockElectron = {
   app: {
-    getPath: () => '/tmp/fake-user-data',
+    getPath: (name) => '/tmp/fake-user-data',
     getVersion: () => '1.0.0-test',
     getName: () => 'Wire',
     isPackaged: false,
@@ -35,6 +35,13 @@ const mockElectron = {
     emit: noop,
     listeners: () => [],
     listenerCount: () => 0,
+  },
+  Menu: { buildFromTemplate: noop, setApplicationMenu: noop },
+  safeStorage: {
+    getSelectedStorageBackend: () => 'basic_text',
+    isAsyncEncryptionAvailable: async () => true,
+    encryptStringAsync: async (plain) => Buffer.from('enc:' + String(plain)),
+    decryptStringAsync: async (buf) => ({ result: Buffer.from(String(buf).slice(4)), shouldReEncrypt: false }),
   },
   BrowserWindow: class {
     constructor(opts) {
@@ -110,32 +117,42 @@ const mockElectron = {
     handle: (scheme, handler) => { mockElectron.protocol.handlers.set(scheme, handler); },
     handlers: new Map(),
   },
-  shell: {},
-  Menu: { buildFromTemplate: noop, setApplicationMenu: noop },
-  safeStorage: {
-    isAsyncEncryptionAvailable: async () => true,
-    encryptStringAsync: async (plain) => {
-      const payload = v10Mode
-        ? Buffer.from('v10|' + String(plain), 'utf8')
-        : Buffer.from('enc:' + String(plain), 'utf8');
-      return payload;
-    },
-    decryptStringAsync: async (buf) => {
-      const s = String(buf);
-      const sep = s.indexOf(':');
-      return { result: Buffer.from(s.slice(sep + 1)), shouldReEncrypt: false };
-    },
-    getSelectedStorageBackend: () => 'basic_text',
-  },
   Notification: {},
   session: {
     defaultSession: {
       setPermissionRequestHandler: noop,
       setPermissionCheckHandler: noop,
+      protocol: { handle: noop, handlers: new Map() },
     },
     setPermissionRequestHandler: noop,
     setPermissionCheckHandler: noop,
-    fromPartition: () => ({ setPermissionRequestHandler: noop, setPermissionCheckHandler: noop }),
+    fromPartition: (name) => {
+      const sess = {
+        setPermissionRequestHandler: noop,
+        setPermissionCheckHandler: noop,
+        protocol: {
+          handle: (scheme, handler) => {
+            sess.protocol.handlers.set(scheme, handler);
+            mockElectron.session._fromPartitionData.handlers.set(scheme, handler);
+            const resolver = mockElectron.session._fromPartitionData.readyResolvers.get(sess.partitionName);
+            if (resolver) resolver();
+          },
+          handlers: new Map(),
+        },
+        partitionName: name,
+      };
+      mockElectron.session._fromPartitionData.sessions.set(name, sess);
+      mockElectron.session._fromPartitionData.readyPromises.set(name, new Promise((resolve) => {
+        mockElectron.session._fromPartitionData.readyResolvers.set(name, resolve);
+      }));
+      return sess;
+    },
+    _fromPartitionData: {
+      sessions: new Map(),
+      handlers: new Map(),
+      readyPromises: new Map(),
+      readyResolvers: new Map(),
+    },
   },
 };
 

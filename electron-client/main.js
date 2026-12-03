@@ -34,6 +34,12 @@ const {
 } = require('./identity-unlock-keys');
 const { buildCsp } = require('./csp');
 const { validateServerEndpoint } = require('./server-endpoint');
+const {
+  partitionNameForServer,
+  configureServerSession,
+  getServerSession,
+  clearSessionRegistry,
+} = require('./server-session.js');
 
 // ---------------------------------------------------------------------------
 // Bundled mode (opt-in)
@@ -379,7 +385,7 @@ let mainWindow = null;
 // build.win.icon / build.linux.icon settings in package.json.
 const APP_ICON_PATH = path.join(__dirname, 'build', 'icon.png');
 
-function createMainWindow({ additionalArguments, autoConnect = true } = {}) {
+function createMainWindow({ additionalArguments, autoConnect = true, partition } = {}) {
   const webPreferences = {
     // --- Secure Electron settings ---
     contextIsolation: true,
@@ -392,6 +398,9 @@ function createMainWindow({ additionalArguments, autoConnect = true } = {}) {
     // Bundled mode: the endpoint reaches the preload through argv, set by
     // main when the window is created (never from the page/URL/storage).
     webPreferences.additionalArguments = additionalArguments;
+  }
+  if (partition) {
+    webPreferences.partition = partition;
   }
 
   mainWindow = new BrowserWindow({
@@ -541,18 +550,6 @@ function showBundledError(message) {
   }
 }
 
-/** Register the wire-bundled:// handler once; the CSP is read per request. */
-let bundledProtocolRegistered = false;
-let currentCsp = null;
-
-function registerBundledProtocol() {
-  if (bundledProtocolRegistered) return;
-  const { createProtocolHandler } = require('./protocol-handler.js');
-  const publicDir = path.join(__dirname, 'public');
-  protocol.handle('wire-bundled', createProtocolHandler(publicDir, () => currentCsp));
-  bundledProtocolRegistered = true;
-}
-
 /** The app origin trusted in bundled mode (design §10.1). */
 const BUNDLED_APP_ORIGIN = 'wire-bundled://app';
 
@@ -562,19 +559,15 @@ function bundledAppOrigin() {
 }
 
 /**
- * (Re)create the bundled window for `endpoint`: new additionalArguments,
- * new CSP, no trace of the previous server.
+ * (Re)create the bundled window for `endpoint`: new partition, new CSP,
+ * no trace of the previous server.
  */
 async function startBundledWindow(endpoint) {
   currentServerOrigin = endpoint;
 
-  try {
-    currentCsp = buildCsp(endpoint, { isPackaged: app.isPackaged });
-  } catch (err) {
-    currentCsp = null;
-    showBundledError('The server address is not usable: ' + err.message);
-    return;
-  }
+  // Create the partition for this server.
+  const partition = partitionNameForServer(endpoint);
+  const ses = session.fromPartition(partition);
 
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.close();
@@ -584,14 +577,14 @@ async function startBundledWindow(endpoint) {
   createMainWindow({
     additionalArguments: [WIRE_HOST_ARG_PREFIX + endpoint],
     autoConnect: false,
+    partition,
   });
 
+  // Configure the session for this server (protocol handler, CSP, permissions).
   try {
-    registerBundledProtocol();
+    configureServerSession(ses, endpoint, app.isPackaged);
   } catch (err) {
-    // Do not swallow: the app cannot work without its own origin.
-    currentCsp = null;
-    showBundledError('Could not start the bundled client: ' + err.message);
+    showBundledError('Could not configure server session: ' + err.message);
     return;
   }
 
@@ -954,67 +947,74 @@ if (!gotSingleInstanceLock) {
     // server origin main frame, since both worked before Phase 2 and are
     // used by the web UI. Both request and check handlers implement the
     // same rule so a request handler alone cannot be bypassed.
-    const ses = session.defaultSession;
-    ses.setPermissionRequestHandler((webContents, permission, callback, details) => {
-      const allowed =
-        currentServerOrigin &&
-        isPermissionAllowed(permission, details, currentServerOrigin, bundledAppOrigin());
-      if (e2eLoggingEnabled()) {
-        console.log(
-          '[e2e] permission-request ' + permission +
-          ' allowed=' + !!allowed +
-          ' mainFrame=' + (details && details.isMainFrame) +
-          ' mediaTypes=' + JSON.stringify((details && details.mediaTypes) || []) +
-          ' origin=' + (details && details.requestingUrl ? describeOrigin(details.requestingUrl) : 'none')
-        );
-      }
-      callback(!!allowed);
-    });
-    ses.setPermissionCheckHandler((webContents, permission, requestingOrigin, details) => {
-      if (!currentServerOrigin) return false;
-      try {
-        const origin = originKey(requestingOrigin);
-        const decide = () => {
-          const isBundledApp = !!bundledAppOrigin() && origin === bundledAppOrigin();
-          if (bundledAppOrigin()) {
-            if (!isBundledApp) return false;
-          } else if (origin !== currentServerOrigin) {
-            return false;
-          }
-          if (details && details.isMainFrame === false) return false;
-
-          // The check handler receives details.mediaType ('audio' | 'video' |
-          // 'unknown'), so media can be decided here consistently with the
-          // request handler: microphone only, never camera.
-          if (permission === 'media') {
-            return !!details && details.mediaType === 'audio';
-          }
-          // Same narrow list as isPermissionAllowed(): clipboard write only
-          // (clipboard-read is intentionally NOT granted), and fullscreen.
-          if (
-            permission === 'clipboard-write' ||
-            permission === 'clipboard-sanitized-write' ||
-            permission === 'fullscreen'
-          ) {
-            return true;
-          }
-          return false;
-        };
-        const allowed = decide();
+    if (BUNDLED_MODE) {
+      // In bundled mode, permission handlers are configured per-session
+      // in server-session.js for each server's partition.
+      // The default session is not used for bundled content.
+    } else {
+      // Server-loaded mode: use the default session.
+      const ses = session.defaultSession;
+      ses.setPermissionRequestHandler((webContents, permission, callback, details) => {
+        const allowed =
+          currentServerOrigin &&
+          isPermissionAllowed(permission, details, currentServerOrigin, bundledAppOrigin());
         if (e2eLoggingEnabled()) {
           console.log(
-            '[e2e] permission-check ' + permission +
-            ' allowed=' + allowed +
-            ' mediaType=' + (details && details.mediaType) +
+            '[e2e] permission-request ' + permission +
+            ' allowed=' + !!allowed +
             ' mainFrame=' + (details && details.isMainFrame) +
-            ' origin=' + origin
+            ' mediaTypes=' + JSON.stringify((details && details.mediaTypes) || []) +
+            ' origin=' + (details && details.requestingUrl ? describeOrigin(details.requestingUrl) : 'none')
           );
         }
-        return allowed;
-      } catch {
-        return false;
-      }
-    });
+        callback(!!allowed);
+      });
+      ses.setPermissionCheckHandler((webContents, permission, requestingOrigin, details) => {
+        if (!currentServerOrigin) return false;
+        try {
+          const origin = originKey(requestingOrigin);
+          const decide = () => {
+            const isBundledApp = !!bundledAppOrigin() && origin === bundledAppOrigin();
+            if (bundledAppOrigin()) {
+              if (!isBundledApp) return false;
+            } else if (origin !== currentServerOrigin) {
+              return false;
+            }
+            if (details && details.isMainFrame === false) return false;
+
+            // The check handler receives details.mediaType ('audio' | 'video' |
+            // 'unknown'), so media can be decided here consistently with the
+            // request handler: microphone only, never camera.
+            if (permission === 'media') {
+              return !!details && details.mediaType === 'audio';
+            }
+            // Same narrow list as isPermissionAllowed(): clipboard write only
+            // (clipboard-read is intentionally NOT granted), and fullscreen.
+            if (
+              permission === 'clipboard-write' ||
+              permission === 'clipboard-sanitized-write' ||
+              permission === 'fullscreen'
+            ) {
+              return true;
+            }
+            return false;
+          };
+          const allowed = decide();
+          if (e2eLoggingEnabled()) {
+            console.log(
+              '[e2e] permission-check ' + permission +
+              ' allowed=' + allowed +
+              ' mediaType=' + (details && details.mediaType) +
+              ' mainFrame=' + (details && details.isMainFrame) +
+              ' origin=' + origin
+            );
+          }
+          return allowed;
+        } catch {
+          return false;
+        }
+      });
+    }
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createMainWindow();
@@ -1040,3 +1040,6 @@ module.exports.isAllowedNavigationUrl = isAllowedNavigationUrl;
 module.exports.isBundledMode = () => BUNDLED_MODE;
 module.exports.BUNDLED_APP_URL = BUNDLED_APP_URL;
 module.exports.WIRE_HOST_ARG_PREFIX = WIRE_HOST_ARG_PREFIX;
+module.exports.partitionNameForServer = partitionNameForServer;
+module.exports.getServerSession = getServerSession;
+module.exports.clearSessionRegistry = clearSessionRegistry;

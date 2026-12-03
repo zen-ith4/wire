@@ -31,6 +31,7 @@
       "security-policy.js",
       "preload.js",
       "csp.js",
+      "server-session.js",
       "server-endpoint.js",
       "protocol-handler.js",
       "public/**/*",

@@ -1051,8 +1051,8 @@ async function sessionE(report) {
 
 async function main() {
   const report = makeReporter();
-  const all = { A: sessionA, B: sessionB, C: sessionC, D: sessionD, E: sessionE };
-  const wanted = (process.env.E2E_SESSIONS || 'A,B,C,D,E').split(',').map((s) => s.trim().toUpperCase());
+  const all = { A: sessionA, B: sessionB, C: sessionC, D: sessionD, E: sessionE, F: sessionF };
+  const wanted = (process.env.E2E_SESSIONS || 'A,B,C,D,E,F').split(',').map((s) => s.trim().toUpperCase());
   const sessions = wanted.map((k) => all[k]).filter(Boolean);
   let crashed = 0;
 
@@ -1082,3 +1082,125 @@ main().catch((err) => {
   console.error('[harness] fatal:', err);
   process.exit(1);
 });
+
+// ---------------------------------------------------------------------------
+// F. two servers, one window at a time, per-server partitions (Stage 1, D3)
+// ---------------------------------------------------------------------------
+
+async function sessionF(report) {
+  report.section('F. per-server session partitions (bundled mode, D3)');
+
+  const ROOT = path.resolve(__dirname, '..', '..');
+  const startReal = async (clientUrl) => {
+    const port = await findFreePort();
+    const work = fs.mkdtempSync(path.join(os.tmpdir(), 'wire-e2e-f-'));
+    const dirs = {
+      db: path.join(work, 'db'), ud: path.join(work, 'user-data'), tmp: path.join(work, 'tmp'),
+      chat: path.join(work, 'chat-uploads'), dm: path.join(work, 'dm-uploads'),
+      group: path.join(work, 'group-uploads'), avatars: path.join(work, 'avatars'),
+      banners: path.join(work, 'banners'),
+    };
+    for (const d of Object.values(dirs)) fs.mkdirSync(d, { recursive: true });
+    const env = {
+      ...process.env,
+      NODE_ENV: 'development', PORT: String(port), HOST: '127.0.0.1',
+      SETUP_COMPLETED: 'true', GROUPS_ENABLED: 'true', EMAIL_ENABLED: 'false',
+      CSP_ENFORCE: 'false', ALLOWED_SUBNET: '127.0.0.1/32',
+      DEFAULT_ADMIN_USER: '', DEFAULT_ADMIN_PASS: '',
+      DB_PATH: path.join(dirs.db, 'wire.db'), USER_DATA_ROOT: dirs.ud, TMPDIR: dirs.tmp,
+      CHAT_UPLOAD_DIR: dirs.chat, DM_UPLOAD_DIR: dirs.dm, GROUP_UPLOAD_DIR: dirs.group,
+      AVATAR_DIR: dirs.avatars, BANNER_DIR: dirs.banners,
+      JWT_SECRET: 'e2e-f-jwt-secret-0123456789abcdef0123456789abcdef',
+      EMAIL_VERIFICATION_SECRET: 'e2e-f-email-secret-0123456789abcdef0123456789abcdef',
+      CLIENT_URL: clientUrl, USE_HTTPS: 'false',
+    };
+    delete env.WAYLAND_DISPLAY;
+    const child = spawn(process.execPath, ['server.js'], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let log = '';
+    child.stdout.on('data', (d) => { log += d; });
+    child.stderr.on('data', (d) => { log += d; });
+    const origin = 'http://127.0.0.1:' + port;
+    const up = await waitFor(async () => {
+      try { return (await fetch(origin + '/api/version')).ok; } catch (e) { return false; }
+    }, 30000, 'real wire server on ' + origin).then(() => true).catch(() => false);
+    if (!up) { child.kill('SIGKILL'); throw new Error('real wire server did not start: ' + log.slice(-400)); }
+    return { origin, child, log: () => log, stop: async () => { try { child.kill('SIGTERM'); } catch (e) {} } };
+  };
+
+  const serverA = await startReal('wire-bundled://app');
+  const serverB = await startReal('wire-bundled://app');
+  const cdpPort = await findFreePort();
+  const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'wire-e2e-f-ud-'));
+  fs.writeFileSync(path.join(userData, 'server-config.json'), JSON.stringify({ serverUrl: serverA.origin }, null, 2));
+  let app = null;
+
+  try {
+    app = launchElectron({ userData, cdpPort, extraArgs: ['--wire-bundled-client'] });
+    let target = await waitForTarget(cdpPort, (t) => t.url === 'wire-bundled://app/index.html', 25000, 'bundled page A');
+    await waitForPageReady(target, cdpPort, 10000);
+
+    // Register on A
+    const uname = 'f' + Date.now().toString(36);
+    const pw = 'E2ePass1234!';
+    const setV = (sel, val) => evaluateOnTarget(target, '(() => { const e=document.querySelector(' + JSON.stringify(sel) + '); if(!e) return false; e.value=' + JSON.stringify(val) + '; e.dispatchEvent(new Event("input",{bubbles:true})); return true; })()');
+    await evaluateOnTarget(target, 'document.getElementById("switch-auth")?.click()').catch(() => {});
+    await waitFor(() => evaluateOnTarget(target, "!!document.getElementById('auth-email')").then((v) => v === true), 10000, 'register form').catch(() => {});
+    await setV('#auth-username', uname);
+    await setV('#auth-email', uname + '@example.com');
+    await setV('#auth-password', pw);
+    await setV('#auth-password-confirm', pw);
+    await evaluateOnTarget(target, 'document.getElementById("auth-form")?.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}))').catch(() => {});
+    const registered = await waitFor(() => evaluateOnTarget(target, "!!document.querySelector('.nav-link')").then((v) => v === true), 40000, 'main UI after register').then(() => true).catch(() => false);
+    report.check('partitionF:register-on-A', registered, 'user=' + uname);
+
+    // A's token:: key exists
+    const tokenA = await evaluateOnTarget(target, 'Object.keys(localStorage).filter(k => k.startsWith("token::")).map(k => localStorage.getItem(k))');
+    report.check('partitionF:A-token-exists', Array.isArray(tokenA) && tokenA.length > 0, JSON.stringify(tokenA));
+
+    // Create IndexedDB marker on A
+    await evaluateOnTarget(target, `(async () => {
+      const db = await new Promise((res, rej) => { const r = indexedDB.open('partition-test', 1); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+      const tx = db.transaction('store', 'readwrite');
+      tx.objectStore('store').put('marker-A', 'key');
+      await new Promise((res) => { tx.oncomplete = res; });
+    })()`).catch(() => {});
+    const idbA = await evaluateOnTarget(target, `(async () => {
+      const dbs = await indexedDB.databases();
+      return dbs.map(d => d.name);
+    })()`).catch(() => []);
+    report.check('partitionF:A-indexedDB-exists', Array.isArray(idbA) && idbA.includes('partition-test'), JSON.stringify(idbA));
+
+    // Switch to B
+    await evaluateOnTarget(target, 'window.electronAPI.showConnectScreen()').catch(() => {});
+    const connectTarget = await waitForTarget(cdpPort, (t) => t.url.startsWith('file://') && t.url.includes('connect.html'), 15000, 'connect screen').catch(() => null);
+    if (connectTarget) {
+      await waitForPageReady(connectTarget, cdpPort, 10000);
+      await evaluateOnTarget(connectTarget, '(() => { const i=document.getElementById("address"); i.value=' + JSON.stringify(serverB.origin) + '; document.getElementById("connect-form").dispatchEvent(new Event("submit",{bubbles:true,cancelable:true})); return 1; })()').catch(() => {});
+      target = await waitForTarget(cdpPort, (t) => t.url === 'wire-bundled://app/index.html', 25000, 'bundled page B').catch(() => null);
+      report.check('partitionF:switch-to-B', !!target, 'url=' + (target && target.url));
+      if (target) {
+        await waitForPageReady(target, cdpPort, 10000);
+        // B has no token from A
+        const tokenB = await evaluateOnTarget(target, 'Object.keys(localStorage).filter(k => k.startsWith("token::")).map(k => localStorage.getItem(k))');
+        report.check('partitionF:B-no-A-token', Array.isArray(tokenB) && tokenB.length === 0, JSON.stringify(tokenB));
+        // B has no IndexedDB from A
+        const idbB = await evaluateOnTarget(target, `(async () => {
+          const dbs = await indexedDB.databases();
+          return dbs.map(d => d.name);
+        })()`).catch(() => []);
+        report.check('partitionF:B-no-A-indexedDB', Array.isArray(idbB) && !idbB.includes('partition-test'), JSON.stringify(idbB));
+        // Per-partition CSP: B's CSP has B and not A
+        const cspB = await evaluateOnTarget(target, 'fetch("wire-bundled://app/index.html").then((r) => r.headers.get("content-security-policy"))');
+        report.check('partitionF:B-csp-is-B', !!cspB && cspB.includes(serverB.origin) && !cspB.includes(serverA.origin), 'csp=' + String(cspB).slice(0, 140));
+      }
+    } else {
+      report.check('partitionF:switch-to-B', false, 'connect screen not shown');
+    }
+  } finally {
+    try { await app && app.child && app.child.kill('SIGKILL'); } catch (e) {}
+    await serverA.stop();
+    await serverB.stop();
+    await sleep(500);
+    try { fs.rmSync(userData, { recursive: true, force: true }); } catch (e) {}
+  }
+}

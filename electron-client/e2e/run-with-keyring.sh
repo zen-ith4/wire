@@ -48,7 +48,7 @@ echo "[keyring] throwaway keyring unlocked (HOME=$HOME, runtime=$XDG_RUNTIME_DIR
 for i in $(seq 1 "$RUNS"); do
   echo ""
   echo "===== KEYRING RUN $i/$RUNS ====="
-  E2E_PASSWORD_STORE=gnome-libsecret E2E_SESSIONS=A,B,C,D,E \
+  E2E_PASSWORD_STORE=gnome-libsecret E2E_SESSIONS=A,B,C,D,E,F \
     timeout -k 10 1200 node "$HERE/run-e2e-test.js"
   rc=$?
   echo "===== KEYRING RUN $i/$RUNS exit=$rc ====="

@@ -36,7 +36,7 @@ Because browser features such as end-to-end encryption and voice communication r
 
 If you're using the Electron desktop app
 
-The desktop app uses normal certificate validation. It does not show a fingerprint confirmation window or a "Trust This Certificate" button, and it has no certificate pinning. A server with a self-signed certificate cannot be used from the desktop app until that is implemented. A server with a certificate from a public CA (such as Let's Encrypt) works normally.
+The desktop app relies on normal certificate validation. It installs no `certificate-error` override and no trust prompt, and it has no certificate pinning (verified by code inspection: there is no `certificate-error` handler or `setCertificateVerifyProc` in `electron-client/`). A server with a self-signed or private-CA certificate is therefore expected to be rejected — the connection fails and the app returns to the connect screen — but note this is a code-inspection claim, not a live self-signed handshake experiment (that experiment was not isolated here). A server with a certificate from a public CA (such as Let's Encrypt) works normally.
 
 If the fingerprint changes and you don't know why
 

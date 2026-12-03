@@ -14,10 +14,36 @@ const {
   recordLastSeen,
 } = require('../services/user.service');
 
+// The bundled Electron client connects from this exact origin (design §10.5,
+// matching electron-client/main.js BUNDLED_APP_ORIGIN).
+const BUNDLED_APP_ORIGIN = 'wire-bundled://app';
+
+/**
+ * Compute the allowed Socket.IO CORS origins.
+ *
+ * Returns an array of exact-match origin strings. The bundled origin is
+ * always included. If CLIENT_URL is set (non-empty, not already the bundled
+ * origin), it is included as well. No wildcards, no reflection, no
+ * credentials.
+ *
+ * @param {string|undefined} clientUrl - Value of process.env.CLIENT_URL
+ * @returns {string[]}
+ */
+function allowedSocketOrigins(clientUrl) {
+  const origins = [BUNDLED_APP_ORIGIN];
+  if (clientUrl && typeof clientUrl === 'string') {
+    const trimmed = clientUrl.trim();
+    if (trimmed && trimmed !== BUNDLED_APP_ORIGIN) {
+      origins.push(trimmed);
+    }
+  }
+  return origins;
+}
+
 function setupSocketIO(server) {
   const io = new Server(server, {
     cors: {
-      origin: process.env.CLIENT_URL || false,
+      origin: allowedSocketOrigins(process.env.CLIENT_URL),
     },
 
     // Keep a short amount of connection state so a transient network drop
@@ -147,4 +173,6 @@ function setupSocketIO(server) {
 
 module.exports = {
   setupSocketIO,
+  allowedSocketOrigins,
+  BUNDLED_APP_ORIGIN,
 };

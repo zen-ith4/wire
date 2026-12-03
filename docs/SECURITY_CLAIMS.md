@@ -18,6 +18,24 @@ limiting (`middleware/rateLimiter.js`). `ipRestrict` still applies to clients
 whose address falls outside `ALLOWED_SUBNET`, but it cannot be the *sole* gate
 for a public domain mode deployment.
 
+## Socket.IO CORS allows the bundled origin in addition to CLIENT_URL (CORS, not authentication)
+
+Socket.IO CORS is `origin: allowedSocketOrigins(process.env.CLIENT_URL)`
+(`config/socket.js:46`). `allowedSocketOrigins()` (`config/socket.js:32`) always
+includes the exact bundled origin `wire-bundled://app` (`BUNDLED_APP_ORIGIN`,
+`config/socket.js:19`) and adds `CLIENT_URL` only when it is a non-empty string
+that is not already the bundled origin. This is a **CORS** allowance, **not an
+authentication** bypass: the socket handshake still requires a valid session
+token (`config/socket.js`, `io.use` → `verifySessionToken`). It is deliberately
+**not** `origin: true` (which would reflect any origin): hostile origins get no
+`Access-Control-Allow-Origin`. **Tests (named):** `tests/socket-cors-bundled.test.mjs`
+T1 (CLIENT_URL unset → bundled origin gets ACAO), T2 (CLIENT_URL set → both
+allowed), T3 (hostile origins → no ACAO), T4 (authenticated polling-only connects
+with a valid session token; a bad token is refused), T5 (a `.env` `CLIENT_URL`
+does not leak through `CLIENT_URL=''`), T6 (explicit `CLIENT_URL` wins over
+`.env`); plus the bundled E2E `bundled-unset:*` checks in
+`electron-client/e2e/run-e2e-test.js`.
+
 ## credentialMigration does not bump token_version
 
 `credentialMigration` (legacy auth key → scheme 2 migration,
@@ -25,29 +43,31 @@ for a public domain mode deployment.
 (`grep -n token_version services/credentialMigration.service.js` → no match).
 The token version is bumped only by `changeCredentialsV2`
 (`services/user.service.js:723`, `token_version = token_version + 1`) and by
-`updatePassword` (`services/user.service.js:654`, same statement). A credential
-migration therefore does not revoke existing sessions; the migrated account's
-existing session JWTs remain valid until a password change or other
-token_version bump occurs.
+`updatePassword` (`services/user.service.js:654`, same statement; see the dead-code
+note below). A credential migration therefore does not revoke existing sessions;
+the migrated account's existing session JWTs remain valid until a password change
+or other token_version bump occurs.
 
-### updatePassword is dead code (alias resolved)
+### updatePassword is exported but never called (dead code, alias resolved)
 
-`updatePassword` (`services/user.service.js:645`) does bump `token_version`
-(`:654`), but it is **unreachable**: its only consumer is the import alias
-`updatePassword: updateUserPassword` in `controllers/me.controller.js:18`, and
-that alias is never used or re-exported (`controllers/me.controller.js` does not
-export `updatePassword`, and no route in `routes/me.routes.js` imports it). So
-in practice the only reachable token_version bump is `changeCredentialsV2`; the
-`updatePassword` half of the claim above is recorded for completeness, not as a
-live revocation path.
+`updatePassword` is **exported** from `services/user.service.js`
+(`module.exports`, `services/user.service.js:1078`) and **imported through an
+alias** `updatePassword: updateUserPassword` in `controllers/me.controller.js:18`.
+The function starts at `services/user.service.js:646` and its `token_version`
+bump is at `services/user.service.js:654`. It is **never called**: the alias
+`updateUserPassword` is not used in `controllers/me.controller.js`, is not
+re-exported by that controller, and no route in `routes/me.routes.js` imports
+`updatePassword`. So in practice the only reachable token_version bump is
+`changeCredentialsV2`; the `updatePassword` half of the claim above is recorded
+for completeness, not as a live revocation path.
 
 ## Claims A and B (two servers, one install) — with their limits
 
 **Claim A (isolation).** Two servers A and B loaded in the bundled client use
-different session partitions (`persist:wire-server:<sha256(orbit)>`,
+different session partitions (`persist:wire-server:<sha256(origin)>`,
 `electron-client/server-session.js:22-25`), so localStorage and IndexedDB are
-isolated: after logging in on A and switching to B, B sees none of A's
-`token::` records or IndexedDB, and returning to A shows A's data unchanged
+isolated: after logging in on A and switching to B, B sees none of A's `token::`
+records or IndexedDB, and returning to A shows A's data unchanged
 (`electron-client/e2e/run-e2e-test.js` session F, `partitionF:*`).
 **Limit:** this claim covers localStorage and IndexedDB only. **Cookies were
 not investigated** and are not part of this claim.

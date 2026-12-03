@@ -46,14 +46,14 @@ e2e('Socket.IO WebSocket ONLY (polling blocked): transport is "websocket", no po
   await until(async () => (await threadText(alice.page)).includes(text), { timeout: 30000, what: 'alice (websocket only) to receive the DM live' });
 });
 
-// FINDING (not a test): the app's own socket (core/socket.js) is configured
-// transports ['websocket','polling'] WITHOUT tryAllTransports, so in a browser that
-// has no WebSocket it never connects (engine stays "opening" on the websocket
-// transport); it does not fall back to polling. That is existing client behaviour,
-// the same in web mode, and not specific to remote mode. Polling is therefore
-// exercised below with the SAME vendored client library, the same server and the
-// same session token, started from the UI origin with transports ['polling'] and no
-// upgrade. It is NOT the app's own socket object; the report says so.
+// NOTE (not a test): the app's own socket (core/socket.js) now sets
+// tryAllTransports: true and uses transports ['websocket','polling'] (or
+// ['polling'] when WebSocket is undefined), so it DOES fall back to polling when
+// WebSocket is unavailable (core/socket.js:110-114). Polling is still exercised
+// explicitly below with the SAME vendored client library, the same server and the
+// same session token, started from the UI origin with transports ['polling'] and
+// upgrade disabled, to prove the polling transport carries a live DM event. It is
+// NOT the app's own socket object; the report says so.
 e2e('Socket.IO POLLING ONLY (vendored client from the UI origin, upgrade disabled): transport is "polling", never a WebSocket, a DM event arrives live', async ({ twoUsers }) => {
   const { alice, bob, names } = await twoUsers();
   await startDmThroughUi(alice.page, names.bob);

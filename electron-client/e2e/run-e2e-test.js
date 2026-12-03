@@ -296,6 +296,13 @@ function electronEnv(extraEnv) {
   // A Wayland session leaking in makes Electron exit before it can be driven
   // over CDP. Force the X11 ozone backend under xvfb.
   delete env.WAYLAND_DISPLAY;
+  // A developer shell that exports ELECTRON_FORCE_IS_PACKAGED / ELECTRON_IS_DEV
+  // (used to exercise packaged builds) makes app.isPackaged true, so the app
+  // rejects the http loopback test servers and every session fails to connect.
+  // The E2E drives the SOURCE build, which must be unpackaged; clear these so
+  // the run is deterministic regardless of the caller's environment.
+  delete env.ELECTRON_FORCE_IS_PACKAGED;
+  delete env.ELECTRON_IS_DEV;
   return env;
 }
 
@@ -1133,68 +1140,152 @@ async function sessionF(report) {
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'wire-e2e-f-ud-'));
   fs.writeFileSync(path.join(userData, 'server-config.json'), JSON.stringify({ serverUrl: serverA.origin }, null, 2));
   let app = null;
+  let target = null;
+
+  // ---- page helpers (close over the current `target` binding) ----
+  const tokens = (t) => evaluateOnTarget(t, 'Object.keys(localStorage).filter(k => k.startsWith("token::")).map(k => localStorage.getItem(k))').catch(() => []);
+  const dbNames = (t) => evaluateOnTarget(t, `(async () => { const dbs = await indexedDB.databases(); return dbs.map(d => d.name); })()`).catch(() => []);
+  const setV = (t, sel, val) => evaluateOnTarget(t, '(() => { const e=document.querySelector(' + JSON.stringify(sel) + '); if(!e) return false; e.value=' + JSON.stringify(val) + '; e.dispatchEvent(new Event("input",{bubbles:true})); return true; })()');
+  const registerOn = async (t, uname) => {
+    const pw = 'E2ePass1234!';
+    await evaluateOnTarget(t, 'document.getElementById("switch-auth")?.click()').catch(() => {});
+    await waitFor(() => evaluateOnTarget(t, "!!document.getElementById('auth-email')").then((v) => v === true), 10000, 'register form').catch(() => {});
+    await setV(t, '#auth-username', uname);
+    await setV(t, '#auth-email', uname + '@example.com');
+    await setV(t, '#auth-password', pw);
+    await setV(t, '#auth-password-confirm', pw);
+    await evaluateOnTarget(t, 'document.getElementById("auth-form")?.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}))').catch(() => {});
+    return waitFor(() => evaluateOnTarget(t, "!!document.querySelector('.nav-link')").then((v) => v === true), 40000, 'main UI after register').then(() => true).catch(() => false);
+  };
+  const mkMarker = (t, value) => evaluateOnTarget(t, `(async () => {
+    const db = await new Promise((res, rej) => { const r = indexedDB.open('partition-test', 1); r.onupgradeneeded = () => { if (!r.result.objectStoreNames.contains('store')) r.result.createObjectStore('store'); }; r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+    const tx = db.transaction('store', 'readwrite');
+    tx.objectStore('store').put(${JSON.stringify(value)}, 'key');
+    await new Promise((res) => { tx.oncomplete = res; });
+    return true;
+  })()`).catch(() => false);
+  const readMarker = (t) => evaluateOnTarget(t, `(async () => {
+    const dbs = await indexedDB.databases();
+    if (!dbs.some(d => d.name === 'partition-test')) return null;
+    const db = await new Promise((res, rej) => { const r = indexedDB.open('partition-test', 1); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+    const val = await new Promise((res) => { const tx = db.transaction('store', 'readonly'); const g = tx.objectStore('store').get('key'); g.onsuccess = () => res(g.result); g.onerror = () => res(null); });
+    return val;
+  })()`).catch(() => null);
+  const switchTo = async (newOrigin, label) => {
+    try { await evaluateOnTarget(target, 'window.electronAPI.showConnectScreen()'); } catch (e) { /* navigation */ }
+    const connect = await waitForTarget(cdpPort, (t) => t.url.startsWith('file://') && t.url.includes('connect.html'), 15000, 'connect screen ' + label).catch(() => null);
+    if (!connect) return null;
+    await waitForPageReady(connect, cdpPort, 10000);
+    await evaluateOnTarget(connect, '(() => { const i=document.getElementById("address"); i.value=' + JSON.stringify(newOrigin) + '; document.getElementById("connect-form").dispatchEvent(new Event("submit",{bubbles:true,cancelable:true})); return 1; })()').catch(() => {});
+    const t2 = await waitForTarget(cdpPort, (x) => x.url === 'wire-bundled://app/index.html', 25000, 'bundled page ' + label).catch(() => null);
+    if (t2) await waitForPageReady(t2, cdpPort, 10000);
+    return t2;
+  };
+  // CSP fetch probe: the page's own origin must load; the other server's origin
+  // must be blocked by the per-partition CSP (connect-src). A blocked fetch
+  // rejects with a TypeError AND fires a securitypolicyviolation event.
+  const cspFetch = (t, ownOrigin, otherOrigin) => evaluateOnTarget(t, `(async () => {
+    window.__cspViol = [];
+    const h = (e) => window.__cspViol.push({ d: e.effectiveDirective, b: e.blockedURI });
+    document.addEventListener('securitypolicyviolation', h);
+    window.addEventListener('securitypolicyviolation', h);
+    const tryFetch = (u) => fetch(u + '/api/version', { cache: 'no-store' }).then(r => 'ok:' + r.status).catch(e => 'err:' + (e && e.name));
+    const own = await tryFetch(${JSON.stringify(ownOrigin)});
+    const other = await tryFetch(${JSON.stringify(otherOrigin)});
+    // The securitypolicyviolation event is dispatched asynchronously after the
+    // fetch rejects; give it a tick before snapshotting.
+    await new Promise((r) => setTimeout(r, 250));
+    document.removeEventListener('securitypolicyviolation', h);
+    window.removeEventListener('securitypolicyviolation', h);
+    return { own, other, violations: window.__cspViol };
+  })()`).catch((e) => ({ own: 'probe-error', other: 'probe-error', violations: [], error: String(e) }));
+  // Microphone must be granted (fake capture device), camera must be denied by
+  // the per-partition permission handlers.
+  const micCam = (t) => evaluateOnTarget(t, `(async () => {
+    const md = navigator.mediaDevices;
+    if (!md || !md.getUserMedia) return { audio: 'no-media-devices', video: 'no-media-devices' };
+    const stop = (s) => { try { s.getTracks().forEach(tr => tr.stop()); } catch (e) {} };
+    const audio = await md.getUserMedia({ audio: true }).then(s => { stop(s); return 'ok'; }).catch(e => 'err:' + (e && e.name));
+    const video = await md.getUserMedia({ video: true }).then(s => { stop(s); return 'ok'; }).catch(e => 'err:' + (e && e.name));
+    return { audio, video };
+  })()`).catch((e) => ({ audio: 'probe-error', video: 'probe-error', error: String(e) }));
 
   try {
     app = launchElectron({ userData, cdpPort, extraArgs: ['--wire-bundled-client'] });
-    let target = await waitForTarget(cdpPort, (t) => t.url === 'wire-bundled://app/index.html', 25000, 'bundled page A');
+    target = await waitForTarget(cdpPort, (t) => t.url === 'wire-bundled://app/index.html', 25000, 'bundled page A');
     await waitForPageReady(target, cdpPort, 10000);
 
-    // Register on A
-    const uname = 'f' + Date.now().toString(36);
-    const pw = 'E2ePass1234!';
-    const setV = (sel, val) => evaluateOnTarget(target, '(() => { const e=document.querySelector(' + JSON.stringify(sel) + '); if(!e) return false; e.value=' + JSON.stringify(val) + '; e.dispatchEvent(new Event("input",{bubbles:true})); return true; })()');
-    await evaluateOnTarget(target, 'document.getElementById("switch-auth")?.click()').catch(() => {});
-    await waitFor(() => evaluateOnTarget(target, "!!document.getElementById('auth-email')").then((v) => v === true), 10000, 'register form').catch(() => {});
-    await setV('#auth-username', uname);
-    await setV('#auth-email', uname + '@example.com');
-    await setV('#auth-password', pw);
-    await setV('#auth-password-confirm', pw);
-    await evaluateOnTarget(target, 'document.getElementById("auth-form")?.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}))').catch(() => {});
-    const registered = await waitFor(() => evaluateOnTarget(target, "!!document.querySelector('.nav-link')").then((v) => v === true), 40000, 'main UI after register').then(() => true).catch(() => false);
-    report.check('partitionF:register-on-A', registered, 'user=' + uname);
+    // ---- A: register, token, marker ----
+    const unameA = 'fa' + Date.now().toString(36);
+    const regA = await registerOn(target, unameA);
+    report.check('partitionF:register-on-A', regA, 'user=' + unameA);
 
-    // A's token:: key exists
-    const tokenA = await evaluateOnTarget(target, 'Object.keys(localStorage).filter(k => k.startsWith("token::")).map(k => localStorage.getItem(k))');
+    const tokenA = await tokens(target);
     report.check('partitionF:A-token-exists', Array.isArray(tokenA) && tokenA.length > 0, JSON.stringify(tokenA));
 
-    // Create IndexedDB marker on A
-    await evaluateOnTarget(target, `(async () => {
-      const db = await new Promise((res, rej) => { const r = indexedDB.open('partition-test', 1); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
-      const tx = db.transaction('store', 'readwrite');
-      tx.objectStore('store').put('marker-A', 'key');
-      await new Promise((res) => { tx.oncomplete = res; });
-    })()`).catch(() => {});
-    const idbA = await evaluateOnTarget(target, `(async () => {
-      const dbs = await indexedDB.databases();
-      return dbs.map(d => d.name);
-    })()`).catch(() => []);
+    await mkMarker(target, 'marker-A');
+    const idbA = await dbNames(target);
     report.check('partitionF:A-indexedDB-exists', Array.isArray(idbA) && idbA.includes('partition-test'), JSON.stringify(idbA));
+    const markerAVal = await readMarker(target);
+    report.check('partitionF:A-marker-value', markerAVal === 'marker-A', 'marker=' + JSON.stringify(markerAVal));
 
-    // Switch to B
-    await evaluateOnTarget(target, 'window.electronAPI.showConnectScreen()').catch(() => {});
-    const connectTarget = await waitForTarget(cdpPort, (t) => t.url.startsWith('file://') && t.url.includes('connect.html'), 15000, 'connect screen').catch(() => null);
-    if (connectTarget) {
-      await waitForPageReady(connectTarget, cdpPort, 10000);
-      await evaluateOnTarget(connectTarget, '(() => { const i=document.getElementById("address"); i.value=' + JSON.stringify(serverB.origin) + '; document.getElementById("connect-form").dispatchEvent(new Event("submit",{bubbles:true,cancelable:true})); return 1; })()').catch(() => {});
-      target = await waitForTarget(cdpPort, (t) => t.url === 'wire-bundled://app/index.html', 25000, 'bundled page B').catch(() => null);
-      report.check('partitionF:switch-to-B', !!target, 'url=' + (target && target.url));
+    // ---- A: per-partition CSP (fetch) + mic/camera ----
+    const cspA = await cspFetch(target, serverA.origin, serverB.origin);
+    const aViol = JSON.stringify(cspA.violations || []);
+    report.check('partitionF:A-csp-own-origin-loads', typeof cspA.own === 'string' && cspA.own.startsWith('ok'), 'own=' + cspA.own + ' violations=' + aViol.slice(0, 200));
+    report.check('partitionF:A-csp-fetch-B-blocked', typeof cspA.other === 'string' && cspA.other.startsWith('err') && aViol.includes(serverB.origin), 'other=' + cspA.other + ' violations=' + aViol.slice(0, 200));
+    const mcA = await micCam(target);
+    report.check('partitionF:A-mic-allowed', mcA.audio === 'ok', 'audio=' + mcA.audio);
+    report.check('partitionF:A-camera-denied', typeof mcA.video === 'string' && mcA.video.startsWith('err'), 'video=' + mcA.video);
+
+    // ---- switch to B ----
+    target = await switchTo(serverB.origin, 'B');
+    report.check('partitionF:switch-to-B', !!target, 'url=' + (target && target.url));
+    if (target) {
+      const tokenB = await tokens(target);
+      report.check('partitionF:B-no-A-token', Array.isArray(tokenB) && tokenB.length === 0, JSON.stringify(tokenB));
+      const idbB = await dbNames(target);
+      report.check('partitionF:B-no-A-indexedDB', Array.isArray(idbB) && !idbB.includes('partition-test'), JSON.stringify(idbB));
+
+      // B-csp-is-B: HEADER COMPARE ONLY (this check does not observe a blocked
+      // fetch; the observed-fetch assertions are partitionF:*-csp-fetch-*-blocked).
+      const cspB = await evaluateOnTarget(target, 'fetch("wire-bundled://app/index.html").then((r) => r.headers.get("content-security-policy"))');
+      report.check('partitionF:B-csp-is-B', !!cspB && cspB.includes(serverB.origin) && !cspB.includes(serverA.origin), 'csp=' + String(cspB).slice(0, 140));
+
+      // ---- B's own data present on B ----
+      const unameB = 'fb' + Date.now().toString(36);
+      const regB = await registerOn(target, unameB);
+      report.check('partitionF:B-register-on-B', regB, 'user=' + unameB);
+      const tokenB2 = await tokens(target);
+      report.check('partitionF:B-own-token-present', Array.isArray(tokenB2) && tokenB2.length > 0 && JSON.stringify(tokenB2) !== JSON.stringify(tokenA), 'B tokens=' + JSON.stringify(tokenB2));
+      await mkMarker(target, 'marker-B');
+      const markerBVal = await readMarker(target);
+      report.check('partitionF:B-own-marker-present', markerBVal === 'marker-B', 'marker=' + JSON.stringify(markerBVal));
+
+      // ---- B: per-partition CSP (fetch) + mic/camera ----
+      const cspB2 = await cspFetch(target, serverB.origin, serverA.origin);
+      const bViol = JSON.stringify(cspB2.violations || []);
+      report.check('partitionF:B-csp-own-origin-loads', typeof cspB2.own === 'string' && cspB2.own.startsWith('ok'), 'own=' + cspB2.own + ' violations=' + bViol.slice(0, 200));
+      report.check('partitionF:B-csp-fetch-A-blocked', typeof cspB2.other === 'string' && cspB2.other.startsWith('err') && bViol.includes(serverA.origin), 'other=' + cspB2.other + ' violations=' + bViol.slice(0, 200));
+      const mcB = await micCam(target);
+      report.check('partitionF:B-mic-allowed', mcB.audio === 'ok', 'audio=' + mcB.audio);
+      report.check('partitionF:B-camera-denied', typeof mcB.video === 'string' && mcB.video.startsWith('err'), 'video=' + mcB.video);
+
+      // ---- positive control: return to A; A's data survives, B's does not leak ----
+      target = await switchTo(serverA.origin, 'A-return');
+      report.check('partitionF:return-to-A', !!target, 'url=' + (target && target.url));
       if (target) {
-        await waitForPageReady(target, cdpPort, 10000);
-        // B has no token from A
-        const tokenB = await evaluateOnTarget(target, 'Object.keys(localStorage).filter(k => k.startsWith("token::")).map(k => localStorage.getItem(k))');
-        report.check('partitionF:B-no-A-token', Array.isArray(tokenB) && tokenB.length === 0, JSON.stringify(tokenB));
-        // B has no IndexedDB from A
-        const idbB = await evaluateOnTarget(target, `(async () => {
-          const dbs = await indexedDB.databases();
-          return dbs.map(d => d.name);
-        })()`).catch(() => []);
-        report.check('partitionF:B-no-A-indexedDB', Array.isArray(idbB) && !idbB.includes('partition-test'), JSON.stringify(idbB));
-        // Per-partition CSP: B's CSP has B and not A
-        const cspB = await evaluateOnTarget(target, 'fetch("wire-bundled://app/index.html").then((r) => r.headers.get("content-security-policy"))');
-        report.check('partitionF:B-csp-is-B', !!cspB && cspB.includes(serverB.origin) && !cspB.includes(serverA.origin), 'csp=' + String(cspB).slice(0, 140));
+        const tokenA2 = await tokens(target);
+        report.check('partitionF:A-token-still-there', Array.isArray(tokenA2) && tokenA2.length > 0 && JSON.stringify(tokenA2) === JSON.stringify(tokenA), 'A tokens=' + JSON.stringify(tokenA2));
+        const markerA2 = await readMarker(target);
+        report.check('partitionF:A-marker-still-there', markerA2 === 'marker-A', 'marker=' + JSON.stringify(markerA2));
+        const idbA2 = await dbNames(target);
+        report.check('partitionF:A-indexedDB-still-there', Array.isArray(idbA2) && idbA2.includes('partition-test'), JSON.stringify(idbA2));
+        const bTokenOnA = Array.isArray(tokenA2) && (tokenB2 || []).some((v) => tokenA2.includes(v));
+        report.check('partitionF:A-no-B-token', !bTokenOnA, 'B token visible on A=' + bTokenOnA);
+        const markerBOnA = markerA2 === 'marker-B';
+        report.check('partitionF:A-no-B-marker', !markerBOnA, 'B marker visible on A=' + markerBOnA);
       }
-    } else {
-      report.check('partitionF:switch-to-B', false, 'connect screen not shown');
     }
   } finally {
     try { await app && app.child && app.child.kill('SIGKILL'); } catch (e) {}

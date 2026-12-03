@@ -13,6 +13,15 @@ const {
   clearSessionRegistry,
   sessionRegistry,
 } = require('../server-session.js');
+const { validateServerEndpoint } = require('../server-endpoint.js');
+
+// Compose the real pipeline main.js uses: normalize the user's typed address
+// with validateServerEndpoint(), then derive the partition name from the
+// normalized bare origin. The partition name MUST be identical for every
+// spelling of the same server, or the user's per-server storage would split.
+function nameForTypedAddress(raw) {
+  return partitionNameForServer(validateServerEndpoint(raw, { isPackaged: false }));
+}
 
 // ---------------------------------------------------------------------------
 // 1.1 Partition name — pinned literal test vectors
@@ -36,11 +45,26 @@ test('partitionName: pinned literal vectors', () => {
 });
 
 test('partitionName: different spellings of one server give the same name', () => {
-  // The normalizer (validateServerEndpoint) produces a bare origin.
-  // These are already normalized, so they must be identical.
-  const a = partitionNameForServer('https://wire.example.com');
-  const b = partitionNameForServer('https://wire.example.com');
-  assert.equal(a, b);
+  // The partition name is derived from the NORMALIZED origin, so every
+  // spelling a user might type for the same server must collapse to one
+  // name. Exercise the real pipeline (validateServerEndpoint -> partition).
+  const canonical = nameForTypedAddress('https://wire.example.com');
+  const spellings = [
+    'https://wire.example.com',          // bare
+    'https://wire.example.com/',         // trailing slash
+    'https://WIRE.EXAMPLE.COM',          // uppercase host
+    'https://Wire.Example.Com:443',      // explicit default port
+    '  https://wire.example.com  ',      // surrounding whitespace (trimmed by URL)
+  ];
+  for (const raw of spellings) {
+    assert.equal(
+      nameForTypedAddress(raw),
+      canonical,
+      'spelling ' + JSON.stringify(raw) + ' must map to the canonical partition'
+    );
+  }
+  // And the canonical name is the pinned one for this host.
+  assert.equal(canonical, 'persist:wire-server:01527a03447cfbd4');
 });
 
 test('partitionName: different host, port or scheme give different names', () => {

@@ -37,13 +37,3 @@ Because browser features such as end-to-end encryption and voice communication r
 If you're using the Electron desktop app
 
 The desktop app relies on normal certificate validation. It installs no `certificate-error` override and no trust prompt, and it has no certificate pinning (verified by code inspection: there is no `certificate-error` handler or `setCertificateVerifyProc` in `electron-client/`). A server with a self-signed or private-CA certificate is therefore expected to be rejected — the connection fails and the app returns to the connect screen — but note this is a code-inspection claim, not a live self-signed handshake experiment (that experiment was not isolated here). A server with a certificate from a public CA (such as Let's Encrypt) works normally.
-
-If the fingerprint changes and you don't know why
-
-Don't connect.
-
-Contact the server administrator through a separate channel — not through the Wire app itself — such as another messaging app or a phone call.
-
-If the server was genuinely reinstalled (for example, the OS was replaced), get the new fingerprint from the administrator and compare it.
-
-If the administrator doesn't know why the fingerprint changed, don't connect and notify them about it.

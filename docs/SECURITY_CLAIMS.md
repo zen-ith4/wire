@@ -84,6 +84,11 @@ unchanged. **Tests (named, `electron-client/e2e/run-e2e-test.js` session F):**
 `partitionF:A-no-B-marker`, plus the per-partition CSP fetch checks
 `partitionF:A-csp-own-origin-loads`, `partitionF:A-csp-fetch-B-blocked`,
 `partitionF:B-csp-own-origin-loads`, `partitionF:B-csp-fetch-A-blocked`.
+The per-partition permission handlers (`electron-client/server-session.js:59` request,
+`:65` check) are covered by `partitionF:A-mic-allowed`, `partitionF:A-camera-denied`,
+`partitionF:B-mic-allowed` and `partitionF:B-camera-denied`
+(`electron-client/e2e/run-e2e-test.js:1305-1306` and `:1338-1339`): in each partition
+the microphone is granted and the camera is denied.
 **Limit:** this claim covers localStorage and IndexedDB only. **Cookies were
 not investigated** and are not part of this claim.
 

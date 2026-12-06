@@ -16,7 +16,7 @@
 > - **Dropped** — a claim from an earlier draft that the code or a later decision contradicts; it is not restored.
 
 The existing `electron-client/` is **not** the bundled client. It is a thin shell that loads
-the chosen server's own web UI (`electron-client/main.js:464`, `loadURL(serverUrl)`).
+the chosen server's own web UI (`mainWindow.loadURL(serverUrl)` in `electron-client/main.js:519`).
 Everything below about `wire-bundled://app`, app-enforced CSP and per-server partitions is
 therefore **Planned** unless marked otherwise. The Phase 2 hardening (address policy,
 navigation lock, external-link allowlist, IPC sender checks and a default-session permission
@@ -56,26 +56,26 @@ These are accepted; later phases implement them. They are not options in the tab
 | Area | Reality in this tree | Status |
 |------|----------------------|--------|
 | Bundled UI | `electron-client/package.json:28-42` packages `main.js`, `identity-unlock-keys.js`, `security-policy.js`, `preload.js`, `csp.js`, `server-session.js`, `server-endpoint.js`, `protocol-handler.js`, `public/**/*`, `renderer/**/*`, `build/icon.png` and `package.json` (minus `*.map`). `public/` **is** included. | Bundled |
-| Page origin | The window loads the remote server (`electron-client/main.js:464`, `loadURL(serverUrl)`); the local connect screen is `loadFile` (`main.js:459`). | Server-loaded UI |
+| Page origin | The window loads the remote server (`mainWindow.loadURL(serverUrl)` in `electron-client/main.js:519`); the local connect screen is `loadFile` (`mainWindow.loadFile` in `main.js:514`). | Server-loaded UI |
 | Custom protocol | Only in `electron-client/spike/`; `main.js` has no `protocol.registerSchemesAsPrivileged` / `protocol.handle`. | Spike only |
 | App CSP | In bundled mode the per-server CSP is delivered in the `wire-bundled://` protocol handler's response headers (`electron-client/server-session.js:51-56`); in default (server-loaded) mode the page receives the server's own CSP. No `webRequest.onHeadersReceived`. | Implemented in bundled mode (per server partition) |
 | Session partition | Each server origin gets a persistent partition (`persist:wire-server:<first 16 hex of sha256(origin)>`, `electron-client/server-session.js:22-25`); in bundled mode the window is created with `webPreferences.partition` (`electron-client/main.js:402-403`) and the per-server handlers are registered on that partition's session. The startup-error path and the macOS `activate` handler create the default-session window; the `did-fail-load` fallback (`main.js:458-467`) and the `server:show-connect-screen` menu handler (`main.js:775-779`) load into the current window, which is partitioned in bundled mode (`main.js:565-591`). | Implemented (per server partition, bundled mode) |
 | Permission handler | `setPermissionRequestHandler` and `setPermissionCheckHandler` are registered per partition on the server's session (`electron-client/server-session.js:59-62`, `:65-94`). The request handler (`:59-62`) decides with `isPermissionAllowed()`; the check handler (`:65-94`) uses inline logic. In default (server-loaded) mode both handlers run on `session.defaultSession` (`main.js:950-1017`). | Implemented (per partition in bundled mode; default session otherwise) |
-| Navigation / external links | `will-navigate` and `will-redirect` handlers, `setWindowOpenHandler`, and `openExternalSafely()` (`main.js:173`, scheme allowlist `isAllowedExternalScheme`, `security-policy.js:33`). A blocked in-window navigation is **cancelled**; it is not handed to the OS browser. | Implemented (Phase 2) |
+| Navigation / external links | `will-navigate` and `will-redirect` handlers, `setWindowOpenHandler`, and `openExternalSafely()` (`main.js:193`, scheme allowlist `isAllowedExternalScheme`, `security-policy.js:33`). A blocked in-window navigation is **cancelled**; it is not handed to the OS browser. | Implemented (Phase 2) |
 | IPC sender checks | Every `ipcMain.handle`/`on` handler in `main.js` checks `senderIsTrusted(event)`; the three identity unlock-key handlers get the same check through the injected `isTrustedSender` (`identity-unlock-keys.js:60-62`). | Implemented (Phase 2) |
-| Update flow | `checkServerVersion()` calls `/api/version` (`main.js:250-`), then emits `app-update:available` (`main.js:477`). The renderer (`public/js/core/app.js`, `window.electronAPI.onUpdateAvailable`) shows a confirmation; in remote server mode `updateServiceWorker()` only logs and does nothing (`public/js/core/pwa.js`). No download link, no installer execution. | Partial (notice only) |
+| Update flow | `checkServerVersion()` calls `/api/version` (`net.request` in `main.js:274`), then emits `app-update:available` (`main.js:532`). The renderer (`public/js/core/app.js`, `window.electronAPI.onUpdateAvailable`) shows a confirmation; in remote server mode `updateServiceWorker()` only logs and does nothing (`public/js/core/pwa.js`). No download link, no installer execution. | Partial (notice only) |
 | Code signing | No signing/notarization keys in `electron-client/package.json`. | Open |
 | HTTPS enforcement (main process) | `normalizeServerAddress()` (`main.js:184-186`) delegates to security-policy.js's `normalizeServerAddress` (imported into `main.js` as the alias `normalizeAddressPolicy`, `main.js:23`; defined at `security-policy.js:78`): a bare address defaults to `https://`; **packaged** builds accept `https:` only; **unpackaged** builds also accept `http:` for `localhost`, `127.0.0.1` and `[::1]` only; redirects are re-checked against the same rule. | Implemented (Phase 2) |
 | HTTPS enforcement (UI in remote server mode) | `public/js/core/server.js` `validateBareOrigin()` (`:60`): the endpoint must be a bare origin; `https:` always, `http:` only for loopback hosts, no credentials, path, query or fragment. Independent of `app.isPackaged` (the page cannot know it). Invalid values fail closed (§5.5). Note the legacy Capacitor `normalizeServerAddress()` in the same file (`:161`) is unchanged and does **not** apply this rule. | Implemented (Phase 3) |
 
 ------|----------------------|--------|
 | Bundled UI | `electron-client/package.json:28-42` packages `main.js`, `identity-unlock-keys.js`, `security-policy.js`, `preload.js`, `csp.js`, `server-session.js`, `server-endpoint.js`, `protocol-handler.js`, `public/**/*`, `renderer/**/*`, an icon and `package.json` (minus `*.map`). `public/` **is** included. | Bundled |
-| Page origin | The window loads the remote server (`electron-client/main.js:380`). | Server-loaded UI |
+| Page origin | The window loads the remote server (`mainWindow.loadURL(serverUrl)` in `electron-client/main.js:519`). | Server-loaded UI |
 | Custom protocol | Only in `electron-client/spike/`; `main.js` has no `protocol.registerSchemesAsPrivileged` / `protocol.handle`. | Spike only |
 | App CSP | In bundled mode the per-server CSP is delivered in the `wire-bundled://` protocol handler's response headers (`electron-client/server-session.js:51-56`); in default (server-loaded) mode the page receives the server's own CSP. No `webRequest.onHeadersReceived`. | Implemented in bundled mode (per server partition) |
 | Session partition | Each server origin gets a persistent partition (`persist:wire-server:<first 16 hex of sha256(origin)>`, `electron-client/server-session.js:22-25`); in bundled mode the window is created with `webPreferences.partition` (`electron-client/main.js:402-403`) and the per-server handlers are registered on that partition's session. The startup-error path and the macOS `activate` handler create the default-session window; the `did-fail-load` fallback (`main.js:458-467`) and the `server:show-connect-screen` menu handler (`main.js:775-779`) load into the current window, which is partitioned in bundled mode (`main.js:565-591`). | Implemented (per server partition, bundled mode) |
 | Permission handler | `setPermissionRequestHandler` and `setPermissionCheckHandler` are registered per partition on each server's session (`electron-client/server-session.js:59-62`, `:65-94`); the request handler decides with `isPermissionAllowed()` and the check handler uses inline logic. In default (server-loaded) mode both run on `session.defaultSession` (`main.js:950-1017`). | Implemented (per partition in bundled mode; default session otherwise) |
-| Update flow | `checkServerVersion()` calls `/api/version` (`main.js:201-263`), then emits `app-update:available` (`main.js:382-397`). No download link, no installer execution. | Partial (notice only) |
+| Update flow | `checkServerVersion()` calls `/api/version` (`net.request` in `main.js:274`), then emits `app-update:available` (`main.js:532`). No download link, no installer execution. | Partial (notice only) |
 | Code signing | No build/signing configuration in the repo. | Open |
 | HTTPS enforcement | `normalizeServerAddress()` (`electron-client/main.js:184-185`) delegates to the security-policy `normalizeServerAddress` (imported as `normalizeAddressPolicy`, `electron-client/security-policy.js:78`). Packaged builds accept `https:` only; unpackaged builds also accept `http:` for loopback hosts. | Implemented (Phase 2) |
 
@@ -90,10 +90,10 @@ Everything that depends on the bundled client is **Planned** until Phase 4 ships
 
 | Capability of a malicious/compromised server | Current state | Evidence |
 |---|---|---|
-| Replace client code | Can serve any JS. | `main.js:380` loads the server URL. |
+| Replace client code | Can serve any JS. | `mainWindow.loadURL(serverUrl)` in `main.js:519` loads the server URL. |
 | Weaken CSP | It sends the CSP the page obeys. | `middleware/csp.js` runs on the server; the client does not override it. |
 | Serve different code per user | Possible (server-side). | Same. |
-| Trigger a fake update notice | Possible: it controls `/api/version`. | `main.js:201-263`, `382-397`. |
+| Trigger a fake update notice | Possible: it controls `/api/version`. | `net.request` in `main.js:274`; emit at `main.js:532`. |
 | Read traffic | It terminates TLS. | Deployment-dependent. |
 | Read the encrypted identity blob | The server stores it. | `controllers/me.controller.js:619,639,756`; `public/js/crypto/identity-service.js:106`. |
 | Read message plaintext | No, for E2EE content; metadata is visible. | Existing E2EE design, unchanged. |
@@ -102,14 +102,14 @@ Everything that depends on the bundled client is **Planned** until Phase 4 ships
 
 | Capability | Mitigation | Phase | Status |
 |---|---|---|---|
-| Replace client code | UI files ship in `app.asar`; the protocol handler serves only those files. | 4 | **Implemented** (bundled mode): `public/**/*` is in `package.json` `files` (`package.json:28-42`, `public/**/*` at `:37`); the `wire-bundled://` handler is registered in `server-session.js:51-56` (`protocol-handler.js`) and invoked from `main.js:585`, serving only those local files. |
+| Replace client code | UI files ship in `app.asar`; the protocol handler serves only those files. | 4 | **Implemented** (bundled mode): `public/**/*` is in `package.json` `files` (`electron-client/package.json:28-42`, `public/**/*` at `electron-client/package.json:37`); the `wire-bundled://` handler is registered in `server-session.js:51-56` (`protocol-handler.js`) and invoked from `main.js:585`, serving only those local files. |
 | Serve different code per user | One identical bundle for all users. | 4 | **Planned.** |
 | Weaken CSP | The app sets its own CSP on every document response, regardless of server headers. `'self'` is `wire-bundled://app`, not the server. | 4 | **Planned.** No CSP injection exists in `main.js`. |
 | Reach arbitrary hosts | App-enforced `connect-src` limited to the chosen server; HTTPS/wss gate. | 4 | **Planned.** Q2 only proved fetch/WS are *possible*; it did not test a restrictive CSP. |
 | Push executable updates | Notification only; fixed in-app link; no server-supplied code or installer. | 7 | **Planned.** Today the server already supplies the whole UI. |
 | Read message plaintext | E2EE stays end-to-end; server sees ciphertext and metadata. | — | **Implemented** in the existing protocol, unchanged by bundling. |
 | Read the raw private key | The server holds only an encrypted blob; decryption happens in the renderer. | — | **Implemented**, with the caveat that the blob and KDF parameters are server-supplied. Do **not** claim "keys never leave the renderer". |
-| Server code vs renderer storage / session tokens | **Impossible for server code to run in the renderer or read renderer storage:** bundled server code runs in Node on the server; renderer `localStorage`/`IndexedDB` live in the Electron renderer process and are never exposed to it. However, the server **issues and receives session tokens** (`Authorization: Bearer` on every API call, `public/js/core/auth.js:51,81`). Bundling does not protect against a malicious server acting with those tokens — token theft and misuse remain in scope of server trust, not of client bundling. | — | **By architecture** for storage isolation; **not mitigated** for token use by a malicious server. |
+| Server code vs renderer storage / session tokens | **Impossible for server code to run in the renderer or read renderer storage:** bundled server code runs in Node on the server; renderer `localStorage`/`IndexedDB` live in the Electron renderer process and are never exposed to it. However, the server **issues and receives session tokens** (`Authorization: Bearer ${token}` in `public/js/core/auth.js:490` and `public/js/core/auth.js:548`). Bundling does not protect against a malicious server acting with those tokens — token theft and misuse remain in scope of server trust, not of client bundling. | — | **By architecture** for storage isolation; **not mitigated** for token use by a malicious server. |
 
 ---
 
@@ -424,8 +424,8 @@ added explicitly per directive:
 | `script-src` | `'self'` | Bundled module scripts only; no inline/eval. |
 | `style-src` | `'self'` | Fonts are self-hosted under `/fonts/` (`public/index.html` links `css/fonts.css`, not Google Fonts). No `'unsafe-inline'`. |
 | `font-src` | `'self'` | Font files are bundled locally (`public/fonts/`); no `fonts.gstatic.com` reference is needed in the bundled client CSP. |
-| `img-src` | `'self' data: blob: https://<server>` (+ loopback `http://localhost`/`127.0.0.1` in unpackaged dev) | Avatars/banners via `blob:` (fetched over `connect-src` — `avatar.js:146,180` then `URL.createObjectURL`; `avatar.js:227,271` assign blob: URLs, **not** server URLs), plus direct server image URLs set on `img.src` from `media.url` produced at `files.js:829-838` (`viewer.js:217,356`). |
-| `media-src` | `'self' blob: https://<server>` (+ loopback `http://localhost`/`127.0.0.1` in unpackaged dev) | Audio/video via `blob:` (fetched over `connect-src`), plus direct server media URLs set on `audio.src`/`video.src` (`audio-player.js:1111`, `video-player.js`, `viewer.js:249,285`). Message sounds are bundled app assets, so they are `'self'`, not the server origin. |
+| `img-src` | `'self' data: blob: https://<server>` (+ loopback `http://localhost`/`127.0.0.1` in unpackaged dev) | Avatars/banners via `blob:` (fetched over `connect-src` — `public/js/ui/avatar.js:146,180` then `URL.createObjectURL`; `public/js/ui/avatar.js:227,271` assign blob: URLs, **not** server URLs), plus direct server image URLs set on `img.src` from `media.url` produced at `public/js/files/files.js:829-838` (`public/js/files/viewer.js:217,356`). |
+| `media-src` | `'self' blob: https://<server>` (+ loopback `http://localhost`/`127.0.0.1` in unpackaged dev) | Audio/video via `blob:` (fetched over `connect-src`), plus direct server media URLs set on `audio.src`/`video.src` (`public/js/media/audio-player.js:1111`, `video-player.js`, `public/js/files/viewer.js:249,285`). Message sounds are bundled app assets, so they are `'self'`, not the server origin. |
 | `connect-src` | `'self' https://<server> wss://<server>` (+ loopback `http://`/`ws://` only in unpackaged dev) | Both HTTPS and WSS origins are required; `https://host` does **not** authorize `wss://host`. Socket.IO starts with `websocket` and may fall back to `polling` (`public/js/core/socket.js:110`), so both the HTTP(S) and WS(S) origins of the server are needed. |
 | `worker-src` | `'self' blob:` | Any worker/blob worker. The service worker is separate (Q5). |
 | `object-src` | `'none'` | Missing from the old draft, present on the server (`middleware/csp.js:50`). |
@@ -472,7 +472,7 @@ service workers are impossible on the scheme.
   (the web UI calls `navigator.clipboard.writeText()`). `clipboard-read` is **denied**.
 - `fullscreen`: allow for the bundled app origin only.
 - `notifications`: **deny** in the renderer. Notifications go through the main process
-  (`dm-notification:show`, already validated in `electron-client/main.js:621-656`). The web
+  (`dm-notification:show`, already validated in `electron-client/main.js:801`). The web
   path currently calls `Notification.requestPermission()` / `new Notification()`
   (`public/js/notifications/web-notifications.js:31,50`); in the bundled client that path
   must be routed to the main process.
@@ -506,25 +506,25 @@ still origin- and main-frame-scoped. The check handler decides `media` from
 below are the original *proposals* and differ in detail from what shipped:
 
 - IPC sender check: every `ipcMain.handle`/`on` handler in `main.js` calls
-  `senderIsTrusted(event, ...)` (`security-policy.js:188`: top frame only, exact connect-screen
+  `senderIsTrusted(event, ...)` (`security-policy.js:193`: top frame only, exact connect-screen
   path, otherwise `originKey(frame.url)` must be an allowed origin). The three identity
   unlock-key handlers get the same check via the injected `isTrustedSender`
   (`identity-unlock-keys.js:60-62`).
-- `setWindowOpenHandler` (`main.js:393`) denies the window and calls `openExternalSafely()`
-  (`main.js:173`), which applies a scheme allowlist (`isAllowedExternalScheme`,
+- `setWindowOpenHandler` (`main.js:423`) denies the window and calls `openExternalSafely()`
+  (`main.js:193`), which applies a scheme allowlist (`isAllowedExternalScheme`,
   `security-policy.js:33`) instead of passing any URL to `shell.openExternal`.
-- `will-navigate` (`main.js:402`) **cancels** every navigation except the connect screen and
+- `will-navigate` (`main.js:435`) **cancels** every navigation except the connect screen and
   the current server origin; invalid URLs are blocked inside a `try/catch`. It does not hand
-  the target to the OS browser (the proposal in 10.3 did). `will-redirect` (`main.js:417`)
+  the target to the OS browser (the proposal in 10.3 did). `will-redirect` (`main.js:443`)
   adds the same-origin and HTTPS rule for server redirects.
 - `app:relaunch`, `app:hardware-acceleration:set` and the other handlers have the sender check.
 
-**Still open for Phase 4:** the navigation check compares `target.origin` (`main.js:406`),
+**Still open for Phase 4:** the navigation check compares `target.origin` (`main.js:446`),
 which is `"null"` for `wire-bundled://app` (§5.2); and none of this runs per partition (§2).
 
 ### 10.1 IPC hardening with `senderFrame` checks
 
-> **Implemented (Phase 2)** as `senderIsTrusted()` in `electron-client/security-policy.js:188`; see the status list above. The block below is the original proposal.
+> **Implemented (Phase 2)** as `senderIsTrusted()` in `electron-client/security-policy.js:193`; see the status list above. The block below is the original proposal.
 
 Every `ipcMain.handle`/`ipcMain.on` must validate the caller's frame before acting.
 **`URL.origin` must NOT be used:** `new URL('wire-bundled://app/index.html').origin === 'null'`
@@ -569,7 +569,7 @@ console.log({ bundled, evil, https, invalid });
 
 **Phase 2 — current server-loaded app.** The server-origin frame is matched with
 `originKey(currentServerOrigin)` (never `.origin`). The connect screen is loaded via
-`loadFile` (`file:` protocol; `electron-client/main.js:375`) so its `event.senderFrame.url`
+`loadFile` (`file:` protocol; `electron-client/main.js:514`) so its `event.senderFrame.url`
 begins with `file://`; **`originKey()` must NOT be used for the connect screen**, because it
 reduces every `file:` URL to `file://` and cannot distinguish `renderer/connect.html` from
 other local files. Match it by exact file path instead:
@@ -628,7 +628,7 @@ main process already knows the real frame origin (`docs/ELECTRON_SECURITY_AUDIT.
 
 ### 10.2 `openExternal` allowlist
 
-> **Implemented (Phase 2)** as `openExternalSafely()` (`main.js:173`) with `isAllowedExternalScheme` (`security-policy.js:33`). The block below is the original proposal.
+> **Implemented (Phase 2)** as `openExternalSafely()` (`main.js:193`) with `isAllowedExternalScheme` (`security-policy.js:33`). The block below is the original proposal.
 
 Only `http:` and `https:` may be handed to the OS; every other scheme is denied:
 
@@ -646,7 +646,7 @@ allowed.
 
 ### 10.3 Navigation lock / window open handler
 
-> **Implemented (Phase 2)** at `main.js:393-430`. Differs from the proposal: a blocked `will-navigate` is cancelled, not offered to the OS browser. The block below is the original proposal.
+> **Implemented (Phase 2)** at `main.js:423-453`. Differs from the proposal: a blocked `will-navigate` is cancelled, not offered to the OS browser. The block below is the original proposal.
 
 **Phase 2 — current server-loaded app.** Only the exact connect-screen `file:` URL may
 load locally; server pages load via `loadURL(serverUrl)`. `will-navigate` allows only the
@@ -834,15 +834,15 @@ The rule applied to both `net.request` calls:
 
 | Call | file:line | `redirect` policy | What happens on redirect |
 |---|---|---|---|
-| `testServerReachable()` | `electron-client/main.js:162` | `'manual'` | Follow only if `redirectUrl` is `currentServerOrigin` and passes the HTTPS rule (§6); otherwise abort and ask the user to enter the final address. Any final HTTP response still counts as reachable. |
-| `checkServerVersion()` | `electron-client/main.js:205` | `'manual'` | Same rule; on abort or failure, resolve to `null` (non-fatal) so connecting is never blocked by the version check (`main.js:268-289`). |
+| `testServerReachable()` | `electron-client/main.js:208` | `'manual'` | Follow only if `redirectUrl` is `currentServerOrigin` and passes the HTTPS rule (§6); otherwise abort and ask the user to enter the final address. Any final HTTP response still counts as reachable. |
+| `checkServerVersion()` | `electron-client/main.js:270` | `'manual'` | Same rule; on abort or failure, resolve to `null` (non-fatal) so connecting is never blocked by the version check (`main.js:270`). |
 
 **Use `event.redirectUrl`, not `response.url`** — `response.url` is the final URL after following, which defeats the check.
 
 | Call | file:line | Current `redirect` policy | What happens on redirect today |
 |---|---|---|---|
-| `testServerReachable()` | `electron-client/main.js:162` | `'follow'` (default, not set) | Any final HTTP response (even 401/403/404) counts as reachable; redirects to another host are followed. Non-fatal: network failure rejects. |
-| `checkServerVersion()` | `electron-client/main.js:205` | `'follow'` (default, not set) | Only the final response body is parsed for the version string; a failed/non-200 version check resolves to `null` and is non-fatal (`main.js:268-289`). |
+| `testServerReachable()` | `electron-client/main.js:208` | `'follow'` (default, not set) | Any final HTTP response (even 401/403/404) counts as reachable; redirects to another host are followed. Non-fatal: network failure rejects. |
+| `checkServerVersion()` | `electron-client/main.js:270` | `'follow'` (default, not set) | Only the final response body is parsed for the version string; a failed/non-200 version check resolves to `null` and is non-fatal (`main.js:270`). |
 
 **Not currently implemented:** the `'manual'` policy and `'redirect'` handler above; they must be added in Phase 2.
 
@@ -865,8 +865,8 @@ Windows/macOS build. These are Phase 4 tests, not claims.
 ## 12. Updates (D5) — version compatibility, upgrade and rollback tests
 
 **Verified (code):** the main process calls `GET /api/version`
-(`electron-client/main.js:201-263`), compares versions (`main.js:265-289`), and sends
-`app-update:available` to the renderer (`main.js:382-397`). It never downloads or executes an
+(`net.request` in `electron-client/main.js:274`), compares versions (`isNewerVersion` in `main.js:349`), and sends
+`app-update:available` to the renderer (`main.js:532`). It never downloads or executes an
 installer.
 
 **Planned:** keep the check, show a notification plus a **fixed link** that is compiled into
@@ -874,7 +874,7 @@ the app (project site / release page), and never load app code from the server. 
 auto-download, no server-provided installer URL, no update of the bundle over HTTP. Code
 signing remains open (D7), so no signed-update claim is made.
 
-**Version compatibility:** `isNewerVersion()` (`main.js:265-289`) parses `X.Y.Z` and compares
+**Version compatibility:** `isNewerVersion()` (`main.js:349`) parses `X.Y.Z` and compares
 component-wise; prerelease suffixes are accepted but ignored in comparison. A test must
 cover: equal version → no notice; server newer → notice; server older → no notice; malformed
 version → no notice, no crash.
@@ -884,9 +884,9 @@ the bundled-client requirements (for example one without the Socket.IO CORS allo
 `wire-bundled://app`, §10.5). Detection:
 - Socket.IO polling fallback fails CORS when `config/socket.js` has `origin: false` and no
   `CLIENT_URL`/`wire-bundled://app` allowance (`config/socket.js:19-21`); the client falls
-  back to WebSocket-only (`transports: ['websocket','polling']`, `socket.js:110`) and the
+  back to WebSocket-only (`transports: ['websocket','polling']`, `public/js/core/socket.js:110`) and the
   polling transport errors.
-- `/api/version` still returns the server version (`main.js:205`), so `isNewerVersion()` can
+- `/api/version` still returns the server version (`net.request` in `main.js:274`), so `isNewerVersion()` can
   compare, but the server has no bundled-client awareness.
 - The bundled client cannot upgrade the server. What the user sees is an owner decision
   (open question): show the fixed update notice pointing at the server operator, or allow
@@ -941,8 +941,8 @@ certificate handler.
 | `resolveServerUrl()` returns relative URLs outside Capacitor, so changing only `getServerEndpoint()` is insufficient | **True** | `public/js/core/server.js:73-76` and `:104-111` |
 | `URL.origin` for `wire-bundled://app` is `"null"` in Node | **True** | `node -e` against WHATWG URL; renderer origin is `wire-bundled://app` per spike Q1 |
 | Origin checks (including remember-me) must not compare `.origin` | **Implemented** | `electron-client/main.js`: `isAllowedNavigationUrl` handles `origin === 'null'` via `protocol + '//' + host`; `senderIsTrusted` and `originKey` compare `originKey` (not `.origin`); remember-me origin via `getIdentityStorageOrigin` (`public/js/core/auth.js`) |
-| All servers would share storage under one bundled origin | **True** | one scheme origin; global `token` key `public/js/core/auth.js:51,81`; endpoint-prefixed stores are defence in depth only |
-| Browser data under the old server origin is not visible to the new origin | **True** | origin-scoped IndexedDB `public/js/crypto/keys/unlock-key-store.js:19,41`; `peer-trust.js:191-193` |
+| All servers would share storage under one bundled origin | **True** | one scheme origin; global `token` key `public/js/core/auth.js:82`; endpoint-prefixed stores are defence in depth only |
+| Browser data under the old server origin is not visible to the new origin | **True** | origin-scoped IndexedDB `public/js/crypto/keys/unlock-key-store.js:19,41`; `public/js/crypto/keys/peer-trust.js:191-193` |
 | `config/socket.js` CORS uses `CLIENT_URL` or `false`, not `origin: true` | **True** | `config/socket.js:19-21`. The HTTP middleware does use `origin: true` (`middleware/cors.js:26-29`); do not conflate them. With `origin:false`, WebSocket transport is unaffected but the polling fallback has no CORS headers — relevant because the client lists `['websocket','polling']` (`public/js/core/socket.js:110`). |
 | The proposed CSP missed directives the server policy needs | **True** | old draft missed `media-src`, `object-src`, `manifest-src`, Google Fonts hosts, and explicit `wss:`/dev `ws:`; compare `middleware/csp.js:41-54` |
 | `electron-client/package.json` `build.files` does not include `public/` | **False** | `public/**/*` is in `files` (`electron-client/package.json:28-42`, `public/**/*` at `:37`); the `wire-bundled://` handler serves it (`server-session.js:51-56`) |
@@ -1003,7 +1003,7 @@ Claims from the old draft that are **contradicted by code or decisions and there
 - Old line 28: "Code is bundled in `app.asar`, integrity-verified on every load" — **false**: ASAR gives no integrity or tamper detection by default; a build-time integrity manifest with per-read SHA-256 comparison is used instead (§10.4).
 - Old lines 189-190: `target.origin === BUNDLED_ORIGIN` in the navigation lock — **false**: `new URL('wire-bundled://app/index.html').origin === 'null'`, so `.origin` must not be compared; use `protocol + '//' + host` (§5.2, §10.1).
 - Old line 201: block disallowed targets "via `did-start-navigation` and `did-redirect-navigation`" — **false**: `did-redirect-navigation` fires after the redirect has been followed and cannot block it; only `will-navigate` can prevent a navigation (§11).
-- Old line 272: version check "Same, but via main-process bridge" — **false**: there is no network bridge; `net.request` is used directly (`main.js:205`, Q2/D1).
+- Old line 272: version check "Same, but via main-process bridge" — **false**: there is no network bridge; `net.request` is used directly (`main.js:274`, Q2/D1).
 
 Not removed as "claimed by the old draft" because the old draft does not contain a quotable line for them: "microphone allowed for the server origin" (no permission section in the old draft), and "CSP `connect-src 'self'` covers the server" (old line 225 lists `currentServerOrigin` separately, so it does not claim `'self'` alone covers the server).
 

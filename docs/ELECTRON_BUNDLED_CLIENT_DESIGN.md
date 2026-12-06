@@ -593,17 +593,17 @@ Allowed senders per channel (Phase 2):
 
 | Channel | file:line | Allowed sender | Rule |
 |---|---|---|---|
-| `server:get-saved` | `main.js:869` | connect screen only | `senderIsConnectScreen(event)` |
-| `server:forget` | `main.js:877` | connect screen only | `senderIsConnectScreen(event)` |
-| `server:connect` | `main.js:885` | connect screen only | `senderIsConnectScreen(event)` (validates address format in `normalizeServerAddress`) |
-| `server:show-connect-screen` | `main.js:598` | server-origin frame only | `originKey(f.url) === originKey(currentServerOrigin)` |
-| `identity:store-unlock-key` | `main.js:481` | server-origin frame only | `originKey(f.url) === originKey(currentServerOrigin)` |
-| `identity:get-unlock-key` | `main.js:515` | server-origin frame only | `originKey(f.url) === originKey(currentServerOrigin)` |
-| `identity:clear-unlock-key` | `main.js:542` | server-origin frame only | `originKey(f.url) === originKey(currentServerOrigin)` |
-| `app:hardware-acceleration:get/set` | `main.js:571,575` | server-origin frame only | `originKey(f.url) === originKey(currentServerOrigin)` |
-| `app:relaunch` | `main.js:583` | server-origin frame only | `originKey(f.url) === originKey(currentServerOrigin)` |
-| `dm-notification:show` | `main.js:621` | server-origin frame only | `originKey(f.url) === originKey(currentServerOrigin)` |
-| `app:hardware-acceleration:*` via `preload.js` | `preload.js` | — | preload gate only exposes these to remote pages; main-handler rule above applies |
+| `server:get-saved` | `ipcMain.handle('server:get-saved')` in `electron-client/main.js:869` | connect screen only | `senderIsConnectScreen(event)` |
+| `server:forget` | `ipcMain.handle('server:forget')` in `electron-client/main.js:877` | connect screen only | `senderIsConnectScreen(event)` |
+| `server:connect` | `ipcMain.handle('server:connect')` in `electron-client/main.js:885` | connect screen only | `senderIsConnectScreen(event)` (validates address format in `normalizeServerAddress`) |
+| `server:show-connect-screen` | `ipcMain.handle('server:show-connect-screen')` in `electron-client/main.js:775` | server-origin frame only | `originKey(f.url) === originKey(currentServerOrigin)` |
+| `identity:store-unlock-key` | `ipcMain.handle('identity:store-unlock-key')` in `electron-client/main.js:720` | server-origin frame only | `originKey(f.url) === originKey(currentServerOrigin)` |
+| `identity:get-unlock-key` | `ipcMain.handle('identity:get-unlock-key')` in `electron-client/main.js:724` | server-origin frame only | `originKey(f.url) === originKey(currentServerOrigin)` |
+| `identity:clear-unlock-key` | `ipcMain.handle('identity:clear-unlock-key')` in `electron-client/main.js:728` | server-origin frame only | `originKey(f.url) === originKey(currentServerOrigin)` |
+| `app:hardware-acceleration:get/set` | `ipcMain.handle('app:hardware-acceleration:get')` in `electron-client/main.js:739` and `ipcMain.handle('app:hardware-acceleration:set')` in `electron-client/main.js:746` | server-origin frame only | `originKey(f.url) === originKey(currentServerOrigin)` |
+| `app:relaunch` | `ipcMain.handle('app:relaunch')` in `electron-client/main.js:757` | server-origin frame only | `originKey(f.url) === originKey(currentServerOrigin)` |
+| `dm-notification:show` | `ipcMain.on('dm-notification:show')` in `electron-client/main.js:801` | server-origin frame only | `originKey(f.url) === originKey(currentServerOrigin)` |
+| `app:hardware-acceleration:*` via `preload.js` | `getHardwareAcceleration` in `electron-client/preload.js:75` and `setHardwareAcceleration` in `electron-client/preload.js:78` | — | preload gate only exposes these to remote pages; main-handler rule above applies |
 
 `currentServerOrigin` is the exact server origin the main process connected to
 (the `normalizeServerAddress` result), compared with `originKey()`, never
@@ -616,11 +616,11 @@ never load in the window (§10.3), so no server origin is ever allowed. The help
 `wire-bundled://app` and rejects `wire-bundled://evil`, `https://app`, `http://...`,
 `file://...` and invalid URLs (per the Node check above).
 
-Apply `senderIsTrusted` to every handler: `identity:store-unlock-key` (`main.js:481`),
-`identity:get-unlock-key` (`:515`), `identity:clear-unlock-key` (`:542`),
-`app:hardware-acceleration:get/set` (`:571,575`), `app:relaunch` (`:583`),
-`server:show-connect-screen` (`:598`), `dm-notification:show` (`:621`),
-`server:get-saved` (`:662`), `server:forget` (`:667`), `server:connect` (`:672`).
+Apply `senderIsTrusted` to every handler: `identity:store-unlock-key` in `electron-client/main.js:720`,
+`identity:get-unlock-key` in `electron-client/main.js:724`, `identity:clear-unlock-key` in `electron-client/main.js:728`,
+`app:hardware-acceleration:get/set` in `electron-client/main.js:739` and `electron-client/main.js:746`, `app:relaunch` in `electron-client/main.js:757`,
+`server:show-connect-screen` in `electron-client/main.js:775`, `dm-notification:show` in `electron-client/main.js:801`,
+`server:get-saved` in `electron-client/main.js:869`, `server:forget` in `electron-client/main.js:877`, `server:connect` in `electron-client/main.js:885`.
 For identity storage, drop the renderer-supplied `claimedOrigin` and derive the bucket from
 the origin the main process connected to (Phase 2: `currentServerOrigin`; Phase 4: the
 per-partition bundled mapping) plus the user id — `claimedOrigin` adds nothing because the

@@ -262,11 +262,14 @@ These five scopes are **proven by behaviour** in `tests/remote-two-origin-scopin
 the real records written after real flows carry the server endpoint and never the UI
 origin, and a second server behind the same UI origin does not inherit them.
 
-Others are not scoped, e.g. the session token key `'token'` (`public/js/core/auth.js`) and
-UI preferences (`theme.js`, `emoji-picker.js`, `message-sounds.js`). **Observed in that
-test:** a page whose `wireHost.serverEndpoint` is changed to a second server, under the same
+Others are not scoped, e.g. UI preferences (`theme.js`, `emoji-picker.js`, `message-sounds.js`).
+**Historical observation, made before the token key was scoped per server (commit `09dfa48`,
+2026-12-02):** a page whose `wireHost.serverEndpoint` is changed to a second server, under the same
 UI origin, sends the *first* server's session token to the second server on its first
-`GET /api/me` (the same browser storage holds one `'token'`). With one fixed endpoint per
+`GET /api/me` (the same browser storage holds one `'token'`). The key is now
+`'token::' + getServerEndpoint()` via `tokenStorageKey()` (`public/js/core/auth.js:58-60`),
+with the unscoped `'token'` only as legacy fallback/migration (`public/js/core/auth.js:66-80`).
+With one fixed endpoint per
 install that is harmless; if a build can switch servers under one origin, D3 (one
 persistent partition per server) is what prevents it, and the endpoint-prefixed keys above
 are defence in depth inside a partition, not a substitute for it. Phase 4/5 item.
@@ -1056,7 +1059,7 @@ Changes made to this document in that pass:
    `identity-unlock-keys.js` and `getStoreOrigin()`.
 6. §5.3: replaced stale line numbers with the storage names and key formats; added the
    behavioural test reference and the observed unscoped `'token'` leak between servers under
-   one UI origin.
+   one UI origin (historical; since superseded by the per-server token key).
 7. New §5.5: the `window.wireHost` contract.
 8. §10 intro: the four "gaps" are fixed; status notes added to §10.1, §10.2 and §10.3.
 

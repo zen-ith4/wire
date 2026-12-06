@@ -613,7 +613,7 @@ The proposal block above uses a helper named `senderIsConnectScreen`; the shippe
 the origin the main process connected to plus the user id (`docs/ELECTRON_SECURITY_AUDIT.md`,
 section b).
 
-**Phase 4 — bundled client.** `allowedOrigins` is `['wire-bundled://app']` only. Server pages
+**Phase 4 — bundled client.** In bundled mode `senderIsTrusted` accepts exactly the origin passed as its fourth argument `bundledAppOrigin()` — `BUNDLED_APP_ORIGIN`, `'wire-bundled://app'` (`electron-client/main.js:554`) — and ignores `allowedOrigins` (`electron-client/security-policy.js:211-217`); in server-loaded mode it uses `allowedOrigins` (`:221`). Server pages
 never load in the window (§10.3), so no server origin is ever allowed. The helper accepts
 `wire-bundled://app` and rejects `wire-bundled://evil`, `https://app`, `http://...`,
 `file://...` and invalid URLs (per the Node check above).
@@ -943,7 +943,7 @@ certificate handler.
 | `resolveServerUrl()` returns relative URLs outside Capacitor, so changing only `getServerEndpoint()` is insufficient | **True** | `public/js/core/server.js:73-76` and `:104-111` |
 | `URL.origin` for `wire-bundled://app` is `"null"` in Node | **True** | `node -e` against WHATWG URL; renderer origin is `wire-bundled://app` per spike Q1 |
 | Origin checks (including remember-me) must not compare `.origin` | **Implemented** | `electron-client/main.js`: `isAllowedNavigationUrl` handles `origin === 'null'` via `protocol + '//' + host`; `senderIsTrusted` and `originKey` compare `originKey` (not `.origin`); remember-me origin via `getIdentityStorageOrigin` (`public/js/core/auth.js`) |
-| All servers would share storage under one bundled origin | **True** | one scheme origin; the `token` key is per-server `'token::' + getServerEndpoint()` via `tokenStorageKey()` (`public/js/core/auth.js:58-60`), with the unscoped `'token'` only as legacy fallback/migration (`public/js/core/auth.js:66-80`); endpoint-prefixed stores are defence in depth only |
+| All servers would share storage under one bundled origin | **Mitigated (D3)** | In bundled mode each server gets its own storage partition (D3: `partitionNameForServer`, `electron-client/server-session.js:22-25`, assigned at `electron-client/main.js:402-403`) and the token key is per server (`tokenStorageKey()`, `public/js/core/auth.js:58-60`; the unscoped `'token'` only as legacy fallback/migration, `public/js/core/auth.js:66-80`), mitigating the original cross-server storage-sharing risk. Endpoint-prefixed stores remain defence in depth. |
 | Browser data under the old server origin is not visible to the new origin | **True** | origin-scoped IndexedDB `public/js/crypto/keys/unlock-key-store.js:19,41`; `public/js/crypto/keys/peer-trust.js:191-193` |
 | `config/socket.js` CORS uses `CLIENT_URL` or `false`, not `origin: true` | **True** | `config/socket.js:19-21`. The HTTP middleware does use `origin: true` (`middleware/cors.js:26-29`); do not conflate them. With `origin:false`, WebSocket transport is unaffected but the polling fallback has no CORS headers — relevant because the client lists `['websocket','polling']` (`public/js/core/socket.js:110`). |
 | The proposed CSP missed directives the server policy needs | **True** | old draft missed `media-src`, `object-src`, `manifest-src`, Google Fonts hosts, and explicit `wss:`/dev `ws:`; compare `middleware/csp.js:41-54` |

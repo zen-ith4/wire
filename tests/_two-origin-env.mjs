@@ -30,6 +30,7 @@ import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 
 import { startRealServer, ROOT, PASSWORD } from './_acceptance-harness.mjs';
+import { blackoutChromiumArgs } from './_blackout.mjs';
 
 export { PASSWORD, ROOT };
 
@@ -148,6 +149,7 @@ export async function launchBrowser() {
   return puppeteer.launch({
     args: [
       ...chromium.args,
+      ...blackoutChromiumArgs(),
       '--no-sandbox',
       '--mute-audio',
       // External network is blocked at the browser: everything that is not

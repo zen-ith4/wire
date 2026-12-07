@@ -17,6 +17,7 @@ import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { FETCH_BLOCKED_PORTS } from './_port.mjs';
+import { blackoutChromiumArgs } from './_blackout.mjs';
 
 const require = createRequire(import.meta.url);
 
@@ -374,7 +375,7 @@ export async function launchBrowser(extraArgs = []) {
         const req = createRequire(path.join(dir, 'noop.js'));
         const chromium = (await import(pathToFileURL(req.resolve('@sparticuz/chromium')).href)).default;
         const puppeteer = (await import(pathToFileURL(req.resolve('puppeteer-core')).href)).default;
-        const browser = await puppeteer.launch({ args: [...chromium.args, ...extraArgs, '--no-sandbox', '--mute-audio'], executablePath: await chromium.executablePath(), headless: 'shell', protocolTimeout: 90000 });
+        const browser = await puppeteer.launch({ args: [...chromium.args, ...extraArgs, ...blackoutChromiumArgs(), '--no-sandbox', '--mute-audio'], executablePath: await chromium.executablePath(), headless: 'shell', protocolTimeout: 90000 });
         const engine = `chromium (@sparticuz/chromium) ${await browser.version()}`;
         console.log(browserEngineTapLine({ engine }));
         return { browser, reason: null, engine };
@@ -397,7 +398,7 @@ export async function launchBrowser(extraArgs = []) {
             const LINUX_ONLY = /--single-process|--no-zygote|--in-process-gpu|--use-gl=angle|--use-angle=swiftshader|--disable-setuid-sandbox/;
             const args = chromium.args.filter((a) => !LINUX_ONLY.test(a));
             const browser = await puppeteer.launch({
-                args: [...args, ...extraArgs, '--no-sandbox', '--headless=new', '--disable-gpu'],
+                args: [...args, ...extraArgs, ...blackoutChromiumArgs(), '--no-sandbox', '--headless=new', '--disable-gpu'],
                 executablePath: decision.path,
                 headless: 'shell',
                 protocolTimeout: 90000,

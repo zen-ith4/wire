@@ -157,3 +157,5 @@ hypothesis (D13).
 | The APK (`app-debug.apk`) | - | - | **never** (it bundles an old `public/`; a client that speaks the new field verifies the served bytes' SHA-256 and the signing certificate at install time, but nothing here re-hashes the shipped bytes) |
 | Progressive media with the flag ON in a real deployment | - | - | **never** (only the flag-ON temp copy in tests; no Safari, no Firefox, no Android WebView) |
 | Server restart under a live stream, many concurrent streams, long media (> 12 MiB) | - | - | **never** (test files are about 10 MiB; the 16-chunk (1 MiB) cap is not exercised by the browser tests) |
+
+> **Note (2026-12-07):** The `9918b14` row above is historical. At `3af02b7` the two `e3`/`e4` tests in `tests/dm-v2-wire-browser-paths.test.mjs` pass alone (14/14), so they are not known failures on the current tree.

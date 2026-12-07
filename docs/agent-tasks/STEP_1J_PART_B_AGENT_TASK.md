@@ -1,5 +1,7 @@
 # STEP 1J - Part B: one undecryptable row must not blank the whole conversation
 
+**Status: todo removed, e1-e4 pass at 3af02b7.**
+
 Put this file at `docs/agent-tasks/STEP_1J_PART_B_AGENT_TASK.md`.
 
 ## GATE - read first

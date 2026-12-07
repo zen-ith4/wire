@@ -1,5 +1,7 @@
 # STEP 1G - the "vanishing row" finding: prove the root cause, then (only on GO) fix it; finish 1F
 
+**Status: todo removed, e1-e4 pass at 3af02b7.**
+
 Put this file at `docs/agent-tasks/STEP_1G_AGENT_TASK.md`.
 Base: your working tree after 1F (4 red tests e1-e4 in `tests/dm-v2-wire-browser-paths.test.mjs`).
 Output zip: `wire-final-26`.

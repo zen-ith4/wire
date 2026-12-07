@@ -1,5 +1,7 @@
 # STEP 1J - Part B: one undecryptable row must not blank the whole conversation
 
+**Status: todo removed, e1-e4 pass at 3af02b7.**
+
 > **ARCHIVED - historical record (2026-11-09).** Written against an earlier tree. Its file/line references, branch names, commit hashes and "status" lines describe THAT tree and are not maintained. For the current state read `docs/SECURITY_CLAIMS.md` and `docs/README.md`. Nothing below was edited except where marked **Audit note**.
 
 Put this file at `docs/archive/agent-tasks/STEP_1J_PART_B_AGENT_TASK.md`.

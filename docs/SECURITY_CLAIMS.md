@@ -5,6 +5,18 @@ Additional security claims beyond the archive security document
 and each citation below was re-verified with `sed -n` against the current tree
 (2026-12-03).
 
+## DM text and attachments: relabelling and reply re-pointing
+
+The archive security document (`docs/archive/SECURITY_CLAIMS.md`, "DM text, v2"
+and "DM attachments") claims that the server cannot relabel `senderId` /
+`recipientId` or re-point `reply_to_id` without detection. That claim is also
+exercised end to end by these browser tests:
+
+- `tests/dm-v2-wire-browser-paths.test.mjs` + `e3. a stored row with recipientId rewritten is not readable`
+- `tests/dm-v2-wire-browser-paths.test.mjs` + `e4. changing the row reply_to_id breaks the AAD binding, so the row is not readable`
+- `tests/dm-v2-attachments-browser.test.mjs` + `e3. tamper: meta recipientId rewritten -> "Attachment unavailable" only`
+- `tests/dm-v2-attachments-browser.test.mjs` + `e4. tamper: row reply_to_id changed -> the WHOLE row renders "Unable to decrypt" (reply_to_id is in BOTH the meta and the caption AAD)`
+
 ## Public domain mode: ipRestrict cannot protect the server
 
 In production, `ALLOWED_SUBNET === '0.0.0.0/0'` (or `'::/0'`) is a fatal

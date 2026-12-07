@@ -28,7 +28,7 @@ Phase numbers are used throughout this document:
 |-------|---------|
 | 2 | Harden the current server-loaded app (IPC, openExternal, navigation, CORS, permissions) |
 | 3 | Prepare `public/` for a separate server origin (injectable server base, absolute URLs) |
-| 4 | Build the bundled client (protocol handler, integrity manifest, CSP injection) |
+| 4 | Build the bundled client (protocol handler, integrity manifest, CSP injection) — integrity manifest is design only; not implemented in `electron-client/protocol-handler.js` |
 | 5 | Server changes (Socket.IO CORS for bundled origin, version endpoint behaviour) |
 | 6 | User migration (log in again, restore identity from server) — **Dropped:** no desktop build was ever distributed, so there is no installed base to migrate. If a build is distributed before the bundled release, migration must be reconsidered — old server-origin storage (peer pins, verified marks, old DM keys, group sender keys, KDF pin) is not visible to the bundled origin (§5.4). |
 | 7 | Release (code signing, packaging, update notices) |
@@ -719,6 +719,8 @@ mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
 
 ### 10.4 Protocol path safety + build-time integrity manifest (spike Q6)
 
+**Status: design, verified only in spike Q6 (`electron-client/spike/protocol-handler-with-integrity.js:4`, `:16-19`, `:38-42`); not implemented in the production handler `electron-client/protocol-handler.js` (which checks traversal at `:79-103` but has no manifest).**
+
 **Verified (experiment, spike Q6).** `docs/ELECTRON_BUNDLED_SPIKE_RESULTS.md`, Q6:
 14/14 manifest, tamper and traversal checks pass on a temp copy of `public/`.
 
@@ -971,7 +973,7 @@ tests, not claims.
 | Partition isolation | 4 | Two servers get different `persist:server:*` partitions; the second cannot read the first's token/pins. |
 | CSP | 4 | Injected on every document response; `connect-src` includes exactly the chosen HTTPS/WSS origins; violation for another host is blocked. `'self'` resolves to `wire-bundled://app`. |
 | Permissions | 4 | Microphone allowed only for `wire-bundled://app` main frame (protocol+host, not `.origin`); camera, notifications in renderer, display-capture and unknown permissions denied; check handler agrees with request handler. |
-| Protocol handler | 4 | Traversal (`../`), absolute paths and files outside `public/` rejected; packaged files come from `app.asar`. Integrity manifest: tampered file → 500, unknown file → 404. |
+| Protocol handler | 4 | Traversal (`../`), absolute paths and files outside `public/` rejected (`electron-client/protocol-handler.js:79-103`); packaged files come from `app.asar`. Integrity manifest (tampered file → 500, unknown file → 404) was verified in spike Q6 only (`electron-client/spike/protocol-handler-with-integrity.js:16-19`, `:38-42`); the production handler has no manifest. |
 | IPC senderFrame | 2 | Every handler rejects a non-top-frame or wrong-origin caller. |
 | openExternal allowlist | 2 | Only `http:`/`https:` handed to the OS; `file:`, `smb:`, custom schemes denied. |
 | Navigation lock | 2 | `will-navigate` cancels disallowed targets; `window.open` is denied and opened externally only for allowed schemes. |
@@ -1006,7 +1008,7 @@ Subsections are included where they exist in the old file.
 | 12. Decisions the Owner Must Make Before Phase 2 (line 483) | §1 Locked decisions (D1-D7); remaining open questions in §17 |
 
 Claims from the old draft that are **contradicted by code or decisions and therefore not restored** (each quoted with a line number from `93f44ae`):
-- Old line 28: "Code is bundled in `app.asar`, integrity-verified on every load" — **false**: ASAR gives no integrity or tamper detection by default; a build-time integrity manifest with per-read SHA-256 comparison is used instead (§10.4).
+- Old line 28: "Code is bundled in `app.asar`, integrity-verified on every load" — **false**: ASAR gives no integrity or tamper detection by default; a build-time integrity manifest with per-read SHA-256 comparison is the planned replacement (§10.4, design only).
 - Old lines 189-190: `target.origin === BUNDLED_ORIGIN` in the navigation lock — **false**: `new URL('wire-bundled://app/index.html').origin === 'null'`, so `.origin` must not be compared; use `protocol + '//' + host` (§5.2, §10.1).
 - Old line 201: block disallowed targets "via `did-start-navigation` and `did-redirect-navigation`" — **false**: `did-redirect-navigation` fires after the redirect has been followed and cannot block it; only `will-navigate` can prevent a navigation (§11).
 - Old line 272: version check "Same, but via main-process bridge" — **false**: there is no network bridge; `net.request` is used directly (`main.js:274`, Q2/D1).

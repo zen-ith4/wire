@@ -5,7 +5,10 @@
       "fact": "KDF_ITERATIONS",
       "code": "public/js/crypto/credentials.js",
       "regex": "KDF_ITERATIONS = (\\d+);",
-      "docs": ["docs/CRYPTO_CONSTANTS.md"]
+      "docs": [
+        "docs/CRYPTO_CONSTANTS.md",
+        ".claude/skills/group-e2ee-sender-keys/references/protocol.md"
+      ]
     },
     {
       "fact": "GROUP_PROTOCOL_MIN",
@@ -35,7 +38,10 @@
       "fact": "DM v2 a2b HKDF label",
       "code": "public/js/crypto/messages/dm-v2.js",
       "regex": "DM_V2_INFO_A2B = '([^']+)';",
-      "docs": ["docs/CRYPTO_CONSTANTS.md"]
+      "docs": [
+        "docs/CRYPTO_CONSTANTS.md",
+        ".claude/skills/group-e2ee-sender-keys/SKILL.md"
+      ]
     }
   ]
 }

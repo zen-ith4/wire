@@ -57,7 +57,7 @@ opaque to the server) is:
 
 | Field | Value | Source |
 |---|---|---|
-| `v` | `2` | `docs/GROUP_E2EE_MULTIDEVICE_DESIGN.md:134-136` |
+| `v` | `2` | `docs/archive/GROUP_E2EE_MULTIDEVICE_DESIGN.md:134-136` |
 | `alg` | `"AES-GCM"` | ibid |
 | `senderKeyId` | 64 lowercase hex | ibid `:138` |
 | `counter` | non-negative integer; equals last 8 bytes of the nonce | ibid `:139` |
@@ -450,6 +450,6 @@ validation + old-receiver rejection + allowlist), `tests/groups/group-attachment
 ---
 ## Doc consistency
 
-- `docs/GROUP_E2EE_MULTIDEVICE_DESIGN.md`: section 6.7 item 5 and proposal 23 each gained one sentence pointing to `docs/GROUP_ATTACHMENTS_E2EE.md`; nothing else rewritten.
-- `docs/e2ee-dm-hardening.md` section 3.5: the "NOT done" line about group attachments now points to `docs/GROUP_ATTACHMENTS_E2EE.md` and says "design written, not implemented".
+- `docs/archive/GROUP_E2EE_MULTIDEVICE_DESIGN.md`: section 6.7 item 5 and proposal 23 each gained one sentence pointing to `docs/archive/GROUP_ATTACHMENTS_E2EE.md`; nothing else rewritten.
+- `docs/archive/e2ee-dm-hardening.md` section 3.5: the "NOT done" line about group attachments now points to `docs/archive/GROUP_ATTACHMENTS_E2EE.md` and says "design written, not implemented".
 - The port notes and DM v2 operator guide (tag `docs-archive-2026-12`): intentionally untouched (out of scope for this design step).

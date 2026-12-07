@@ -1,6 +1,6 @@
 # Phase B plan — F12 login scheme (option A) + F4 cap + dependents
 
-> **ARCHIVED - historical record (2026-11-09).** Written against an earlier tree. Its file/line references, branch names, commit hashes and "status" lines describe THAT tree and are not maintained. For the current state read `docs/SECURITY_CLAIMS.md` and `docs/README.md`. Nothing below was edited except where marked **Audit note**.
+> **ARCHIVED - historical record (2026-11-09).** Written against an earlier tree. Its file/line references, branch names, commit hashes and "status" lines describe THAT tree and are not maintained. For the current state read `docs/SECURITY_CLAIMS.md` and `docs/archive/README.md`. Nothing below was edited except where marked **Audit note**.
 
 Status: **F12 login scheme IMPLEMENTED (Audit note 2026-11-09)** - the original line "DESIGN ONLY. Nothing here is implemented." is no longer true. Evidence in the tree: `services/credentialMigration.service.js`, `utils/credentials.js`, `scripts/audit-usernames.mjs`, and 12 `tests/credentials/f12-*.test.mjs` files. The other items of this plan (F4 cap and dependents) were not re-audited. REVISION 3 (incorporates the owner's decisions of 2026-10-07, including the T9, username and flaky-test answers; see section 0). Written against the Phase A tree
 (`wire-no-chat_4` + 0001 + Phase A) and the hardening branch's step (c) `a20d2ec`.

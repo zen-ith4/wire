@@ -286,10 +286,10 @@ the bullet below); for a peer still at `dm_e2ee_min_version` 1 they stay v1.
   unreachable: with the flag off the group page shows no attach button, no file input and no file
   paste/drop path. The file bytes (iv, ciphertext hash, plaintext length) are bound into the
   per-message signature and the server stores only an opaque name and neutral metadata
-  (`docs/GROUP_ATTACHMENTS_E2EE.md`); `C3-12` fails if any `public/js` module other than the one
+  (`docs/archive/GROUP_ATTACHMENTS_E2EE.md`); `C3-12` fails if any `public/js` module other than the one
   send module calls the group attachment encryptor. The flip checklist is
   the flip checklist in tag `docs-archive-2026-12`.
-  `docs/DM_ATTACHMENTS_E2EE.md` covers the DM path only.
+  `docs/archive/DM_ATTACHMENTS_E2EE.md` covers the DM path only.
 - `attachment-crypto.js`'s `encryptAttachmentForDm` / `decryptAttachmentForDm` are
   DEAD (no importer; a static test in `tests/dm-v2-attachments.test.mjs` keeps
   them unused) and weaker than the live path. Left in place, not deleted.

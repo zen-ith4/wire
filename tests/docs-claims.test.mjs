@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -58,4 +59,40 @@ test('every citation in docs/SECURITY_CLAIMS.md resolves', () => {
     }
 
     assert.deepEqual(stale, [], `stale citations:\n${stale.join('\n')}`);
+});
+
+// A docs/ path that no longer exists is a dangling reference. A line that says
+// the path lives in tag docs-archive-2026-12 is allowed, because the file is
+// still readable with `git show docs-archive-2026-12:<path>`.
+const DOC_PATH = /docs\/[A-Za-z0-9_./-]+\.(?:markdown|json|ya?ml|scss|html|mjs|cjs|txt|md|js|sh|css)(?![A-Za-z0-9])/g;
+const TEXT_FILE = /\.(?:md|markdown|js|mjs|cjs|jsx|ts|tsx|sh|bash|txt|json|ya?ml|html|css|scss)$/i;
+
+test('every docs/ path in the repo exists or is marked as living in the tag', () => {
+    const files = execFileSync('git', ['ls-files'], { cwd: ROOT, encoding: 'utf8' })
+        .split('\n')
+        .filter((file) => file && TEXT_FILE.test(file));
+    const stale = [];
+
+    for (const file of files) {
+        const source = fs.readFileSync(path.join(ROOT, file), 'utf8');
+        if (source.includes('\0')) continue;
+        const lines = source.split(/\r?\n/);
+
+        lines.forEach((line, index) => {
+            const context = lines.slice(Math.max(0, index - 1), index + 2).join(' ');
+            if (context.includes('docs-archive-2026-12')) return;
+
+            DOC_PATH.lastIndex = 0;
+            let match;
+            while ((match = DOC_PATH.exec(line))) {
+                const candidate = match[0].replace(/[.,;:)]+$/, '');
+                if (!fs.existsSync(path.join(ROOT, candidate))) {
+                    stale.push(`${file}:${index + 1}: ${candidate}`);
+                }
+            }
+        });
+    }
+
+    assert.deepEqual(stale, [],
+        `docs/ paths that do not exist (mark tag copies with docs-archive-2026-12):\n${stale.join('\n')}`);
 });

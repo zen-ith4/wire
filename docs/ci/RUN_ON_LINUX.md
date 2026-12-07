@@ -10,6 +10,52 @@ unmodified `wire-final-25` zip on Linux (node v22.22.2, `npm ci`, Chromium via
 section 0 of `docs/archive/DM_V2_WIRE.md`. Those are the reviewer's results, recorded
 here — not claims made by this tree.
 
+## (a0) Browser harness setup (verified 2026-12-07)
+
+The browser tests need two things outside the repo: a Chromium build that
+`@sparticuz/chromium` unpacks, and `puppeteer-core` installed beside it.
+`CHROMIUM_DIR` must point at a directory **outside the repo** that has both.
+
+```bash
+mkdir -p /tmp/opencode/browser-check
+cd /tmp/opencode/browser-check
+npm init -y
+npm install @sparticuz/chromium puppeteer-core
+cd -
+export CHROMIUM_DIR=/tmp/opencode/browser-check
+```
+
+Verified on 2026-12-07 with `@sparticuz/chromium` 158.0.1 and
+`puppeteer-core` 26.0.0; the launch check reported
+`HeadlessChrome/158.0.8127.0`. The launcher in
+`tests/_acceptance-harness.mjs` resolves both packages from `CHROMIUM_DIR`, so
+the repo's own `node_modules` does not need them.
+
+### If `better-sqlite3` fails to load after `npm ci`
+
+`npm ci` has left a 0-byte native module on this machine. Check the size:
+
+```bash
+ls -l node_modules/better-sqlite3/build/Release/better_sqlite3.node
+```
+
+A healthy build is about 2,072,760 bytes. If it is 0 bytes, rebuild it:
+
+```bash
+npm rebuild better-sqlite3
+node -e "require('better-sqlite3'); console.log('better-sqlite3 OK')"
+```
+
+Then run the suite with the harness path:
+
+```bash
+CHROMIUM_DIR=/tmp/opencode/browser-check npm test
+```
+
+`npm test` runs `scripts/run-tests.mjs` (every `tests/**/*.test.mjs`,
+`--test-concurrency=1`). See `docs/TEST_BASELINE_2026-12.md` for the
+2026-12-07 result and the failures classified there.
+
 ## (a) WSL2 Ubuntu on Windows
 
 ```bash

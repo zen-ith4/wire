@@ -34,6 +34,7 @@ const { AVATAR_MIME_MAP } = require('../config/multer');
 const {
   emitProfileAvatarUpdate,
   emitProfileBannerUpdate,
+  disconnectUserSockets,
 } = require('../services/socket.service');
 const {
   upsertPushToken,
@@ -287,9 +288,11 @@ async function changePassword(req, res) {
   }
 
   // The change revoked every existing session, this device's included.
-  // Hand back a token for the new version so this device stays signed in.
-  // A password-change token is never upgraded to a session here: that
-  // account still signs in normally after the forced change.
+  // Forcefully disconnect the user's other live sockets so they cannot
+  // keep sending/receiving with a now-revoked token. The client must
+  // reconnect with the fresh token returned below.
+  disconnectUserSockets(req.user.id);
+
   if (req.viaPasswordChangeToken) {
     return res.json({
       success: true
@@ -604,81 +607,6 @@ function getUserProfile(req, res) {
     online: presenceVisible ? isOnline(user.id) : false,
     last_seen_at: presenceVisible ? (user.last_seen_at || null) : null,
     storage_used: getStorageUsage(user.id)
-  });
-}
-
-async function updatePublicKey(req, res) {
-
-  const publicKey =
-    req.body?.publicKey;
-
-
-  if (
-    typeof publicKey !== 'string' ||
-    !publicKey.trim()
-  ) {
-    return res.status(400).json({
-      error: 'Public key required'
-    });
-  }
-
-
-  const key = publicKey.trim();
-
-
-  // X25519 raw public key = 32 bytes = 43/44 chars in Base64
-  if (
-    key.length < 40 ||
-    key.length > 100
-  ) {
-    return res.status(400).json({
-      error: 'Invalid public key'
-    });
-  }
-
-
-  try {
-
-    const decoded = Buffer.from(key, 'base64');
-
-    if (decoded.length !== 32) {
-      return res.status(400).json({
-        error: 'Invalid X25519 public key'
-      });
-    }
-
-  } catch (e) {
-
-    return res.status(400).json({
-      error: 'Invalid public key'
-    });
-
-  }
-
-
-  const db = getDb();
-
-
-  const result = db.prepare(`
-    UPDATE users
-    SET public_key = ?,
-        updated_at = CURRENT_TIMESTAMP
-    WHERE id = ?
-  `).run(
-    key,
-    req.user.id
-  );
-
-
-  if (result.changes === 0) {
-    return res.status(404).json({
-      error: 'User not found'
-    });
-  }
-
-
-  return res.json({
-    success: true
   });
 }
 
@@ -1168,7 +1096,6 @@ module.exports = {
   removeBanner,
   getBanner,
   getUserProfile,
-  updatePublicKey,
   getIdentityKey,
   saveIdentityKey,
   rotateIdentityKey,

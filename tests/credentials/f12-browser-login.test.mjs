@@ -105,7 +105,7 @@ test('legacy account: real login form -> background migration, key pair and DM h
     // 3. the DM written by the BASE code before the migration still decrypts in the browser
     const plain = await page.evaluate(async (alice) => {
         const { decryptMessage } = await import('/js/crypto/messages/decrypt.js');
-        const res = await fetch(`/api/dm/messages/${alice}/recent`, { headers: { Authorization: `Bearer ${localStorage.getItem('token')}` } });
+        const res = await fetch(`/api/dm/messages/${alice}/recent`, { headers: { Authorization: `Bearer ${localStorage.getItem(`token::${location.origin}`)}` } });
         const data = await res.json();
         const list = Array.isArray(data) ? data : (data.messages || []);
         const out = [];
@@ -230,7 +230,7 @@ test('change password in the browser: fresh salt, same identity, DM history stil
     const status = await page.evaluate(async (o, n) => {
         const { prepareCredentialChange } = await import('/js/crypto/identity-service.js');
         const { api } = await import('/js/core/api.js');
-        const change = await prepareCredentialChange(o, n, localStorage.getItem('token'));
+        const change = await prepareCredentialChange(o, n, localStorage.getItem(`token::${location.origin}`));
         await api('/api/me/password', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(change) });
         return 'ok';
     }, oldPw, newPw);
@@ -250,7 +250,7 @@ test('change password in the browser: fresh salt, same identity, DM history stil
     await uiLogin(again.page, 'bob', newPw);
     const plain = await again.page.evaluate(async (alice) => {
         const { decryptMessage } = await import('/js/crypto/messages/decrypt.js');
-        const res = await fetch(`/api/dm/messages/${alice}/recent`, { headers: { Authorization: `Bearer ${localStorage.getItem('token')}` } });
+        const res = await fetch(`/api/dm/messages/${alice}/recent`, { headers: { Authorization: `Bearer ${localStorage.getItem(`token::${location.origin}`)}` } });
         const data = await res.json();
         const list = Array.isArray(data) ? data : (data.messages || []);
         const out = [];

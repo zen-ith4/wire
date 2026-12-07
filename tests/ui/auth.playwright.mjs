@@ -83,7 +83,10 @@ const loginViaForm = async (page, user, { password = PASSWORD, remember = false 
     await submitAuth(page);
 };
 
-const tokenOf = (page) => page.evaluate(() => localStorage.getItem('token'));
+// auth.js stores the bearer under a per-server scoped key
+// ('token::' + location.origin), migrated once from the legacy 'token'.
+const tokenOf = (page) => page.evaluate(() =>
+    localStorage.getItem('token::' + location.origin) || localStorage.getItem('token'));
 
 const shellVisible = (page) => page.evaluate(() => [...document.querySelectorAll('.nav-link, .bottom-nav-item')]
     .some((e) => e.getBoundingClientRect().width > 0));

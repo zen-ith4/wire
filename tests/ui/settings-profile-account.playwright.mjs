@@ -25,6 +25,7 @@ import {
     openSettingsTab, openSettingsCategory, reloadAndUnlock,
     newPage, noHScroll, shot, step,
     failures, log, assertNoCsp, cspProblems, SHOTS, PASSWORD,
+    tokenFromPage,
 } from './_helpers.mjs';
 
 const PNG = Buffer.from(
@@ -50,12 +51,15 @@ const toggleOn = async (p, sel) =>
     (await p.locator(sel).getAttribute('aria-checked')) === 'true';
 
 /** Privacy state straight from the API (bearer from localStorage). */
-const privacyState = (p) => p.evaluate(async () => {
-    const r = await fetch('/api/settings/privacy', {
-        headers: { Authorization: `Bearer ${localStorage.getItem('token')}` },
-    });
-    return r.json();
-});
+const privacyState = async (p) => {
+    const tok = await tokenFromPage(p);
+    return p.evaluate(async (tok) => {
+        const r = await fetch('/api/settings/privacy', {
+            headers: { Authorization: `Bearer ${tok}` },
+        });
+        return r.json();
+    }, tok);
+};
 
 async function main() {
     browser = await launch();
@@ -360,10 +364,10 @@ async function main() {
         await toastHas(page, 'Password updated');
         await page.waitForSelector('#pw-current', { timeout: 5000 });
         assert.equal(await page.inputValue('#pw-current'), '', 'fields cleared after success');
-        const meStatus = await page.evaluate(async () =>
+        const meStatus = await page.evaluate(async (tok) =>
             (await fetch('/api/me', {
-                headers: { Authorization: `Bearer ${localStorage.getItem('token')}` },
-            })).status);
+                headers: { Authorization: `Bearer ${tok}` },
+            })).status, await tokenFromPage(page));
         assert.equal(meStatus, 200, 'session survives the password change (new token works)');
 
         // A fresh context: the old password is rejected, the new one works.
@@ -398,14 +402,14 @@ async function main() {
 
         await page.click('#sign-out-button');
         await page.waitForSelector('#auth-form', { timeout: 15000 });
-        assert.equal(await page.evaluate(() => localStorage.getItem('token')), null,
+        assert.equal(await tokenFromPage(page), null,
             'session token cleared');
 
         // A reload after sign-out stays on the login form (sign-out also
         // clears the persisted unlock key, so there is no unlock screen).
         await page.reload({ waitUntil: 'domcontentloaded' });
         await page.waitForSelector('#auth-form', { timeout: 15000 });
-        assert.equal(await page.evaluate(() => localStorage.getItem('token')), null);
+        assert.equal(await tokenFromPage(page), null);
         await shot(page, 'settings-signed-out');
     });
 

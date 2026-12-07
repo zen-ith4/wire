@@ -34,6 +34,7 @@ import {
     openSettingsTab, openSettingsCategory, reloadAndUnlock,
     noHScroll, shot, step,
     failures, log, assertNoCsp, cspProblems, SHOTS,
+    tokenFromPage,
 } from './_helpers.mjs';
 
 // 1×1 PNG — accepted by the custom-background validator (tiny, valid PNG).
@@ -82,12 +83,13 @@ const isClassed = (p, sel, cls, expected = true) =>
         { s: sel, c: cls, e: expected });
 
 async function getMe(p) {
-    return p.evaluate(async () => {
+    const tok = await tokenFromPage(p);
+    return p.evaluate(async (tok) => {
         const r = await fetch('/api/me', {
-            headers: { Authorization: `Bearer ${localStorage.getItem('token')}` },
+            headers: { Authorization: `Bearer ${tok}` },
         });
         return r.json();
-    });
+    }, tok);
 }
 
 async function openAppearance(p) {

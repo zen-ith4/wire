@@ -59,3 +59,6 @@ Caddyfile
 
 .playwright-mcp/
 .codegraph/
+
+# Bundled Electron client assets (copied from public/ at build time)
+electron-client/public/

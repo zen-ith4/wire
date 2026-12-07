@@ -21,7 +21,7 @@
 // becomes available, instead of being dropped.
 // ============================================================
 
-import { isNativeApp } from './server.js';
+import { isNativeApp, isRemoteServerMode } from './server.js';
 
 const UPDATE_CHECK_MS = 60 * 60 * 1000;
 
@@ -113,7 +113,8 @@ export function registerServiceWorker() {
     !('serviceWorker' in navigator) ||
     !window.isSecureContext ||
     !/^https?:$/.test(location.protocol) ||
-    isNativeApp()
+    isNativeApp() ||
+    isRemoteServerMode()
   ) {
     return;
   }
@@ -174,6 +175,13 @@ export function registerServiceWorker() {
  * queued and performed as soon as the registration becomes available.
  */
 export function updateServiceWorker() {
+  // In remote server mode, no service worker is registered. Show a simple
+  // notice only: no SW update, no download, no URL taken from the server.
+  if (isRemoteServerMode()) {
+    console.log('[SW] Remote mode: no service worker update available');
+    return Promise.resolve();
+  }
+
   if (swRegistration) {
     return swRegistration.update().catch((e) => {
       console.warn('[SW] Update check failed:', e);

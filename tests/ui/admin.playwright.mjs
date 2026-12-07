@@ -45,6 +45,7 @@ import {
     startRealApp, launch, signIn, registerUser, registerAdmin, newPage,
     waitForAppShell, noHScroll, shot, step,
     failures, log, assertNoCsp, cspProblems, PASSWORD, SHOTS,
+    tokenFromPage,
 } from './_helpers.mjs';
 
 const ADMIN = 'adminui';        // promoted to admin in the DB (helpers.registerAdmin)
@@ -393,12 +394,12 @@ async function main() {
         await page.waitForSelector('.empty-state .title', { timeout: 15000 });
         assert.equal(await page.$eval('.empty-state .title', (e) => e.textContent.trim()), 'Failed to load');
 
-        const r = await page.evaluate(async () => {
+        const r = await page.evaluate(async (tok) => {
             const res = await fetch('/api/admin/users', {
-                headers: { Authorization: `Bearer ${localStorage.getItem('token')}` },
+                headers: { Authorization: `Bearer ${tok}` },
             });
             return { status: res.status, error: (await res.json().catch(() => ({}))).error };
-        });
+        }, await tokenFromPage(page));
         assert.equal(r.status, 403, `old admin API: ${r.status}`);
         assert.equal(r.error, 'Admin access required');
 

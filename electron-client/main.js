@@ -13,9 +13,78 @@
  * never bundled, imported, or started here.
  */
 
-const { app, BrowserWindow, ipcMain, net, shell, Menu, safeStorage, Notification } = require('electron');
+const { app, BrowserWindow, ipcMain, net, shell, Menu, safeStorage, Notification, session, protocol } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const {
+  isAllowedExternalScheme,
+  originKey,
+  isAllowedAddress,
+  normalizeServerAddress: normalizeAddressPolicy,
+  buildRequestOptions,
+  onRedirect,
+  connectScreenPathname,
+  isConnectScreenUrl,
+  senderIsTrusted,
+  isPermissionAllowed,
+  isUnprotectedStorageBackend,
+} = require('./security-policy');
+const {
+  createUnlockKeyHandlers,
+} = require('./identity-unlock-keys');
+const { buildCsp } = require('./csp');
+const { validateServerEndpoint } = require('./server-endpoint');
+const {
+  partitionNameForServer,
+  configureServerSession,
+  getServerSession,
+  clearSessionRegistry,
+} = require('./server-session.js');
+
+// ---------------------------------------------------------------------------
+// Bundled mode (opt-in)
+//
+// Bundled mode is on ONLY when the app is started with the explicit switch
+// --wire-bundled-client. Without it the app behaves exactly as the current
+// server-loaded client. The endpoint is never taken from the page, the URL or
+// storage: it is the connect screen's validated choice, re-validated here.
+// ---------------------------------------------------------------------------
+const BUNDLED_MODE = process.argv.includes('--wire-bundled-client');
+const BUNDLED_APP_URL = 'wire-bundled://app/index.html';
+const WIRE_HOST_ARG_PREFIX = '--wire-server-endpoint=';
+
+// ---------------------------------------------------------------------------
+// E2E diagnostics
+//
+// Off in production. Never available in a packaged build, and never logs a
+// full URL: only the scheme and the normalized origin, which is all the
+// harness needs to prove which URL reached a handler.
+// ---------------------------------------------------------------------------
+
+function e2eLoggingEnabled() {
+  return process.env.WIRE_E2E === '1' && !app.isPackaged;
+}
+
+function describeUrl(rawUrl) {
+  try {
+    const u = new URL(rawUrl);
+    return 'scheme=' + u.protocol.replace(':', '') + ' origin=' + originKey(rawUrl);
+  } catch {
+    return 'scheme=invalid origin=invalid';
+  }
+}
+
+function describeOrigin(rawUrl) {
+  try {
+    return originKey(rawUrl);
+  } catch {
+    return 'invalid';
+  }
+}
+
+function e2eLog(line) {
+  if (e2eLoggingEnabled()) console.log('[e2e] ' + line);
+}
 
 // ---------------------------------------------------------------------------
 // Persisted config (just the server address — nothing else)
@@ -113,41 +182,22 @@ if (!initialAppSettings.hardwareAccelerationEnabled) {
  * Throws with a user-friendly message if the input is invalid.
  */
 function normalizeServerAddress(rawInput) {
-  if (!rawInput || typeof rawInput !== 'string') {
-    throw new Error('Please enter a server address.');
-  }
+  return normalizeAddressPolicy(rawInput, app.isPackaged);
+}
 
-  let input = rawInput.trim();
-
-  if (!input) {
-    throw new Error('Please enter a server address.');
-  }
-
-  // Default to http:// if no scheme was given (LAN servers are usually
-  // plain HTTP; users can type https:// explicitly when needed).
-  if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(input)) {
-    input = 'http://' + input;
-  }
-
-  let parsed;
+/**
+ * Hand URLs to the OS browser only when the scheme is http: or https:,
+ * with safe URL parsing. Every other scheme (file:, smb:, ms-*,
+ * custom app protocols, javascript:, data:, blob:, ...) is denied.
+ */
+function openExternalSafely(rawUrl) {
+  if (!isAllowedExternalScheme(rawUrl)) return;
+  e2eLog('open-external ' + describeUrl(rawUrl));
   try {
-    parsed = new URL(input);
-  } catch (e) {
-    throw new Error(
-      "That doesn't look like a valid address. Try formats like 192.168.1.100:3000 or https://example.com"
-    );
+    shell.openExternal(new URL(rawUrl).toString());
+  } catch {
+    // ignore: URL already validated by isAllowedExternalScheme
   }
-
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new Error('Only http:// and https:// servers are supported.');
-  }
-
-  if (!parsed.hostname) {
-    throw new Error('Please include a host or IP address.');
-  }
-
-  // origin = protocol + host + port, with no trailing slash, path, or query.
-  return parsed.origin;
 }
 
 /**
@@ -159,10 +209,7 @@ function testServerReachable(serverUrl, timeoutMs = 7000) {
   return new Promise((resolve, reject) => {
     let settled = false;
 
-    const request = net.request({
-      method: 'GET',
-      url: serverUrl + '/',
-    });
+    const request = net.request(buildRequestOptions(serverUrl, '/'));
 
     const timer = setTimeout(() => {
       if (settled) return;
@@ -170,6 +217,28 @@ function testServerReachable(serverUrl, timeoutMs = 7000) {
       request.abort();
       reject(new Error('Connection timed out. Check the address and that the server is running.'));
     }, timeoutMs);
+
+    // Electron 45 redirect event args: (statusCode, method, redirectUrl,
+    // responseHeaders). Use request.followRedirect() / request.abort()
+    // synchronously. During first connect currentServerOrigin is null, so
+    // validate redirects against the serverUrl being requested.
+    request.on('redirect', (statusCode, method, redirectUrl, responseHeaders) => {
+      const decision = onRedirect(redirectUrl, serverUrl, app.isPackaged);
+      if (decision.follow) {
+        request.followRedirect();
+      } else {
+        request.abort();
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          reject(
+            new Error(
+              `Server redirected to a disallowed address (${decision.reason}). Please enter the final address directly.`
+            )
+          );
+        }
+      }
+    });
 
     request.on('response', (response) => {
       if (settled) return;
@@ -202,10 +271,7 @@ function checkServerVersion(serverUrl) {
   return new Promise((resolve) => {
     let settled = false;
 
-    const request = net.request({
-      method: 'GET',
-      url: serverUrl + '/api/version',
-    });
+    const request = net.request(buildRequestOptions(serverUrl, '/api/version'));
 
     const finish = (result) => {
       if (settled) return;
@@ -217,6 +283,24 @@ function checkServerVersion(serverUrl) {
       request.abort();
       finish(null);
     }, 5000);
+
+    // Electron 45 redirect event args: (statusCode, method, redirectUrl,
+    // responseHeaders). Use request.followRedirect() / request.abort()
+    // synchronously. During first connect currentServerOrigin is null, so
+    // validate redirects against the serverUrl being requested.
+    request.on('redirect', (statusCode, method, redirectUrl, responseHeaders) => {
+      const decision = onRedirect(redirectUrl, serverUrl, app.isPackaged);
+      if (decision.follow) {
+        request.followRedirect();
+      } else {
+        request.abort();
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          finish(null);
+        }
+      }
+    });
 
     request.on('response', (response) => {
       let body = '';
@@ -301,7 +385,24 @@ let mainWindow = null;
 // build.win.icon / build.linux.icon settings in package.json.
 const APP_ICON_PATH = path.join(__dirname, 'build', 'icon.png');
 
-function createMainWindow() {
+function createMainWindow({ additionalArguments, autoConnect = true, partition } = {}) {
+  const webPreferences = {
+    // --- Secure Electron settings ---
+    contextIsolation: true,
+    nodeIntegration: false,
+    sandbox: true,
+    webviewTag: false,
+    preload: path.join(__dirname, 'preload.js'),
+  };
+  if (additionalArguments) {
+    // Bundled mode: the endpoint reaches the preload through argv, set by
+    // main when the window is created (never from the page/URL/storage).
+    webPreferences.additionalArguments = additionalArguments;
+  }
+  if (partition) {
+    webPreferences.partition = partition;
+  }
+
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 800,
@@ -311,38 +412,43 @@ function createMainWindow() {
     backgroundColor: '#060608',
     autoHideMenuBar: true,
     icon: APP_ICON_PATH,
-    webPreferences: {
-      // --- Secure Electron settings ---
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-      webviewTag: false,
-      preload: path.join(__dirname, 'preload.js'),
-    },
+    webPreferences,
   });
 
   mainWindow.once('ready-to-show', () => mainWindow.show());
 
   // Any content trying to open a new window/tab (target=_blank, window.open,
-  // OAuth-style popups, etc.) is sent to the user's normal OS browser
-  // instead of spawning a new uncontrolled Electron window.
+  // OAuth-style popups, etc.) is always denied in-app. Only http:/https:
+  // URLs are handed to the user's OS browser via openExternalSafely.
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    shell.openExternal(url);
+    e2eLog('window-open ' + describeUrl(url));
+    openExternalSafely(url);
     return { action: 'deny' };
   });
 
-  // Block in-app navigation to a different origin than the connected
-  // server (protects against link-jacking to arbitrary sites); the
-  // local connect screen (file://) and the chosen server's own origin
-  // remain allowed.
-  mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
-    const target = new URL(targetUrl);
-    const isLocalConnectScreen = target.protocol === 'file:';
-    const isCurrentServer = currentServerOrigin && target.origin === currentServerOrigin;
+  // Block in-app navigation to anywhere except the current server origin
+  // and the exact connect screen. Invalid URLs are blocked. Redirects are
+  // handled separately by will-redirect (see below).
+  // For custom schemes (wire-bundled://) URL.origin is the string "null",
+  // so compare protocol + host instead.
 
-    if (!isLocalConnectScreen && !isCurrentServer) {
+  mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
+    if (!isAllowedNavigationUrl(targetUrl, currentServerOrigin)) {
       event.preventDefault();
-      shell.openExternal(targetUrl);
+    }
+  });
+
+  // Block server-driven HTTP redirects to any origin other than the
+  // configured server, and any redirect that violates the HTTPS rule.
+  mainWindow.webContents.on('will-redirect', (event, targetUrl) => {
+    try {
+      const target = new URL(targetUrl);
+      const isCurrentServer = currentServerOrigin && target.origin === currentServerOrigin;
+      if (!isCurrentServer || !isAllowedAddress(target, app.isPackaged)) {
+        event.preventDefault();
+      }
+    } catch {
+      event.preventDefault();
     }
   });
 
@@ -360,12 +466,45 @@ function createMainWindow() {
     });
   });
 
-  showConnectScreen({ autoAttempt: true });
+  if (autoConnect) {
+    showConnectScreen({ autoAttempt: true });
+  }
 
   buildAppMenu();
 }
 
+// Register wire-bundled:// as a privileged scheme (must be before app.ready).
+try {
+  protocol.registerSchemesAsPrivileged([
+    { scheme: 'wire-bundled', privileges: { secure: true, standard: true, supportFetchAPI: true, corsEnabled: true } },
+  ]);
+} catch (e) {
+  // Already registered or not available in test environment
+}
+
 let currentServerOrigin = null;
+
+// Determine whether a URL is allowed to be navigated to in-process.
+// For custom schemes (wire-bundled://) URL.origin is the string "null",
+// so compare protocol + host instead.
+function isAllowedNavigationUrl(targetUrl, serverOrigin) {
+  try {
+    const target = new URL(targetUrl);
+    const isConnectScreen = isConnectScreenUrl(targetUrl, CONNECT_SCREEN_PATHNAME);
+    const targetOriginKey = target.origin === 'null'
+      ? target.protocol + '//' + target.host
+      : target.origin;
+    const isCurrentServer = serverOrigin && targetOriginKey === serverOrigin;
+    const isBundledApp = target.protocol === 'wire-bundled:' && target.host === 'app';
+    return isConnectScreen || isCurrentServer || isBundledApp;
+  } catch {
+    return false;
+  }
+}
+
+const CONNECT_SCREEN_PATHNAME = connectScreenPathname(
+  path.join(__dirname, 'renderer', 'connect.html')
+);
 
 function showConnectScreen({ autoAttempt, errorMessage } = {}) {
   const query = {};
@@ -396,6 +535,89 @@ async function loadRemoteServer(serverUrl) {
       });
     }
   }
+}
+
+// ---------------------------------------------------------------------------
+// Bundled mode (opt-in, --wire-bundled-client)
+// ---------------------------------------------------------------------------
+
+/** Visible, blocking error: never load the bundled app after a failure. */
+function showBundledError(message) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.loadFile(path.join(__dirname, 'renderer', 'connect.html'), {
+      query: { error: message },
+    });
+  }
+}
+
+/** The app origin trusted in bundled mode (design §10.1). */
+const BUNDLED_APP_ORIGIN = 'wire-bundled://app';
+
+/** The bundled origin to pass to trust/permission helpers (bundled mode only). */
+function bundledAppOrigin() {
+  return BUNDLED_MODE ? BUNDLED_APP_ORIGIN : undefined;
+}
+
+/**
+ * (Re)create the bundled window for `endpoint`: new partition, new CSP,
+ * no trace of the previous server.
+ */
+async function startBundledWindow(endpoint) {
+  currentServerOrigin = endpoint;
+
+  // Create the partition for this server.
+  const partition = partitionNameForServer(endpoint);
+  const ses = session.fromPartition(partition);
+
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.close();
+  }
+  mainWindow = null;
+
+  createMainWindow({
+    additionalArguments: [WIRE_HOST_ARG_PREFIX + endpoint],
+    autoConnect: false,
+    partition,
+  });
+
+  // Configure the session for this server (protocol handler, CSP, permissions).
+  try {
+    configureServerSession(ses, endpoint, app.isPackaged);
+  } catch (err) {
+    showBundledError('Could not configure server session: ' + err.message);
+    return;
+  }
+
+  mainWindow.loadURL(BUNDLED_APP_URL);
+
+  // Non-fatal version notice, same as server-loaded mode.
+  const serverVersion = await checkServerVersion(endpoint);
+  if (!serverVersion) return;
+  const clientVersion = app.getVersion();
+  if (isNewerVersion(serverVersion, clientVersion) && mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('app-update:available', {
+      currentVersion: clientVersion,
+      serverVersion,
+    });
+  }
+}
+
+async function startBundledMode({ endpoint: explicitEndpoint } = {}) {
+  let endpoint = explicitEndpoint;
+
+  if (!endpoint) {
+    const { serverUrl } = loadConfig();
+    try {
+      endpoint = validateServerEndpoint(serverUrl, { isPackaged: app.isPackaged });
+    } catch (err) {
+      // No/invalid saved endpoint: show the connect screen with the reason.
+      createMainWindow({ autoConnect: false });
+      showConnectScreen({ autoAttempt: false, errorMessage: err.message });
+      return;
+    }
+  }
+
+  await startBundledWindow(endpoint);
 }
 
 function buildAppMenu() {
@@ -451,18 +673,6 @@ function buildAppMenu() {
 
 const UNLOCK_KEYS_PATH = path.join(app.getPath('userData'), 'identity-unlock-keys.json');
 
-function unlockKeyStoreOrigin(event) {
-  try {
-    return new URL(event.sender.getURL()).origin;
-  } catch (e) {
-    return null;
-  }
-}
-
-function unlockKeyRecordId(origin, userId) {
-  return `${origin}::${userId}`;
-}
-
 function loadUnlockKeyStore() {
   try {
     const raw = fs.readFileSync(UNLOCK_KEYS_PATH, 'utf-8');
@@ -478,83 +688,45 @@ function saveUnlockKeyStore(store) {
   fs.writeFileSync(UNLOCK_KEYS_PATH, JSON.stringify(store), 'utf-8');
 }
 
-ipcMain.handle('identity:store-unlock-key', (event, claimedOrigin, userId, unlockKey) => {
-  const realOrigin = unlockKeyStoreOrigin(event);
-
-  if (!realOrigin || realOrigin !== claimedOrigin) {
-    return { success: false, error: 'Origin mismatch' };
-  }
-
-  if (typeof unlockKey !== 'string' || !unlockKey) {
-    return { success: false, error: 'Invalid unlock key' };
-  }
-
-  if (userId == null) {
-    return { success: false, error: 'Invalid user id' };
-  }
-
-  if (!safeStorage.isEncryptionAvailable()) {
-    return {
-      success: false,
-      error: 'OS-level secure storage is not available on this system.',
-    };
-  }
-
+// Linux only: safeStorage.getSelectedStorageBackend() reports which secret
+// store Electron picked. `basic_text` means Chromium's public hardcoded
+// password, and `unknown` means it could not tell — both are "no keyring".
+function selectedStorageBackend() {
+  if (process.platform !== 'linux') return null;
   try {
-    const store = loadUnlockKeyStore();
-    const encrypted = safeStorage.encryptString(unlockKey);
-    store[unlockKeyRecordId(realOrigin, userId)] = encrypted.toString('base64');
-    saveUnlockKeyStore(store);
-    return { success: true };
-  } catch (err) {
-    console.error('Failed to persist identity unlock key:', err);
-    return { success: false, error: 'Failed to persist unlock key' };
+    return safeStorage.getSelectedStorageBackend();
+  } catch {
+    return 'unknown';
   }
+}
+
+function hasUnprotectedStorage() {
+  return isUnprotectedStorageBackend(process.platform, selectedStorageBackend());
+}
+
+// The real handler logic lives in identity-unlock-keys.js, which takes every
+// piece of Electron/filesystem state as an argument so it can be exercised by
+// unit tests. main.js wires in the real values here.
+const unlockKeyHandlers = createUnlockKeyHandlers({
+  safeStorage,
+  platform: process.platform,
+  loadStore: loadUnlockKeyStore,
+  saveStore: saveUnlockKeyStore,
+  getStoreOrigin: () => currentServerOrigin,
+  isTrustedSender: (event) => senderIsTrusted(event, [currentServerOrigin].filter(Boolean), CONNECT_SCREEN_PATHNAME, bundledAppOrigin()),
+  hasUnprotectedStorage,
 });
 
-ipcMain.handle('identity:get-unlock-key', (event, claimedOrigin, userId) => {
-  const realOrigin = unlockKeyStoreOrigin(event);
-
-  if (!realOrigin || realOrigin !== claimedOrigin) {
-    return null;
-  }
-
-  if (!safeStorage.isEncryptionAvailable()) {
-    return null;
-  }
-
-  const store = loadUnlockKeyStore();
-  const record = store[unlockKeyRecordId(realOrigin, userId)];
-
-  if (!record) {
-    return null;
-  }
-
-  try {
-    const unlockKey = safeStorage.decryptString(Buffer.from(record, 'base64'));
-    return { unlockKey };
-  } catch (err) {
-    console.error('Failed to decrypt identity unlock key:', err);
-    return null;
-  }
+ipcMain.handle('identity:store-unlock-key', async (event, claimedOrigin, userId, unlockKey) => {
+  return unlockKeyHandlers.storeUnlockKey(event, claimedOrigin, userId, unlockKey);
 });
 
-ipcMain.handle('identity:clear-unlock-key', (event, claimedOrigin, userId) => {
-  const realOrigin = unlockKeyStoreOrigin(event);
+ipcMain.handle('identity:get-unlock-key', async (event, claimedOrigin, userId) => {
+  return unlockKeyHandlers.getUnlockKey(event, claimedOrigin, userId);
+});
 
-  if (!realOrigin || realOrigin !== claimedOrigin) {
-    return false;
-  }
-
-  try {
-    const store = loadUnlockKeyStore();
-    delete store[unlockKeyRecordId(realOrigin, userId)];
-    saveUnlockKeyStore(store);
-    return true;
-  } catch (err) {
-    console.error('Failed to clear identity unlock key:', err);
-    return false;
-  }
+ipcMain.handle('identity:clear-unlock-key', async (event, claimedOrigin, userId) => {
+  return unlockKeyHandlers.clearUnlockKey(event, claimedOrigin, userId);
 });
 
 
@@ -563,16 +735,18 @@ ipcMain.handle('identity:clear-unlock-key', (event, claimedOrigin, userId) => {
 //
 // Exposed to the remote site's Settings page (see preload.js's
 // `electronAPI` branch), same as the identity-unlock-key handlers above.
-// Not security-sensitive (it's a local rendering preference, not
-// per-account data), so unlike those handlers this doesn't need to verify
-// the caller's origin.
-// ---------------------------------------------------------------------------
-
-ipcMain.handle('app:hardware-acceleration:get', () => {
+// Only the connected server's frame may read/write this local preference.
+ipcMain.handle('app:hardware-acceleration:get', (event) => {
+  if (!senderIsTrusted(event, [currentServerOrigin].filter(Boolean), CONNECT_SCREEN_PATHNAME, bundledAppOrigin())) {
+    return undefined;
+  }
   return loadAppSettings().hardwareAccelerationEnabled;
 });
 
 ipcMain.handle('app:hardware-acceleration:set', (event, enabled) => {
+  if (!senderIsTrusted(event, [currentServerOrigin].filter(Boolean), CONNECT_SCREEN_PATHNAME, bundledAppOrigin())) {
+    return { success: false, error: 'Origin mismatch' };
+  }
   const value = enabled !== false;
   saveAppSettings({ hardwareAccelerationEnabled: value });
   // Takes effect on next launch (see the disableHardwareAcceleration() call
@@ -580,7 +754,10 @@ ipcMain.handle('app:hardware-acceleration:set', (event, enabled) => {
   return { success: true, enabled: value };
 });
 
-ipcMain.handle('app:relaunch', () => {
+ipcMain.handle('app:relaunch', (event) => {
+  if (!senderIsTrusted(event, [currentServerOrigin].filter(Boolean), CONNECT_SCREEN_PATHNAME, bundledAppOrigin())) {
+    return false;
+  }
   app.relaunch();
   app.exit(0);
 });
@@ -595,7 +772,10 @@ ipcMain.handle('app:relaunch', () => {
 // above.
 // ---------------------------------------------------------------------------
 
-ipcMain.handle('server:show-connect-screen', () => {
+ipcMain.handle('server:show-connect-screen', (event) => {
+  if (!senderIsTrusted(event, [currentServerOrigin].filter(Boolean), CONNECT_SCREEN_PATHNAME, bundledAppOrigin())) {
+    return false;
+  }
   showConnectScreen({ autoAttempt: false });
   return true;
 });
@@ -619,23 +799,46 @@ function isPlainString(value) {
 }
 
 ipcMain.on('dm-notification:show', (event, payload) => {
-  // Only the app's one real window can trigger a notification — this
-  // channel carries no secrets, but validating the sender and the
-  // payload shape keeps a malformed or unexpected call from ever
-  // reaching Electron's native Notification API.
-  if (!mainWindow || event.sender !== mainWindow.webContents) return;
+  // Only the connected server's frame may trigger a desktop notification.
+  // Notifications are created in the main process via Electron's native
+  // Notification API; the renderer's Web Notification path is denied by
+  // the permission handler (§6 D6) and is not used by Electron.
+  if (
+    !senderIsTrusted(event, [currentServerOrigin].filter(Boolean), CONNECT_SCREEN_PATHNAME, bundledAppOrigin())
+  ) return;
   if (!payload || typeof payload !== 'object') return;
-  if (!Notification.isSupported()) return;
 
   const { conversationId, senderName, preview } = payload;
 
   if (!Number.isInteger(conversationId)) return;
 
-  const notification = new Notification({
-    title: isPlainString(senderName) ? senderName : 'New message',
-    body: isPlainString(preview) ? preview : '',
-    icon: APP_ICON_PATH,
-    silent: false,
+  // The trusted sender and a valid payload passed validation. Record that
+  // separately from whether this machine can actually display a notification,
+  // so the E2E can prove the IPC trust decision even without a daemon.
+  e2eLog('dm-notification-accepted');
+
+  if (!Notification.isSupported()) {
+    e2eLog('dm-notification-unsupported');
+    return;
+  }
+
+  let notification;
+  try {
+    notification = new Notification({
+      title: isPlainString(senderName) ? senderName : 'New message',
+      body: isPlainString(preview) ? preview : '',
+      icon: APP_ICON_PATH,
+      silent: false,
+    });
+  } catch (err) {
+    e2eLog('dm-notification-failed ' + (err && err.message ? err.message : 'constructor error'));
+    return;
+  }
+
+  e2eLog('dm-notification-created');
+
+  notification.on('failed', (event, error) => {
+    e2eLog('dm-notification-failed ' + (error || 'notification failed'));
   });
 
   notification.on('click', () => {
@@ -652,24 +855,37 @@ ipcMain.on('dm-notification:show', (event, payload) => {
     });
   });
 
-  notification.show();
+  try {
+    notification.show();
+  } catch (err) {
+    e2eLog('dm-notification-failed ' + (err && err.message ? err.message : 'show failed'));
+  }
 });
 
 // ---------------------------------------------------------------------------
 // IPC — only reachable from the local connect.html screen (see preload.js)
 // ---------------------------------------------------------------------------
 
-ipcMain.handle('server:get-saved', () => {
+ipcMain.handle('server:get-saved', (event) => {
+  if (!senderIsTrusted(event, [], CONNECT_SCREEN_PATHNAME, bundledAppOrigin())) {
+    return null;
+  }
   const { serverUrl } = loadConfig();
   return serverUrl;
 });
 
-ipcMain.handle('server:forget', () => {
+ipcMain.handle('server:forget', (event) => {
+  if (!senderIsTrusted(event, [], CONNECT_SCREEN_PATHNAME, bundledAppOrigin())) {
+    return false;
+  }
   clearConfig();
   return true;
 });
 
 ipcMain.handle('server:connect', async (event, rawAddress) => {
+  if (!senderIsTrusted(event, [], CONNECT_SCREEN_PATHNAME, bundledAppOrigin())) {
+    return { success: false, error: 'Origin mismatch' };
+  }
   let normalized;
   try {
     normalized = normalizeServerAddress(rawAddress);
@@ -684,7 +900,13 @@ ipcMain.handle('server:connect', async (event, rawAddress) => {
   }
 
   saveConfig(normalized);
-  loadRemoteServer(normalized);
+  if (BUNDLED_MODE) {
+    // Recreate the bundled window for the new server: new endpoint, new CSP,
+    // no trace of the previous server.
+    await startBundledMode({ endpoint: normalized });
+  } else {
+    loadRemoteServer(normalized);
+  }
   return { success: true, url: normalized };
 });
 
@@ -705,7 +927,94 @@ if (!gotSingleInstanceLock) {
   });
 
   app.whenReady().then(() => {
-    createMainWindow();
+    e2eLog('app-name=' + app.getName());
+    e2eLog('packaged=' + app.isPackaged);
+    if (process.platform === 'linux') {
+      e2eLog('safe-storage-backend=' + selectedStorageBackend());
+    }
+
+    if (BUNDLED_MODE) {
+      startBundledMode();
+    } else {
+      // Server-loaded mode (default): exactly the current behaviour.
+      createMainWindow();
+    }
+
+    // Permission handlers (Phase 2, D6): allow only microphone for the
+    // current server origin's main frame; deny camera, screen sharing
+    // (display-capture), notifications in the renderer, and everything
+    // else. Allow clipboard-write and fullscreen narrowly for the current
+    // server origin main frame, since both worked before Phase 2 and are
+    // used by the web UI. Both request and check handlers implement the
+    // same rule so a request handler alone cannot be bypassed.
+    if (BUNDLED_MODE) {
+      // In bundled mode, permission handlers are configured per-session
+      // in server-session.js for each server's partition.
+      // The default session is not used for bundled content.
+    } else {
+      // Server-loaded mode: use the default session.
+      const ses = session.defaultSession;
+      ses.setPermissionRequestHandler((webContents, permission, callback, details) => {
+        const allowed =
+          currentServerOrigin &&
+          isPermissionAllowed(permission, details, currentServerOrigin, bundledAppOrigin());
+        if (e2eLoggingEnabled()) {
+          console.log(
+            '[e2e] permission-request ' + permission +
+            ' allowed=' + !!allowed +
+            ' mainFrame=' + (details && details.isMainFrame) +
+            ' mediaTypes=' + JSON.stringify((details && details.mediaTypes) || []) +
+            ' origin=' + (details && details.requestingUrl ? describeOrigin(details.requestingUrl) : 'none')
+          );
+        }
+        callback(!!allowed);
+      });
+      ses.setPermissionCheckHandler((webContents, permission, requestingOrigin, details) => {
+        if (!currentServerOrigin) return false;
+        try {
+          const origin = originKey(requestingOrigin);
+          const decide = () => {
+            const isBundledApp = !!bundledAppOrigin() && origin === bundledAppOrigin();
+            if (bundledAppOrigin()) {
+              if (!isBundledApp) return false;
+            } else if (origin !== currentServerOrigin) {
+              return false;
+            }
+            if (details && details.isMainFrame === false) return false;
+
+            // The check handler receives details.mediaType ('audio' | 'video' |
+            // 'unknown'), so media can be decided here consistently with the
+            // request handler: microphone only, never camera.
+            if (permission === 'media') {
+              return !!details && details.mediaType === 'audio';
+            }
+            // Same narrow list as isPermissionAllowed(): clipboard write only
+            // (clipboard-read is intentionally NOT granted), and fullscreen.
+            if (
+              permission === 'clipboard-write' ||
+              permission === 'clipboard-sanitized-write' ||
+              permission === 'fullscreen'
+            ) {
+              return true;
+            }
+            return false;
+          };
+          const allowed = decide();
+          if (e2eLoggingEnabled()) {
+            console.log(
+              '[e2e] permission-check ' + permission +
+              ' allowed=' + allowed +
+              ' mediaType=' + (details && details.mediaType) +
+              ' mainFrame=' + (details && details.isMainFrame) +
+              ' origin=' + origin
+            );
+          }
+          return allowed;
+        } catch {
+          return false;
+        }
+      });
+    }
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createMainWindow();
@@ -716,3 +1025,21 @@ if (!gotSingleInstanceLock) {
     if (process.platform !== 'darwin') app.quit();
   });
 }
+
+// ---------------------------------------------------------------------------
+// Test hook: set the current server origin for unit tests.
+// Only used by tests that exercise IPC handlers with a mocked electron.
+// ---------------------------------------------------------------------------
+
+function setCurrentServerOriginForTest(origin) {
+  currentServerOrigin = origin;
+}
+
+module.exports.setCurrentServerOriginForTest = setCurrentServerOriginForTest;
+module.exports.isAllowedNavigationUrl = isAllowedNavigationUrl;
+module.exports.isBundledMode = () => BUNDLED_MODE;
+module.exports.BUNDLED_APP_URL = BUNDLED_APP_URL;
+module.exports.WIRE_HOST_ARG_PREFIX = WIRE_HOST_ARG_PREFIX;
+module.exports.partitionNameForServer = partitionNameForServer;
+module.exports.getServerSession = getServerSession;
+module.exports.clearSessionRegistry = clearSessionRegistry;

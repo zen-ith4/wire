@@ -2,6 +2,12 @@ const path = require('path');
 const crypto = require('crypto');
 const fs = require('fs');
 
+const { isEmailEnabled } = require('../services/email.service');
+const {
+  secretProblem,
+  isFirstRunSetupInProgress,
+} = require('../utils/envSecrets');
+
 const isProduction = process.env.NODE_ENV === 'production';
 
 // DM E2EE: default floor for NEWLY REGISTERED accounts (docs/archive/e2ee-dm-hardening.md 5.1).
@@ -24,27 +30,9 @@ function getDmE2eeDefaultMinVersion() {
   process.exit(1);
 }
 
-// Example secrets that shipped in .env.example. They are public (they are in
-// the repository history), so a deployment that still uses one is not secret.
-const EXAMPLE_SECRETS = new Set([
-  'a7f3c9e2d1b80456fe2a8c91d4b673e5f01a9c8d7e3b2456a0c7d8e9f1b2c3d4',
-  'z6cfcf37ecf2f3956197d01ef9cb1138f020af4b8760f959ddd310df5d0529be7',
-]);
-
-const MIN_SECRET_LENGTH = 32;
-
-// Returns why a configured secret is unusable, or null if it is acceptable.
-function secretProblem(value) {
-  if (EXAMPLE_SECRETS.has(value)) {
-    return 'it is the example value from .env.example';
-  }
-
-  if (value.length < MIN_SECRET_LENGTH) {
-    return `it must be at least ${MIN_SECRET_LENGTH} characters`;
-  }
-
-  return null;
-}
+// Example secrets that shipped in .env.example are defined in
+// utils/envSecrets.js, shared with the setup pre-flight and the wizard, so
+// there is one definition of "usable".
 
 function fatal(message) {
   console.error('❌ FATAL: ' + message);
@@ -81,10 +69,11 @@ function getJwtSecret() {
 // the server at startup instead of failing on the first verification email.
 function checkEmailVerificationSecret() {
   const secret = process.env.EMAIL_VERIFICATION_SECRET;
+  const emailEnabled = isEmailEnabled();
 
   if (!secret) {
-    if (isProduction) {
-      fatal('EMAIL_VERIFICATION_SECRET is required in production.');
+    if (isProduction && emailEnabled) {
+      fatal('EMAIL_VERIFICATION_SECRET is required in production when email is enabled.');
     }
 
     return;
@@ -98,6 +87,13 @@ function checkEmailVerificationSecret() {
 }
 
 checkEmailVerificationSecret();
+
+// Validate that the value is a finite positive number; otherwise use the default.
+function parseMaxMB(envName, def) {
+  const n = Number(process.env[envName]);
+  if (!Number.isFinite(n) || n <= 0) return def;
+  return n;
+}
 
 const constants = {
   // ======================================================
@@ -159,11 +155,12 @@ const constants = {
   // Upload Limits (MB)
   // ======================================================
 
-  UPLOAD_MAX_MB: Number(process.env.UPLOAD_MAX_MB) || 2048,
-  CHAT_UPLOAD_MAX_MB: Number(process.env.CHAT_UPLOAD_MAX_MB) || 50,
-  DM_UPLOAD_MAX_MB: Number(process.env.DM_UPLOAD_MAX_MB) || 50,
-  AVATAR_MAX_MB: Number(process.env.AVATAR_MAX_MB) || 5,
-  BANNER_MAX_MB: Number(process.env.BANNER_MAX_MB) || 8,
+  UPLOAD_MAX_MB: parseMaxMB('UPLOAD_MAX_MB', 2048),
+  CHAT_UPLOAD_MAX_MB: parseMaxMB('CHAT_UPLOAD_MAX_MB', 50),
+  DM_UPLOAD_MAX_MB: parseMaxMB('DM_UPLOAD_MAX_MB', 50),
+  AVATAR_MAX_MB: parseMaxMB('AVATAR_MAX_MB', 5),
+  BANNER_MAX_MB: parseMaxMB('BANNER_MAX_MB', 8),
+  GROUP_UPLOAD_MAX_MB: parseMaxMB('GROUP_UPLOAD_MAX_MB', 50),
 
   // ======================================================
   // Storage Directories
@@ -210,8 +207,6 @@ const constants = {
   // and /api/me reports groups_enabled=false, so no Groups UI appears.
   // Set GROUPS_ENABLED=true to turn the feature on.
   GROUPS_ENABLED: process.env.GROUPS_ENABLED === 'true',
-
-  GROUP_UPLOAD_MAX_MB: Number(process.env.GROUP_UPLOAD_MAX_MB) || 50,
 
   GROUP_UPLOAD_DIR:
     process.env.GROUP_UPLOAD_DIR ||
@@ -286,7 +281,14 @@ if (constants.NODE_ENV === 'production') {
     process.exit(1);
   }
 
-  if (process.env.SETUP_COMPLETED !== 'true') {
+  // A first run must reach the setup wizard before this can be required;
+  // server.js sets the module flag only while the pre-flight is preparing
+  // secrets for that wizard. Once setup completes, or for any direct
+  // require of this module, the check is unchanged.
+  if (
+    process.env.SETUP_COMPLETED !== 'true' &&
+    !isFirstRunSetupInProgress()
+  ) {
     console.error(
       '❌ FATAL: SETUP_COMPLETED=true is required in production.'
     );

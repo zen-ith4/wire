@@ -38,6 +38,7 @@ import {
     cspProblems,
     sleep,
     SHOTS,
+    tokenFromPage,
 } from './_helpers.mjs';
 import { TEST_ROOT } from '../groups/_env.mjs';
 
@@ -139,9 +140,9 @@ async function main() {
     await step('upload-sort', async () => {
         const page = mainPage;
         // A real sub-directory, so the listing has a folder row as well as files.
-        const me = await page.evaluate(async () => (await (await fetch('/api/me', {
-            headers: { Authorization: `Bearer ${localStorage.getItem('token')}` },
-        })).json()));
+        const me = await page.evaluate(async (tok) => (await (await fetch('/api/me', {
+            headers: { Authorization: `Bearer ${tok}` },
+        })).json()), await tokenFromPage(page));
         assert.ok(me.id, 'GET /api/me returns the user id');
         fs.mkdirSync(path.join(TEST_ROOT, 'user-data', String(me.id), 'Docs', 'Sub'), { recursive: true });
 

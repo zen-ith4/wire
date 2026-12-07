@@ -14,9 +14,10 @@
  *    is still real TLS (Web Crypto's secure-context check only
  *    cares about the scheme being https:, not about the certificate
  *    being CA-trusted) - end users either click through their
- *    browser's one-time warning, or the Electron client pins the
- *    certificate's fingerprint on first connect (see main.js) so
- *    nobody has to install anything into their OS trust store.
+ *    browser's one-time warning, or use a certificate from a public
+ *    CA. The Electron desktop client has no certificate pinning or
+ *    trust prompt, so a self-signed certificate cannot be used from
+ *    the desktop app yet.
  *
  * Either way we write out a Caddyfile; the operator still needs
  * Caddy itself installed and running (documented in GUIDE.md) -

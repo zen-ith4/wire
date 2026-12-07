@@ -36,30 +36,4 @@ Because browser features such as end-to-end encryption and voice communication r
 
 If you're using the Electron desktop app
 
-The desktop app behaves differently. Instead of showing a clickable browser warning page, it displays a confirmation window containing the server's certificate fingerprint:
-
-Fingerprint (SHA-256):
-
-40:D3:F4:D0:A8:60:02:39:7E:D2:07:C6:A4:A3:84:DE:...
-
-Before clicking "Trust This Certificate," verify this fingerprint with the server administrator. It should match the fingerprint displayed during the server setup wizard.
-
-If the fingerprints match, you can safely trust the certificate.
-
-After you confirm it, the app remembers the fingerprint. You won't be asked again unless the server's fingerprint changes.
-
-If the fingerprint changes, the app shows a more serious warning because the server may have been reinstalled, or someone could potentially be interfering with the connection — similar to SSH showing:
-
-REMOTE HOST IDENTIFICATION HAS CHANGED
-
-What you don't need to do: You don't need to manually install any certificate, change system settings, or import any files. The one-time confirmation in the app is all that's required.
-
-If the fingerprint changes and you don't know why
-
-Don't connect.
-
-Contact the server administrator through a separate channel — not through the Wire app itself — such as another messaging app or a phone call.
-
-If the server was genuinely reinstalled (for example, the OS was replaced), get the new fingerprint from the administrator and compare it.
-
-If the administrator doesn't know why the fingerprint changed, don't connect and notify them about it.
+The desktop app relies on normal certificate validation. It installs no `certificate-error` override and no trust prompt, and it has no certificate pinning (verified by code inspection: there is no `certificate-error` handler or `setCertificateVerifyProc` in `electron-client/`). A server with a self-signed or private-CA certificate is therefore expected to be rejected — the connection fails and the app returns to the connect screen — but note this is a code-inspection claim, not a live self-signed handshake experiment (that experiment was not isolated here). A server with a certificate from a public CA (such as Let's Encrypt) works normally.

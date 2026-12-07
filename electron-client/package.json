@@ -12,11 +12,14 @@
     "dist": "electron-builder --win nsis --linux AppImage deb",
     "dist:win": "electron-builder --win nsis",
     "dist:linux": "electron-builder --linux AppImage deb",
-    "dist:dir": "electron-builder --dir"
+    "dist:dir": "npm run build:public && electron-builder --dir",
+    "build:public": "node scripts/copy-public.js",
+    "test": "node --test \"tests/*.test.mjs\"",
+    "test:e2e": "node e2e/run-e2e-test.js"
   },
   "devDependencies": {
-    "electron": "^44.4.1",
-    "electron-builder": "^26.15.3"
+    "electron": "^45.4.1",
+    "electron-builder": "^26.18.0"
   },
   "build": {
     "appId": "com.wire.desktopclient",
@@ -24,7 +27,14 @@
     "asar": true,
     "files": [
       "main.js",
+      "identity-unlock-keys.js",
+      "security-policy.js",
       "preload.js",
+      "csp.js",
+      "server-session.js",
+      "server-endpoint.js",
+      "protocol-handler.js",
+      "public/**/*",
       "renderer/**/*",
       "build/icon.png",
       "package.json",
@@ -39,7 +49,9 @@
       "target": [
         {
           "target": "nsis",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         }
       ]
     },
@@ -58,14 +70,30 @@
       "icon": "build/icons",
       "category": "Network",
       "target": [
-        { "target": "AppImage", "arch": ["x64"] },
-        { "target": "deb", "arch": ["x64"] }
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "deb",
+          "arch": [
+            "x64"
+          ]
+        }
       ],
       "maintainer": "Wire",
       "synopsis": "Wire desktop client"
     },
     "deb": {
-      "depends": ["libnotify4", "libnss3", "libxss1", "libxtst6", "xdg-utils"],
+      "depends": [
+        "libnotify4",
+        "libnss3",
+        "libxss1",
+        "libxtst6",
+        "xdg-utils"
+      ],
       "artifactName": "${productName}-${version}.${ext}"
     }
   }

@@ -35,6 +35,7 @@ import {
     openSettingsTab, openSettingsCategory, waitForAppShell,
     shot, step,
     failures, log, assertNoCsp, cspProblems, SHOTS, PASSWORD,
+    tokenFromPage,
 } from './_helpers.mjs';
 
 const USERNAME = 'twofa';
@@ -257,19 +258,19 @@ async function main() {
         // is rejected server-side. The UI hides the send button after a
         // successful send, so this exercises the server rule directly, using
         // the app's own key derivation.
-        const cooldown = await page.evaluate(async (pw) => {
+        const cooldown = await page.evaluate(async ({ pw, tok }) => {
             const mod = await import('/js/crypto/account-kdf.js');
             const authKey = await mod.deriveOwnAuthKey(pw);
             const r = await fetch('/api/settings/2fa/email/enable', {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
-                    Authorization: `Bearer ${localStorage.getItem('token')}`,
+                    Authorization: `Bearer ${tok}`,
                 },
                 body: JSON.stringify({ current_auth_key: authKey }),
             });
             return { status: r.status, body: await r.json() };
-        }, PASSWORD);
+        }, { pw: PASSWORD, tok: await tokenFromPage(page) });
         assert.equal(cooldown.status, 429, 'second enable within cooldown is 429');
         assert.match(cooldown.body.error, /wait before requesting another code/i);
 
@@ -425,12 +426,12 @@ async function main() {
                 ?.getAttribute('aria-checked') === 'false',
             null, { timeout: 10000 });
 
-        const security = await page.evaluate(async () => {
+        const security = await page.evaluate(async (tok) => {
             const r = await fetch('/api/settings/security', {
-                headers: { Authorization: `Bearer ${localStorage.getItem('token')}` },
+                headers: { Authorization: `Bearer ${tok}` },
             });
             return r.json();
-        });
+        }, await tokenFromPage(page));
         assert.equal(security.email_2fa_enabled, false,
             'server persisted email_2fa_enabled=false');
     });

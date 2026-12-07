@@ -602,8 +602,8 @@ async function scenario(t, cspEnforce) {
                 }
                 throw new Error(`no visible element for ${sel}`);
             };
-            const pollApi = async (apiPath, pred, label) => {
-                const end = Date.now() + 10000;
+            const pollApi = async (apiPath, pred, label, timeoutMs = 10000) => {
+                const end = Date.now() + timeoutMs;
                 let last;
                 while (Date.now() < end) {
                     last = await aliceSession.api(apiPath);
@@ -629,6 +629,18 @@ async function scenario(t, cspEnforce) {
             const fileInput = await page.waitForSelector('#dm-file-input', { timeout: 20000 });
             await fileInput.uploadFile(pngPath);
             await page.waitForSelector('[data-action="composer-attach-remove"]', { timeout: 20000 });
+            // .attach-staging opens with a 150ms max-height/padding transition
+            // and clips its contents with overflow:hidden, so the chip's centre
+            // can sit on the top edge of .chat-input-area and the pointer event
+            // lands there instead of the chip. Wait until the chip's own centre
+            // actually hit-tests to the chip before clicking.
+            await page.waitForFunction(() => {
+                const chip = document.querySelector('[data-action="composer-attach-remove"]');
+                if (!chip) return false;
+                const r = chip.getBoundingClientRect();
+                const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+                return !!hit && !!hit.closest('[data-action="composer-attach-remove"]');
+            }, { timeout: 10000 });
             await clickVisible('[data-action="composer-attach-remove"]');
             await page.waitForFunction(
                 () => !document.querySelector('[data-action="composer-attach-remove"]'),
@@ -655,6 +667,24 @@ async function scenario(t, cspEnforce) {
                 () => !document.querySelector('[data-action="composer-cancel-upload"]'),
                 { timeout: 10000 }
             );
+
+            // composer-cancel-upload only aborts the client XHR
+            // (files/upload.js promise.cancel -> xhr.abort); the server has
+            // already accepted the multipart POST and still creates the
+            // attachment row (~6.8s after this step in the diagnosis runs).
+            // Wait for that row before sendBefore is taken, otherwise it can
+            // land between sendBefore and the post-click read and make the
+            // "exactly one" count 2.
+            await pollApi(
+                `/api/dm/messages/${bobSession.id}/recent`,
+                (rows) => rows.some((m) => m.has_attachment),
+                'cancelled upload did not reach the server',
+                20000
+            );
+            // Assumption: the server-side row from a cancelled upload is
+            // expected behaviour here. If the product intent is that a
+            // cancelled upload must not create a message, the real fix belongs
+            // in the app and this wait should be replaced.
 
             // composer-reply-close: start a reply, then cancel it with the close button.
             await page.evaluate(() => [...document.querySelectorAll('[data-action="dm-reply-to"]')].at(-1)?.click());

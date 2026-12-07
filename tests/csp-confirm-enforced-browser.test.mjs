@@ -164,7 +164,7 @@ async function runFlows(origin, enforce) {
         // .nav-link can only appear after initializeIdentity() has settled, and
         // initializeIdentity() awaits the credential migration before it renders,
         // so observing the nav plus the token is enough. No fixed sleep.
-        await page.waitForFunction(() => !!localStorage.getItem('token'), { timeout: 15000 });
+        await page.waitForFunction(() => !!localStorage.getItem(`token::${location.origin}`), { timeout: 15000 });
     };
     // bob signs in once so his identity key exists (needed to add him to a group)
     const { page: bobPage } = await newUserPage({ timeout: 25000 });

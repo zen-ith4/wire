@@ -1,4 +1,5 @@
 import { initRouter, navigate, resetRouter } from './router.js';
+import { isRemoteServerMode, getRemoteModeError } from './server.js';
 
 import { initSocket, disconnectSocket } from './socket.js';
 
@@ -12,7 +13,7 @@ import {
   attemptAutoUnlock
 } from './auth.js';
 
-import { showToast } from './utils.js';
+import { showToast, escapeHtml } from './utils.js';
 
 import { api } from './api.js';
 
@@ -592,7 +593,42 @@ async function startApplicationSafely(
  * Bootstrap
  * ========================================================= */
 
+/*
+ * Remote-mode fail-closed screen.
+ *
+ * When the host contract is present (window.wireHost defined, or the
+ * wire-bundled: protocol) but the server endpoint is missing/invalid,
+ * the app must not show the login form, must not attempt any auth or
+ * API call, and must not open a socket. This renders a dedicated
+ * blocking screen instead -- before any auth/API/socket code runs.
+ */
+function showRemoteModeErrorScreen(errorMessage) {
+  const wrap = document.getElementById('login-wrap');
+  if (!wrap) return;
+  wrap.style.display = 'flex';
+  wrap.innerHTML = `
+    <div class="card login-card remote-error-card" id="remote-error-screen" role="alert">
+      <h1>Server endpoint is invalid</h1>
+      <p class="hint">${escapeHtml(errorMessage || 'no server endpoint supplied')}</p>
+      <p class="hint">The bundled client cannot reach a server, so nothing has been loaded. Fix the server address in the host shell and restart the app.</p>
+    </div>
+  `;
+}
+
 async function bootstrap() {
+
+  /*
+   * Remote mode with an invalid/missing endpoint: show the blocking
+   * error screen and stop before ANY auth/API/socket code runs.
+   */
+
+  if (isRemoteServerMode()) {
+    const remoteError = getRemoteModeError();
+    if (remoteError) {
+      showRemoteModeErrorScreen(remoteError);
+      return;
+    }
+  }
 
   /*
    * Apply only local/device appearance settings

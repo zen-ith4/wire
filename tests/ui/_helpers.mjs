@@ -352,8 +352,13 @@ export async function openGroupsTab(page) {
 // from Node with the signed-in user's own token. Messages are still sent through
 // the real composer (E2EE), never through this helper.
 
-/** The bearer token the page is using (auth.js keeps it in localStorage). */
-export const tokenFromPage = (page) => page.evaluate(() => localStorage.getItem('token'));
+/** The bearer token the page is using. auth.js stores it under a
+ *  per-server scoped key ('token::' + location.origin, migrated once from
+ *  the legacy unscoped 'token'), so read the scoped key with the legacy
+ *  key as a fallback. */
+export const tokenFromPage = (page) => page.evaluate(() =>
+  localStorage.getItem('token::' + location.origin) || localStorage.getItem('token')
+);
 
 /** Create one group as `token`'s user. Returns the created group JSON. */
 export async function createGroupViaApi(origin, token, name) {

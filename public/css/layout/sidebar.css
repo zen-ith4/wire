@@ -124,6 +124,11 @@ body.sidebar-resizing *{
   color:var(--text);
 }
 
+.nav-link:focus-visible{
+  outline:2px solid var(--accent-ring);
+  outline-offset:2px;
+}
+
 .nav-link.active{
   background:var(--accent-bg);
   color:var(--text);

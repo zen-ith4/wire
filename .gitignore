@@ -45,6 +45,9 @@ chat-uploads/*
 converted_cache/
 zip_tmp/
 
+# UI test screenshots
+shots/
+
 # IDE / editor files
 .vscode/
 

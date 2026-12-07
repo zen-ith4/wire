@@ -528,7 +528,20 @@ function paintGroupList() {
     const list = document.getElementById('group-list');
     if (!list) return;
 
+    // role="listbox" is only valid while option rows are rendered. The empty,
+    // no-match and load-error states contain text/buttons, not options.
+    const setListbox = (on) => {
+        if (on) {
+            list.setAttribute('role', 'listbox');
+            list.setAttribute('aria-label', 'Groups');
+        } else {
+            list.removeAttribute('role');
+            list.removeAttribute('aria-label');
+        }
+    };
+
     if (!groupsLoaded && groupsLoadError) {
+        setListbox(false);
         list.innerHTML = `
             ${emptyState(ICONS.empty, 'Couldn’t load groups', escapeHtml(groupsLoadError))}
             <div class="grp-empty-actions"><button type="button" class="btn btn-primary btn-sm" data-action="group-reload">Try again</button></div>
@@ -537,6 +550,7 @@ function paintGroupList() {
     }
 
     if (groupsList.length === 0) {
+        setListbox(false);
         list.innerHTML = `
             ${emptyState(
                 ICONS.users || ICONS.chat,
@@ -552,10 +566,12 @@ function paintGroupList() {
     const shown = q ? groupsList.filter((g) => String(g.name || '').toLowerCase().includes(q)) : groupsList;
 
     if (shown.length === 0) {
+        setListbox(false);
         list.innerHTML = emptyState(ICONS.search, 'No matches', `No group found for “${escapeHtml(q)}”`);
         return;
     }
 
+    setListbox(true);
     list.innerHTML = shown
         .map((g) => {
             const last = groupLastMessage(g.id);
@@ -1182,9 +1198,14 @@ window.openCreateGroupDialog = async function () {
                     failed.push(userId);
                 }
             }
+
+            // Close first: showToast() parents the toast inside the topmost
+            // open <dialog>, and close() removes the dialog (and the toast
+            // with it). The toast belongs to the groups view, not the dialog.
+            close();
+
             if (failed.length) showToast(`Couldn't add ${failed.length} ${failed.length === 1 ? 'person' : 'people'}`, 'error');
 
-            close();
             await loadGroupsList();
             await openGroup(group.id);
         } catch (e) {

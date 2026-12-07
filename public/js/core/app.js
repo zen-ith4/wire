@@ -210,6 +210,15 @@ function buildNav(user) {
       'nav-link';
 
 
+    el.setAttribute(
+      'role',
+      'link'
+    );
+
+
+    el.tabIndex = 0;
+
+
     el.dataset.view =
       item.view;
 
@@ -226,6 +235,23 @@ function buildNav(user) {
       () => {
 
         navigate(item.view);
+      }
+    );
+
+
+    el.addEventListener(
+      'keydown',
+      (e) => {
+
+        if (
+          e.key === 'Enter'
+          || e.key === ' '
+        ) {
+
+          e.preventDefault();
+
+          navigate(item.view);
+        }
       }
     );
 

@@ -30,7 +30,7 @@ import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 
 import { startRealServer, ROOT, PASSWORD } from './_acceptance-harness.mjs';
-import { blackoutChromiumArgs } from './_blackout.mjs';
+import { blackoutChromiumArgs, attachBlackout, attachBlackoutBrowser } from './_blackout.mjs';
 
 export { PASSWORD, ROOT };
 
@@ -186,6 +186,7 @@ export async function startWorld({ serverEnv = {}, work = null } = {}) {
     },
   });
   const browser = await launchBrowser();
+  attachBlackoutBrowser(browser);
   const world = {
     ui,
     server,
@@ -268,6 +269,7 @@ export async function newUser(world, label, {
   const cdp = await page.createCDPSession();
   await cdp.send('Network.enable');
   cdp.on('Network.webSocketCreated', (e) => log.websockets.push(e.url));
+  await attachBlackout(page, { cdp });
 
   if (downloadDir) {
     fs.mkdirSync(downloadDir, { recursive: true });

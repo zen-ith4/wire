@@ -17,7 +17,7 @@ import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { FETCH_BLOCKED_PORTS } from './_port.mjs';
-import { blackoutChromiumArgs } from './_blackout.mjs';
+import { blackoutChromiumArgs, attachBlackout, attachBlackoutBrowser } from './_blackout.mjs';
 
 const require = createRequire(import.meta.url);
 
@@ -376,6 +376,7 @@ export async function launchBrowser(extraArgs = []) {
         const chromium = (await import(pathToFileURL(req.resolve('@sparticuz/chromium')).href)).default;
         const puppeteer = (await import(pathToFileURL(req.resolve('puppeteer-core')).href)).default;
         const browser = await puppeteer.launch({ args: [...chromium.args, ...extraArgs, ...blackoutChromiumArgs(), '--no-sandbox', '--mute-audio'], executablePath: await chromium.executablePath(), headless: 'shell', protocolTimeout: 90000 });
+        attachBlackoutBrowser(browser);
         const engine = `chromium (@sparticuz/chromium) ${await browser.version()}`;
         console.log(browserEngineTapLine({ engine }));
         return { browser, reason: null, engine };
@@ -403,6 +404,7 @@ export async function launchBrowser(extraArgs = []) {
                 headless: 'shell',
                 protocolTimeout: 90000,
             });
+            attachBlackoutBrowser(browser);
             const engine = `system browser ${decision.path} ${await browser.version()}`;
             console.log(browserEngineTapLine({ engine }));
             return { browser, reason: null, engine };
@@ -478,6 +480,7 @@ export async function newUserPage({ viewport = { width: 1280, height: 900 }, tim
     if (!launched.browser) throw new Error(`newUserPage: no Chromium (${launched.reason})`);
     userBrowsers.add(launched.browser);
     const page = await launched.browser.newPage();
+    await attachBlackout(page);
     page.setDefaultTimeout(timeout);
     if (viewport) await page.setViewport(viewport);
     if (onNewDocument) await page.evaluateOnNewDocument(onNewDocument);

@@ -74,7 +74,7 @@ export function initSocket(token) {
     return socket;
   }
 
-  const initialToken = getToken() || token;
+  const initialToken = getToken();
 
   if (!initialToken) {
     socketWarn('Socket not initialized: no authentication token.');
@@ -93,8 +93,7 @@ export function initSocket(token) {
 
     // Always use the newest token for new connections/reconnections.
     auth: (cb) => {
-      const currentToken =
-        getToken() || localStorage.getItem('token');
+      const currentToken = getToken();
 
       socketLog(
         'Providing auth token:',
@@ -106,8 +105,13 @@ export function initSocket(token) {
       });
     },
 
-    // Prefer WebSocket, fall back to polling.
-    transports: ['websocket', 'polling'],
+    // Prefer WebSocket, fall back to polling. When WebSocket is unavailable
+    // (blocked or undefined) use polling only, so the connection still works.
+    transports:
+      typeof WebSocket !== 'undefined'
+        ? ['websocket', 'polling']
+        : ['polling'],
+    tryAllTransports: true,
 
     timeout: 10000,
 
@@ -405,6 +409,47 @@ export function disconnectSocket() {
   clearAllDmTyping();
   clearAllGroupTyping();
   setOnlineSnapshot([]);
+}
+
+/**
+ * Reconnect the socket with the current token.
+ * Used after a password change where the server disconnects all sockets
+ * and issues a new token. This tears down the old socket and creates a
+ * fresh connection using the updated token (already stored by setToken()).
+ */
+export async function reconnectSocket() {
+  socketLog('Reconnecting socket after token change...');
+
+  // Tear down the old socket (if any)
+  disconnectSocket();
+
+  // Initialize a new socket with the current token
+  // initSocket reads the token from localStorage via getToken()
+  const newSocket = initSocket();
+
+  if (!newSocket) {
+    socketWarn('reconnectSocket: no token available, skipping');
+    return null;
+  }
+
+  // Wait for the new connection to establish
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      reject(new Error('Socket reconnection timeout'));
+    }, 15000);
+
+    newSocket.once('connect', () => {
+      clearTimeout(timeout);
+      socketLog('Socket reconnected successfully');
+      resolve(newSocket);
+    });
+
+    newSocket.once('connect_error', (err) => {
+      clearTimeout(timeout);
+      socketError('Socket reconnection failed:', err);
+      reject(err);
+    });
+  });
 }
 
 function handleDirectMessage(message) {

@@ -5,6 +5,10 @@ const { Writable } = require('stream');
 
 const { hashPassword } = require('./password');
 const {
+  ensureSecretEnvLines,
+  isUsableSecret
+} = require('./envSecrets');
+const {
     deriveCredentialsNode,
     newKdfSalt,
     KDF_ITERATIONS
@@ -22,6 +26,7 @@ const {
 } = require('../services/email.service');
 
 const envPath = path.join(__dirname, '..', '.env');
+
 
 class SetupWizard {
     constructor() {
@@ -64,12 +69,12 @@ class SetupWizard {
         });
     }
 
-    updateEnvFile(config) {
+    updateEnvFile(config, filePath = envPath) {
         let envContent = '';
 
-        if (fs.existsSync(envPath)) {
+        if (fs.existsSync(filePath)) {
             envContent = fs.readFileSync(
-                envPath,
+                filePath,
                 'utf8'
             );
         }
@@ -100,8 +105,25 @@ class SetupWizard {
             }
         }
 
+        // Generate random secrets for any JWT_SECRET / EMAIL_VERIFICATION_SECRET
+        // that is missing, empty, quoted-empty, CHANGE_ME, too short or an
+        // example value. A usable existing value is kept as written, and the
+        // key is never duplicated. A usable value already in process.env (for
+        // example one loaded before the file was edited) is reused so the file
+        // and the running process cannot end up with different secrets.
+        const fallbacks = {};
+
+        for (const secretKey of ['JWT_SECRET', 'EMAIL_VERIFICATION_SECRET']) {
+            if (isUsableSecret(process.env[secretKey])) {
+                fallbacks[secretKey] = process.env[secretKey];
+            }
+        }
+
+        const secrets = ensureSecretEnvLines(envContent, { fallbacks });
+        envContent = secrets.content;
+
         fs.writeFileSync(
-            envPath,
+            filePath,
             envContent.trim() + '\n'
         );
 
@@ -113,6 +135,13 @@ class SetupWizard {
         process.env.HTTPS_MODE = updates.HTTPS_MODE;
         process.env.DOMAIN = updates.DOMAIN;
         process.env.TLS_CERT_FINGERPRINT = updates.TLS_CERT_FINGERPRINT;
+        for (const secretKey of ['JWT_SECRET', 'EMAIL_VERIFICATION_SECRET']) {
+            if (isUsableSecret(process.env[secretKey])) {
+                continue;
+            }
+
+            process.env[secretKey] = secrets.values[secretKey];
+        }
     }
 
     isValidIP(ip) {
@@ -401,15 +430,15 @@ class SetupWizard {
                 console.log(`  ${tlsFingerprint}\n`);
 
                 console.log(
-                    'Give this fingerprint to anyone connecting with the'
+                    'The fingerprint is printed for the operator\'s reference.'
                 );
 
                 console.log(
-                    'Electron client - it lets them verify the server on'
+                    'A self-signed certificate is not supported by the desktop'
                 );
 
                 console.log(
-                    'first connect without installing anything (see GUIDE.md).'
+                    'app yet (see GUIDE.md).'
                 );
 
                 console.log(
@@ -812,3 +841,7 @@ module.exports = async function runSetupWizard() {
 
     await wizard.run();
 };
+
+// Exposed for tests: updateEnvFile(config, filePath) can be driven against a
+// temp .env without constructing the readline interface.
+module.exports.SetupWizard = SetupWizard;

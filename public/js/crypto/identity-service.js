@@ -5,7 +5,8 @@ import {
     encryptIdentityPkcs8,
     assertKnownIdentityFormat,
     deriveIdentityUnlockKey,
-    decryptIdentityPrivateKeyWithDerivedKey
+    decryptIdentityPrivateKeyWithDerivedKey,
+    importPrivateKey
 } from "./identity.js";
 
 import {
@@ -258,64 +259,6 @@ async function uploadIdentity(
         // Ignore invalid error responses.
     }
 
-    /*
-     * IMPORTANT:
-     *
-     * "User already exists" is NOT automatically treated as success.
-     *
-     * Verify the actual identity state first.
-     */
-    if (
-        typeof message === "string" &&
-        message.toLowerCase().includes(
-            "user already exists"
-        )
-    ) {
-        console.warn(
-            "[IdentityService] PUT returned 'User already exists'. " +
-            "Checking whether the identity was actually saved..."
-        );
-
-        try {
-            const verifyResponse =
-                await fetch(
-                    resolveServerUrl(
-                        IDENTITY_ENDPOINT
-                    ),
-                    {
-                        method: "GET",
-
-                        headers: {
-                            "Authorization":
-                                `Bearer ${token}`
-                        }
-                    }
-                );
-
-            if (verifyResponse.ok) {
-                const verifyData =
-                    await verifyResponse.json();
-
-                if (
-                    verifyData?.exists === true
-                ) {
-                    console.warn(
-                        "[IdentityService] Identity exists despite " +
-                        "the PUT error. Treating save as successful."
-                    );
-
-                    return;
-                }
-            }
-        } catch (verifyError) {
-            console.warn(
-                "[IdentityService] Failed to verify identity after " +
-                "the PUT error:",
-                verifyError
-            );
-        }
-    }
-
     throw new Error(message);
 }
 
@@ -365,6 +308,23 @@ export async function createIdentity(
                 }
                 : null
         );
+
+    // Re-import the generated private key as non-extractable, matching
+    // restoreIdentity's pattern (importPrivateKey with extractable: false).
+    // Zero the exported PKCS8 buffer so the extractable key material cannot
+    // be recovered from this process's memory.
+    const pkcs8 = await crypto.subtle.exportKey(
+        "pkcs8",
+        identity.keyPair.privateKey
+    );
+    identity.keyPair.privateKey = await importPrivateKey(pkcs8);
+    // Zero the real buffer: `new Uint8Array(buf).fill(0)` only zeroes a copy
+    // when buf is already a Uint8Array, so handle both types directly.
+    if (pkcs8 instanceof Uint8Array) {
+        pkcs8.fill(0);
+    } else {
+        new Uint8Array(pkcs8).fill(0);
+    }
 
     console.log(
         "[IdentityService] Encrypted identity generated"
@@ -786,7 +746,13 @@ export async function prepareCredentialChange(
                 }
             );
     } finally {
-        new Uint8Array(pkcs8).fill(0);
+        // Zero the real buffer: `new Uint8Array(buf).fill(0)` only zeroes a
+        // copy when buf is already a Uint8Array, so handle both types directly.
+        if (pkcs8 instanceof Uint8Array) {
+            pkcs8.fill(0);
+        } else {
+            new Uint8Array(pkcs8).fill(0);
+        }
     }
 
     result.identity = {

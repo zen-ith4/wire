@@ -51,3 +51,4 @@ zip_tmp/
 # User-generated media
 avatars/
 banners/
+electron-client/public/

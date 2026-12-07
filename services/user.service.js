@@ -14,6 +14,7 @@ const {
   isValidIterations,
 } = require('../utils/credentials');
 const constants = require('../config/constants');
+const { isStoredFolderAllowed } = require('../utils/folderPolicy');
 const {
   prepareOwnedGroupsForUserDeletion,
   unlinkQuietly: unlinkGroupFileQuietly,
@@ -611,7 +612,7 @@ function updateBanner(userId, bannerPath) {
 }
 
 
-// Sums attachment_size across chat + DM messages this user has sent.
+// Sums attachment_size across chat + DM + group messages this user has sent.
 function getStorageUsage(userId) {
 
   const chatTotal = getDb()
@@ -630,7 +631,15 @@ function getStorageUsage(userId) {
     `)
     .get(userId).total;
 
-  return chatTotal + dmTotal;
+  const groupTotal = getDb()
+    .prepare(`
+      SELECT COALESCE(SUM(attachment_size), 0) AS total
+      FROM group_messages
+      WHERE sender_id = ? AND attachment_path IS NOT NULL
+    `)
+    .get(userId).total;
+
+  return chatTotal + dmTotal + groupTotal;
 }
 
 
@@ -830,7 +839,21 @@ function collectUserOwnedFiles(userId) {
     `)
     .all(userId);
 
+  const groupAttachments = db
+    .prepare(`
+      SELECT attachment_path FROM group_messages
+      WHERE sender_id = ? AND attachment_path IS NOT NULL
+    `)
+    .all(userId);
+
+  const driveFolders = db
+    .prepare(`
+      SELECT path FROM folders WHERE owner_id = ?
+    `)
+    .all(userId);
+
   const files = [];
+  const driveDirs = new Set();
 
   if (user && user.avatar_path) {
     files.push(
@@ -868,18 +891,48 @@ function collectUserOwnedFiles(userId) {
     );
   }
 
-  return files;
+  for (const row of groupAttachments) {
+    files.push(
+      path.join(
+        constants.GROUP_UPLOAD_DIR,
+        row.attachment_path
+      )
+    );
+  }
+
+  for (const row of driveFolders) {
+    driveDirs.add(row.path);
+  }
+
+  return { files, driveDirs };
 }
 
 
 function deleteUser(userId) {
+  // Accept a positive safe integer number OR a canonical decimal string (^[1-9]\d*$).
+  // Reject everything else (including '0x10', '1e1', '01', '-5', '0', non-strings, non-integers).
+  let id;
+  if (typeof userId === 'number') {
+    if (!Number.isInteger(userId) || userId <= 0 || !Number.isSafeInteger(userId)) {
+      throw new Error('Invalid user id');
+    }
+    id = userId;
+  } else if (typeof userId === 'string') {
+    if (!/^[1-9]\d*$/.test(userId)) {
+      throw new Error('Invalid user id');
+    }
+    id = Number(userId);
+    if (!Number.isSafeInteger(id)) {
+      throw new Error('Invalid user id');
+    }
+  } else {
+    throw new Error('Invalid user id');
+  }
 
   // Read out every file this user owns before the cascade delete
   // below removes the rows that record where they are.
-  const filesToRemove =
-    collectUserOwnedFiles(
-      userId
-    );
+  const { files: filesToRemove, driveDirs: driveDirsToRemove } =
+    collectUserOwnedFiles(id);
 
   // Groups this user OWNS must not vanish or be left owner-less when the
   // account goes: hand each one to its successor (oldest admin, else
@@ -892,15 +945,28 @@ function deleteUser(userId) {
     getDb().transaction(() => {
       groupChanges =
         prepareOwnedGroupsForUserDeletion(
-          userId
+          id
         );
+
+      // `folders.owner_id` is ON DELETE SET NULL (database/tables/
+      // folders.tabels.js), so deleting the user alone would leave the
+      // folders they owned behind as owner-less rows. Remove exactly the
+      // folders this user owns, in the same transaction: their
+      // user_folders and share_links rows then cascade away with the
+      // folders row. Rows that were ALREADY owner-less are not touched.
+      getDb()
+        .prepare(`
+          DELETE FROM folders
+          WHERE owner_id = ?
+        `)
+        .run(id);
 
       return getDb()
         .prepare(`
           DELETE FROM users
           WHERE id = ?
         `)
-        .run(userId);
+        .run(id);
     })();
 
   // Only clean up files once the row (and its cascade) actually
@@ -916,6 +982,29 @@ function deleteUser(userId) {
       change.files.forEach(
         unlinkGroupFileQuietly
       );
+    }
+
+    // Drive folders are directories — remove them recursively. The same
+    // policy gate as the owner's own folder deletion (share.controller.js)
+    // runs first: a stored path that no longer passes the policy is left
+    // on disk with a warning, and the account deletion still succeeds.
+    for (const dir of driveDirsToRemove) {
+      if (!fs.existsSync(dir)) {
+        continue;
+      }
+
+      if (!isStoredFolderAllowed(dir)) {
+        console.warn(
+          `Refusing to remove a Drive folder outside the allowed roots while deleting user ${id}: ${dir}`
+        );
+        continue;
+      }
+
+      try {
+        fs.rmSync(dir, { recursive: true, force: true });
+      } catch {
+        // Best-effort: a missing or locked directory must not fail deletion.
+      }
     }
   }
 

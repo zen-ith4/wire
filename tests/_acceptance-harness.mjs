@@ -154,6 +154,11 @@ export function serverEnv({
         EMAIL_ENABLED: 'false',
         CSP_ENFORCE: csp,
         ALLOWED_SUBNET: '0.0.0.0/0',
+        // Prevent the repo's .env from creating a default admin user (which would
+        // shift user IDs and break per-server scoping assertions). dotenv does not
+        // override variables already present in the environment.
+        DEFAULT_ADMIN_USER: '',
+        DEFAULT_ADMIN_PASS: '',
         // --- the eight, always, from `dirs`
         DB_PATH: path.join(dirs.db, 'wire.db'),
         USER_DATA_ROOT: dirs.ud,
@@ -553,7 +558,7 @@ export async function loginUi(page, origin, username) {
     await page.type('#auth-password', PASSWORD);
     await page.click('#auth-form button');
     await page.waitForSelector('.nav-link', { timeout: 30000 });
-    await waitFor(() => page.evaluate(() => !!localStorage.getItem('token')), 15000, 50);
+    await waitFor(() => page.evaluate(() => !!localStorage.getItem('token') || !!localStorage.getItem(`token::${location.origin}`)), 15000, 50);
 }
 
 export async function socketConnected(page) {

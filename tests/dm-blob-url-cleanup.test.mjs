@@ -72,7 +72,10 @@ mock.module(jsPath('core/server.js'), {
         resolveServerUrl: (u) => u,
         getServerEndpoint: () => 'https://wireapp.test',
         setServerEndpoint: () => {},
+        clearServerEndpoint: () => {},
         isNativeApp: () => false,
+        isRemoteServerMode: () => false,
+        getRemoteModeError: () => null,
     },
 });
 mock.module(jsPath('crypto/messages/attachment-crypto.js'), {
@@ -129,7 +132,12 @@ mock.module(jsPath('chat/typing.js'), {
     },
 });
 mock.module(jsPath('core/socket.js'), {
-    namedExports: { disconnectSocket: () => {}, initSocket: () => {}, getSocket: () => null },
+    namedExports: {
+        disconnectSocket: () => {},
+        initSocket: () => {},
+        reconnectSocket: async () => {},
+        getSocket: () => null,
+    },
 });
 mock.module(jsPath('chat/composer.js'), {
     namedExports: {

@@ -17,7 +17,7 @@
 // ============================================================
 
 import { api } from '../core/api.js';
-import { getServerEndpoint, isNativeApp } from '../core/server.js';
+import { getServerEndpoint, isNativeApp, isRemoteServerMode } from '../core/server.js';
 import { esc } from './html.js';
 import { ICONS, fileIcon } from '../icons.js';
 import { showToast, formatDate } from '../core/utils.js';
@@ -36,7 +36,7 @@ const DEFAULT_EXPIRY = 604800;
 
 export function buildShareUrl(token) {
   const base =
-    isNativeApp() || window.location.protocol === 'file:'
+    isNativeApp() || isRemoteServerMode() || window.location.protocol === 'file:'
       ? `${getServerEndpoint()}/`
       : `${window.location.origin}${window.location.pathname}`;
 

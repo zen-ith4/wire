@@ -1,5 +1,5 @@
 const fs = require('fs');
-const { isStoredFolderAllowed } = require('../utils/folderPolicy');
+const { isStoredFolderAllowed, isAllowedFolderRoot } = require('../utils/folderPolicy');
 const path = require('path');
 
 const constants = require('../config/constants');
@@ -133,11 +133,17 @@ function deleteFolderHandler(req, res) {
 
   // Only delete what the sharing policy would allow. A stored path outside
   // the allowed roots is left alone (the folder row is still removed).
-  if (fs.existsSync(folder.path) && isStoredFolderAllowed(folder.path)) {
-    fs.rmSync(folder.path, {
-      recursive: true,
-      force: true,
-    });
+  if (fs.existsSync(folder.path)) {
+    if (isAllowedFolderRoot(folder.path)) {
+      console.warn(
+        `Refusing to remove an allowed root while deleting folder ${folderId}: ${folder.path}`
+      );
+    } else if (isStoredFolderAllowed(folder.path)) {
+      fs.rmSync(folder.path, {
+        recursive: true,
+        force: true,
+      });
+    }
   }
 
   deleteFolder(folderId);

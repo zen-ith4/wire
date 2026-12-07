@@ -131,7 +131,20 @@ function isStoredFolderAllowed(storedPath) {
   return checkRealPath(real).ok;
 }
 
+// True when storedPath resolves to one of the configured allowed roots.
+// checkRealPath() accepts a root as a folder (a root is "inside" itself),
+// but recursive deletion must never remove the root itself.
+function isAllowedFolderRoot(storedPath) {
+  if (typeof storedPath !== 'string' || !storedPath) return false;
+
+  const real = realpathOrNull(path.resolve(storedPath));
+  if (!real) return false;
+
+  return allowedRealRoots().includes(real);
+}
+
 module.exports = {
   validateNewFolderPath,
   isStoredFolderAllowed,
+  isAllowedFolderRoot,
 };

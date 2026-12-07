@@ -58,3 +58,4 @@ banners/
 Caddyfile
 
 .playwright-mcp/
+.codegraph/

@@ -197,9 +197,17 @@ export function getCurrentAccentName() {
 // ============================================================
 
 export function getCurrentAmbientLevel() {
-  const raw = Number(
-    safeGetStorage(AMBIENT_STORAGE_KEY)
-  );
+  const stored =
+    safeGetStorage(AMBIENT_STORAGE_KEY);
+
+  // Number(null) and Number('') are both 0, which would pass the
+  // range check below and silently select the faintest level instead
+  // of the default. Treat a missing/empty value as "not set".
+  if (stored === null || stored === '') {
+    return DEFAULT_AMBIENT_LEVEL;
+  }
+
+  const raw = Number(stored);
 
   return Number.isInteger(raw) &&
     raw >= 0 &&

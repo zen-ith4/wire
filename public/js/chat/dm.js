@@ -1036,6 +1036,19 @@ export async function renderDm(openPeerId, opts) {
     openDmConversation(peerId, conv?.username || `User ${peerId}`);
   });
 
+  // Keyboard equivalent of the click handler above: rows are focusable
+  // (tabindex="0", role="option" from paintConvRows) and open on Enter or
+  // Space, matching the group list (chat/group.js).
+  list.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const item = e.target.closest('.dm-conv');
+    if (!item) return;
+    e.preventDefault();
+    const peerId = Number(item.dataset.peer);
+    const conv = dmConvMap.get(peerId);
+    openDmConversation(peerId, conv?.username || `User ${peerId}`);
+  });
+
   const searchInput = document.getElementById('dm-conv-search');
   searchInput.addEventListener('input', () => {
     void renderConvListRows(Array.from(dmConvMap.values()), searchInput.value);
@@ -1101,6 +1114,17 @@ function paintConvRows(preparedConvs, filter = '') {
       )
     : preparedConvs;
 
+  // role="listbox" + aria-label are only valid while option rows are
+  // rendered; the empty / no-match states hold text, not options. Same
+  // pattern as paintGroupList() in chat/group.js.
+  if (filtered.length === 0) {
+    list.removeAttribute('role');
+    list.removeAttribute('aria-label');
+  } else {
+    list.setAttribute('role', 'listbox');
+    list.setAttribute('aria-label', 'Conversations');
+  }
+
   let html;
 
   if (filtered.length === 0) {
@@ -1109,11 +1133,12 @@ function paintConvRows(preparedConvs, filter = '') {
       : `<div class="text-muted u-dm-status-pad">No conversations yet. Start one above.</div>`;
   } else {
     html = filtered
-      .map(
-        (c) => `
-        <div class="dm-conv ${
-          dmActivePeer && dmActivePeer.id == c.peer_id ? 'active' : ''
-        }" data-peer="${c.peer_id}">
+      .map((c) => {
+        const isActive = !!(
+          dmActivePeer && dmActivePeer.id == c.peer_id
+        );
+        return `
+        <div class="dm-conv ${isActive ? 'active' : ''}" data-peer="${c.peer_id}" role="option" tabindex="0" aria-selected="${isActive}">
           ${avatarHtml(c.peer_id, c.username, 'conv-avatar', true, true)}
           <div class="conv-info">
             <div class="dm-conv-name">${escapeHtml(c.username)}</div>
@@ -1136,8 +1161,8 @@ function paintConvRows(preparedConvs, filter = '') {
             }
           </div>
         </div>
-      `
-      )
+      `;
+      })
       .join('');
   }
 
@@ -1165,6 +1190,10 @@ export async function loadDmConversations() {
   } catch (e) {
     if (list && !dmConvsLoaded) {
       list._wireHtml = null;
+      // The error state holds text, not options: drop the listbox
+      // semantics (same pattern as paintConvRows' empty states).
+      list.removeAttribute('role');
+      list.removeAttribute('aria-label');
       list.innerHTML = emptyState(ICONS.empty, 'Failed to load', escapeHtml(e.message));
     }
     return [];

@@ -69,6 +69,36 @@ export async function launch() {
 }
 
 /**
+ * A fresh browser context + page on the app's login screen, with the same
+ * font/CSP/error wiring signIn() uses. Use this for unauthenticated flows
+ * (login, register, unlock); use signIn() when the test needs a session.
+ */
+export async function newPage(origin, {
+    viewport = { width: 1280, height: 900 },
+    isMobile = false,
+    hasTouch = false,
+    deviceScaleFactor = 1,
+    label = 'anon',
+} = {}) {
+    const ctx = await browser.newContext({ viewport, isMobile, hasTouch, deviceScaleFactor });
+    // Remote web fonts are not reachable from every sandbox, and page.screenshot() waits for
+    // document.fonts to settle: fail them fast so screenshots never hang on them.
+    await ctx.route(/fonts\.(googleapis|gstatic)\.com/, (r) => r.abort());
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(25000);
+    await page.addInitScript(() => {
+        window.__csp = [];
+        document.addEventListener('securitypolicyviolation', (e) => window.__csp.push(`${e.violatedDirective} ${e.blockedURI}`));
+    });
+    page.on('console', (m) => {
+        if (/Content Security Policy|Refused to/i.test(m.text())) cspProblems.push(`${label}: ${m.text()}`);
+    });
+    page.on('pageerror', (e) => log(`${label} pageerror:`, e.message));
+    await page.goto(`${origin}/`, { waitUntil: 'domcontentloaded' });
+    return { ctx, page };
+}
+
+/**
  * The real app in-process, exactly like tests/ui/groups-ui.playwright.mjs.
  * The app's real CSP middleware is mounted by default (tests/test.env sets
  * CSP_ENFORCE=true), so every file runs the browser under the shipped policy.
@@ -87,8 +117,14 @@ export async function startRealApp({ csp: withCsp = true } = {}) {
     app.use('/api/version', require('../../routes/version.routes'));
     app.use('/api/auth', require('../../routes/auth.routes'));
     app.use('/api/me', require('../../routes/me.routes'));
-    app.use('/api/share', require('../../routes/share.routes'));
+    app.use('/api/settings', require('../../routes/settings.routes'));
+    app.use('/api/files', require('../../routes/files.routes'));
+    app.use('/api/dm', require('../../routes/dm.routes'));
     app.use('/api/groups', require('../../routes/groups.routes'));
+    app.use('/api/share', require('../../routes/share.routes'));
+    app.use('/api/admin', require('../../routes/admin.routes'));
+    app.use('/api/admin/wireguard', require('../../routes/wireguard.routes'));
+    app.use('/api/apk', require('../../routes/apk.routes'));
     app.use((req, res) => res.status(404).json({ error: 'Not found' }));
     app.use(errorHandler);
     const server = http.createServer(app);
@@ -120,6 +156,25 @@ export function resetRegisterRateLimit() {
 }
 
 /**
+ * Register `username` through the real register API and promote it to admin
+ * directly in the database — there is no API to grant admin (the users table
+ * has a unique index, idx_users_one_admin, allowing exactly one admin), so
+ * this follows the same recipe database/seed.js uses: register, then
+ * UPDATE users SET is_admin. Safe here because tests/groups/_env.mjs points
+ * DB_PATH at ':memory:', so each test process gets a private database.
+ * Returns { username, password } — password is PASSWORD, and the account is
+ * still on legacy (scheme 1) credentials until its first UI login migrates it.
+ */
+export async function registerAdmin(origin, username) {
+    resetRegisterRateLimit();
+    await registerUser(origin, username);
+    const db = require('../../config/database').getDb();
+    db.prepare('UPDATE users SET is_admin = 0 WHERE username <> ?').run(username);
+    db.prepare('UPDATE users SET is_admin = 1 WHERE username = ?').run(username);
+    return { username, password: PASSWORD };
+}
+
+/**
  * Sign a user in through the real auth form in a fresh browser context.
  * Each context has its own localStorage/IndexedDB, like two real browsers.
  * The first login creates the user's identity keys (needed to be added to groups).
@@ -130,21 +185,7 @@ export async function signIn(origin, user, {
     hasTouch = false,
     deviceScaleFactor = 1,
 } = {}) {
-    const ctx = await browser.newContext({ viewport, isMobile, hasTouch, deviceScaleFactor });
-    // Remote web fonts are not reachable from every sandbox, and page.screenshot() waits for
-    // document.fonts to settle: fail them fast so screenshots never hang on them.
-    await ctx.route(/fonts\.(googleapis|gstatic)\.com/, (r) => r.abort());
-    const page = await ctx.newPage();
-    page.setDefaultTimeout(25000);
-    await page.addInitScript(() => {
-        window.__csp = [];
-        document.addEventListener('securitypolicyviolation', (e) => window.__csp.push(`${e.violatedDirective} ${e.blockedURI}`));
-    });
-    page.on('console', (m) => {
-        if (/Content Security Policy|Refused to/i.test(m.text())) cspProblems.push(`${user}: ${m.text()}`);
-    });
-    page.on('pageerror', (e) => log(`${user} pageerror:`, e.message));
-    await page.goto(`${origin}/`, { waitUntil: 'domcontentloaded' });
+    const { ctx, page } = await newPage(origin, { viewport, isMobile, hasTouch, deviceScaleFactor, label: user });
     await page.fill('#auth-username', user);
     await page.fill('#auth-password', PASSWORD);
     await Promise.all([
@@ -193,6 +234,107 @@ export async function send(page, text) {
     await page.fill('#group-input', text);
     await page.click('[data-action="group-send"]');
     await waitBubble(page, text);
+}
+
+/** Make sure the Files view is mounted and its first listing has settled. */
+export async function openFilesTab(page) {
+    const desktop = page.locator('.nav-link[data-view="files"]');
+    if (await desktop.isVisible().catch(() => false)) await desktop.click();
+    else await page.click('#bottom-nav [data-view="files"]');
+    await page.waitForSelector('#files-root');
+    await page.waitForFunction(
+        () => document.querySelector('#files-body')?.getAttribute('aria-busy') === 'false',
+        null,
+        { timeout: 25000 }
+    );
+}
+
+/** Names of the file/folder rows currently rendered, in on-screen order. */
+export function filesRowNames(page) {
+    return page.evaluate(() =>
+        [...document.querySelectorAll('#files-body .files-row .files-row-name')]
+            .map((e) => e.textContent.trim()));
+}
+
+/**
+ * Upload in-memory fixtures through the real hidden file input.
+ * Pass [{ name, mimeType?, buffer? , text? }]; text is used when no buffer is given.
+ */
+export async function uploadToCurrentFolder(page, fixtures) {
+    await page.setInputFiles('#upload-input', fixtures.map((f) => ({
+        name: f.name,
+        mimeType: f.mimeType || 'application/octet-stream',
+        buffer: f.buffer || Buffer.from(f.text || '', 'utf8'),
+    })));
+}
+
+// ------------------------------------------------------------------ Messages
+//
+// DM messages are always seeded through the real composer (E2EE), never the
+// REST API. Every participant must have signed in once so their identity keys
+// exist before a conversation is started.
+
+export async function openMessagesTab(page) {
+    const desktop = page.locator('.nav-link[data-view="messages"]');
+    if (await desktop.isVisible().catch(() => false)) await desktop.click();
+    else await page.click('#bottom-nav [data-view="messages"]');
+    await page.waitForSelector('#dm-conv-list');
+}
+
+/**
+ * Open the Settings tab and land on the category LIST. navigate() ignores
+ * duplicate navigation, so re-clicking the nav link while already on Settings
+ * is a no-op — if a category is open its detail pane covers the list, so we
+ * close it here too.
+ */
+export async function openSettingsTab(page) {
+    const desktop = page.locator('.nav-link[data-view="settings"]');
+    if (await desktop.isVisible().catch(() => false)) await desktop.click();
+    else await page.click('#bottom-nav [data-view="settings"]');
+    await page.waitForSelector('#settings-category-list');
+    if (await page.locator('.settings-shell.category-open').count()) {
+        await page.click('#settings-category-back');
+        await page.waitForSelector('.settings-shell:not(.category-open)');
+    }
+}
+
+/**
+ * Open one Settings category (id is the SETTINGS_CATEGORIES id).
+ * A category that is already open covers the list pane with its detail
+ * pane, so close any open category first (see openSettingsTab).
+ */
+export async function openSettingsCategory(page, id) {
+    await openSettingsTab(page);
+    await page.click(`#settings-category-row-${id}`);
+    await page.waitForSelector('.settings-shell.category-open');
+    await page.waitForSelector(`#settings-category-row-${id}`);
+}
+
+export const waitDmBubble = (page, text) =>
+    page.waitForFunction((tx) => [...document.querySelectorAll('#dm-messages .chat-bubble')]
+        .some((e) => e.textContent.trim() === tx), text, { timeout: 30000 });
+
+/** Open "New message", filter to `username`, and open that conversation. */
+export async function startDmFromPicker(page, username) {
+    await page.click('#new-chat-fab');
+    await page.click('[data-fab-action="message"]');
+    await page.waitForSelector('#dm-picker-list .dm-picker-row');
+    await page.fill('#dm-picker-search', username);
+    await page.waitForFunction((name) => {
+        const rows = [...document.querySelectorAll('#dm-picker-list .dm-picker-row')];
+        return rows.length === 1 && rows[0].textContent.includes(name);
+    }, username, { timeout: 20000 });
+    await page.locator('#dm-picker-list .dm-picker-row').first().click();
+    await page.waitForSelector('#dm-input');
+    await page.waitForFunction(() => document.querySelector('.dm-layout')?.classList.contains('showing-thread'));
+}
+
+/** Send one encrypted DM through the real composer. */
+export async function sendDm(page, text) {
+    await page.waitForSelector('#dm-input:not([disabled])');
+    await page.fill('#dm-input', text);
+    await page.click('[data-action="dm-send"]');
+    await waitDmBubble(page, text);
 }
 
 export async function openGroupsTab(page) {

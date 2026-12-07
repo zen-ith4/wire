@@ -38,10 +38,32 @@ const FILES = [
     'composer-and-realtime.playwright.mjs',
     'layout-matrix.playwright.mjs',
     'a11y-and-security.playwright.mjs',
+
+    // Whole-app suites outside Groups (one file per area).
+    'auth.playwright.mjs',
+    'files-browse.playwright.mjs',
+    'files-upload-download.playwright.mjs',
+    'files-viewer.playwright.mjs',
+    'files-sharing.playwright.mjs',
+    'dm-list.playwright.mjs',
+    'dm-chat.playwright.mjs',
+    'settings-profile-account.playwright.mjs',
+    'settings-security.playwright.mjs',
+    'settings-appearance.playwright.mjs',
+    'settings-notifications-sounds.playwright.mjs',
+    'admin.playwright.mjs',
 ];
 
 // Reproduced, documented bugs kept as failing tests (tests/ui/FINDINGS.md).
-const KNOWN_FINDINGS = {};
+// A step listed here is expected to fail; run-all treats it as "known" rather
+// than a regression, and reports it as "now passing" if it ever starts passing.
+// [DM-A11Y] (dm-list list-aria/list-keyboard) and [APPEARANCE-1]
+// (settings-appearance ambient-default) were fixed 2026-12-07 and removed
+// from this list; [AUTH-1] remains open — the fix touches server-side auth
+// logic, so it is marked "needs decision" in FINDINGS.md.
+const KNOWN_FINDINGS = {
+    'settings-security.playwright.mjs': ['login-cooldown-500'], // [AUTH-1]
+};
 
 const selected = ONLY.length
     ? FILES.filter((f) => ONLY.some((t) => f.includes(t)))

@@ -1,0 +1,41 @@
+{
+  "_readme": "Each fact is read from the code with one capture group. Every doc listed must contain the captured text; tests/docs-facts.test.mjs fails on a stale doc and names the new value.",
+  "facts": [
+    {
+      "fact": "KDF_ITERATIONS",
+      "code": "public/js/crypto/credentials.js",
+      "regex": "KDF_ITERATIONS = (\\d+);",
+      "docs": ["docs/CRYPTO_CONSTANTS.md"]
+    },
+    {
+      "fact": "GROUP_PROTOCOL_MIN",
+      "code": "middleware/groupProtocol.js",
+      "regex": "GROUP_PROTOCOL_MIN = (\\d+);",
+      "docs": ["docs/CRYPTO_CONSTANTS.md"]
+    },
+    {
+      "fact": "DM_V2_VERSION",
+      "code": "public/js/crypto/messages/dm-v2.js",
+      "regex": "DM_V2_VERSION = (\\d+);",
+      "docs": ["docs/CRYPTO_CONSTANTS.md"]
+    },
+    {
+      "fact": "sender-key IndexedDB DB_VERSION",
+      "code": "public/js/crypto/groups/sender-key-store.js",
+      "regex": "DB_VERSION = (\\d+);",
+      "docs": ["docs/CRYPTO_CONSTANTS.md"]
+    },
+    {
+      "fact": "SEEN_CAP_PER_KEY",
+      "code": "public/js/crypto/groups/sender-key-store.js",
+      "regex": "SEEN_CAP_PER_KEY = (\\d+);",
+      "docs": ["docs/CRYPTO_CONSTANTS.md"]
+    },
+    {
+      "fact": "DM v2 a2b HKDF label",
+      "code": "public/js/crypto/messages/dm-v2.js",
+      "regex": "DM_V2_INFO_A2B = '([^']+)';",
+      "docs": ["docs/CRYPTO_CONSTANTS.md"]
+    }
+  ]
+}

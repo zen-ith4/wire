@@ -1,0 +1,22 @@
+{
+  "why": "The smallest set that loads the real app through the real server on both browser-test harnesses. Each entry names the page or flow it covers. Run by scripts/run-blackout-tests.mjs with BLACKOUT=1.",
+  "tests": [
+    {
+      "file": "tests/remote-two-origin-session-dm.test.mjs",
+      "why": "Login/register through the real form, reload and unlock, Settings (account/sign-out), and live DM text. Covers login/unlock, settings and the DM page on the two-origin harness."
+    },
+    {
+      "file": "tests/remote-two-origin-groups-drive.test.mjs",
+      "testNamePattern": "group: created through the UI",
+      "why": "Creates a group through the real New-group dialog and delivers text live, so the group page is exercised. The file's drive/media tests are not part of the blackout set."
+    },
+    {
+      "file": "tests/dm-v2-wire-browser.test.mjs",
+      "why": "The single v2 DM happy-path test. It is the acceptance-harness counterpart to the two-origin set, so both launchBrowser() paths are measured."
+    },
+    {
+      "file": "tests/_blackout-electron-connect.mjs",
+      "why": "The Electron client's connect screen is the one real product page that still links Google Fonts. It is blackout-only (not picked up by npm test) and is expected to be RED until step 04 removes the external font links."
+    }
+  ]
+}

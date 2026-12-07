@@ -772,6 +772,8 @@ Env state: `tests/dm-attachments/_env.mjs` sets `LOADTEST_DISABLE_RATE_LIMITS = 
 
 > **fail deterministically when `dm-v2-wire-browser-paths` runs alone in WSL2 (5/5, base and HEAD); pass in the full-suite run; depends on shared limiter budget**
 
+> **2026-12-07:** Not reproduced at 3af02b7: passes alone, 14/14.
+
 The mechanism is the test's own polling tripping the app's general API limiter (`middleware/rateLimiter.js:402-415`, 300 requests / 60 s per user or IP): in an isolated run the file's requests exhaust the shared budget, in a full-suite run the budget is spread differently and both tests pass (observed: `ok 382` and `ok 383` in the full Linux suite of phase 3B). They are **not** described as flaky. They **passed on the Ubuntu 24.04 machine** used earlier in Batch A.
 
 ---

@@ -772,6 +772,8 @@ Env state: `tests/dm-attachments/_env.mjs` sets `LOADTEST_DISABLE_RATE_LIMITS = 
 
 > **fail deterministically when `dm-v2-wire-browser-paths` runs alone in WSL2 (5/5, base and HEAD); pass in the full-suite run; depends on shared limiter budget**
 
+> **2026-12-07:** Not reproduced at 3af02b7: passes alone, 14/14.
+
 The mechanism is the test's own polling tripping the app's general API limiter (`middleware/rateLimiter.js:402-415`, 300 requests / 60 s per user or IP): in an isolated run the file's requests exhaust the shared budget, in a full-suite run the budget is spread differently and both tests pass (observed: `ok 382` and `ok 383` in the full Linux suite of phase 3B). They are **not** described as flaky. They **passed on the Ubuntu 24.04 machine** used earlier in Batch A.
 
 ---
@@ -1043,7 +1045,7 @@ Still UNVERIFIED (unchanged):
   - `public/sw-media-bundle.js` and `node scripts/build-sw-manifest.mjs --check` both pass.
 - Remote Linux server: read-only Step 0 inspection complete. No `~/wire-work`, no clone, no server tests, no push.
 
-The current Linux baseline table is also recorded in `docs/test-baseline.md` §0. The `wire-final-12` tables in that file are historical and do not describe this tree.
+The current Linux baseline is `docs/TEST_BASELINE_2026-12.md`; the `wire-final-12` tables in the old baseline (tag `docs-archive-2026-12`) are historical and do not describe this tree.
 
 ### 10.3 Not done / next
 

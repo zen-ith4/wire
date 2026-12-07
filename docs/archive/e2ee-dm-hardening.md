@@ -6,7 +6,7 @@
 read on `wire-final-8` at commit `b278c2b`; sections 1-2 and 10 still describe
 THAT tree. Phase 1 (v2 envelope) and Phase 2 (key continuity) have since shipped:
 the shipped state is in **3.5** and **8.0**, and those two sections win over
-anything else here. Phase 3 is design only (`docs/PHASE3_RFC.md`).
+anything else here. Phase 3 is design only (`PHASE3_RFC`, tag `docs-archive-2026-12`).
 
 **Scope:** 1:1 DM text and DM attachments. Group crypto is untouched — see
 §6 for exactly why, and for what would have to change if it ever did.
@@ -247,7 +247,7 @@ the bullet below); for a peer still at `dm_e2ee_min_version` 1 they stay v1.
   windowed (FIFO at the cap, so an attacker can push an entry out), and a
   same-row rollback is not covered.
 - **Server rule and ratchet.** `dm_e2ee_min_version` column on `users`; the
-  default is 2 for every newly created account (self-registration, admin creation, seeding and the first-admin wizard all pass `DM_E2EE_DEFAULT_MIN_VERSION`; **Audit note 2026-11-09:** the earlier wording "self-registration only, four sites stay at 1" is superseded, see `docs/E2EE_TRIAGE_3I.md` R5). Triggers in `database/migrations.js` reject any
+  default is 2 for every newly created account (self-registration, admin creation, seeding and the first-admin wizard all pass `DM_E2EE_DEFAULT_MIN_VERSION`; **Audit note 2026-11-09:** the earlier wording "self-registration only, four sites stay at 1" is superseded, see the risk triage in tag `docs-archive-2026-12` (R5)). Triggers in `database/migrations.js` reject any
   `UPDATE`/`INSERT` that lowers it. `scripts/dm-e2ee-upgrade-existing.mjs` and
   `scripts/dm-e2ee-optin.mjs` for existing accounts.
 - **Layer-2 version pin** per peer per device, in `localStorage`, keyed
@@ -288,7 +288,7 @@ the bullet below); for a peer still at `dm_e2ee_min_version` 1 they stay v1.
   per-message signature and the server stores only an opaque name and neutral metadata
   (`docs/GROUP_ATTACHMENTS_E2EE.md`); `C3-12` fails if any `public/js` module other than the one
   send module calls the group attachment encryptor. The flip checklist is
-  `docs/GROUP_ATTACHMENTS_FLAG_FLIP.md`.
+  the flip checklist in tag `docs-archive-2026-12`.
   `docs/DM_ATTACHMENTS_E2EE.md` covers the DM path only.
 - `attachment-crypto.js`'s `encryptAttachmentForDm` / `decryptAttachmentForDm` are
   DEAD (no importer; a static test in `tests/dm-v2-attachments.test.mjs` keeps
@@ -318,7 +318,7 @@ the bullet below); for a peer still at `dm_e2ee_min_version` 1 they stay v1.
 - Browsers verified: Chromium only (Windows and Linux). No Firefox, Safari or
   phone verification.
 
-See `docs/DM_V2_WIRE.md` for the operator guide, planted-violation evidence and
+See the DM v2 operator guide (tag `docs-archive-2026-12`) for the operator guide, planted-violation evidence and
 the CI recipe.
 
 

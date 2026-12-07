@@ -1045,7 +1045,7 @@ Still UNVERIFIED (unchanged):
   - `public/sw-media-bundle.js` and `node scripts/build-sw-manifest.mjs --check` both pass.
 - Remote Linux server: read-only Step 0 inspection complete. No `~/wire-work`, no clone, no server tests, no push.
 
-The current Linux baseline table is also recorded in `docs/test-baseline.md` §0. The `wire-final-12` tables in that file are historical and do not describe this tree.
+The current Linux baseline is `docs/TEST_BASELINE_2026-12.md`; the `wire-final-12` tables in the old baseline (tag `docs-archive-2026-12`) are historical and do not describe this tree.
 
 ### 10.3 Not done / next
 

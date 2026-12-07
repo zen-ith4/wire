@@ -42,7 +42,7 @@ recipient below version 2, with the same message as text, and it never rewrites
 a stored byte.
 
 Replay detection keys on the AAD-bound `iv`, not on `msgId`
-(`docs/DM_V2_WIRE.md`). The trust model is still the text one: the long-term
+(the DM v2 operator guide, tag `docs-archive-2026-12`). The trust model is still the text one: the long-term
 identity key derives the meta key, so there is still no forward secrecy.
 
 ## Format (STREAM AES-256-GCM)

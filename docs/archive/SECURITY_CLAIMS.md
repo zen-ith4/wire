@@ -49,7 +49,7 @@ shared default `DM_E2EE_DEFAULT_MIN_VERSION` (default 2; env may set 1)
 `services/user.service.js:118`, `:322`); the column `DEFAULT 1`
 (`database/migrations.js:42`) and the triggers (`database/migrations.js:169-182`)
 are unchanged, and existing rows are not migrated (triggers only raise; no
-backfill) - see `docs/E2EE_TRIAGE_3I.md` R5. First contact remains TOFU
+backfill) - see the risk triage in tag `docs-archive-2026-12` (R5). First contact remains TOFU
 regardless of the floor, and the APK shipping an old `public/` is only a
 hypothesis (D13).
 
@@ -63,7 +63,7 @@ hypothesis (D13).
 - **(Android) A same-signed malicious APK from the origin server.** The SHA-256 only binds the advertised version to the served bytes: it catches a server or CDN that serves a different file than it advertised, but not one that serves matching bytes *and* a matching hash — the same origin produces both. Stopping a hostile origin requires the hash to be trusted out of band (pinned in a client build, or signed by a release key the developer alone holds). The debug key is the well-known Android debug keystore, so `verifyApk()`'s certificate check proves the APK was signed with the app's key, not that it is the *official* build — the same limitation for any server that can re-sign. The native plugin lives in the gitignored `android/` tree (`android/.../WireApkUpdatePlugin.java`, referenced from `public/js/core/appUpdate.js:218`), so this page confirms the contract from the client's own comment rather than the native source.
 - **Forward secrecy and post-compromise security.** DMs are static-static; one
   compromised identity private key reads every DM of that account, past and
-  future, until rotation (`docs/PHASE3_RFC.md`). Group Sender Keys give no PCS
+  future, until rotation (`PHASE3_RFC`, tag `docs-archive-2026-12`). Group Sender Keys give no PCS
   and no per-message FS (`docs/GROUP_E2EE_MULTIDEVICE_DESIGN.md` 6).
 - **First contact (TOFU).** The first key a client learns comes from the
   server; only an out-of-band safety-number comparison closes that. **(Key gate)**

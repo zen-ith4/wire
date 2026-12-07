@@ -14,7 +14,7 @@ const {
   isValidIterations,
 } = require('../utils/credentials');
 const constants = require('../config/constants');
-const { isStoredFolderAllowed } = require('../utils/folderPolicy');
+const { isStoredFolderAllowed, isAllowedFolderRoot } = require('../utils/folderPolicy');
 const {
   prepareOwnedGroupsForUserDeletion,
   unlinkQuietly: unlinkGroupFileQuietly,
@@ -990,6 +990,13 @@ function deleteUser(userId) {
     // on disk with a warning, and the account deletion still succeeds.
     for (const dir of driveDirsToRemove) {
       if (!fs.existsSync(dir)) {
+        continue;
+      }
+
+      if (isAllowedFolderRoot(dir)) {
+        console.warn(
+          `Refusing to remove an allowed root while deleting user ${id}: ${dir}`
+        );
         continue;
       }
 

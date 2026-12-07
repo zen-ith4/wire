@@ -52,6 +52,8 @@ Then run the suite with the harness path:
 CHROMIUM_DIR=/tmp/opencode/browser-check npm test
 ```
 
+Blackout/offline run: see [docs/BLACKOUT_TESTS.md](../BLACKOUT_TESTS.md).
+
 `npm test` runs `scripts/run-tests.mjs` (every `tests/**/*.test.mjs`,
 `--test-concurrency=1`). See `docs/TEST_BASELINE_2026-12.md` for the
 2026-12-07 result and the failures classified there.

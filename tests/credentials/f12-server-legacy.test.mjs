@@ -144,7 +144,7 @@ test('migration (alice, 100k-iteration v1 identity): scheme 2, same private key,
     assert.equal(restored, META.private_keys_pkcs8.alice);
 
     // nothing raw-verifiable is kept: the stored hash only verifies the authKey, not the password
-    const bcrypt = (await import('node:module')).createRequire(import.meta.url)('bcrypt');
+    const bcrypt = (await import('node:module')).createRequire(import.meta.url)('bcryptjs');
     assert.equal(await bcrypt.compare(META.passwords.alice, u.password_hash), false);
     assert.equal(await bcrypt.compare(m.authKey, u.password_hash), true);
 

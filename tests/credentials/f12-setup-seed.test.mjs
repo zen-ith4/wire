@@ -143,7 +143,7 @@ test('setup wizard (real prompts, copied tree): creates a scheme-2 admin; refuse
     assert.equal(u.dm_e2ee_min_version, 2);
     assert.equal(u.kdf_iterations, cred.KDF_ITERATIONS);
     const { authKey } = cred.deriveCredentialsNode(goodPw, u.kdf_salt);
-    const bcrypt = (await import('node:module')).createRequire(import.meta.url)('bcrypt');
+    const bcrypt = (await import('node:module')).createRequire(import.meta.url)('bcryptjs');
     assert.equal(await bcrypt.compare(authKey, u.password_hash), true);
     assert.equal(await bcrypt.compare(goodPw, u.password_hash), false, 'the raw password is not what is stored');
 });

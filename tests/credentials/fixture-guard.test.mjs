@@ -6,8 +6,20 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import bcrypt from 'bcrypt';
+import bcrypt from 'bcryptjs';
 import { FIXTURE_DB, META, Database, assertFixtureUntouched, sha256File, columns } from './_fixture.mjs';
+
+// Generated once on 2026-12-08 with the native bcrypt 6.0.0 this repo used
+// before the bcryptjs migration:
+//
+//   const b = require('bcrypt');
+//   const salt = await b.genSalt(12, 'b');
+//   await b.hash('compat-2b-pass', salt);
+//
+// The salt is random, so re-running that snippet prints a different (equally
+// valid) hash. The literal is stored here so this test never needs the native
+// package at run time.
+const NATIVE_BCRYPT_2B_HASH = '$2b$12$IrIb3xJjd1n8.l97aKU9aO8yiYq631PqQqVMueNEaNweHxFVlOHTC';
 
 after(() => assertFixtureUntouched());
 
@@ -15,6 +27,12 @@ test('fixture hash matches legacy-x.meta.json and the build source is recorded',
     assert.equal(sha256File(FIXTURE_DB), META.sha256);
     assert.match(META.built_from, /wire-no-chat_4\.zip/);
     assert.match(META.built_from, /sha256 [0-9a-f]{64}/);
+});
+
+test('bcryptjs verifies a hash produced by the native bcrypt package', async () => {
+    assert.match(NATIVE_BCRYPT_2B_HASH, /^\$2b\$12\$/);
+    assert.equal(await bcrypt.compare('compat-2b-pass', NATIVE_BCRYPT_2B_HASH), true);
+    assert.equal(await bcrypt.compare('wrong-password', NATIVE_BCRYPT_2B_HASH), false);
 });
 
 test('the fixture is a pre-F12 database (read-only open, nothing is written)', async () => {

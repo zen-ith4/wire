@@ -1,16 +1,10 @@
-// Native bcrypt's async hash/compare (utils/password.js) runs on
-// libuv's threadpool rather than the main JS thread — that's the
-// whole point of the CRITICAL fix in this codebase (see
-// utils/password.js). Node's threadpool defaults to only 4 threads,
-// which on a multi-core production host means at most 4 password
-// hashes/compares can genuinely run in parallel; on a single-core
-// box it doesn't add real parallelism (all threads still contend
-// for the one core) but it costs nothing there either. This must
-// be set before any module touches the threadpool (the first async
-// fs/crypto/bcrypt call), so it has to be the very first thing in
-// the entry file, before any `require`. 8 is a modest bump from the
-// default 4 — enough headroom for concurrent auth traffic on a
-// real multi-core deployment without over-subscribing a small host.
+// Node's libuv threadpool defaults to only 4 threads. Password hashing now
+// uses bcryptjs (pure JS, no threadpool), but async fs/crypto work and other
+// native modules still share this pool; on a multi-core host a small bump
+// gives that work headroom without over-subscribing a small box. This must be
+// set before any module touches the threadpool (the first async fs/crypto
+// call), so it has to be the very first thing in the entry file, before any
+// `require`. Revisit the value if threadpool use drops further.
 process.env.UV_THREADPOOL_SIZE = process.env.UV_THREADPOOL_SIZE || '8';
 
 require('dotenv').config();

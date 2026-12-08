@@ -1,16 +1,13 @@
-const bcrypt = require('bcrypt');
+const bcrypt = require('bcryptjs');
 const constants = require('../config/constants');
 
-// Async on purpose: bcrypt's async API (unlike bcryptjs's *Sync
-// variants, which this file used to call) offloads the actual
-// hashing/comparison work to libuv's threadpool instead of running
-// it on Node's single JS event-loop thread. A bcrypt compare at 12
-// rounds costs a couple hundred ms of CPU either way, but the sync
-// version stalls *every* other in-flight request (chat, downloads,
-// sockets — anything sharing the event loop) for that whole window;
-// the async version keeps the event loop free to keep serving other
-// requests while the hash work happens off-thread. See the load-test
-// report for the measured before/after difference.
+// Async on purpose: bcryptjs's async hash/compare yields to the event loop
+// between chunks instead of blocking it for the whole operation (its *Sync
+// variants do block). bcryptjs is pure JS, so it still uses CPU on the JS
+// thread and is slower than the native package, but other in-flight requests
+// (chat, downloads, sockets) keep running between chunks. At 12 rounds
+// expect roughly 0.3 s per hash/compare on current hardware; see the timing
+// note in docs/TEST_BASELINE_2026-12.md. Do not switch to hashSync/compareSync.
 async function hashPassword(password) {
 
   if (!password || password.length < 6) {
@@ -32,11 +29,11 @@ async function comparePassword(password, hash) {
     return false;
   }
 
-  // Native `bcrypt`'s compare() understands the standard bcrypt hash
-  // format ($2a$/$2b$/$2y$ prefixes) the same way bcryptjs did, so
-  // hashes created by the previous bcryptjs-based version of this
-  // file (including any $2a$ hashes) still verify correctly here —
-  // no migration or rehashing of existing passwords is needed.
+  // bcryptjs reads the standard bcrypt hash format ($2a$/$2b$/$2y$
+  // prefixes), so hashes created by the native bcrypt package (including
+  // $2b$ hashes and the $2a$ hashes in the legacy fixture) still verify
+  // here. bcryptjs writes $2a$ hashes, which native bcrypt also accepts.
+  // No migration or rehashing of existing passwords is needed.
   return bcrypt.compare(
     password,
     hash

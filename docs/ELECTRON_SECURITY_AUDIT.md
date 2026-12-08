@@ -42,7 +42,7 @@ What a malicious server page can read or overwrite: read the decrypted unlock ke
 
 ## f) CSP
 
-The app sets no CSP (grep: no `onHeadersReceived`). CSP exists only if the server sends it (`CSP_ENFORCE`). If the server stops sending it, nothing in the app limits the page.
+The app sets no CSP on the remote page (grep: no `onHeadersReceived`). The server sends the policy by default (`middleware/csp.js`; `CSP_ENFORCE=false` is the Report-Only opt-out). If the server stops sending it, nothing in the app limits the page.
 
 ## g) Already secure (keep) and findings
 

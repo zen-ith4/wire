@@ -86,7 +86,10 @@ class SetupWizard {
             PORT: config.port,
             HTTPS_MODE: config.httpsMode,
             DOMAIN: config.domain || '',
-            TLS_CERT_FINGERPRINT: config.tlsFingerprint || ''
+            TLS_CERT_FINGERPRINT: config.tlsFingerprint || '',
+            // Enforced by default; an explicit CSP_ENFORCE=false in .env is
+            // the report-only opt-out (middleware/csp.js).
+            CSP_ENFORCE: 'true'
         };
 
         for (const [key, value] of Object.entries(updates)) {
@@ -135,6 +138,7 @@ class SetupWizard {
         process.env.HTTPS_MODE = updates.HTTPS_MODE;
         process.env.DOMAIN = updates.DOMAIN;
         process.env.TLS_CERT_FINGERPRINT = updates.TLS_CERT_FINGERPRINT;
+        process.env.CSP_ENFORCE = updates.CSP_ENFORCE;
         for (const secretKey of ['JWT_SECRET', 'EMAIL_VERIFICATION_SECRET']) {
             if (isUsableSecret(process.env[secretKey])) {
                 continue;

@@ -2,7 +2,9 @@
 
 `middleware/csp.js` sends a strict policy (no `'unsafe-inline'`, no `'unsafe-eval'`,
 no nonce or hash). The front-end under `public/` now contains none of the constructs
-that policy blocks, so `CSP_ENFORCE=true` is safe to enable.
+that policy blocks. Enforcement is the default: the server sends
+`Content-Security-Policy` unless `.env` sets `CSP_ENFORCE=false`, which is the
+explicit Report-Only opt-out for staging a rollout.
 
 ## What is enforced by tests
 
@@ -49,9 +51,8 @@ that policy blocks, so `CSP_ENFORCE=true` is safe to enable.
 - `open-image-viewer` and attachment download clicks are covered only by steps that
   run when an attachment is already on the page (`if (imgBtn)`). A deterministic test
   is still needed.
-- The `CSP header: strict script-src` test in `csp-static.test.mjs` fails on the mock
-  response's missing header and is not yet investigated. It fails on the unmodified
-  tree too.
+- The `CSP header: enforced by default` test in `csp-static.test.mjs` pins the
+  unset/`true`/`false` behaviour of `CSP_ENFORCE` (`middleware/csp.js`).
 
 ## Interim defence (still in place)
 

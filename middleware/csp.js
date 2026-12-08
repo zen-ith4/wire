@@ -2,12 +2,11 @@ const crypto = require('crypto');
 
 // Strict Content-Security-Policy.
 //
-// CSP_ENFORCE (env var, read per request): only the exact string 'true'
-// sends the policy as an enforced `Content-Security-Policy` header.
-// Anything else (default) sends the SAME policy as
-// `Content-Security-Policy-Report-Only`: the browser logs violations to
-// the console but blocks nothing. That is the safe default while parts of
-// the legacy UI still use inline handlers / style="" attributes (see
+// CSP_ENFORCE (env var, read per request): enforcement is the default.
+// The exact string 'false' is the explicit opt-out: it sends the SAME
+// policy as `Content-Security-Policy-Report-Only`, so the browser logs
+// violations to the console but blocks nothing. That mode exists only to
+// stage a rollout; the front-end is CSP-clean (see
 // docs/archive/CSP_TODO.md). The policy itself is never weakened -- no
 // 'unsafe-inline' / 'unsafe-eval' in either mode.
 //
@@ -34,7 +33,7 @@ const crypto = require('crypto');
 // that webview loads its bundled assets from a capacitor:// origin, not
 // from this server, so this header never reaches it either way.
 function csp(req, res, next) {
-  const enforce = process.env.CSP_ENFORCE === 'true';
+  const enforce = process.env.CSP_ENFORCE !== 'false';
   const nonce = crypto.randomBytes(16).toString('base64');
   res.locals.cspNonce = nonce;
 

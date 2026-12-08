@@ -101,6 +101,42 @@ test('CSP header: strict script-src, no unsafe-inline / unsafe-eval anywhere', (
     assert.ok(!dirs['style-src'].some((v) => /unsafe-inline/.test(v)));
 });
 
+test('CSP header: enforced by default, Report-Only only on CSP_ENFORCE=false', () => {
+    const { csp } = require(path.join(ROOT, 'middleware/csp.js'));
+    const saved = process.env.CSP_ENFORCE;
+
+    function headersFor(value) {
+        if (value === undefined) delete process.env.CSP_ENFORCE;
+        else process.env.CSP_ENFORCE = value;
+
+        let enforced = null;
+        let reportOnly = null;
+        const res = {
+            locals: {},
+            setHeader: (k, v) => {
+                if (k === 'Content-Security-Policy') enforced = v;
+                if (k === 'Content-Security-Policy-Report-Only') reportOnly = v;
+            },
+        };
+        csp({}, res, () => {});
+        return { enforced, reportOnly };
+    }
+
+    try {
+        for (const value of [undefined, '', 'true', '1']) {
+            const h = headersFor(value);
+            assert.ok(h.enforced, `CSP_ENFORCE=${String(value)} must send the enforced header`);
+            assert.equal(h.reportOnly, null, `CSP_ENFORCE=${String(value)} must not be Report-Only`);
+        }
+        const optOut = headersFor('false');
+        assert.equal(optOut.enforced, null, 'CSP_ENFORCE=false must not send the enforced header');
+        assert.ok(optOut.reportOnly, 'CSP_ENFORCE=false must send Report-Only');
+    } finally {
+        if (saved === undefined) delete process.env.CSP_ENFORCE;
+        else process.env.CSP_ENFORCE = saved;
+    }
+});
+
 test('index.html has no inline <script>, <style>, on*= handler, or style="" attribute', () => {
     const html = fs.readFileSync(path.join(PUBLIC, 'index.html'), 'utf8');
     const inlineScripts = [...html.matchAll(/<script\b([^>]*)>/gi)].filter((m) => !/\bsrc=/i.test(m[1])).length;

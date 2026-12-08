@@ -175,3 +175,26 @@ Not verified:
   recorded control); only Chromium 158.0.8127.0 was available here;
 - the exact cause of the one `l. sealed rows` failure, which did not reproduce;
 - a clean-machine run of the harness beyond this host.
+
+## Step 06(d) — bcrypt → bcryptjs timing
+
+On 2026-12-08, branch `roadmap/06d-bcryptjs`, `utils/password.js` switched
+from native `bcrypt@6.0.0` to `bcryptjs@2.4.3` at the same effective cost (12)
+and with the same async call sites. A one-off script (outside the repo)
+measured five sequential hashes and compares after one warm-up while the native
+package was still installed; the event-loop gap was sampled every 5 ms:
+
+| operation | package | total, 5 ops | average | max event-loop gap |
+|---|---|---:|---:|---:|
+| hash | native `bcrypt` | 996.2 ms | 199.2 ms | 11.7 ms |
+| compare | native `bcrypt` | 989.6 ms | 197.9 ms | 5.6 ms |
+| hash | `bcryptjs` | 1389.4 ms | 277.9 ms | 101.2 ms |
+| compare | `bcryptjs` | 1501.4 ms | 300.3 ms | 101.2 ms |
+
+bcryptjs is about 1.4–1.5× slower per operation, and its async API still runs
+the CPU work on the JS thread in chunks (the sampled gap is ~101 ms) instead of
+offloading it to libuv's threadpool. Hashing remains async at the call sites, so
+other requests run between chunks, but this is not the same isolation the
+native package provided. Removing `bcrypt` removes one native dependency;
+`better-sqlite3` is still native, so this is not a claim that installs work
+offline.

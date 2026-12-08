@@ -137,6 +137,38 @@ test('CSP header: enforced by default, Report-Only only on CSP_ENFORCE=false', (
     }
 });
 
+test('CSP directives contain no external origin and no wildcard', () => {
+    const { csp } = require(path.join(ROOT, 'middleware/csp.js'));
+    const saved = process.env.CSP_ENFORCE;
+    process.env.CSP_ENFORCE = 'true';
+
+    try {
+        let header = null;
+        const res = {
+            locals: {},
+            setHeader: (k, v) => { if (k === 'Content-Security-Policy') header = v; },
+        };
+        csp({}, res, () => {});
+        assert.ok(header, 'Content-Security-Policy header must be set');
+
+        const offenders = header
+            .split(';')
+            .map((d) => d.trim())
+            .filter(Boolean)
+            .flatMap((directive) => {
+                const [name, ...values] = directive.split(/\s+/);
+                return values
+                    .filter((v) => v.includes('*') || /^[a-z][a-z0-9+.-]*:\/\//i.test(v))
+                    .map((v) => `${name} ${v}`);
+            });
+
+        assert.deepEqual(offenders, [], `external origin or wildcard in CSP: ${offenders.join(', ')}`);
+    } finally {
+        if (saved === undefined) delete process.env.CSP_ENFORCE;
+        else process.env.CSP_ENFORCE = saved;
+    }
+});
+
 test('index.html has no inline <script>, <style>, on*= handler, or style="" attribute', () => {
     const html = fs.readFileSync(path.join(PUBLIC, 'index.html'), 'utf8');
     const inlineScripts = [...html.matchAll(/<script\b([^>]*)>/gi)].filter((m) => !/\bsrc=/i.test(m[1])).length;

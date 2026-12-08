@@ -17,13 +17,9 @@ const crypto = require('crypto');
 // and attached to every response in case a future template needs a
 // one-off inline <script>, but nothing in the current app consumes it.
 //
-// Note: index.html does NOT load Google Fonts -- all application fonts are
-// served from /fonts/ (self-hosted). The policy still whitelists
-// https://fonts.googleapis.com in style-src and
-// https://fonts.gstatic.com in font-src, so a page that links a Google
-// Fonts stylesheet or a self-hosted font that happens to come from those
-// hosts would still be allowed. That is the real policy as shipped; the
-// whitelist is looser than what index.html currently uses.
+// Note: the app does NOT load Google Fonts -- all application fonts are
+// served from /fonts/ (self-hosted), so style-src and font-src need only
+// 'self'. No external origin appears in any directive.
 //
 // connect-src 'self' covers same-origin fetch() and the same-origin
 // socket.io WebSocket upgrade (public/js/core/socket.js connects to
@@ -40,8 +36,8 @@ function csp(req, res, next) {
   const directives = [
     `default-src 'self'`,
     `script-src 'self'`,
-    `style-src 'self' https://fonts.googleapis.com`,
-    `font-src 'self' https://fonts.gstatic.com`,
+    `style-src 'self'`,
+    `font-src 'self'`,
     `img-src 'self' data: blob:`,
     `media-src 'self' blob:`,
     `connect-src 'self'`,

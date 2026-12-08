@@ -25,87 +25,31 @@
 //    asked to click.
 // ============================================================
 
-import { escapeHtml, escapeHtmlAttr, formatBytes } from '../core/utils.js';
+import { escapeHtmlAttr, formatBytes } from '../core/utils.js';
 import { ICONS } from '../icons.js';
-import { extensionOf } from '../files/kinds.js';
 import {
   getAttachmentSecret,
   fetchDecryptedAttachment,
 } from './attachment-e2ee.js';
 import { textCardHtml } from '../chat/message-body.js';
+import {
+  TEXT_PREVIEW_MAX_BYTES,
+  isTextAttachment,
+  isTextPreviewable,
+  readTextPreview,
+} from './text-kinds.js';
 
-// Over this, the attachment stays a plain download card no matter how
-// text-ish its mime/extension look.
-export const TEXT_PREVIEW_MAX_BYTES = 1024 * 1024;
-
-// `text/*` covers text/plain, text/markdown, text/csv, text/html, ...
-// The explicit application/* list adds the common text-ish types the
-// server stores by extension sniffing (JSON, YAML, TOML, source code).
-const TEXT_MIMES = new Set([
-  'application/json',
-  'application/xml',
-  'application/yaml',
-  'application/x-yaml',
-  'application/toml',
-  'application/csv',
-  'application/php',
-  'application/x-httpd-php',
-  'application/javascript',
-  'application/ecmascript',
-  'application/x-sh',
-  'application/x-python',
-  'application/x-python3',
-  'application/sql',
-  'application/ld+json',
-]);
-
-// Extensions that mean "this is meant to be read", even when the mime
-// says something generic (encrypted DM attachments are stored with
-// their real mime, but legacy rows and mislabelled uploads are not).
-const TEXT_EXTENSIONS = new Set([
-  'txt', 'text', 'md', 'markdown', 'mdx', 'log',
-  'json', 'jsonc', 'csv', 'tsv',
-  'yml', 'yaml', 'toml', 'ini', 'cfg', 'conf', 'config', 'env',
-  'xml', 'html', 'htm', 'xhtml',
-  'css', 'scss', 'less', 'sass',
-  'js', 'mjs', 'cjs', 'jsx', 'ts', 'tsx', 'mts', 'cts', 'vue', 'svelte',
-  'py', 'pyi', 'rb', 'go', 'rs', 'java', 'kt', 'c', 'h', 'hpp',
-  'cc', 'cpp', 'cxx', 'cs', 'php',
-  'sh', 'bash', 'zsh', 'ksh', 'fish', 'ps1', 'psm1', 'bat', 'cmd',
-  'sql', 'graphql', 'gql', 'proto', 'hcl', 'tf', 'tfvars',
-  'srt', 'vtt', 'rst', 'adoc', 'asciidoc', 'plist', 'properties',
-]);
-
-/**
- * Whether an attachment's mime/extension says "meant to be read as
- * text". Image mimes (including image/svg+xml) are never text here —
- * they render through the image path instead.
- */
-export function isTextAttachment(msg) {
-  if (!msg || !msg.has_attachment) return false;
-
-  const mime = String(msg.attachment_mime || '').toLowerCase();
-  if (mime.startsWith('text/')) return true;
-  if (TEXT_MIMES.has(mime)) return true;
-
-  return TEXT_EXTENSIONS.has(extensionOf(String(msg.attachment_name || '')));
-}
-
-/**
- * Whether an attachment gets an inline text preview: text-ish, not
- * flagged unreadable (the E2EE meta decrypt failed — see
- * attachment-e2ee.js), and within the size cap. Files over the cap
- * (or with no size at all — the blob is re-checked after fetch) keep
- * the plain download card.
- */
-export function isTextPreviewable(msg) {
-  if (!msg || !msg.has_attachment || msg.attachment_unreadable) return false;
-
-  const size = Number(msg.attachment_size);
-  if (Number.isFinite(size) && size > TEXT_PREVIEW_MAX_BYTES) return false;
-
-  return isTextAttachment(msg);
-}
+// The pure classification/decoding helpers live in media/text-kinds.js
+// (no E2EE import chain) so the group text-preview card can use them
+// without dragging the attachment E2EE chain into its module graph.
+// Re-exported here so every existing consumer of this module keeps
+// working unchanged.
+export {
+  TEXT_PREVIEW_MAX_BYTES,
+  isTextAttachment,
+  isTextPreviewable,
+  readTextPreview,
+};
 
 /**
  * The card shell for a text attachment: file icon + real filename +
@@ -140,33 +84,4 @@ export function textPreviewCardHtml(msg, scope) {
     bodyHtml: '<span class="chat-text-card-loading"><span class="spin" aria-hidden="true"></span>Loading preview…</span>',
     extraButtonHtml: downloadHtml,
   });
-}
-
-/**
- * Decode a fetched attachment blob as text. Returns { ok:true, text }
- * or { ok:false } when the bytes are not readable text (binary
- * contents wearing a text label, undecodable bytes). Empty content is
- * valid text and renders as an empty-file note.
- */
-export async function readTextPreview(blob) {
-  let text;
-  try {
-    text = await blob.text();
-  } catch {
-    return { ok: false };
-  }
-
-  if (text.length === 0) return { ok: true, text: '' };
-
-  // UTF-8 decoding replaces undecodable byte sequences with U+FFFD. A
-  // "text" file that is mostly replacement characters is binary in
-  // disguise — fall back to the plain card instead of showing garbage.
-  const sample = text.length > 8192 ? text.slice(0, 8192) : text;
-  let bad = 0;
-  for (const ch of sample) {
-    if (ch === '\uFFFD') bad++;
-  }
-  if (bad / sample.length > 0.02) return { ok: false };
-
-  return { ok: true, text };
 }

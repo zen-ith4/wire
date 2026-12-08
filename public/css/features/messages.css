@@ -1850,7 +1850,10 @@ input.conv-search-input:focus{
 
 /* File-card download button: same affordance the plain attachment
    card carries, moved into the header so selecting text in the body
-   never fights a whole-card click-to-download. */
+   never fights a whole-card click-to-download. Rendered both as a
+   <button> (message card / attachment preview) and as an <a href=...
+   download> (group text preview card, see chat/group-attachments.js) —
+   the anchor reset keeps the two visually identical. */
 .chat-text-card-download{
   flex-shrink:0;
   width:24px;
@@ -1864,6 +1867,7 @@ input.conv-search-input:focus{
   color:var(--muted2);
   cursor:pointer;
   padding:0;
+  text-decoration:none;
   transition:
     background var(--ease-fast),
     color var(--ease-fast);
@@ -1888,6 +1892,10 @@ input.conv-search-input:focus{
   overflow-wrap:break-word;
   word-break:normal;
   color:var(--text);
+  /* Expand/collapse animates on the global motion token: 0ms while
+     Animations is off (tokens.css default), so the toggle is instant
+     unless the user has animations enabled. */
+  transition:max-height var(--motion-base) var(--motion-ease);
 }
 
 /* Collapsed: clamp to about six lines with a fade so the card reads
@@ -1906,6 +1914,32 @@ input.conv-search-input:focus{
   max-height:40vh;
   overflow-y:auto;
   overscroll-behavior:contain;
+}
+
+/* Syntax highlighting inside text-card bodies. The spans are produced
+   by js/media/syntax-highlight.js (text-file previews + group text
+   preview card); the colors are theme tokens from core/tokens.css, and
+   comments/operators reuse the existing muted tokens. */
+.chat-text-card-body .hl-keyword{ color:var(--syntax-keyword); }
+.chat-text-card-body .hl-string{ color:var(--syntax-string); }
+.chat-text-card-body .hl-number{ color:var(--syntax-number); }
+.chat-text-card-body .hl-function{ color:var(--syntax-function); }
+.chat-text-card-body .hl-tag{ color:var(--syntax-tag); }
+.chat-text-card-body .hl-comment{ color:var(--muted2); font-style:italic; }
+.chat-text-card-body .hl-operator{ color:var(--muted); }
+
+/* The wrapper a group text-preview card renders into. The group row's
+   lazy placeholder (.chat-attachment) carries its own chrome —
+   background, border, 280px cap — which would double-box the card, so
+   the wrapper is neutral: the card brings its own chrome and is
+   shrink-wrapped like a DM message card (align-self:flex-start). */
+.chat-group-text-preview{
+  align-self:flex-start;
+  max-width:100%;
+}
+
+.chat-msg.own .chat-group-text-preview{
+  margin-left:auto;
 }
 
 .chat-text-card-loading,

@@ -104,6 +104,19 @@ export function messageBodyHtml(text, { undecryptable = false } = {}) {
     // Same linkify pipeline the bubble uses, so URLs inside a long
     // message stay clickable and everything else stays escaped.
     bodyHtml: linkifyHtml(raw),
+    // The card's body IS the message text: a download button that
+    // saves exactly what is on screen as message.txt. linkify only
+    // wraps URLs in <a> tags and never rewrites text, so the handler
+    // ('text-card-download' below) can save body.textContent verbatim.
+    extraButtonHtml: `
+      <button
+        type="button"
+        class="chat-text-card-download"
+        title="Download message.txt"
+        aria-label="Download message.txt"
+        data-action="text-card-download"
+        data-filename="message.txt"
+      >${ICONS.download}</button>`,
   });
 }
 
@@ -117,9 +130,34 @@ registerActions({
     const body = card && card.querySelector('.chat-text-card-body');
     if (!card || !body) return;
 
+    // Collapsing: reset the scroll position BEFORE the class flips, so
+    // the collapse animation never starts from a scrolled-down position
+    // and the expanded scroll position never leaks into the next expand.
+    // With animations off (--motion-base: 0ms) this is instant, exactly
+    // as before.
+    if (card.classList.contains('is-expanded')) body.scrollTop = 0;
+
     const open = card.classList.toggle('is-expanded');
     btn.setAttribute('aria-expanded', String(open));
     btn.textContent = open ? 'Show less' : 'Show all';
-    if (!open) body.scrollTop = 0;
+  },
+
+  // The message card's download button: saves the card's own text as a
+  // local file (message.txt) — same save path the Files tab uses. The
+  // body is linkified text, but linkify never rewrites text, so
+  // textContent is the message verbatim. The import is dynamic: the
+  // save helpers (and their Capacitor imports) are only pulled in when
+  // the button is actually clicked.
+  'text-card-download': async (btn) => {
+    const card = btn.closest('.chat-text-card');
+    const body = card && card.querySelector('.chat-text-card-body');
+    if (!body) return;
+
+    const text = body.textContent;
+    if (!text) return;
+
+    const filename = btn.dataset.filename || 'message.txt';
+    const { saveTextAsFile } = await import('../files/download.js');
+    await saveTextAsFile(filename, text);
   },
 });

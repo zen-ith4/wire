@@ -26,6 +26,18 @@ import {
     computeImageDimensions,
 } from '../crypto/messages/attachment-crypto.js';
 import { encryptOutgoingGroupMessage, decryptIncomingGroupMessageDetailed, UnverifiedMessageError } from '../crypto/messages/group-message-crypto.js';
+import { ICONS } from '../icons.js';
+import { textCardHtml } from './message-body.js';
+import { detectLanguage, highlightSource } from '../media/syntax-highlight.js';
+// The pure text-classification/decoding helpers (NOT text-preview.js
+// itself, which drags in the attachment E2EE fetch chain): the same
+// text-ish mime/extension gate and U+FFFD sniff the DM attachment
+// previews use, so group text files get the same treatment.
+import {
+    isTextPreviewable,
+    readTextPreview,
+    TEXT_PREVIEW_MAX_BYTES,
+} from '../media/text-kinds.js';
 
 /* =========================================================
  * Limits (see docs/archive/GROUP_ATTACHMENTS_E2EE.md, section "3C")
@@ -910,6 +922,31 @@ export function isAutoLoadableGroupAttachment({ mime, size, voice } = {}) {
 }
 
 /**
+ * Whether a row's attachment should be treated as a TEXT PREVIEW candidate
+ * (the same card the DM attachment previews use, with syntax highlighting
+ * for recognised source files) instead of the plain name + download card.
+ *
+ * The gate is the DM preview's own gate — the same text-ish mime/extension
+ * list and the same TEXT_PREVIEW_MAX_BYTES cap (text-kinds.js), so a file
+ * that previews inline in a DM also previews inline in a group. The size
+ * checked here is the row's SIGNED att_len; the decoded bytes are
+ * re-checked before rendering ("the bytes get the final say", the same
+ * rule the DM preview uses), and a voice row never qualifies (its mime
+ * is allowlisted audio, which is never text).
+ */
+export function isGroupTextPreviewRow(row) {
+    if (!row) return false;
+    const file = (row.meta && row.meta.file) || {};
+    return isTextPreviewable({
+        has_attachment: true,
+        attachment_unreadable: false,
+        attachment_size: row.size,
+        attachment_mime: file.mime,
+        attachment_name: row.name !== undefined ? row.name : file.name,
+    });
+}
+
+/**
  * The placeholder row of a message whose file is not loaded yet.
  *
  * The name is the SANITISED name, the size comes from the SIGNED att_len
@@ -1047,17 +1084,24 @@ function ensureObserver() {
             const row = rows.get(id);
             if (!row) continue;
             observer.unobserve(entry.target);
-            if (row.state === 'idle' && isAutoLoadableGroupAttachment({
-                mime: row.meta?.file?.mime,
-                size: row.size,
-                voice: isGroupVoiceAttachment({ voice: row.meta?.file?.voice, mime: row.meta?.file?.mime }),
-            })) {
-                // The per-thread auto-load budget: past it, the row keeps its
-                // "Download (X MB)" button until the user asks for it.
-                const size = Number(row.size) || 0;
-                if (autoLoadBytes + size <= GROUP_ATTACHMENT_AUTO_LOAD_BUDGET_BYTES) {
-                    enqueueGroupAttachment(row, true);
-                }
+            if (row.state !== 'idle') continue;
+            const size = Number(row.size) || 0;
+            // Text previews auto-load like images and voice notes: the
+            // declared size is the SIGNED att_len (already ≤ the 1 MB
+            // preview cap by isGroupTextPreviewRow's own gate), so a
+            // text row never asks for more than the DM preview does.
+            const autoLoadable =
+                isAutoLoadableGroupAttachment({
+                    mime: row.meta?.file?.mime,
+                    size: row.size,
+                    voice: isGroupVoiceAttachment({ voice: row.meta?.file?.voice, mime: row.meta?.file?.mime }),
+                }) ||
+                isGroupTextPreviewRow(row);
+            if (!autoLoadable) continue;
+            // The per-thread auto-load budget: past it, the row keeps its
+            // "Download (X MB)" button until the user asks for it.
+            if (autoLoadBytes + size <= GROUP_ATTACHMENT_AUTO_LOAD_BUDGET_BYTES) {
+                enqueueGroupAttachment(row, true);
             }
         }
     }, { rootMargin: '200px' });
@@ -1165,6 +1209,14 @@ async function runDownload(row) {
         // an allowlisted audio type - a flag on anything else means "normal
         // attachment" (the DM rule, mirrored client-side).
         row.voice = isGroupVoiceAttachment({ voice: row.meta?.file?.voice, mime: row.meta?.file?.mime });
+        // Text-ish files render as an inline preview card (the DM preview
+        // parity card) instead of the plain name + download card. The
+        // SIGNED size gated the download; the decoded bytes get the final
+        // say, exactly like the DM preview's post-fetch size re-check.
+        row.textPreview =
+            isGroupTextPreviewRow(row) &&
+            row.bytes &&
+            row.bytes.length <= TEXT_PREVIEW_MAX_BYTES;
         row.state = 'loaded';
         // The auto-load budget is spent by the bytes that were auto-loaded.
         if (row.autoLoaded) {
@@ -1253,6 +1305,119 @@ async function renderGroupVoice(row, container) {
     }
 }
 
+/**
+ * Renders a LOADED group attachment as the inline TEXT PREVIEW card the
+ * DM attachment preview uses (textCardHtml chrome, syntax highlighting
+ * for recognised source files, a blob download link) — the same card
+ * chrome, the same preview gate (text-kinds.js), the same blob-url
+ * lifecycle as groupAttachmentContentHtml (the URL lives in the same
+ * blobUrls map, so abort/teardown revokes it like every other group
+ * blob). The bytes are already decrypted and held in memory, so this
+ * does no network work.
+ *
+ * A file that fails the U+FFFD sniff (binary in disguise) falls back to
+ * the plain download card, exactly like the DM preview does.
+ */
+async function renderGroupTextPreview(row, el) {
+    if (!el || !el.isConnected) return;
+
+    const bytes = row.bytes;
+    const file = (row.meta && row.meta.file) || {};
+
+    if (!bytes || !bytes.length) {
+        // An empty file is still valid text, but there is nothing to
+        // preview: the plain download card is the honest fallback.
+        el.innerHTML = groupAttachmentContentHtml(row.id, {
+            name: row.name,
+            mime: file.mime,
+            bytes: bytes && bytes.length ? bytes : new Uint8Array(0),
+            inlineMime: null,
+        });
+        return;
+    }
+
+    // Claim the element SYNCHRONOUSLY, before the first await, exactly
+    // like the voice player: two renders in flight for the same element
+    // must not both mint a blob URL and write a card.
+    row.textPreviewEl = el;
+
+    const result = await readTextPreview(
+        new Blob([bytes], { type: 'text/plain' })
+    );
+
+    if (!row.textPreviewEl || row.textPreviewEl !== el || !el.isConnected) {
+        // The row went away mid-decode (thread repaint / group switch):
+        // drop the claim, nothing to render into.
+        if (row.textPreviewEl === el) row.textPreviewEl = null;
+        return;
+    }
+
+    if (!result.ok) {
+        // Not really text (or unreadable bytes): fall back to the plain
+        // download card — never leave the row empty, never show garbage.
+        row.textPreviewEl = null;
+        el.innerHTML = groupAttachmentContentHtml(row.id, {
+            name: row.name,
+            mime: file.mime,
+            bytes,
+            inlineMime: null,
+        });
+        return;
+    }
+
+    // Recognised source files get syntax highlighting; everything else
+    // stays plain escaped text. The highlighter escapes every character,
+    // so the rendered body is inert HTML in either case (a .txt full of
+    // <script> tags renders as text, never runs).
+    const language = detectLanguage(row.name, file.mime);
+    const bodyHtml = language
+        ? highlightSource(result.text, language)
+        : escapeHtml(result.text);
+
+    // The download link points at a blob of the DECRYPTED bytes — the
+    // same blobUrls map groupAttachmentContentHtml uses, so abort /
+    // teardown revokes it like every other group blob. The previous URL
+    // for this row (if any) is revoked first, same as that function.
+    const oldUrl = blobUrls.get(String(row.id));
+    if (oldUrl) {
+        URL.revokeObjectURL(oldUrl);
+        blobUrls.delete(String(row.id));
+    }
+    const url = URL.createObjectURL(
+        new Blob([bytes], { type: 'text/plain;charset=utf-8' })
+    );
+    blobUrls.set(String(row.id), url);
+
+    const lines = result.text
+        ? result.text.split(/\r\n|\n|\r/).length
+        : 0;
+
+    // Neutral wrapper: the placeholder row carried the .chat-attachment
+    // chrome (its own background/border/280px cap) which would double-box
+    // the card, so the wrapper is stripped and the card brings its own
+    // chrome (css/features/messages.css: .chat-group-text-preview).
+    el.className = 'chat-group-text-preview';
+    // Quoted attribute values are escaped into locals first — the same
+    // pattern groupAttachmentContentHtml() above uses — so the
+    // csp-static guard (no escapeHtml() inline in a quoted attribute)
+    // sees the escaping happen at the value level.
+    const hrefAttr = escapeHtml(url);
+    const nameAttr = escapeHtml(row.name);
+    el.innerHTML = textCardHtml({
+        name: row.name,
+        metaHtml: escapeHtml(
+            `${formatGroupAttachmentSize(bytes.length)} · ${lines} ${lines === 1 ? 'line' : 'lines'}`
+        ),
+        bodyId: `grp-txt-${row.id}`,
+        bodyHtml,
+        // Plain anchor on the blob URL: the same download mechanism the
+        // existing group attachment card uses (the browser's own download
+        // handling, no JS round-trip). No data-action — the message-card
+        // download handler must not double-fire on top of the anchor.
+        extraButtonHtml: `<a class="chat-text-card-download" href="${hrefAttr}" download="${nameAttr}" title="Download ${nameAttr}" aria-label="Download ${nameAttr}">${ICONS.download}</a>`,
+    });
+}
+
 function renderRow(row) {
     const el = row.el;
     if (!el || !el.isConnected) return;
@@ -1269,6 +1434,14 @@ function renderRow(row) {
             void renderGroupVoice(row, container);
             return;
         }
+        if (row.textPreview) {
+            // A text-ish file within the preview cap: the same card the DM
+            // attachment previews render (text-card chrome, syntax
+            // highlighting, download link), not the plain name + download
+            // card.
+            void renderGroupTextPreview(row, el);
+            return;
+        }
         el.innerHTML = groupAttachmentContentHtml(row.id, {
             name: row.name,
             mime: row.meta?.file?.mime,
@@ -1281,11 +1454,13 @@ function renderRow(row) {
     }
     if (row.state === 'mismatch') {
         row.voicePlayerEl = null;
+        row.textPreviewEl = null;
         el.innerHTML = groupAttachmentUnavailableHtml();
         return;
     }
     if (row.state === 'error') {
         row.voicePlayerEl = null;
+        row.textPreviewEl = null;
         el.innerHTML = groupAttachmentErrorHtml({ id: row.id }, row.error);
     }
 }

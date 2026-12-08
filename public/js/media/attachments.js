@@ -38,6 +38,10 @@ import {
   readTextPreview,
   TEXT_PREVIEW_MAX_BYTES
 } from './text-preview.js';
+import {
+  detectLanguage,
+  highlightSource
+} from './syntax-highlight.js';
 
 // Track pending loads: key = `${prefix}-${id}`, value = { promise, controller }
 const pendingLoads = new Map();
@@ -1270,10 +1274,21 @@ function fallbackToPlainCard(
 function renderTextPreviewBody(
   card,
   body,
-  text
+  text,
+  msg
 ) {
+  // Recognised source languages get syntax highlighting; anything else
+  // (and anything over the highlighter's size cap) stays plain escaped
+  // text. The highlighter escapes every character, so the rendered
+  // body is inert HTML either way.
+  const language = msg
+    ? detectLanguage(msg.attachment_name, msg.attachment_mime)
+    : null;
+
   body.innerHTML = text
-    ? escapeHtml(text)
+    ? language
+      ? highlightSource(text, language)
+      : escapeHtml(text)
     : '<span class="chat-text-card-empty">Empty file</span>';
 
   const meta =
@@ -1360,7 +1375,8 @@ export async function loadTextPreview(
     renderTextPreviewBody(
       card,
       body,
-      cached
+      cached,
+      msg
     );
     return;
   }
@@ -1470,7 +1486,8 @@ export async function loadTextPreview(
         renderTextPreviewBody(
           liveCard,
           liveBody,
-          result.text
+          result.text,
+          msg
         );
 
       } catch (e) {

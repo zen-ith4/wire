@@ -711,3 +711,204 @@ test('12 group voice: fake-mic record -> send -> receive -> play; server keeps n
   const html = await bobPage.evaluate(() => document.body.innerHTML);
   assert.ok(!/att_ct_hash/.test(html), 'no binding field names in the DOM');
 });
+
+// ============================================================================
+// Text-file attachments render as inline PREVIEW cards (the DM preview's
+// chrome), syntax-highlighted for recognised source files, with a blob
+// download link. These tests exercise the group side of the same preview
+// machinery the DM attachment previews use (media/text-kinds.js gate,
+// chat/group-attachments.js renderGroupTextPreview).
+// ============================================================================
+
+/** The JS source every text-preview test below sends as an attachment. */
+const SNIPPET_JS = [
+    '// group snippet',
+    'const greet = (name) => `hello ${name}`;',
+    'export function main() {',
+    '  const n = 42;',
+    '  console.log(greet("world"), n);',
+    '}',
+].join('\n');
+
+/**
+ * Read what the preview card rendered, straight from the DOM: name,
+ * body text, highlight spans, the download anchor and the wrapper class.
+ */
+async function previewCardView(page, name) {
+    return page.evaluate((fileName) => {
+        const wrap = [...document.querySelectorAll('#group-messages .chat-group-text-preview')]
+            .find((el) => {
+                const n = el.querySelector('.chat-text-card-name');
+                return n && n.textContent.trim() === fileName;
+            });
+        if (!wrap) return null;
+        const card = wrap.querySelector('.chat-text-card');
+        const body = card && card.querySelector('.chat-text-card-body');
+        const link = card && card.querySelector('a.chat-text-card-download');
+        return {
+            wrapClass: wrap.className,
+            cardClass: card ? card.className : null,
+            name: card ? (card.querySelector('.chat-text-card-name') || {}).textContent : null,
+            meta: card ? (card.querySelector('.chat-text-card-meta') || {}).textContent : null,
+            bodyText: body ? body.textContent : null,
+            keywordSpans: body ? body.querySelectorAll('.hl-keyword').length : 0,
+            stringSpans: body ? body.querySelectorAll('.hl-string').length : 0,
+            commentSpans: body ? body.querySelectorAll('.hl-comment').length : 0,
+            numberSpans: body ? body.querySelectorAll('.hl-number').length : 0,
+            tagSpans: body ? body.querySelectorAll('.hl-tag').length : 0,
+            scriptTags: card ? card.querySelectorAll('script').length : -1,
+            imgTags: card ? card.querySelectorAll('img').length : -1,
+            link: link ? {
+                href: link.getAttribute('href') || '',
+                download: link.getAttribute('download') || '',
+            } : null,
+        };
+    }, name);
+}
+
+test('13 a group .js attachment renders as a highlighted preview card with a blob download, auto-loaded', async (t) => {
+    const w = await world();
+    await enableFlag(w.alicePage);
+    await enableFlag(w.bobPage);
+
+    const jsFile = fixture('snippet.js', Buffer.from(SNIPPET_JS, 'utf8'));
+    await sendFile(w.alicePage, w.gid, jsFile, 'a snippet');
+
+    // Bob opens the group; the text row AUTO-LOADS (the observer enqueues
+    // text rows like images) with NO click - the card renders as a
+    // preview, not as a plain "Download (114 B)" card. bobSees never
+    // clicks, so a rendered PREVIEW card is itself the proof of
+    // auto-load; the loader state confirms it afterwards.
+    const card = await bobSees(w.bobPage, w.gid, '#group-messages .chat-group-text-preview .chat-text-card');
+    assert.ok(card, 'the preview card renders without a click');
+
+    const d = db();
+    const row = d.prepare(
+        'SELECT id FROM group_messages WHERE group_id = ? AND attachment_path IS NOT NULL ORDER BY id DESC LIMIT 1'
+    ).get(w.gid);
+    d.close();
+    assert.ok(row, 'the attachment row exists');
+
+    // The row reached 'loaded' on its own (bobSees never clicked it).
+    assert.equal(await waitRowState(w.bobPage, row.id, ['loaded'], 15000), 'loaded',
+        'the text preview auto-loads without a click');
+
+    const view = await previewCardView(w.bobPage, 'snippet.js');
+    assert.ok(view, 'the snippet.js preview card is on screen');
+    assert.equal(view.name, 'snippet.js', 'the card names the file');
+    assert.ok(view.wrapClass.includes('chat-group-text-preview'), `the wrapper is the neutral preview wrapper, got ${view.wrapClass}`);
+    assert.ok(!view.wrapClass.includes('chat-attachment'), 'the plain card chrome is replaced');
+    assert.match(view.meta || '', /\d+(\.\d+)? ?[A-Za-z]+ · \d+ lines/, 'the meta line shows size and line count');
+
+    // Highlighting: the recognised source language produced real spans.
+    assert.ok(view.keywordSpans > 0, 'JS keywords are highlighted');
+    assert.ok(view.stringSpans > 0, 'JS strings are highlighted');
+    assert.ok(view.commentSpans > 0, 'JS comments are highlighted');
+    assert.ok(view.numberSpans > 0, 'JS numbers are highlighted');
+
+    // The highlighted body is the DECRYPTED source, byte for byte: the
+    // E2EE round trip delivered the exact bytes, the highlighter only
+    // added markup around them.
+    assert.equal(view.bodyText, SNIPPET_JS, 'the preview body is the decrypted file content');
+
+    // The download link is a blob of the decrypted bytes, named after the
+    // file, with no JS action attached (the browser handles the download).
+    assert.ok(view.link, 'the card carries a download link');
+    assert.ok(view.link.href.startsWith('blob:'), `the href is a blob URL, got ${view.link.href}`);
+    assert.equal(view.link.download, 'snippet.js', 'the download attribute carries the file name');
+
+    // Fetch the blob from the page: it is the PLAINTEXT file, not
+    // ciphertext, and not some other file's bytes.
+    const fetched = await w.bobPage.evaluate(async (href) => {
+        const res = await fetch(href);
+        return await res.text();
+    }, view.link.href);
+    assert.equal(fetched, SNIPPET_JS, 'the blob holds the decrypted file content');
+
+    // No key material or ciphertext reached the DOM (same guarantee the
+    // plain attachment card carries).
+    const html = await w.bobPage.evaluate(() => document.body.innerHTML);
+    assert.ok(!/att_ct_hash|attachment_iv/.test(html), 'no key material names in the DOM');
+});
+
+test('14 a group text file over the preview cap keeps the plain download card', async (t) => {
+    const w = await world();
+    await enableFlag(w.alicePage);
+    await enableFlag(w.bobPage);
+
+    // 1.5 MB: over TEXT_PREVIEW_MAX_BYTES (1 MB) - not previewable at
+    // all, so the row must stay the plain name + download card.
+    const big = fixture('big.txt', Buffer.alloc(1.5 * 1024 * 1024, 0x61));
+    await sendFile(w.alicePage, w.gid, big, 'a big text file');
+
+    // Bob sees the plain download card, never a preview card.
+    const btn = await bobSees(w.bobPage, w.gid, '#group-messages button.chat-attachment-download');
+    assert.ok(btn, 'the over-cap file keeps the download button');
+    const label = await w.bobPage.$eval('#group-messages button.chat-attachment-download', (e) => e.textContent);
+    assert.match(label, /Download \(1\.5 MB\)/, `the button names the size, got ${label}`);
+
+    // No preview card anywhere for it, and the row keeps the plain
+    // attachment chrome (not the preview wrapper).
+    await sleep(1500);
+    assert.equal(
+        await w.bobPage.$$eval('#group-messages .chat-group-text-preview', (els) => els.length),
+        0,
+        'an over-cap file must not get a preview card'
+    );
+    assert.ok(
+        await w.bobPage.$('#group-messages .chat-attachment'),
+        'the row keeps the plain attachment chrome'
+    );
+
+    // It is not auto-loaded either (over the preview cap means never):
+    // after a grace period the row is still idle, and only an explicit
+    // click would fetch it.
+    const d = db();
+    const row = d.prepare(
+        'SELECT id FROM group_messages WHERE group_id = ? AND attachment_path IS NOT NULL ORDER BY id DESC LIMIT 1'
+    ).get(w.gid);
+    d.close();
+    await sleep(2000);
+    assert.equal(await rowState(w.bobPage, row.id), 'idle',
+        'an over-cap text file is never auto-loaded');
+});
+
+test('15 HTML attachment content stays escaped text: no script runs, the highlighter never executes it', async (t) => {
+    const w = await world();
+    await enableFlag(w.alicePage);
+    await enableFlag(w.bobPage);
+
+    const htmlFile = fixture('page.html', Buffer.from(
+        '<!doctype html>\n<h1>page</h1>\n<script>alert("pwn")</script>\n<img src=x onerror="alert(2)">\n',
+        'utf8'
+    ));
+    await sendFile(w.alicePage, w.gid, htmlFile, 'a page');
+
+    await bobSees(w.bobPage, w.gid, '#group-messages .chat-group-text-preview .chat-text-card');
+    await waitRowState(w.bobPage, w.gid, ['loaded'], 30000);
+
+    const view = await previewCardView(w.bobPage, 'page.html');
+    assert.ok(view, 'the page.html preview card renders');
+
+    // No live elements: the markup is escaped text, never parsed.
+    assert.equal(view.scriptTags, 0, 'no live <script> element in the card');
+    assert.equal(view.imgTags, 0, 'no live <img> element in the card');
+
+    // The source survives as TEXT (escaped entities decode back to it).
+    assert.ok(view.bodyText.includes('<script>alert("pwn")</script>'),
+        'the script tag is rendered as escaped text');
+    assert.ok(view.bodyText.includes('<img src=x onerror="alert(2)">'),
+        'the img tag is rendered as escaped text');
+
+    // Markup is still highlighted (tags are tokens, not live elements).
+    assert.ok(view.tagSpans > 0, 'markup tags are highlighted');
+
+    // And the download blob is the raw file, not a re-serialised DOM.
+    assert.ok(view.link && view.link.href.startsWith('blob:'), 'the card carries a blob download link');
+    const fetched = await w.bobPage.evaluate(async (href) => {
+        const res = await fetch(href);
+        return await res.text();
+    }, view.link.href);
+    assert.ok(fetched.includes('<script>alert("pwn")</script>'),
+        'the downloaded bytes are the original file');
+});

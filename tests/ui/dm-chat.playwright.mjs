@@ -21,6 +21,14 @@
 //   long-message-attachment — a message over the 2000-char envelope cap is
 //                     rerouted through the attachment pipeline as message.txt
 //                     and arrives as a text-preview card, text intact
+//   message-card-download — the message.txt card's own download button
+//                     saves the message text client-side as message.txt;
+//                     the attachment card's download is untouched
+//   text-card-animation — expand/collapse animates while the Animations
+//                     setting is on and snaps instantly while it is off
+//   syntax-highlight  — .js attachment previews render highlighted code,
+//                     .txt falls back to plain text, HTML/script content
+//                     stays escaped and inert
 //   phone           — 390px touch: open, send, back, no sideways scroll
 //   csp             — zero CSP violations, no CSP console errors
 //
@@ -32,6 +40,7 @@
 //     node --env-file=tests/test.env tests/ui/dm-chat.playwright.mjs
 
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
 import {
     startRealApp, launch, signIn, registerUser, resetRegisterRateLimit,
     openMessagesTab, startDmFromPicker, sendDm, noHScroll, shot, step,
@@ -745,11 +754,12 @@ async function main() {
         );
 
         // Bob receives it as an ATTACHMENT rendered as a text-preview card:
-        // the card carries the download button only attachment cards have,
-        // and the row carries no text bubble. A card with a message.txt
-        // download button whose body carries the marker can only be our
-        // rerouted message - the long-message text card from the earlier
-        // step shares the name but has no download button.
+        // the card carries a message.txt download button, and the row
+        // carries no text bubble. NOTE: the message-card download button
+        // (see the message-card-download step) carries the same
+        // data-filename, so a :has() selector alone matches BOTH the
+        // long-message card and this attachment row — resolve the row by
+        // its unique marker instead.
         const markerCard = (marker) => [...document.querySelectorAll('#dm-messages .chat-text-card')]
             .some((card) => {
                 const body = card.querySelector('.chat-text-card-body');
@@ -758,11 +768,19 @@ async function main() {
                     && body.textContent.includes(marker)
                     && !body.querySelector('.chat-text-card-loading');
             });
-        const cardSelector = '#dm-messages .chat-msg:has(.chat-text-card-download[data-filename="message.txt"])';
 
         await bob.waitForFunction(markerCard, MARK, { timeout: 20000 });
 
-        const bobRow = bob.locator(cardSelector).first();
+        const bobRowId = await bob.evaluate((marker) => {
+            const row = [...document.querySelectorAll('#dm-messages .chat-msg')]
+                .find((r) => {
+                    const body = r.querySelector('.chat-text-card .chat-text-card-body');
+                    return body && body.textContent.includes(marker);
+                });
+            return row ? row.dataset.msgId : null;
+        }, MARK);
+        assert.ok(bobRowId, 'the attachment row carrying the marker rendered');
+        const bobRow = bob.locator(`#dm-messages .chat-msg[data-msg-id="${bobRowId}"]`);
         await bobRow.waitFor({ state: 'visible', timeout: 20000 });
 
         const card = bobRow.locator('.chat-text-card').first();
@@ -794,6 +812,393 @@ async function main() {
     });
 
     // ---------------------------------------------------------------- 14
+    // The long-message card carries its OWN download button (distinct from
+    // the attachment card's): it saves the message text client-side as
+    // message.txt with no server round-trip. The attachment card's own
+    // download button must keep working unchanged.
+    await step('message-card-download', async () => {
+        const MARK = `DLMARK-${Date.now()}`;
+        // 23 short lines: enough that the EXPANDED body overflows the
+        // 40vh cap (the scroll check in text-card-animation needs real
+        // overflow), still under the ~1300-char plaintext envelope cap
+        // and well over the 600-char card threshold.
+        const LONG = [
+            `${MARK} first line`,
+            ...Array.from(
+                { length: 21 },
+                (_, i) => `line ${String(i).padStart(2, '0')} ipsum lorem ipsum dolor`
+            ),
+            `${MARK} last line`,
+        ].join('\n');
+        assert.ok(LONG.length > 600 && LONG.length < 1300, `fixture clears the card threshold but not the envelope cap (${LONG.length})`);
+
+        await alice.fill('#dm-input', LONG);
+        await alice.click('[data-action="dm-send"]');
+
+        // The card on the RECEIVING side is the download target (the
+        // download handler reads the rendered body text, and receiving
+        // proves the decryption path rendered it).
+        await bob.waitForFunction(
+            (marker) => [...document.querySelectorAll('#dm-messages .chat-text-card')]
+                .some((card) => {
+                    const body = card.querySelector('.chat-text-card-body');
+                    return body
+                        && body.textContent.includes(marker)
+                        && !!card.querySelector('.chat-text-card-download[data-action="text-card-download"][data-filename="message.txt"]');
+                }),
+            MARK, { timeout: 15000 }
+        );
+
+        const card = bob
+            .locator('#dm-messages .chat-text-card')
+            .filter({ hasText: MARK })
+            .first();
+        await card.waitFor({ state: 'visible', timeout: 15000 });
+
+        // The download button: right label, right action, distinct from
+        // the attachment card's attachment-download button.
+        const button = card.locator('.chat-text-card-download[data-action="text-card-download"][data-filename="message.txt"]');
+        assert.equal(await button.count(), 1, 'the message card has exactly one download button');
+        await button.waitFor({ state: 'visible', timeout: 15000 });
+        assert.equal(
+            await button.getAttribute('aria-label'),
+            'Download message.txt',
+            'the button labels itself as message.txt'
+        );
+        // The body holds the FULL message text (linkify-safe textContent).
+        const bodyText = await card.locator('.chat-text-card-body').textContent();
+        assert.equal(bodyText.trim(), LONG.trim(), 'the card body holds the full message text');
+
+        // Click it: the browser saves the text as a local file named
+        // message.txt (blob download, no server round-trip).
+        const downloadPromise = bob.waitForEvent('download', { timeout: 15000 });
+        await button.click();
+        const download = await downloadPromise;
+        assert.equal(await download.suggestedFilename(), 'message.txt', 'the download is named message.txt');
+        const saved = await fs.readFile(await download.path(), 'utf8');
+        assert.equal(saved.trim(), LONG.trim(), 'the saved file is the message text, verbatim');
+        await shot(bob, 'dm-message-card-download');
+
+        // The ATTACHMENT card's download is untouched: notes.txt (sent in
+        // the text-file-preview step, still on screen) still downloads
+        // through the regular attachment path.
+        const notesCard = bob
+            .locator('#dm-messages .chat-text-card')
+            .filter({ hasText: 'notes.txt' })
+            .first();
+        await notesCard.waitFor({ state: 'visible', timeout: 15000 });
+        const notesDl = notesCard.locator('.chat-text-card-download[data-filename="notes.txt"]');
+        assert.equal(await notesDl.count(), 1, 'the attachment card still has its download button');
+        const notesDownloadPromise = bob.waitForEvent('download', { timeout: 15000 });
+        await notesDl.click();
+        const notesDownload = await notesDownloadPromise;
+        assert.equal(await notesDownload.suggestedFilename(), 'notes.txt', 'the attachment downloads under its own name');
+        const notesSaved = await fs.readFile(await notesDownload.path(), 'utf8');
+        assert.match(notesSaved, /hello from notes.txt/, 'the attachment content is unchanged');
+    });
+
+    // ---------------------------------------------------------------- 15
+    // Expand/collapse follows the global Animations setting: --motion-base
+    // is 0ms while html lacks data-animations="on" (instant toggle), and a
+    // real interpolated transition while it is on.
+    await step('text-card-animation', async () => {
+        await bob.emulateMedia({ reducedMotion: 'no-preference' });
+
+        // Reuse the message-card-download card: it is still collapsed.
+        const card = bob
+            .locator('#dm-messages .chat-text-card')
+            .filter({ hasText: 'DLMARK' })
+            .first();
+        await card.waitFor({ state: 'visible', timeout: 15000 });
+        const bodySel = await bob.evaluate(() => {
+            const body = [...document.querySelectorAll('#dm-messages .chat-text-card .chat-text-card-body')]
+                .find((el) => el.textContent.includes('DLMARK'));
+            return body ? `#${body.id}` : null;
+        });
+        assert.ok(bodySel, 'the DLMARK card body is on screen');
+        const toggle = card.locator('.chat-text-card-toggle');
+        const body = bob.locator(bodySel);
+
+        // Animations OFF (the default in a fresh context): the toggle is
+        // instant and the height snaps.
+        assert.notEqual(
+            await bob.evaluate(() => document.documentElement.getAttribute('data-animations')),
+            'on',
+            'a fresh context has Animations off by default'
+        );
+        assert.equal(
+            parseFloat(await body.evaluate((el) => getComputedStyle(el).transitionDuration)),
+            0,
+            'no max-height transition while Animations is off'
+        );
+
+        const collapsedH = await body.evaluate((el) => el.getBoundingClientRect().height);
+        await toggle.click();
+        assert.equal(await toggle.getAttribute('aria-expanded'), 'true', 'aria-expanded flips synchronously');
+        assert.ok(await card.evaluate((el) => el.classList.contains('is-expanded')), 'the card expands');
+        // Instant: no intermediate heights.
+        const snap = await body.evaluate((el) => new Promise((resolve) => {
+            const out = [];
+            let n = 0;
+            const tick = () => {
+                out.push(Math.round(el.getBoundingClientRect().height));
+                if (++n < 3) requestAnimationFrame(tick); else resolve(out);
+            };
+            requestAnimationFrame(tick);
+        }));
+        const expandedH = await body.evaluate((el) => el.getBoundingClientRect().height);
+        for (const h of snap) {
+            assert.equal(h, Math.round(expandedH), 'no intermediate height while Animations is off');
+        }
+        // Collapsing is instant too, and the scroll position resets.
+        await toggle.click();
+        assert.equal(await toggle.getAttribute('aria-expanded'), 'false', 'aria-expanded flips back');
+        assert.ok(!(await card.evaluate((el) => el.classList.contains('is-expanded'))), 'the card collapses');
+        assert.equal(await body.evaluate((el) => el.scrollTop), 0, 'collapsing resets the scroll position');
+        assert.equal(await body.evaluate((el) => el.getBoundingClientRect().height), Math.round(collapsedH), 'instant collapse back to the clamp');
+
+        // Animations ON: the same toggle animates through intermediate
+        // heights instead of snapping.
+        await bob.evaluate(() => { document.documentElement.dataset.animations = 'on'; });
+        const durOn = await body.evaluate((el) => getComputedStyle(el).transitionDuration);
+        assert.ok(parseFloat(durOn) > 0, `a transition exists while Animations is on (got ${durOn})`);
+
+        await toggle.click();
+        assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+        const frames = await body.evaluate((el) => new Promise((resolve) => {
+            const out = [];
+            const t0 = performance.now();
+            const tick = () => {
+                out.push(parseFloat(getComputedStyle(el).maxHeight));
+                if (performance.now() - t0 < 400) requestAnimationFrame(tick); else resolve(out);
+            };
+            requestAnimationFrame(tick);
+        }));
+        const distinct = [...new Set(frames)];
+        assert.ok(
+            distinct.length >= 3,
+            `the expansion animates through intermediate heights (${distinct.join(' -> ')})`
+        );
+        const lo = Math.min(...frames);
+        const hi = Math.max(...frames);
+        assert.ok(
+            frames.some((h) => h > lo + 1 && h < hi - 1),
+            'the height interpolates smoothly (no snap)'
+        );
+        assert.ok(hi > collapsedH + 10, `the expanded height exceeds the clamp (${hi} > ${collapsedH})`);
+
+        // The expanded body scrolls in place instead of clamping.
+        assert.ok(
+            await body.evaluate((el) => {
+                el.scrollTop = 40;
+                return el.scrollHeight > el.clientHeight && el.scrollTop > 0;
+            }),
+            'the expanded body scrolls when the text exceeds the cap'
+        );
+
+        // Collapse animates back down; the handler resets the scroll
+        // position before the class flips, so it ends up at 0.
+        await toggle.click();
+        assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+        const frames2 = await body.evaluate((el) => new Promise((resolve) => {
+            const out = [];
+            const t0 = performance.now();
+            const tick = () => {
+                out.push(parseFloat(getComputedStyle(el).maxHeight));
+                if (performance.now() - t0 < 400) requestAnimationFrame(tick); else resolve(out);
+            };
+            requestAnimationFrame(tick);
+        }));
+        assert.ok(
+            [...new Set(frames2)].length >= 3,
+            `the collapse animates through intermediate heights (${[...new Set(frames2)].join(' -> ')})`
+        );
+        assert.equal(await body.evaluate((el) => el.scrollTop), 0, 'collapsing resets the scroll position');
+
+        // Unrelated elements do not pick up the animation: the toggle
+        // button keeps its own colour transition only, and message
+        // bubbles have no max-height transition at all.
+        const unrelated = await bob.evaluate(() => {
+            const toggle = document.querySelector('.chat-text-card-toggle');
+            const bubble = document.querySelector('#dm-messages .chat-bubble');
+            return {
+                toggleProp: toggle ? getComputedStyle(toggle).transitionProperty : '',
+                bubbleProp: bubble ? getComputedStyle(bubble).transitionProperty : '',
+            };
+        });
+        assert.ok(
+            !unrelated.toggleProp.includes('max-height'),
+            'the toggle button does not animate max-height'
+        );
+        assert.ok(
+            !unrelated.bubbleProp.includes('max-height'),
+            'message bubbles are untouched'
+        );
+
+        // Animations off again: instant, as before.
+        await bob.evaluate(() => { delete document.documentElement.dataset.animations; });
+        assert.equal(
+            parseFloat(await body.evaluate((el) => getComputedStyle(el).transitionDuration)),
+            0,
+            'removing the attribute restores the instant toggle'
+        );
+    });
+
+    // ---------------------------------------------------------------- 16
+    // Syntax highlighting on DM attachment previews: recognised source
+    // files get .hl-* spans, .txt files stay plain, and HTML/script
+    // content stays escaped (inert text, never markup).
+    await step('syntax-highlight', async () => {
+        const JS_SRC = [
+            '// a sample module',
+            'const greet = (name) => `hello ${name}`;',
+            'export function main() {',
+            '  const n = 42;',
+            '  console.log(greet("world"), n);',
+            '}',
+        ].join('\n');
+
+        await alice.fill('#dm-input', '');
+        await alice.setInputFiles('#dm-file-input', {
+            name: 'snippet.js',
+            mimeType: 'text/javascript',
+            buffer: Buffer.from(JS_SRC, 'utf8'),
+        });
+        await alice.waitForSelector('#dm-attach-staging .attach-chip', { timeout: 10000 });
+        await alice.click('[data-action="dm-send"]');
+
+        await bob.waitForFunction(
+            () => [...document.querySelectorAll('#dm-messages .chat-text-card .chat-text-card-name')]
+                .some((el) => el.textContent === 'snippet.js'),
+            null, { timeout: 15000 }
+        );
+        await bob.waitForFunction(
+            () => {
+                const body = [...document.querySelectorAll('#dm-messages .chat-text-card .chat-text-card-body')]
+                    .find((el) => el.closest('.chat-text-card').querySelector('.chat-text-card-name').textContent === 'snippet.js');
+                return !!body && !body.querySelector('.chat-text-card-loading');
+            },
+            null, { timeout: 15000 }
+        );
+
+        const jsCard = bob
+            .locator('#dm-messages .chat-text-card')
+            .filter({ has: bob.locator('.chat-text-card-name', { hasText: 'snippet.js' }) })
+            .first();
+        await jsCard.waitFor({ state: 'visible', timeout: 15000 });
+
+        // Recognised language: keyword/string/comment/number spans.
+        for (const cls of ['hl-keyword', 'hl-string', 'hl-comment', 'hl-number']) {
+            assert.ok(
+                await jsCard.locator(`.chat-text-card-body .${cls}`).count() > 0,
+                `the JS preview renders .${cls} spans`
+            );
+        }
+        // The highlighted text is the file, byte for byte (spans add
+        // markup, never text), and the colours actually differ.
+        assert.equal(
+            (await jsCard.locator('.chat-text-card-body').textContent()).trim(),
+            JS_SRC.trim(),
+            'the highlighted body is the source text verbatim'
+        );
+        const colours = await jsCard.evaluate((card) => {
+            const body = card.querySelector('.chat-text-card-body');
+            const keyword = card.querySelector('.hl-keyword');
+            const string = card.querySelector('.hl-string');
+            return {
+                body: getComputedStyle(body).color,
+                keyword: keyword ? getComputedStyle(keyword).color : null,
+                string: string ? getComputedStyle(string).color : null,
+            };
+        });
+        assert.ok(colours.keyword && colours.keyword !== colours.body, 'keywords are coloured');
+        assert.ok(colours.string && colours.string !== colours.body && colours.string !== colours.keyword, 'strings are coloured distinctly');
+
+        // The download button survives the highlighting.
+        assert.equal(
+            await jsCard.locator('.chat-text-card-download[data-filename="snippet.js"]').count(),
+            1,
+            'the preview keeps its download button'
+        );
+
+        // Same bytes, .txt extension: plain fallback, no highlight spans.
+        await alice.fill('#dm-input', '');
+        await alice.setInputFiles('#dm-file-input', {
+            name: 'snippet.txt',
+            mimeType: 'text/plain',
+            buffer: Buffer.from(JS_SRC, 'utf8'),
+        });
+        await alice.waitForSelector('#dm-attach-staging .attach-chip', { timeout: 10000 });
+        await alice.click('[data-action="dm-send"]');
+
+        await bob.waitForFunction(
+            () => [...document.querySelectorAll('#dm-messages .chat-text-card .chat-text-card-name')]
+                .some((el) => el.textContent === 'snippet.txt'),
+            null, { timeout: 15000 }
+        );
+        await bob.waitForFunction(
+            () => {
+                const body = [...document.querySelectorAll('#dm-messages .chat-text-card .chat-text-card-body')]
+                    .find((el) => el.closest('.chat-text-card').querySelector('.chat-text-card-name').textContent === 'snippet.txt');
+                return !!body && !body.querySelector('.chat-text-card-loading');
+            },
+            null, { timeout: 15000 }
+        );
+        const txtCard = bob
+            .locator('#dm-messages .chat-text-card')
+            .filter({ has: bob.locator('.chat-text-card-name', { hasText: 'snippet.txt' }) })
+            .first();
+        assert.equal(await txtCard.locator('[class*="hl-"]').count(), 0, '.txt falls back to plain text');
+        assert.equal(
+            (await txtCard.locator('.chat-text-card-body').textContent()).trim(),
+            JS_SRC.trim(),
+            'the plain preview keeps the text verbatim'
+        );
+
+        // HTML content stays inert: the script tag is escaped text, never
+        // a live element, and still highlighted as markup.
+        const HTML_SRC = "<!doctype html>\n<h1>page</h1>\n<script>alert('pwn')</script>\n<img src=x onerror=alert(2)>\n";
+        await alice.fill('#dm-input', '');
+        await alice.setInputFiles('#dm-file-input', {
+            name: 'page.html',
+            mimeType: 'text/html',
+            buffer: Buffer.from(HTML_SRC, 'utf8'),
+        });
+        await alice.waitForSelector('#dm-attach-staging .attach-chip', { timeout: 10000 });
+        await alice.click('[data-action="dm-send"]');
+
+        await bob.waitForFunction(
+            () => [...document.querySelectorAll('#dm-messages .chat-text-card .chat-text-card-name')]
+                .some((el) => el.textContent === 'page.html'),
+            null, { timeout: 15000 }
+        );
+        await bob.waitForFunction(
+            () => {
+                const body = [...document.querySelectorAll('#dm-messages .chat-text-card .chat-text-card-body')]
+                    .find((el) => el.closest('.chat-text-card').querySelector('.chat-text-card-name').textContent === 'page.html');
+                return !!body && !body.querySelector('.chat-text-card-loading');
+            },
+            null, { timeout: 15000 }
+        );
+        const htmlCard = bob
+            .locator('#dm-messages .chat-text-card')
+            .filter({ has: bob.locator('.chat-text-card-name', { hasText: 'page.html' }) })
+            .first();
+        assert.equal(await htmlCard.locator('script').count(), 0, 'no live <script> element');
+        assert.equal(await htmlCard.locator('img').count(), 0, 'no live <img> element');
+        assert.ok(
+            await htmlCard.locator('.chat-text-card-body .hl-tag').count() > 0,
+            'markup tags are highlighted'
+        );
+        assert.equal(
+            (await htmlCard.locator('.chat-text-card-body').textContent()),
+            HTML_SRC,
+            'the HTML source is rendered as escaped text'
+        );
+        await shot(bob, 'dm-syntax-highlight');
+    });
+
+    // ---------------------------------------------------------------- 17
     await step('phone', async () => {
         PAGES.bobPhone = (await signIn(origin, 'bob', {
             viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
@@ -823,7 +1228,7 @@ async function main() {
         assert.ok(scroll.sw <= scroll.w + 1, `list after back has no sideways scroll: ${JSON.stringify(scroll)}`);
     });
 
-    // ---------------------------------------------------------------- 15
+    // ---------------------------------------------------------------- 18
     await step('csp', async () => {
         for (const [label, page] of Object.entries(PAGES)) {
             if (!page || page.isClosed()) continue;

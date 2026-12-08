@@ -21,7 +21,7 @@
 
 import { getToken, logout } from '../core/auth.js';
 import { resolveServerUrl } from '../core/server.js';
-import { Capacitor, FileTransfer } from '../vendor/capacitor.js';
+import { Capacitor, Directory, Filesystem, FileTransfer } from '../vendor/capacitor.js';
 import { showToast } from '../core/utils.js';
 import { sanitizeFilename, resolveNativeDestination } from './downloadDestination.js';
 
@@ -286,4 +286,60 @@ export function shareLinkSource(token, filename) {
     filename,
     headers: { 'X-Share-Token': token },
   };
+}
+
+/**
+ * Saves text that is already in the page (a long message rendered as a
+ * "message.txt" card, a text-preview card) as a local file. There is no
+ * server round-trip: the bytes never leave the device, they are not an
+ * attachment, and nothing is encrypted or fetched.
+ *
+ * Native (Capacitor): written straight into Wire/Files/ via the shared
+ * destination resolver, so a same-named file never silently overwrites
+ * and the folder layout matches every other download. Web/Electron: the
+ * same blob + <a download> mechanism downloadWeb() uses.
+ *
+ * Never throws: failures are reported with a toast, like downloadFromSource().
+ *
+ * @param {string} filename  suggested filename (sanitized)
+ * @param {string} text      the text content to save
+ */
+export async function saveTextAsFile(filename, text) {
+  const safeName = sanitizeFilename(filename);
+  const content = typeof text === 'string' ? text : String(text ?? '');
+
+  try {
+    if (isNativeCapacitor()) {
+      // Same destination resolver every other native download uses:
+      // Wire/Files/<name>, created on demand, collision-suffixed.
+      const destination = await resolveNativeDestination('text/plain', safeName);
+      await Filesystem.writeFile({
+        path: destination.path,
+        directory: Directory.ExternalStorage,
+        data: content,
+        encoding: 'utf8',
+      });
+      showToast(`Downloaded: ${destination.filename}`, 'success');
+      return;
+    }
+
+    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+    const objectURL = URL.createObjectURL(blob);
+
+    try {
+      const a = document.createElement('a');
+      a.href = objectURL;
+      a.download = safeName;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    } finally {
+      setTimeout(() => URL.revokeObjectURL(objectURL), 1000);
+    }
+
+    showToast(`Downloaded: ${safeName}`, 'success');
+  } catch (e) {
+    console.error('[Files Download] Failed to save text file:', e);
+    showToast('Download failed: ' + (e?.message || 'Unknown error'), 'error');
+  }
 }

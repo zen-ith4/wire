@@ -18,6 +18,9 @@
 //   text-file-preview — .txt DM attachments render an expandable inline
 //                     preview; over-cap files and non-text types stay
 //                     plain download cards
+//   long-message-attachment — a message over the 2000-char envelope cap is
+//                     rerouted through the attachment pipeline as message.txt
+//                     and arrives as a text-preview card, text intact
 //   phone           — 390px touch: open, send, back, no sideways scroll
 //   csp             — zero CSP violations, no CSP console errors
 //
@@ -669,6 +672,128 @@ async function main() {
     });
 
     // ---------------------------------------------------------------- 13
+    // A message longer than the encrypted-envelope cap cannot travel as a
+    // text message: the composer stages it as a message.txt attachment
+    // instead of failing at the envelope guard. It arrives as an inline
+    // text-preview card with the text intact, on both sides.
+    await step('long-message-attachment', async () => {
+        // Standalone-run safety: open (or create) the alice<->bob thread
+        // on both pages, since STEPS= filtering may skip the earlier steps
+        // that open it.
+        for (const [who, peer] of [[alice, 'bob'], [bob, 'alice']]) {
+            await openMessagesTab(who);
+            if (!(await who.locator('.dm-layout.showing-thread #dm-input').count())) {
+                await startDmFromPicker(who, peer);
+            }
+            await who.waitForSelector('.dm-layout.showing-thread #dm-input', { timeout: 20000 });
+        }
+
+        // Well past both the 2000-char DM content cap and the ~1.3 KB
+        // plaintext budget the v2 envelope leaves room for. The multibyte
+        // characters make the UTF-8 byte length exceed the character count
+        // too, so the byte-exact budget is exercised as well.
+        const MARK = `LGMARK-${Date.now()}`;
+        const LONG = [
+            `${MARK} first line`,
+            ...Array.from(
+                { length: 60 },
+                (_, i) => `line ${i} — éèê öä 😀 unicode & <markup> test`
+            ),
+            `${MARK} last line`,
+        ].join('\n');
+
+        assert.ok(
+            LONG.length > 2000,
+            `fixture must exceed the 2000-char cap (${LONG.length} chars)`
+        );
+        assert.ok(
+            new TextEncoder().encode(LONG).length > LONG.length,
+            'the fixture also exceeds the cap in UTF-8 bytes'
+        );
+
+        // Toasts self-remove after 3 s and the upload takes longer than
+        // that, so an error toast could vanish before we look. The observer
+        // catches it the moment it lands.
+        await alice.evaluate(() => {
+            window.__sendToasts = [];
+            new MutationObserver((muts) => {
+                for (const m of muts) {
+                    for (const n of m.addedNodes) {
+                        if (n.nodeType === 1 && n.classList?.contains('toast')) {
+                            window.__sendToasts.push(n.textContent);
+                        }
+                    }
+                }
+            }).observe(document.body, { childList: true, subtree: true });
+        });
+
+        await alice.fill('#dm-input', LONG);
+        await alice.click('[data-action="dm-send"]');
+
+        // The composer cleared the input: the text went out as an
+        // attachment, not as a rejected text message.
+        await alice.waitForFunction(
+            () => document.getElementById('dm-input')?.value === '',
+            null, { timeout: 10000 }
+        );
+
+        const toasts = await alice.evaluate(() => window.__sendToasts);
+        assert.equal(
+            toasts.some((t) => /too long|too large|failed|error/i.test(t)),
+            false,
+            `no error toast during the send, saw: ${toasts.join(' | ')}`
+        );
+
+        // Bob receives it as an ATTACHMENT rendered as a text-preview card:
+        // the card carries the download button only attachment cards have,
+        // and the row carries no text bubble. A card with a message.txt
+        // download button whose body carries the marker can only be our
+        // rerouted message - the long-message text card from the earlier
+        // step shares the name but has no download button.
+        const markerCard = (marker) => [...document.querySelectorAll('#dm-messages .chat-text-card')]
+            .some((card) => {
+                const body = card.querySelector('.chat-text-card-body');
+                return !!card.querySelector('.chat-text-card-download[data-filename="message.txt"]')
+                    && body
+                    && body.textContent.includes(marker)
+                    && !body.querySelector('.chat-text-card-loading');
+            });
+        const cardSelector = '#dm-messages .chat-msg:has(.chat-text-card-download[data-filename="message.txt"])';
+
+        await bob.waitForFunction(markerCard, MARK, { timeout: 20000 });
+
+        const bobRow = bob.locator(cardSelector).first();
+        await bobRow.waitFor({ state: 'visible', timeout: 20000 });
+
+        const card = bobRow.locator('.chat-text-card').first();
+        assert.equal(
+            await card.locator('.chat-text-card-name').textContent(),
+            'message.txt',
+            'the rerouted message arrives as message.txt'
+        );
+
+        // The FULL text survived the round trip: newlines, multibyte
+        // characters, and markup escaped as text, never interpreted.
+        const bodyText = await card.locator('.chat-text-card-body').textContent();
+        assert.equal(bodyText.trim(), LONG.trim(), 'the attachment body is the exact text');
+        assert.equal(
+            await card.locator('.chat-text-card-body a').count(),
+            0,
+            'no links were linkified into file text'
+        );
+        assert.equal(
+            await bobRow.locator('.chat-bubble').count(),
+            0,
+            'the row is an attachment, not a text bubble'
+        );
+
+        // The sender side renders the same card.
+        await alice.waitForFunction(markerCard, MARK, { timeout: 20000 });
+        await shot(bob, 'dm-long-message-attachment');
+        await shot(alice, 'dm-long-message-attachment-sender');
+    });
+
+    // ---------------------------------------------------------------- 14
     await step('phone', async () => {
         PAGES.bobPhone = (await signIn(origin, 'bob', {
             viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
@@ -698,7 +823,7 @@ async function main() {
         assert.ok(scroll.sw <= scroll.w + 1, `list after back has no sideways scroll: ${JSON.stringify(scroll)}`);
     });
 
-    // ---------------------------------------------------------------- 14
+    // ---------------------------------------------------------------- 15
     await step('csp', async () => {
         for (const [label, page] of Object.entries(PAGES)) {
             if (!page || page.isClosed()) continue;

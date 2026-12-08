@@ -111,7 +111,8 @@ import {
 import {
   readDmV2Pin,
   takeDmDowngradeNotice,
-  DmDowngradeRefusedError
+  DmDowngradeRefusedError,
+  maxDmTextPlaintextBytes
 } from '../crypto/messages/dm-v2-wire.js';
 import { maybeNotifyDM } from '../notifications/notification-manager.js';
 import { messageSoundManager } from '../notifications/message-sounds.js';
@@ -1963,6 +1964,50 @@ thread.innerHTML = `
           replyToId: Number(replyToId) || 0,
         })
       ),
+    // Long-text reroute: a message whose plaintext no longer fits the
+    // server's DM_MAX_CONTENT_CHARS cap as an encrypted envelope is refused
+    // by encryptDmTextV2 before the request - the sender would get a "too
+    // long" error and lose their words. Hand the whole message to the
+    // attachment pipeline instead: the same E2EE path a picked file takes,
+    // rendered on arrival as the inline text-preview card. The budget is
+    // exact for the v2 envelope and conservative for v1 peers (whose
+    // envelope is strictly smaller). If the upload later fails, the staged
+    // file stays in the composer with the text inside it - retryable, like
+    // any failed attachment - so nothing is dropped silently.
+    stageLongText: ({ content }) => {
+      const senderId = Number(getCurrentUser()?.id);
+      const peerId = dmActivePeer ? Number(dmActivePeer.id) : 0;
+
+      if (
+        !Number.isInteger(senderId) ||
+        senderId <= 0 ||
+        !Number.isInteger(peerId) ||
+        peerId <= 0
+      ) {
+        // No recipient to encrypt to: leave the text path alone and let
+        // it report the real problem.
+        return false;
+      }
+
+      const budgetBytes =
+        maxDmTextPlaintextBytes(senderId, peerId);
+
+      if (
+        new TextEncoder().encode(content).length <= budgetBytes
+      ) {
+        return false;
+      }
+
+      dmComposer.addFiles([
+        new File(
+          [content],
+          'message.txt',
+          { type: 'text/plain;charset=utf-8' }
+        ),
+      ]);
+
+      return true;
+    },
     onMessage: (message) => {
       addDmMessage(message);
       // The composer only calls onMessage after the send succeeded

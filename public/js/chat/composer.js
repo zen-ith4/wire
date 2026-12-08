@@ -259,6 +259,16 @@ function iconForFile(
  *   multipart fields (the plaintext caption and voice flag are then NOT
  *   sent). Used by DM to end-to-end encrypt attachments. Omit to keep a
  *   composer (e.g. group chat's) exactly as it was.
+ * @param {(ctx: {content: string}) => boolean|Promise<boolean>} [config.stageLongText]
+ *   Optional. Called before the text branch whenever the composer has text
+ *   to send, with the trimmed text. A hook that returns true must have
+ *   staged at least one attachment file for this send (via addFiles); the
+ *   composer then clears the input and continues down the attachment path,
+ *   so the text is delivered as attachments instead of a text message. Used
+ *   by DM to route a message too long for the encrypted text envelope
+ *   through the attachment pipeline instead of failing it at the envelope
+ *   guard. A hook that returns false (or throws) leaves the send on the
+ *   normal text path.
  * @param {(message: object) => void} config.onMessage
  * @param {{notifyTyping():void, stop():void}} config.typingEmitter
  * @param {() => boolean} [config.canSend]
@@ -300,6 +310,7 @@ export function createComposer(
     buildFormExtra,
     prepareUpload,
     uploadHeaders,
+    stageLongText,
     onMessage,
     typingEmitter,
     canSend = () => true,
@@ -2730,7 +2741,9 @@ export function createComposer(
     const input =
       getInput();
 
-    const content =
+    // `let`: the stageLongText hook below may clear the input and drop the
+    // text from the send path when it stages it as attachments instead.
+    let content =
       input
         ? input.value.trim()
         : '';
@@ -2803,12 +2816,78 @@ export function createComposer(
       return;
     }
 
-    const filesToSend =
+    let filesToSend =
       staged.filter(
         item =>
           item.status !==
           'uploading'
       );
+
+    // ========================================================
+    // LONG-TEXT REROUTE (optional stageLongText hook)
+    // ========================================================
+    //
+    // DM hands its long-text policy to the composer through this hook:
+    // text that cannot travel as a message (over the encrypted-envelope
+    // cap, which encryptDmTextV2 refuses before the request) is staged as
+    // attachment files instead, and the send then takes the attachment path
+    // below. The hook owns staging; the composer owns the rest: it clears
+    // the input so the staged files go out WITHOUT the text riding along as
+    // a caption (which would fail for the same reason), and re-reads the
+    // staged list. A hook that fails, or one that staged nothing, falls
+    // through to the text path and its own error handling.
+    if (
+      stageLongText &&
+      content
+    ) {
+      let routed =
+        false;
+
+      try {
+        routed =
+          await stageLongText({
+            content
+          });
+      } catch (e) {
+        debugText(
+          `stageLongText failed | ${
+            e?.message || String(e)
+          }`
+        );
+      }
+
+      const stagedNow =
+        staged.filter(
+          item =>
+            item.status !==
+            'uploading'
+        );
+
+      if (
+        routed &&
+        stagedNow.length > filesToSend.length
+      ) {
+        const inputAfterRoute =
+          getInput();
+
+        if (inputAfterRoute) {
+          inputAfterRoute.value =
+            '';
+
+          clearBidiCaretState();
+
+          resetTextareaHeight();
+        }
+
+        // The text now travels as staged files; sending it along as a
+        // caption too would resend the same bytes and fail on the same
+        // limit.
+        content = '';
+
+        filesToSend =
+          stagedNow;
+      }
+    }
 
     debugText(
       `SEND STATE | ` +

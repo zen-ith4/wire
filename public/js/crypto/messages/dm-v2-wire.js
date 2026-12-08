@@ -28,6 +28,10 @@ import { bytesToBase64, base64ToBytes } from '../keys/peer-trust.js';
 import {
     DM_V2_VERSION,
     DM_V2_IV_LENGTH,
+    DM_V2_TAG_LENGTH,
+    DM_V2_FINGERPRINT_LENGTH,
+    DM_V2_MSG_ID_LENGTH,
+    buildDmV2Envelope,
     deriveDmV2Key,
     senderKeyFingerprint,
     encryptDmV2,
@@ -87,6 +91,53 @@ export function assertDmV2ContentFits(contentChars) {
         throw new DmV2TooLargeError(contentChars);
     }
     return Number(contentChars);
+}
+
+/**
+ * The largest plaintext, in UTF-8 BYTES, that still fits under the server's
+ * DM_MAX_CONTENT_CHARS cap once encrypted as a v2 envelope between these two
+ * ids. This is assertDmV2ContentFits inverted: it lets the client decide
+ * "this message can never travel as text" BEFORE encrypting, so a send can be
+ * rerouted (DM turns it into an attachment) instead of dying at the guard with
+ * an error the user cannot act on.
+ *
+ * The overhead is measured against the REAL envelope builder rather than a
+ * hand-counted JSON shape, so a change in the envelope shape moves the budget
+ * with it - the unit test asserts the boundary against a real envelope. The
+ * v2 envelope is the larger of the two versions for the same plaintext (v1
+ * carries no senderFp/msgId fields), so a budget derived from v2 never lets
+ * a v1 peer send an envelope the server would refuse.
+ *
+ * Bytes, not characters: one non-BMP character consumes four bytes.
+ */
+export function maxDmTextPlaintextBytes(senderId, recipientId) {
+    // The envelope with a ciphertext of exactly the GCM tag: every other
+    // field has a fixed width for a given pair of ids, so this JSON length
+    // plus the base64 of the real ciphertext is the real envelope length.
+    const tagBytes = DM_V2_TAG_LENGTH / 8;
+    const tagChars = 4 * Math.ceil(tagBytes / 3);
+    const overhead = JSON.stringify(
+        buildDmV2Envelope({
+            ciphertext: 'A'.repeat(tagChars),
+            iv: new Uint8Array(DM_V2_IV_LENGTH),
+            senderFp: new Uint8Array(DM_V2_FINGERPRINT_LENGTH),
+            msgId: '0'.repeat(DM_V2_MSG_ID_LENGTH),
+            senderId: Number(senderId),
+            recipientId: Number(recipientId),
+        })
+    ).length;
+
+    // The room for the REAL ciphertext (tag + plaintext) is the overhead
+    // minus the probe ciphertext's own base64, subtracted from the cap.
+    const room = DM_V2_MAX_CONTENT_CHARS - (overhead - tagChars);
+    if (room <= 0) {
+        return 0;
+    }
+
+    // Ciphertext base64 for b plaintext bytes is 4 * ceil((b + tag) / 3)
+    // characters; invert that at the cap: 4 * ceil((b + tag)/3) <= room
+    // holds exactly while b + tag <= 3 * floor(room / 4).
+    return Math.max(0, Math.floor(room / 4) * 3 - tagBytes);
 }
 
 const PIN_STORAGE_KEY = 'wire.dm.v2.pins';

@@ -660,6 +660,31 @@ test('rejected: a malformed envelope', () => {
     }
 });
 
+test('normalised: ciphertext is re-encoded to canonical base64', () => {
+    const fp = new Uint8Array(32).fill(7);
+    // 5 bytes -> base64 with one '=' of padding, so dropping it is detectable.
+    const ciphertext = Buffer.from('hello');
+    const canonical = ciphertext.toString('base64');
+    assert.match(canonical, /=$/);
+
+    const good = buildDmV2Envelope({
+        ciphertext: canonical, iv: IV, senderFp: fp,
+        msgId: MSG_ID, senderId: ALICE, recipientId: BOB
+    });
+
+    // atob() accepts missing padding and embedded whitespace. If the parser
+    // echoed the wire spelling, two encodings of the same ciphertext would
+    // produce two different normalised envelopes (and, for callers that use
+    // the returned object as a cache key or AAD input, two different values).
+    for (const spelling of [canonical.replace(/=+$/, ''), canonical.slice(0, 4) + '\n' + canonical.slice(4)]) {
+        const parsed = validateDmV2Envelope({
+            ...good, encryption: { ...good.encryption, ciphertext: spelling }
+        });
+        assert.equal(parsed.ciphertext, canonical,
+            `ciphertext spelling ${JSON.stringify(spelling)} must normalise to ${canonical}`);
+    }
+});
+
 test('msgId: 8 random bytes rendered as 16 lowercase hex characters', () => {
     for (let i = 0; i < 50; i++) {
         const id = newDmV2MsgId();

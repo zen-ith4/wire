@@ -22,6 +22,16 @@ without detection: both are bound into the v2 AAD.
 - `tests/dm-v2-attachments-browser.test.mjs` — test `e3. tamper: meta recipientId rewritten -> "Attachment unavailable" only`
 - `tests/dm-v2-attachments-browser.test.mjs` — test `e4. tamper: row reply_to_id changed -> the WHOLE row renders "Unable to decrypt" (reply_to_id is in BOTH the meta and the caption AAD)`
 
+## DM text and attachments: one ciphertext spelling
+
+`validateDmV2Envelope` re-encodes the base64 fields it returns. `atob()` accepts
+missing padding and embedded whitespace, so echoing the wire spelling would let
+one ciphertext produce several different normalised envelopes. Unpadded or
+whitespace-split input is accepted and normalised to canonical base64.
+
+- `public/js/crypto/messages/dm-v2.js` — symbol `validateDmV2Envelope`
+- `tests/dm-v2.test.mjs` — test `normalised: ciphertext is re-encoded to canonical base64`
+
 ## Group messages: sender authentication and KDM binding
 
 A group message is signed over the group, sender key id, counter, IV,

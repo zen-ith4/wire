@@ -29,7 +29,6 @@ import {
   loadingState,
   escapeHtml,
   escapeHtmlAttr,
-  linkifyHtml,
   escapeAttr,
   formatDate,
   insertAtCursor,
@@ -38,12 +37,15 @@ import {
 import {
   renderAttachment,
   loadChatImage,
+  loadTextPreview,
   mountAttachmentMedia,
   cleanupImageUrls,
   revokeAttachmentImage,
   revokeMediaPlayerBlobUrls,
   imageDownloadButtonHtml
 } from '../media/attachments.js';
+import { isTextPreviewable } from '../media/text-preview.js';
+import { messageBodyHtml } from './message-body.js';
 import {
   applyAttachmentMeta,
   applyReplyAttachmentMeta,
@@ -2600,7 +2602,7 @@ function buildDmMessageEl(msg, currentUser) {
       ${undecryptable ? '' : buildReplyQuoteHtml(msg, 'dm')}
       ${
         messageText
-          ? `<div class="chat-bubble" dir="auto">${undecryptable ? escapeHtml(messageText) : linkifyHtml(messageText)}</div>`
+          ? messageBodyHtml(messageText, { undecryptable })
           : ''
       }
       ${msg.has_attachment ? renderAttachment(msg, 'dm') : ''}
@@ -2639,6 +2641,13 @@ function buildDmMessageEl(msg, currentUser) {
     msg.attachment_mime.startsWith('image/')
   ) {
     queueMicrotask(() => loadChatImage(msg.id, 'dm'));
+  }
+
+  // Text-ish attachments render as an inline preview card (see
+  // media/text-preview.js); kick the fetch off the same way images
+  // are kicked off, once the card is in the DOM.
+  if (msg.has_attachment && isTextPreviewable(msg)) {
+    queueMicrotask(() => loadTextPreview(msg, 'dm'));
   }
 
   mountAttachmentMedia(msg, div, 'dm');
@@ -2777,13 +2786,14 @@ function bindDmMessageActions(container) {
       return;
     }
 
-    // Double-tap on the bubble (or, for a message without one, its
-    // content area) opens the SAME reaction picker the React button
-    // opens, via window.openReactionPicker.
+    // Double-tap on the bubble (or the long-message text card, or —
+    // for a message without either — its content area) opens the SAME
+    // reaction picker the React button opens, via
+    // window.openReactionPicker.
     const msgId = Number(row.dataset.msgId);
     const target =
-      e.target.closest('.chat-bubble') ||
-      (row.querySelector('.chat-bubble')
+      e.target.closest('.chat-bubble, .chat-text-card') ||
+      (row.querySelector('.chat-bubble, .chat-text-card')
         ? null
         : e.target.closest('.chat-msg-content'));
 
@@ -3110,10 +3120,13 @@ export async function updateDmMessage(msg) {
   const row = container.querySelector(`.chat-msg[data-msg-id="${msg.id}"]`);
   if (!row) return;
 
-  const bubble = row.querySelector('.chat-bubble');
+  // An edit can move the message across the long-message threshold
+  // (bubble <-> .chat-text-card), so swap the whole body element
+  // instead of only rewriting a bubble's innerHTML.
+  const body = row.querySelector('.chat-bubble, .chat-text-card');
   const text = decrypted.content == null ? '' : String(decrypted.content);
-  if (bubble) {
-    bubble.innerHTML = linkifyHtml(text);
+  if (body) {
+    body.outerHTML = messageBodyHtml(text);
   }
 
   // Someone edited an old unencrypted row of theirs: it is sealed now.

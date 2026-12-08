@@ -50,6 +50,14 @@ let lastTapX = 0, lastTapY = 0;
 const DOUBLE_TAP_MS = 300;
 const DOUBLE_TAP_SLOP = 30; // px
 
+// A pan that never actually moved is a tap, not a drag: pointerdown on a
+// zoomed image starts a pan (so a drag can pan it), but a finger/mouse
+// that goes straight down and back up without traveling must still count
+// as a tap — otherwise double-tap-to-zoom-out never fires while zoomed
+// in. Anything moving more than this slop is a real pan.
+const PAN_TAP_SLOP = 8; // px
+let panMoved = false;
+
 function getEls() {
   return {
     modal: document.getElementById('image-viewer'),
@@ -189,13 +197,14 @@ registerActions({
 });
 
 // ---------------------------------------------------------------
-// Pinch-to-zoom, drag-to-pan, and double-tap — all via Pointer
-// Events against the static #image-viewer-img element (it never
-// gets recreated, so this never needs re-binding or risks duplicate
-// listeners). Pointer Events report each touch point as its own
-// stream of down/move/up events, which is what makes tracking two
-// simultaneous fingers in `activePointers` possible without any
-// touch-specific APIs.
+// Pinch-to-zoom, drag-to-pan, double-tap/double-click and wheel
+// zoom — all via Pointer Events against the static #image-viewer-img
+// element (it never gets recreated, so this never needs re-binding or
+// risks duplicate listeners). Pointer Events report each touch point
+// as its own stream of down/move/up events, which is what makes
+// tracking two simultaneous fingers in `activePointers` possible
+// without any touch-specific APIs. A mouse's double-click arrives
+// through the same pointer stream, so one tap detector covers both.
 // ---------------------------------------------------------------
 (function initGestures() {
   const img = document.getElementById('image-viewer-img');
@@ -240,6 +249,7 @@ registerActions({
   img.addEventListener('pointerdown', (e) => {
     activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     img.setPointerCapture(e.pointerId);
+    panMoved = false;
 
     if (activePointers.size === 2) {
       // Second finger just landed — a pan in progress (if any)
@@ -268,6 +278,14 @@ registerActions({
       panY = clamp(panY, -maxPanY, maxPanY);
       applyTransform(img);
     } else if (isPanning) {
+      // A pan that never travels more than PAN_TAP_SLOP is a tap, not
+      // a drag — see the PAN_TAP_SLOP comment above.
+      if (
+        !panMoved &&
+        Math.hypot(e.clientX - panStartX, e.clientY - panStartY) > PAN_TAP_SLOP
+      ) {
+        panMoved = true;
+      }
       panX = clamp(panOriginX + (e.clientX - panStartX), -maxPanX, maxPanX);
       panY = clamp(panOriginY + (e.clientY - panStartY), -maxPanY, maxPanY);
       applyTransform(img);
@@ -275,9 +293,13 @@ registerActions({
   });
 
   function handleUp(e) {
+    // A single pointer that never turned into a pan (or pinch) is a
+    // tap — including on a zoomed image, where pointerdown deliberately
+    // starts a pan so the image can be dragged: `panMoved` is what
+    // separates a drag from a tap that never moved.
     const wasSingleTap =
-      activePointers.size === 1 && !isPanning && !isPinching &&
-      activePointers.has(e.pointerId);
+      activePointers.size === 1 && !isPinching &&
+      activePointers.has(e.pointerId) && !panMoved;
 
     activePointers.delete(e.pointerId);
     if (img.hasPointerCapture?.(e.pointerId)) {
@@ -305,7 +327,8 @@ registerActions({
 
     if (isPanning) endPan();
 
-    // Double-tap: two quick, roughly-in-place single-finger taps.
+    // Double-tap / double-click: two quick, roughly-in-place single-
+    // finger (or mouse) taps toggle zoom in and back out.
     if (wasSingleTap) {
       const now = Date.now();
       const moved = Math.hypot(e.clientX - lastTapX, e.clientY - lastTapY);
@@ -335,6 +358,26 @@ registerActions({
     endPan();
     img.classList.remove('panning');
   });
+
+  // Wheel zoom (desktop). Up/scroll-up zooms in, down/scroll-out zooms
+  // out, anchored on the centre like every other zoom step; pan stays
+  // clamped inside the stage so zooming never strands blank space.
+  const WHEEL_ZOOM_STEP = 0.15;
+  img.addEventListener('wheel', (e) => {
+    if (!img.getAttribute('src')) return;
+    e.preventDefault();
+
+    const dir = e.deltaY < 0 ? 1 : -1;
+    const next = clamp(scale * (1 + dir * WHEEL_ZOOM_STEP), MIN_SCALE, MAX_SCALE);
+    if (next === scale) return;
+
+    scale = next;
+    updatePanLimits(img, stage);
+    panX = clamp(panX, -maxPanX, maxPanX);
+    panY = clamp(panY, -maxPanY, maxPanY);
+    settleZoomIndex();
+    applyTransform(img);
+  }, { passive: false });
 
 })();
 

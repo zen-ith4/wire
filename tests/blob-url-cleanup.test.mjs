@@ -91,6 +91,10 @@ mock.module(jsPath('core/server.js'), {
         getServerEndpoint: () => 'https://wireapp.test',
         setServerEndpoint: () => {},
         isNativeApp: () => false,
+        // files/links.js (pulled in by thread.js's copyText import) reads
+        // this at module scope; the mock must expose every server.js export
+        // its import chain touches or linking fails.
+        isRemoteServerMode: () => false,
     },
 });
 
@@ -140,6 +144,9 @@ mock.module(jsPath('chat/reactions.js'), {
         renderReactionsRow: () => '',
         updateMessageReactions: () => {},
         onReactionsUpdated: () => {},
+        // thread.js imports this too; the mock must expose every named
+        // export its import chain touches or linking fails.
+        reactButtonHtml: () => '',
     },
 });
 mock.module(jsPath('chat/reply.js'), {

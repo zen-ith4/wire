@@ -47,6 +47,7 @@ const FILES = [
     'files-sharing.playwright.mjs',
     'dm-list.playwright.mjs',
     'dm-chat.playwright.mjs',
+    'image-viewer.playwright.mjs',
     'settings-profile-account.playwright.mjs',
     'settings-security.playwright.mjs',
     'settings-appearance.playwright.mjs',

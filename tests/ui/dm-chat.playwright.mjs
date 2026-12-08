@@ -12,6 +12,12 @@
 //   unread          — leaving/re-entering shows the "New messages" divider
 //   paginate-jump   — >50 messages: first page, load older, jump to latest
 //   hostile         — markup/javascript inert, URLs linkify safely
+//   text-card       — >600-char messages render as collapsible message.txt
+//                     cards (full text in the DOM, expand/collapse, edit
+//                     swaps card <-> bubble both ways)
+//   text-file-preview — .txt DM attachments render an expandable inline
+//                     preview; over-cap files and non-text types stay
+//                     plain download cards
 //   phone           — 390px touch: open, send, back, no sideways scroll
 //   csp             — zero CSP violations, no CSP console errors
 //
@@ -390,6 +396,279 @@ async function main() {
     });
 
     // ---------------------------------------------------------------- 11
+    // A message body over the 600-char threshold renders as a
+    // collapsible "message.txt" card instead of an open-ended bubble:
+    // the full text stays in the DOM (clamped, not truncated), the
+    // toggle expands/collapses it, and editing the message back and
+    // forth across the threshold swaps card <-> bubble both ways.
+    await step('text-card', async () => {
+        const LONG = Array.from(
+            { length: 20 },
+            (_, i) => `line ${String(i).padStart(2, '0')} - lorem ipsum dolor sit amet`
+        ).join('\n');
+        assert.ok(LONG.length > 600, `fixture exceeds the 600-char card threshold (${LONG.length} chars)`);
+        // Keep clear of the server's 2000-char DM content cap: the
+        // serialised E2EE envelope is ~4/3 the plaintext plus ~200
+        // chars of envelope overhead, so ~1300 chars of plaintext is
+        // the safe ceiling. Over it the send is rejected (413) and
+        // nothing renders.
+        assert.ok(LONG.length < 1300, 'fixture leaves envelope headroom under the 2000-char cap');
+
+        await alice.fill('#dm-input', LONG);
+        await alice.click('[data-action="dm-send"]');
+
+        // Bob sees the long message as a card, not a bubble — and the
+        // FULL text is in the DOM, not a truncated preview.
+        await bob.waitForFunction(
+            (head) => [...document.querySelectorAll('#dm-messages .chat-text-card')]
+                .some((el) => {
+                    const body = el.querySelector('.chat-text-card-body');
+                    return body && body.textContent.includes(head);
+                }),
+            LONG.slice(0, 30),
+            { timeout: 15000 }
+        );
+
+        const card = bob.locator('#dm-messages .chat-text-card').first();
+        assert.equal(await card.locator('.chat-text-card-name').textContent(), 'message.txt');
+        assert.match(
+            await card.locator('.chat-text-card-meta').textContent(),
+            /\d+(\.\d+)? ?[A-Za-z]+ · \d+ lines/
+        );
+
+        const bodyText = await card.locator('.chat-text-card-body').textContent();
+        assert.equal(bodyText.trim(), LONG.trim(), 'the full text is in the DOM, not truncated');
+
+        // Collapsed: clamped height, no scroll, toggle collapsed.
+        assert.ok(
+            !(await card.evaluate((el) => el.classList.contains('is-expanded'))),
+            'the card starts collapsed'
+        );
+        const clamp = await card.locator('.chat-text-card-body').evaluate((el) => ({
+            sh: el.scrollHeight,
+            ch: el.clientHeight,
+            oy: getComputedStyle(el).overflowY,
+        }));
+        assert.ok(clamp.sh > clamp.ch, `collapsed body is clamped (${clamp.sh} > ${clamp.ch})`);
+        assert.equal(clamp.oy, 'hidden', 'collapsed body does not scroll');
+        assert.equal(
+            await card.locator('.chat-text-card-toggle').getAttribute('aria-expanded'),
+            'false'
+        );
+
+        // Toggle: expand, aria flips, body scrolls; collapse again.
+        await card.locator('.chat-text-card-toggle').click();
+        assert.ok(
+            await card.evaluate((el) => el.classList.contains('is-expanded')),
+            'the toggle expands the card'
+        );
+        assert.equal(
+            await card.locator('.chat-text-card-toggle').getAttribute('aria-expanded'),
+            'true'
+        );
+        assert.equal(await card.locator('.chat-text-card-toggle').textContent(), 'Show less');
+        const expanded = await card.locator('.chat-text-card-body').evaluate((el) => ({
+            sh: el.scrollHeight,
+            oy: getComputedStyle(el).overflowY,
+        }));
+        assert.equal(expanded.oy, 'auto', 'expanded body scrolls instead of clamping');
+
+        await card.locator('.chat-text-card-toggle').click();
+        assert.ok(
+            !(await card.evaluate((el) => el.classList.contains('is-expanded'))),
+            'the toggle collapses again'
+        );
+        await shot(bob, 'dm-text-card');
+
+        // A short message is still a plain bubble: the card is only for
+        // over-threshold bodies.
+        const short = `short line ${Date.now()}`;
+        await sendDm(alice, short);
+        await bubbleWith(bob, short);
+        const shortRow = alice.locator('#dm-messages .chat-msg', { hasText: short }).first();
+        assert.equal(await shortRow.locator('.chat-bubble').count(), 1, 'short message stays a bubble');
+        assert.equal(await shortRow.locator('.chat-text-card').count(), 0, 'short message is not a card');
+
+        // Capture the long message's row id now, while its text is
+        // still unique: after it is edited down to `short`, its text
+        // collides with the other short message and text matching alone
+        // would be ambiguous. updateDmMessage swaps the body inside the
+        // row, so data-msg-id survives every edit.
+        const longMsgId = await alice.evaluate((head) => {
+            const row = [...document.querySelectorAll('#dm-messages .chat-msg')]
+                .find((r) => r.textContent.includes(head));
+            return row ? row.dataset.msgId : null;
+        }, LONG.slice(0, 20));
+        assert.ok(longMsgId, 'the long message rendered as a row');
+        const longRow = alice.locator(`#dm-messages .chat-msg[data-msg-id="${longMsgId}"]`);
+
+        // Editing the long message DOWN to a short one swaps the card
+        // for a plain bubble — on both sides.
+        await longRow.locator('.chat-msg-content').click({ button: 'right' });
+        await alice.waitForSelector('.chat-msg.is-actions-open .chat-msg-actions-bar', { timeout: 10000 });
+        await longRow.locator('.chat-msg-actions-bar .chat-msg-edit').click();
+        await alice.waitForSelector('#dm-edit-preview.active', { timeout: 5000 });
+        assert.equal(await alice.inputValue('#dm-input'), LONG, 'edit prefills the full text');
+        await alice.fill('#dm-input', short);
+        await alice.keyboard.press('Enter');
+
+        // The long-message card must be GONE from the sender's view too
+        // (not merely "a bubble with this text exists" — that text was
+        // already sent earlier as its own message, so waiting for a
+        // bubble would pass vacuously).
+        await alice.waitForFunction(
+            (head) => ![...document.querySelectorAll('#dm-messages .chat-text-card .chat-text-card-body')]
+                .some((el) => el.textContent.includes(head)),
+            LONG.slice(0, 30),
+            { timeout: 15000 }
+        );
+        await bob.waitForFunction(
+            () => [...document.querySelectorAll('#dm-messages .chat-text-card')].length === 0,
+            null, { timeout: 15000 }
+        );
+
+        // …and editing back UP re-renders it as a card on both sides.
+        await longRow.locator('.chat-msg-content').click({ button: 'right' });
+        await alice.waitForSelector('.chat-msg.is-actions-open .chat-msg-actions-bar', { timeout: 10000 });
+        await longRow.locator('.chat-msg-actions-bar .chat-msg-edit').click();
+        await alice.waitForSelector('#dm-edit-preview.active', { timeout: 5000 });
+        await alice.fill('#dm-input', LONG);
+        await alice.keyboard.press('Enter');
+        await bob.waitForFunction(
+            (head) => [...document.querySelectorAll('#dm-messages .chat-text-card .chat-text-card-body')]
+                .some((el) => el.textContent.includes(head)),
+            LONG.slice(0, 30),
+            { timeout: 15000 }
+        );
+    });
+
+    // ---------------------------------------------------------------- 12
+    // Text-file attachments get an inline preview card instead of the
+    // plain download card: name + size header, escaped (never HTML)
+    // body, expand toggle, download button kept. Over the 1 MB preview
+    // cap, or a non-text type, the plain download card remains.
+    await step('text-file-preview', async () => {
+        await openMessagesTab(bob);
+        if (!(await bob.locator('.dm-layout.showing-thread').count())) {
+            await bob.locator('#dm-conv-list .dm-conv').first().click();
+        }
+        await bob.waitForSelector('.dm-layout.showing-thread #dm-input', { timeout: 20000 });
+
+        const notes = 'hello from notes.txt\nline two of the notes\nhttps://example.com/link\nlast line\n';
+
+        // Clear any leftover draft first: a stale caption would ride
+        // along with the attachment and pollute the row assertions.
+        await alice.fill('#dm-input', '');
+        await alice.setInputFiles('#dm-file-input', {
+            name: 'notes.txt',
+            mimeType: 'text/plain',
+            buffer: Buffer.from(notes, 'utf8'),
+        });
+        await alice.waitForSelector('#dm-attach-staging .attach-chip', { timeout: 10000 });
+        await alice.click('[data-action="dm-send"]');
+
+        // Both sides get the preview card once the E2EE blob is decoded.
+        await bob.waitForFunction(
+            () => [...document.querySelectorAll('#dm-messages .chat-text-card .chat-text-card-name')]
+                .some((el) => el.textContent === 'notes.txt'),
+            null, { timeout: 15000 }
+        );
+        await alice.waitForFunction(
+            () => [...document.querySelectorAll('#dm-messages .chat-text-card .chat-text-card-name')]
+                .some((el) => el.textContent === 'notes.txt'),
+            null, { timeout: 15000 }
+        );
+
+        // Scope to the notes.txt card specifically: the previous step's
+        // long-message card ("message.txt") is still on screen and comes
+        // first in DOM order.
+        const card = bob.locator('#dm-messages .chat-text-card').filter({ hasText: 'notes.txt' }).first();
+        await bob.waitForFunction(
+            () => [...document.querySelectorAll('#dm-messages .chat-text-card .chat-text-card-body')]
+                .some((el) => el.textContent.includes('hello from notes.txt')),
+            null, { timeout: 15000 }
+        );
+
+        await card.waitFor({ state: 'visible', timeout: 15000 });
+        await bob.waitForFunction(
+            () => {
+                const body = [...document.querySelectorAll('#dm-messages .chat-text-card .chat-text-card-body')]
+                    .find((el) => el.textContent.includes('hello from notes.txt'));
+                return !!body && !body.querySelector('.chat-text-card-loading');
+            },
+            null, { timeout: 15000 }
+        );
+
+        const bodyText = await card.locator('.chat-text-card-body').textContent();
+        assert.ok(bodyText.includes('hello from notes.txt'), 'the preview shows the file text');
+        assert.ok(bodyText.includes('https://example.com/link'), 'the text is kept verbatim');
+        // File content is data, not HTML: no linkification, no injection.
+        assert.equal(await card.locator('.chat-text-card-body a').count(), 0, 'no links injected into file text');
+
+        // Meta line updated once the bytes are in: size + line count.
+        assert.match(
+            await card.locator('.chat-text-card-meta').textContent(),
+            /\d+(\.\d+)? ?[A-Za-z]+ · \d+ lines/
+        );
+
+        // The download affordance the plain card carried is kept.
+        const dl = card.locator('.chat-text-card-download');
+        assert.equal(await dl.count(), 1, 'the preview keeps a download button');
+        assert.equal(await dl.getAttribute('data-filename'), 'notes.txt');
+        assert.equal(await dl.getAttribute('data-scope'), 'dm');
+
+        // Expand / collapse works on the preview card too.
+        assert.equal(await card.locator('.chat-text-card-toggle').getAttribute('aria-expanded'), 'false');
+        await card.locator('.chat-text-card-toggle').click();
+        assert.ok(await card.evaluate((el) => el.classList.contains('is-expanded')), 'preview expands');
+        await card.locator('.chat-text-card-toggle').click();
+        assert.ok(!(await card.evaluate((el) => el.classList.contains('is-expanded'))), 'preview collapses');
+        await shot(bob, 'dm-text-preview');
+
+        // Over the 1 MB preview cap: plain download card, no preview.
+        await alice.fill('#dm-input', 'big-file-marker');
+        await alice.setInputFiles('#dm-file-input', {
+            name: 'big.txt',
+            mimeType: 'text/plain',
+            buffer: Buffer.alloc(1.5 * 1024 * 1024, 0x61),
+        });
+        await alice.waitForSelector('#dm-attach-staging .attach-chip', { timeout: 10000 });
+        await alice.click('[data-action="dm-send"]');
+        await bob.waitForFunction(
+            () => [...document.querySelectorAll('#dm-messages .chat-attachment .chat-attachment-name')]
+                .some((el) => el.textContent.trim() === 'big.txt'),
+            null, { timeout: 30000 }
+        );
+        const bigRow = bob.locator('#dm-messages .chat-msg', { hasText: 'big-file-marker' }).first();
+        assert.equal(await bigRow.locator('.chat-text-card').count(), 0, 'over-cap .txt stays a plain card');
+        assert.equal(
+            (await bigRow.locator('.chat-attachment .chat-attachment-name').textContent()).trim(),
+            'big.txt'
+        );
+
+        // Non-text extension: plain card even though the size fits.
+        await alice.fill('#dm-input', 'zip-file-marker');
+        await alice.setInputFiles('#dm-file-input', {
+            name: 'archive.zip',
+            mimeType: 'application/zip',
+            buffer: Buffer.from('PK\x03\x04 not a real zip'),
+        });
+        await alice.waitForSelector('#dm-attach-staging .attach-chip', { timeout: 10000 });
+        await alice.click('[data-action="dm-send"]');
+        await bob.waitForFunction(
+            () => [...document.querySelectorAll('#dm-messages .chat-attachment .chat-attachment-name')]
+                .some((el) => el.textContent.trim() === 'archive.zip'),
+            null, { timeout: 15000 }
+        );
+        const zipRow = bob.locator('#dm-messages .chat-msg', { hasText: 'zip-file-marker' }).first();
+        assert.equal(await zipRow.locator('.chat-text-card').count(), 0, '.zip stays a plain card');
+        assert.equal(
+            (await zipRow.locator('.chat-attachment .chat-attachment-name').textContent()).trim(),
+            'archive.zip'
+        );
+    });
+
+    // ---------------------------------------------------------------- 13
     await step('phone', async () => {
         PAGES.bobPhone = (await signIn(origin, 'bob', {
             viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
@@ -419,7 +698,7 @@ async function main() {
         assert.ok(scroll.sw <= scroll.w + 1, `list after back has no sideways scroll: ${JSON.stringify(scroll)}`);
     });
 
-    // ---------------------------------------------------------------- 12
+    // ---------------------------------------------------------------- 14
     await step('csp', async () => {
         for (const [label, page] of Object.entries(PAGES)) {
             if (!page || page.isClosed()) continue;

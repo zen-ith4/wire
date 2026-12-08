@@ -27,12 +27,12 @@ import { getCurrentUser } from '../core/auth.js';
 import {
     escapeHtml,
     escapeHtmlAttr,
-    linkifyHtml,
     emptyState,
     showToast,
     animateRemoval,
     formatDate,
 } from '../core/utils.js';
+import { messageBodyHtml } from './message-body.js';
 import { ICONS } from '../icons.js';
 import { avatarHtml } from '../ui/avatar.js';
 import { showConfirm } from '../ui/confirm.js';
@@ -256,7 +256,7 @@ export function createMessageThread(config) {
                     <time class="chat-time" datetime="${ts}" title="${fullTs}">${timeText}</time>
                 </div>
                 ${buildReplyQuoteHtml(msg, scope)}
-                ${messageText ? `<div class="chat-bubble" dir="auto">${linkifyHtml(messageText)}</div>` : ''}
+                ${messageText ? messageBodyHtml(messageText) : ''}
                 ${msg.has_attachment ? (msg.__groupAttachmentHtml || unsupportedAttachmentHtml(msg)) : ''}
                 <div class="chat-msg-actions" role="toolbar" aria-label="Message actions">
                     <div class="chat-msg-actions-bar">

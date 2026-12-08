@@ -391,14 +391,28 @@ export function openViewer({ items, index = 0 }) {
   prevBtn.addEventListener('click', () => go(-1));
   nextBtn.addEventListener('click', () => go(1));
 
-  zoomBtn.addEventListener('click', () => {
+  function toggleZoom() {
+    // Only images can be zoomed: the button is hidden for every other
+    // kind, and a double-click on audio/video must not hijack it.
+    if (zoomBtn.classList.contains('hidden')) return;
+
     zoomed = !zoomed;
     stage.classList.toggle('is-zoomed', zoomed);
     zoomBtn.setAttribute('aria-pressed', String(zoomed));
     zoomBtn.setAttribute('aria-label', zoomed ? 'Fit to screen' : 'Show actual size');
     zoomBtn.title = zoomed ? 'Fit to screen' : 'Actual size';
     zoomBtn.querySelector('.fv-zoom-label').textContent = zoomed ? 'Fit' : '1:1';
-  });
+  }
+
+  zoomBtn.addEventListener('click', toggleZoom);
+
+  // Double-click (desktop) / double-tap (mobile browsers synthesize
+  // dblclick) toggles fit <-> actual size, the same gesture the chat
+  // image viewer uses. The swipe handler above ignores mouse pointers
+  // and only reacts to swipes > 60px, so a double-tap never conflicts
+  // with paging; while zoomed the wheel/touch scrolls the oversized
+  // image instead (`.is-zoomed` sets overflow:auto).
+  stage.addEventListener('dblclick', () => toggleZoom());
 
   stage.addEventListener('click', (event) => {
     const act = event.target.closest('[data-act]')?.dataset.act;

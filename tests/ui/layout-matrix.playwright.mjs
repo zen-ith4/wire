@@ -11,6 +11,10 @@
 //                 thread becomes a full-content overlay with a visible Back.
 //   panes-phone  — 390 and 320: the list is the landing screen, opening a row
 //                 covers it with the thread, Back returns, both stay full width.
+//   nav-keyboard — focusing the composer sets html.kb-open: the bottom bar
+//                 animates out (stays display:flex, becomes invisible and
+//                 un-hit-testable, slides below the viewport) while the
+//                 composer settles at the bottom edge; blur restores it.
 //   dialogs      — the create dialog is a centred card at 761 and a full-width
 //                 bottom sheet at 760/320 (grab handle, top-only radius, docked
 //                 bottom, both action buttons inside).
@@ -258,6 +262,92 @@ async function main() {
             m = await shell(A);
             assert.ok(Math.abs(m.side.w - m.content.w) < 1.5, `${w}: Back restores the full-width list`);
         }
+        await A.setViewportSize({ width: 1280, height: 800 });
+    });
+
+    await step('nav-keyboard', async () => {
+        // While the on-screen keyboard is up (html.kb-open, set by
+        // ui/mobile-shell.js on composer focus), the bottom nav bar
+        // ANIMATES away — transform/opacity/visibility + a collapsing
+        // negative margin — instead of snapping out with display:none.
+        // It must stay display:flex (no layout reflow), leave no dead
+        // strip above the keyboard, and come straight back on blur.
+        await A.setViewportSize({ width: 390, height: 844 });
+        await A.evaluate(() => document.activeElement?.blur());
+        await A.waitForFunction(
+            () => !document.documentElement.classList.contains('kb-open'),
+            null, { timeout: 5000 }
+        );
+
+        await openGroupByName(A, 'Matrix');
+        // 390px is single-pane mode: the thread is a full-content overlay
+        // with the composer at its bottom (same wait as panes-phone).
+        await A.waitForFunction(() => {
+            const t = document.getElementById('group-active-panel');
+            return getComputedStyle(t).display !== 'none'
+                && document.querySelector('.dm-layout').classList.contains('showing-thread');
+        }, null, { timeout: 15000 });
+
+        const navState = () => A.evaluate(() => {
+            const nav = document.getElementById('bottom-nav');
+            const cs = getComputedStyle(nav);
+            const composer = document.querySelector('.composer-wrapper');
+            const r = nav.getBoundingClientRect();
+            return {
+                kbOpen: document.documentElement.classList.contains('kb-open'),
+                display: cs.display,
+                visibility: cs.visibility,
+                pointerEvents: cs.pointerEvents,
+                navBottom: r.bottom,
+                navTop: r.top,
+                vh: innerHeight,
+                composerBottom: composer ? composer.getBoundingClientRect().bottom : null,
+            };
+        });
+
+        // Focus the composer: the keyboard-awareness handler flips
+        // html.kb-open, which must hide the bar without removing it
+        // from the layout flow.
+        await A.focus('#group-input');
+        await A.waitForFunction(
+            () => document.documentElement.classList.contains('kb-open'),
+            null, { timeout: 5000 }
+        );
+
+        const up = await navState();
+        assert.equal(up.kbOpen, true, 'focusing the composer sets html.kb-open');
+        assert.equal(up.display, 'flex', 'the bar animates out — it stays display:flex, not display:none');
+        assert.equal(up.visibility, 'hidden', 'the hidden bar is not visible');
+        assert.equal(up.pointerEvents, 'none', 'the hidden bar is not hit-testable');
+        assert.ok(
+            up.navBottom >= up.vh - 1,
+            `the bar slides below the viewport (${up.navBottom} vs ${up.vh})`
+        );
+        assert.ok(
+            up.composerBottom !== null && up.composerBottom <= up.vh + 1 && up.composerBottom > up.vh - 60,
+            `the composer settles at the bottom edge, not above a dead nav strip (${up.composerBottom})`
+        );
+        await shot(A, 'matrix-nav-keyboard-open');
+
+        // Blur: the bar comes back to the bottom edge.
+        await A.evaluate(() => document.activeElement?.blur());
+        await A.waitForFunction(
+            () => !document.documentElement.classList.contains('kb-open'),
+            null, { timeout: 5000 }
+        );
+        await A.waitForTimeout(300); // let any restore transition settle
+        const down = await navState();
+        assert.equal(down.display, 'flex', 'the bar is display:flex again');
+        assert.equal(down.visibility, 'visible', 'the bar is visible again after blur');
+        assert.ok(
+            Math.abs(down.navBottom - down.vh) < 1.5,
+            `the bar returns to the bottom edge (${down.navBottom} vs ${down.vh})`
+        );
+        assert.ok(
+            down.composerBottom !== null && down.composerBottom <= down.vh + 1 && down.composerBottom >= down.vh - 80,
+            `the composer returns below the restored bar (${down.composerBottom})`
+        );
+
         await A.setViewportSize({ width: 1280, height: 800 });
     });
 

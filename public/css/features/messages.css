@@ -1202,6 +1202,7 @@ input.conv-search-input:focus{
 }
 
 .chat-msg.reply-highlight .chat-bubble,
+.chat-msg.reply-highlight .chat-text-card,
 .chat-msg.reply-highlight .chat-attachment,
 .chat-msg.reply-highlight .chat-attachment-image{
   animation:replyHighlightPulse 1.6s ease;
@@ -1755,6 +1756,191 @@ input.conv-search-input:focus{
 
 
 /* ================================================================
+   TEXT CARDS
+   Long message bodies (> LONG_MESSAGE_THRESHOLD chars, see
+   js/chat/message-body.js) render as a .txt-style card instead of an
+   open-ended bubble, and text-file attachments render as the same
+   card with their content inline (js/media/text-preview.js). Both
+   share this chrome: file icon + name + meta, a "Show all/Show less"
+   toggle, and a clamped body. Collapsed = clamp + fade; expanded =
+   scroll in place under a 40vh cap. The full text is always in the
+   DOM — collapsing only hides it visually, never removes it.
+   ================================================================ */
+
+.chat-text-card{
+  display:flex;
+  flex-direction:column;
+  margin-top:calc(4px * var(--wire-density-scale));
+  max-width:100%;
+  align-self:flex-start;
+  background:var(--ink2);
+  border:1px solid var(--border-soft);
+  border-radius:var(--radius-lg);
+  overflow:hidden;
+}
+
+.chat-text-card-head{
+  display:flex;
+  align-items:center;
+  gap:calc(8px * var(--wire-density-scale));
+  padding:calc(8px * var(--wire-density-scale)) calc(8px * var(--wire-density-scale)) calc(8px * var(--wire-density-scale)) calc(10px * var(--wire-density-scale));
+  border-bottom:1px solid var(--border-soft);
+  min-width:0;
+}
+
+.chat-text-card-icon{
+  flex-shrink:0;
+  display:flex;
+  align-items:center;
+  color:var(--muted2);
+}
+
+.chat-text-card-icon svg{
+  width:16px;
+  height:16px;
+}
+
+.chat-text-card-info{
+  flex:1;
+  min-width:0;
+  display:flex;
+  flex-direction:column;
+  gap:1px;
+  line-height:1.25;
+}
+
+.chat-text-card-name{
+  font-size:calc(12.5px * var(--wire-font-scale));
+  font-weight:550;
+  color:var(--text);
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+
+.chat-text-card-meta{
+  font-size:calc(11px * var(--wire-font-scale));
+  color:var(--muted2);
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+
+.chat-text-card-toggle{
+  flex-shrink:0;
+  border:0;
+  background:transparent;
+  padding:calc(4px * var(--wire-density-scale)) calc(7px * var(--wire-density-scale));
+  border-radius:calc(6px * var(--wire-density-scale));
+  color:var(--muted);
+  font-size:calc(11.5px * var(--wire-font-scale));
+  font-weight:550;
+  line-height:1;
+  cursor:pointer;
+  white-space:nowrap;
+  transition:
+    background var(--ease-fast),
+    color var(--ease-fast);
+}
+
+.chat-text-card-toggle:hover{
+  background:var(--hover);
+  color:var(--text);
+}
+
+/* File-card download button: same affordance the plain attachment
+   card carries, moved into the header so selecting text in the body
+   never fights a whole-card click-to-download. */
+.chat-text-card-download{
+  flex-shrink:0;
+  width:24px;
+  height:24px;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  border:0;
+  background:transparent;
+  border-radius:calc(6px * var(--wire-density-scale));
+  color:var(--muted2);
+  cursor:pointer;
+  padding:0;
+  transition:
+    background var(--ease-fast),
+    color var(--ease-fast);
+}
+
+.chat-text-card-download:hover{
+  background:var(--hover);
+  color:var(--text);
+}
+
+.chat-text-card-download svg{
+  width:14px;
+  height:14px;
+}
+
+.chat-text-card-body{
+  padding:calc(8px * var(--wire-density-scale)) calc(10px * var(--wire-density-scale));
+  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  font-size:calc(12px * var(--wire-font-scale));
+  line-height:1.5;
+  white-space:pre-wrap;
+  overflow-wrap:break-word;
+  word-break:normal;
+  color:var(--text);
+}
+
+/* Collapsed: clamp to about six lines with a fade so the card reads
+   as a preview; the rest of the text stays in the DOM (selectable,
+   searchable) and only becomes scrollable once expanded. */
+.chat-text-card:not(.is-expanded) .chat-text-card-body{
+  max-height:9.5em;
+  overflow:hidden;
+  -webkit-mask-image:linear-gradient(to bottom, #000 calc(100% - 24px), transparent);
+  mask-image:linear-gradient(to bottom, #000 calc(100% - 24px), transparent);
+}
+
+/* Expanded: the full text, scrollable in place, capped so a huge
+   file never eats the whole viewport. */
+.chat-text-card.is-expanded .chat-text-card-body{
+  max-height:40vh;
+  overflow-y:auto;
+  overscroll-behavior:contain;
+}
+
+.chat-text-card-loading,
+.chat-text-card-empty{
+  display:flex;
+  align-items:center;
+  gap:calc(6px * var(--wire-density-scale));
+  color:var(--muted2);
+  font-size:calc(11.5px * var(--wire-font-scale));
+}
+
+.chat-text-card-loading .spin{
+  width:11px;
+  height:11px;
+}
+
+/* Links inside a message card follow the bubble's link styling. */
+.chat-text-card-body .chat-link{
+  color:#3b82f6;
+  text-decoration:underline;
+  text-decoration-color:transparent;
+  word-break:break-word;
+  transition:
+    color .12s ease,
+    text-decoration-color .12s ease;
+}
+
+.chat-text-card-body .chat-link:hover,
+.chat-text-card-body .chat-link:focus-visible{
+  color:#2563eb;
+  text-decoration-color:currentColor;
+}
+
+
+/* ================================================================
    OWN MESSAGE ALIGNMENT
    ================================================================ */
 
@@ -1762,7 +1948,8 @@ input.conv-search-input:focus{
   justify-content:flex-end;
 }
 
-.chat-msg.own .chat-attachment{
+.chat-msg.own .chat-attachment,
+.chat-msg.own .chat-text-card{
   margin-left:auto;
 }
 

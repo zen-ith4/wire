@@ -110,9 +110,34 @@
   .more-menu.open{display:block;}
 
   /* On-screen keyboard up (ui/mobile-shell.js sets html.kb-open while a
-     text field is focused): drop the bar so the composer sits right on
-     the keyboard instead of leaving a nav bar's worth of dead space. */
-  html.kb-open .bottom-nav{display:none;}
+     text field is focused): slide the bar out of the way instead of
+     snapping it away, so the composer settles onto the keyboard with a
+     short animation instead of a dead space appearing/disappearing.
+     The negative margin-bottom cancels the bar's whole height (content
+     + home-indicator inset) from the layout, so the composer really does
+     reach the keyboard edge once the slide finishes; `visibility` flips
+     only after the slide ends so nothing invisible stays focusable.
+     --motion-* are 0ms when Animations is off / prefers-reduced-motion,
+     which collapses this straight back to today's instant hide. */
+  .bottom-nav{
+    transition:
+      transform var(--motion-fast) var(--motion-ease),
+      margin-bottom var(--motion-fast) var(--motion-ease),
+      opacity var(--motion-fast) var(--motion-ease),
+      visibility 0s linear 0s;
+  }
+  html.kb-open .bottom-nav{
+    transform:translateY(100%);
+    margin-bottom:calc(-1 * (var(--bottom-nav-height) + env(safe-area-inset-bottom, 0px)));
+    opacity:0;
+    pointer-events:none;
+    visibility:hidden;
+    transition:
+      transform var(--motion-fast) var(--motion-ease),
+      margin-bottom var(--motion-fast) var(--motion-ease),
+      opacity var(--motion-fast) var(--motion-ease),
+      visibility 0s linear var(--motion-fast);
+  }
 }
 
 /* ---- App shell / topbar / cards (layout + components) ---- */

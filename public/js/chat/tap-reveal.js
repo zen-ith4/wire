@@ -92,7 +92,7 @@ function visibleBounds(container) {
  */
 function getMessageBody(row) {
   return row.querySelector(
-    '.chat-bubble, .chat-attachment-image-wrap, .chat-attachment'
+    '.chat-bubble, .chat-text-card, .chat-attachment-image-wrap, .chat-attachment'
   );
 }
 

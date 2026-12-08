@@ -32,6 +32,12 @@ import {
   sanitizeFilename,
   resolveNativeDestination
 } from '../files/downloadDestination.js';
+import {
+  isTextPreviewable,
+  textPreviewCardHtml,
+  readTextPreview,
+  TEXT_PREVIEW_MAX_BYTES
+} from './text-preview.js';
 
 // Track pending loads: key = `${prefix}-${id}`, value = { promise, controller }
 const pendingLoads = new Map();
@@ -930,6 +936,20 @@ export function renderAttachment(
     </div>`;
   }
 
+  // Text-ish attachments (.txt/.md/.json/source/...) get an inline
+  // readable preview card instead of the plain download card — see
+  // media/text-preview.js for what counts as previewable and why.
+  if (isTextPreviewable(msg)) {
+    return textPreviewCardHtml(msg, scope);
+  }
+
+  return plainAttachmentCardHtml(msg, scope);
+}
+
+// The plain download card: the fallback for every attachment that is
+// neither an image, media (audio/video/voice, mounted separately by
+// mountAttachmentMedia) nor a text preview.
+function plainAttachmentCardHtml(msg, scope) {
   return `
   <div
     class="chat-attachment"
@@ -1195,6 +1215,308 @@ export async function loadChatImage(
   return loadPromise;
 }
 
+/* =========================================================
+ * TEXT ATTACHMENT PREVIEW
+ * ========================================================= */
+
+// In-flight text-preview fetches and decoded previews, keyed by the
+// same `dm-txt-${id}` / `att-txt-${id}` id the preview card carries.
+// A preview that is already rendering is never re-fetched; a failed
+// one is dropped from pending so a later render can retry.
+const pendingTextLoads = new Map();
+
+// Decoded previews, keyed the same way. Bounded: each preview is at
+// most TEXT_PREVIEW_MAX_BYTES, and the cap bounds how much decoded
+// text can sit in memory across conversations. Oldest entries are
+// evicted first (Map iteration order is insertion order).
+const TEXT_PREVIEW_CACHE_LIMIT = 8;
+const textPreviewCache = new Map();
+
+function textPreviewKey(
+  scope,
+  id
+) {
+  return `${
+    scope === 'dm'
+      ? 'dm-txt'
+      : 'att-txt'
+  }-${id}`;
+}
+
+// A preview that cannot be shown (too large, not really text, failed
+// fetch) reverts to the plain download card — the same card the
+// attachment would have had without the preview feature.
+function fallbackToPlainCard(
+  card,
+  msg,
+  scope
+) {
+  if (
+    !card ||
+    !document.body.contains(
+      card
+    )
+  ) {
+    return;
+  }
+
+  card.outerHTML =
+    plainAttachmentCardHtml(
+      msg,
+      scope
+    );
+}
+
+function renderTextPreviewBody(
+  card,
+  body,
+  text
+) {
+  body.innerHTML = text
+    ? escapeHtml(text)
+    : '<span class="chat-text-card-empty">Empty file</span>';
+
+  const meta =
+    card.querySelector(
+      '.chat-text-card-meta'
+    );
+
+  if (meta) {
+    const bytes =
+      new TextEncoder()
+        .encode(text).length;
+    const lines = text
+      ? text.split(/\r\n|\n|\r/).length
+      : 0;
+
+    meta.textContent =
+      `${formatBytes(bytes)} · ${lines} ` +
+      `${lines === 1 ? 'line' : 'lines'}`;
+  }
+}
+
+/**
+ * Loads and renders the inline preview of a text-ish attachment.
+ * Mirror of loadChatImage(): dedupes in-flight loads, fetches through
+ * the attachment's own E2EE path, and bails out silently when the
+ * card has already been torn down. Called from the message render
+ * path (queueMicrotask) exactly like the image loader is.
+ */
+export async function loadTextPreview(
+  msg,
+  scope
+) {
+  if (!isTextPreviewable(msg)) {
+    return;
+  }
+
+  const key =
+    textPreviewKey(
+      scope,
+      msg.id
+    );
+
+  const pending =
+    pendingTextLoads.get(
+      key
+    );
+
+  if (pending) {
+    return pending.promise;
+  }
+
+  const card =
+    document.getElementById(
+      key
+    );
+
+  if (
+    !card ||
+    !document.body.contains(
+      card
+    )
+  ) {
+    return;
+  }
+
+  const body =
+    card.querySelector(
+      '.chat-text-card-body'
+    );
+
+  if (
+    !body ||
+    body.dataset.loaded === '1'
+  ) {
+    return;
+  }
+
+  const cached =
+    textPreviewCache.get(
+      key
+    );
+
+  if (cached !== undefined) {
+    renderTextPreviewBody(
+      card,
+      body,
+      cached
+    );
+    return;
+  }
+
+  const controller =
+    new AbortController();
+
+  const loadPromise =
+    (async () => {
+      try {
+        // Same fetch path as loadChatImage(): E2EE attachments come
+        // through the per-file key, plain ones download directly.
+        const blob =
+          getAttachmentSecret(
+            scope,
+            msg.id
+          )
+            ? await fetchDecryptedAttachment(
+                scope,
+                msg.id,
+                {
+                  signal:
+                    controller.signal
+                }
+              )
+            : await fetchBlob(
+                scope === 'dm'
+                  ? `/api/dm/attachments/${msg.id}`
+                  : `/api/chat/attachments/${msg.id}`,
+                {
+                  signal:
+                    controller.signal
+                }
+              );
+
+        // The declared size can lie; the bytes get the final say.
+        if (
+          blob.size >
+          TEXT_PREVIEW_MAX_BYTES
+        ) {
+          fallbackToPlainCard(
+            card,
+            msg,
+            scope
+          );
+          return;
+        }
+
+        const result =
+          await readTextPreview(
+            blob
+          );
+
+        if (!result.ok) {
+          // Not really text (or unreadable bytes): the plain card is
+          // the honest fallback.
+          fallbackToPlainCard(
+            card,
+            msg,
+            scope
+          );
+          return;
+        }
+
+        textPreviewCache.set(
+          key,
+          result.text
+        );
+
+        while (
+          textPreviewCache.size >
+          TEXT_PREVIEW_CACHE_LIMIT
+        ) {
+          textPreviewCache.delete(
+            textPreviewCache
+              .keys()
+              .next()
+              .value
+          );
+        }
+
+        // The card may have been replaced (edit, re-render, message
+        // removal) while the fetch was in flight.
+        const liveCard =
+          document.getElementById(
+            key
+          );
+
+        const liveBody =
+          liveCard?.querySelector(
+            '.chat-text-card-body'
+          );
+
+        if (
+          !liveCard ||
+          !liveBody ||
+          !document.body.contains(
+            liveCard
+          )
+        ) {
+          return;
+        }
+
+        liveBody.dataset.loaded =
+          '1';
+
+        renderTextPreviewBody(
+          liveCard,
+          liveBody,
+          result.text
+        );
+
+      } catch (e) {
+        if (
+          e.name ===
+          'AbortError'
+        ) {
+          return;
+        }
+
+        console.error(
+          `Failed to load text attachment preview for ${scope} attachment ${msg.id}:`,
+          e
+        );
+
+        fallbackToPlainCard(
+          card,
+          msg,
+          scope
+        );
+      } finally {
+        if (
+          pendingTextLoads.get(
+            key
+          )?.controller ===
+            controller
+        ) {
+          pendingTextLoads.delete(
+            key
+          );
+        }
+      }
+    })();
+
+  pendingTextLoads.set(
+    key,
+    {
+      promise:
+        loadPromise,
+      controller
+    }
+  );
+
+  return loadPromise;
+}
+
 export function cleanupImageUrls(
   container,
   scope
@@ -1238,6 +1560,34 @@ export function cleanupImageUrls(
             key
           );
         }
+      }
+    );
+
+  // Text previews carry their key in the card's own id (dm-txt-/att-txt-).
+  container
+    .querySelectorAll(
+      '.chat-text-card[data-msg-id]'
+    )
+    .forEach(
+      el => {
+        const entry =
+          pendingTextLoads.get(
+            el.id
+          );
+
+        if (
+          entry
+        ) {
+          entry.controller.abort();
+
+          pendingTextLoads.delete(
+            el.id
+          );
+        }
+
+        textPreviewCache.delete(
+          el.id
+        );
       }
     );
 }
@@ -1323,6 +1673,30 @@ export function revokeAttachmentImage(
       url
     );
   }
+
+  // The matching text preview, if any: same id, different prefix.
+  const textKey =
+    textPreviewKey(
+      scope,
+      id
+    );
+
+  const textEntry =
+    pendingTextLoads.get(
+      textKey
+    );
+
+  if (textEntry) {
+    textEntry.controller.abort();
+
+    pendingTextLoads.delete(
+      textKey
+    );
+  }
+
+  textPreviewCache.delete(
+    textKey
+  );
 }
 
 export function cancelAllAttachmentLoads() {

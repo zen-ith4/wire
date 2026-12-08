@@ -398,6 +398,18 @@ async function scenario(t, cspEnforce) {
         const cardVisible = await alicePageInfo.page.evaluate(() => !!document.querySelector('#profile-card-modal.active'));
         assert.ok(cardVisible, 'dm-open-profile-card delegated action opened profile card');
 
+        // Close the card before opening the picker. The card is a full-screen
+        // .modal (position:fixed, z-index:200 in css/components/modal.css), so
+        // leaving it active covers the picker row and the avatar click lands on
+        // the card's banner. A real user cannot reach the picker while the card
+        // is open; this direct window.openNewDmPicker() call must not create
+        // that impossible state.
+        await alicePageInfo.page.evaluate(() => window.closeProfileCard());
+        await alicePageInfo.page.waitForFunction(
+            () => !document.getElementById('profile-card-modal')?.classList.contains('active'),
+            { timeout: 5000 }
+        );
+
         // Regression (avatar.js capture phase): clicking the avatar inside a
         // New-DM picker row must open the profile card ONLY. The row's own
         // click handler must not also open the conversation.

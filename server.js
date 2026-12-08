@@ -95,8 +95,8 @@ async function startServer() {
     app.use(express.json());
 
     // Content-Security-Policy on every response, static assets included,
-    // so it must run before express.static. Report-Only unless
-    // CSP_ENFORCE=true (see middleware/csp.js).
+    // so it must run before express.static. Enforced unless
+    // CSP_ENFORCE=false (see middleware/csp.js).
     app.use(csp);
 
     // Static assets are served right after the IP gate.

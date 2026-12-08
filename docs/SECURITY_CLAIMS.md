@@ -32,6 +32,18 @@ whitespace-split input is accepted and normalised to canonical base64.
 - `public/js/crypto/messages/dm-v2.js` — symbol `validateDmV2Envelope`
 - `tests/dm-v2.test.mjs` — test `normalised: ciphertext is re-encoded to canonical base64`
 
+## Deleted rows in the main database file
+
+Every connection opened by `initDatabase` sets `secure_delete = ON`, so deleted
+row content is zeroed in the main database file by a TRUNCATE checkpoint. This
+is not whole-disk erasure: the WAL, the pre-migration backup, snapshots, the
+filesystem journal and SSD remapping are outside that pragma. The limits are
+recorded in `docs/PROD_CHECKS.md` §8.
+
+- `config/database.js` — symbol `initDatabase`
+- `tests/database/secure-delete-wal.test.mjs` — test `config: config/database.js opens connections with secure_delete = ON`
+- `tests/database/secure-delete-wal.test.mjs` — test `secure_delete ON scrubs the deleted row after checkpoint; the OFF control still finds it`
+
 ## Group messages: sender authentication and KDM binding
 
 A group message is signed over the group, sender key id, counter, IV,

@@ -145,3 +145,59 @@ ls -l "$APK_PATH" 2>/dev/null || ls -l "$(dirname "$APK_PATH")/app-debug.apk"
    nothing), and §2 must still be 0 for group attachments with the flag off.
 3. §4's deactivated user, using their old token, must now get `401` on a media
    URL. That is a live test, not SQL — the exact `curl` is in the runbook.
+
+## 8. Data at rest: deleted rows, the WAL, and the migration backup
+
+`config/database.js` sets `secure_delete = ON` on every connection it opens
+(`initDatabase`). SQLite then overwrites deleted and updated content with zeros
+in the database pages instead of leaving the old bytes in free space.
+
+What was measured (same sequence in both modes; temporary WAL database, one row
+holding a unique 48-character marker plus 8 KiB of padding):
+
+| Observation | `secure_delete = ON` | `secure_delete = OFF` |
+| --- | --- | --- |
+| after `DELETE`, connection open | marker in the main `.db` file (pre-delete page, not yet checkpointed); **not** in `-wal` | marker in the main `.db` file **and** in `-wal` |
+| after `wal_checkpoint(TRUNCATE)` | marker **not found** in any file | marker still in the main `.db` file |
+| after `close()` | marker **not found** in any file | marker still in the main `.db` file |
+
+The row is pinned by
+`tests/database/secure-delete-wal.test.mjs` — test `secure_delete ON scrubs the deleted row after checkpoint; the OFF control still finds it`
+(and `config/database.js` — symbol `initDatabase`). The OFF run is the control:
+if it stops finding the marker anywhere, the test fails as INCONCLUSIVE rather
+than passing.
+
+**This is not whole-disk erasure.** `secure_delete` only scrubs pages in the
+main database file. The following can still retain the bytes and are not
+covered by that pragma:
+
+- **WAL**: the `-wal` file is written before a checkpoint, and old frames can
+  survive until SQLite truncates/overwrites them. The test's TRUNCATE checkpoint
+  is what makes the ON column clean; an unclean shutdown leaves the WAL in place.
+- **Backups**: `database/backup.js` (`backupBeforeCredentialMigration`) writes an
+  **unencrypted** `VACUUM INTO` copy named `<db>.pre-f12.<UTC timestamp>` before
+  the first credential-schema upgrade. It contains whatever the live database
+  holds, including legacy plaintext message rows, password hashes and metadata.
+  On this host the created file measured mode `0644` with the server process's
+  uid/gid; `database/backup.js` does not set permissions explicitly. Proposed
+  hardening, **not applied by this branch**: create it `0600` (or `0640` with a
+  dedicated group), e.g. `fs.chmodSync(target, 0o600)` immediately after the
+  `VACUUM INTO`. Measure the mode again on the production host before changing
+  anything there.
+- **Snapshots / volume copies**: filesystem or hypervisor snapshots taken before
+  the delete keep the old file bytes.
+- **Filesystem journal** and **SSD wear leveling**: the filesystem may retain old
+  blocks in its journal, and the drive's controller may keep remapped copies of
+  overwritten blocks. No application-level pragma can reach those.
+
+**Baseline assumption: full-disk encryption** (LUKS, FileVault, BitLocker or the
+host's equivalent) for the volume that holds `DB_PATH`, the WAL and the backup
+files. `secure_delete` reduces what remains inside the database file; it does not
+replace encryption at rest.
+
+**Backup retention: `OWNER TO DECIDE: ___` days.** Nothing in this tree deletes
+`<db>.pre-f12.*` automatically, and it must not start to: the copy is the only
+rollback point for the one-way credential migration. The owner should decide a
+retention window, then remove old copies manually (or with an explicitly
+reviewed operator script) only after the migration has been stable for that
+window. Do not add automatic deletion as part of this change.

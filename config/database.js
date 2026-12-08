@@ -15,6 +15,14 @@ function initDatabase() {
   db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');
 
+  // Overwrite deleted/updated content with zeros instead of leaving it in free
+  // pages. This is set on every connection before any statement runs, because
+  // the pragma is per-connection: a DELETE on a connection opened without it
+  // leaves the old bytes behind. It reduces forensic traces inside the main
+  // database file; it does NOT erase the -wal file, backups, filesystem
+  // journals or SSD remapped blocks. See "Data at rest" in docs/PROD_CHECKS.md.
+  db.pragma('secure_delete = ON');
+
   // better-sqlite3 defaults busy_timeout to 5000ms already, but that
   // default was only ever implicit — nothing in this codebase stated
   // it, so there was no documented, intentional value to tune as

@@ -48,25 +48,16 @@ deliberately not part of `npm test`.
   New-group dialog and delivers text live.
 - `tests/dm-v2-wire-browser.test.mjs` — the v2 DM happy path on the
   acceptance harness, so both `launchBrowser()` paths are measured.
-- `tests/_blackout-electron-connect.mjs` — the Electron connect screen, the
-  one product page in this tree that still links Google Fonts. It is
+- `tests/_blackout-electron-connect.mjs` — the Electron connect screen. It is
   blackout-only (its name does not end in `.test.mjs`, so `npm test` does not
   pick it up).
 
 ## Expected result on this tree
 
-The run is **RED** until step 04 removes the external font links:
-
-```
-blackout: 3 external request attempt(s) to fonts.googleapis.com:
-  fonts.googleapis.com  https://fonts.googleapis.com/css2?family=Inter:...  (page .../connect.html, ...)
-```
-
-The three real-server web flows are green because the web app serves local
-fonts. `electron-client/renderer/connect.html` is the one page that still
-requests Google Fonts. It also names `fonts.gstatic.com`, but the stylesheet
-request to `fonts.googleapis.com` is blocked first, so the failure list shows
-only that host.
+The run is **GREEN**: the fixed set makes zero external requests. The three
+real-server web flows serve fonts from `/fonts/`, and
+`electron-client/renderer/connect.html` now uses the platform UI font stack
+instead of linking Google Fonts.
 
 Without `BLACKOUT=1` the harness adds no argument and records nothing, so
 normal runs are unchanged.

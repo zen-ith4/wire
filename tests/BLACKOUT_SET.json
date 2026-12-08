@@ -16,7 +16,7 @@
     },
     {
       "file": "tests/_blackout-electron-connect.mjs",
-      "why": "The Electron client's connect screen is the one real product page that still links Google Fonts. It is blackout-only (not picked up by npm test) and is expected to be RED until step 04 removes the external font links."
+      "why": "The Electron client's connect screen is the page that used to link Google Fonts; it now uses the platform UI font stack. It stays blackout-only (not picked up by npm test) so the offline run covers the file:// page too."
     }
   ]
 }

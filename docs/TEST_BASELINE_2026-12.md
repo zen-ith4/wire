@@ -57,6 +57,18 @@ subtests. The exit code is 1 because of the five failures below.
 | 455 `every audio attachment and a voice message have a working download...` | `tests/dm-audio-attachment-browser.test.mjs:231` | same `NotSupportedError` | same |
 | 517 `K4(ii): a revoked-token 401 logs out without a reload...` | `tests/dm-key-trust-account-switch-browser.test.mjs:171` | `register k4ii-dave: 429 {"error":"Too many registration attempts..."}` at `:209` | deterministic test isolation against a server limit |
 
+**Step 04 full run (2026-12-08, branch `roadmap/04-csp-enforce-and-fonts`).**
+`npm test` produced 1535 tests / 1513 pass / 4 fail / 4 skipped / 14 todo.
+The four failures were the two audio tests, K4(ii), and `group lifecycle in
+real Chromium` (`tests/groups/group-e2e-browser.test.mjs`). The two CSP handler
+tests now pass (see below). The group test is **not** a step 04 regression: it
+also fails on unmodified `main` (`8d73b24`) when run alone, after ~195 s with
+`Runtime.callFunctionOn timed out`. The last operation it starts is
+`page.click('#group-input')` in Alice's first tab, right after a message is
+sent from her second tab; the browser process is CPU-busy and stops answering
+CDP. Record it as an intermittent multi-tab/renderer hang until investigated
+separately.
+
 ### 306, 307 — CSP delegated-action clicks
 
 Both tests fail inside `scenario()` at `tests/csp-handlers-enforced-browser.test.mjs:410`:
@@ -78,6 +90,12 @@ calls the picker opener directly; the real UI's modal backdrop blocks the
 underlying picker, so a user click cannot reach this state. Whether
 `openNewDmPicker()` should also close the profile card is a separate UX question
 and was not changed here.
+
+**Fixed in step 04 (`roadmap/04-csp-enforce-and-fonts`).** The scenario now
+closes the profile card (`window.closeProfileCard()`) before it calls
+`window.openNewDmPicker()`, restoring the state a real user can reach. The
+avatar/picker assertions are unchanged, and both tests pass. No product code
+changed for this.
 
 ### 454, 455 — audio attachments (known environment codec failure)
 

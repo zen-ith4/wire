@@ -1,14 +1,13 @@
 // tests/_blackout-electron-connect.mjs  (blackout-only test, not picked up by npm test)
 //
-// The Electron client's connect screen is the one product page in this tree
-// that still links Google Fonts (electron-client/renderer/connect.html). The
-// web app serves local fonts, so the real-server web flows in the blackout set
-// do not request them.
+// The Electron client's connect screen used to link Google Fonts
+// (electron-client/renderer/connect.html). It now uses the platform UI font
+// stack, and the web app serves its fonts from /fonts/, so nothing in this
+// blackout set should request an external font.
 //
 // This test loads the real connect.html from disk through the shared browser
 // harness, and lets tests/_blackout.mjs fail the run if the page leaves
-// loopback. It is expected to be RED until step 04 removes the external font
-// links.
+// loopback.
 //
 // The name deliberately does not end in .test.mjs: scripts/run-tests.mjs only
 // walks *.test.mjs, so `npm test` does not pick it up. scripts/run-blackout-tests.mjs

@@ -131,11 +131,12 @@ function dmContentTooLong(res) {
   });
 }
 
-// STEP 1B: additive enrichment. The reply_to object carries the replied-to
-// message's own content etc., but not its reply_to_id. v2 binds replyToId into
-// the AAD (docs/archive/e2ee-dm-hardening.md 3.3), so the receiver needs it to open a
-// v2 message that was itself a reply. services/ is frozen, so this is one extra
-// query here, per batch.
+// STEP 1B: additive enrichment. A v2 envelope binds replyToId into the AAD
+// (docs/archive/e2ee-dm-hardening.md 3.3), so opening a quoted message that was
+// itself a reply needs that message's own reply_to_id. The service's
+// shapeReplyTo() carries it too now (the live socket row uses that shape); this
+// batch query is kept as the REST-side guard so the field cannot go missing if
+// the join shape ever changes.
 function attachDmReplyToIds(rows) {
   if (!Array.isArray(rows) || !rows.length) return rows;
   const ids = new Set();

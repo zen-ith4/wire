@@ -22,6 +22,16 @@ without detection: both are bound into the v2 AAD.
 - `tests/dm-v2-attachments-browser.test.mjs` — test `e3. tamper: meta recipientId rewritten -> "Attachment unavailable" only`
 - `tests/dm-v2-attachments-browser.test.mjs` — test `e4. tamper: row reply_to_id changed -> the WHOLE row renders "Unable to decrypt" (reply_to_id is in BOTH the meta and the caption AAD)`
 
+## DM text and attachments: a quoted reply opens the same live and after a reload
+
+A v2 quoted row is opened with the QUOTED row's own `reply_to_id`. The REST reads
+and the live socket row must carry that value identically, or a nested reply is
+readable after a reload but shows "Unable to decrypt" when it arrives live.
+
+- `services/dm.service.js` — symbol `shapeReplyTo`
+- `controllers/dm.controller.js` — symbol `attachDmReplyToIds`
+- `tests/dm-live-nested-reply-browser.test.mjs` — test `live: a reply to a reply opens over the socket exactly as it does after a REST reload`
+
 ## DM text and attachments: one ciphertext spelling
 
 `validateDmV2Envelope` re-encodes the base64 fields it returns. `atob()` accepts

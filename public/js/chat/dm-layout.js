@@ -195,12 +195,31 @@ export function findFirstUnreadId(messages, myId) {
  */
 export function createLayoutBuilder(
   parent,
-  { prevMsg = null, prevEl = null, boundaryId = null, myId = null } = {}
+  {
+    prevMsg = null,
+    prevEl = null,
+    boundaryId = null,
+    myId = null,
+    // When given, rows are inserted BEFORE this element instead of at
+    // the end of `parent`. Used to swap an optimistic "sending…" row
+    // for the confirmed message in place, so confirmations arriving
+    // out of order still land in send order. The anchor must already
+    // be in `parent`; if it isn't, placement falls back to append.
+    anchorEl = null,
+  } = {}
 ) {
   let pMsg = prevMsg;
   let pEl = prevEl;
   let pDay = prevMsg ? dayKey(prevMsg.timestamp) : null;
   let pStart = prevEl ? readGroupStart(prevEl) : NaN;
+
+  const place = (node) => {
+    if (anchorEl && anchorEl.parentElement === parent) {
+      parent.insertBefore(node, anchorEl);
+    } else {
+      parent.appendChild(node);
+    }
+  };
 
   const builder = {
     unreadInserted: false,
@@ -209,9 +228,9 @@ export function createLayoutBuilder(
       const newDay = pMsg === null || day !== pDay;
       const isBoundary = boundaryId != null && msg.id === boundaryId;
 
-      if (newDay) parent.appendChild(buildDateSeparatorEl(msg.timestamp));
+      if (newDay) place(buildDateSeparatorEl(msg.timestamp));
       if (isBoundary) {
-        parent.appendChild(buildUnreadMarkerEl());
+        place(buildUnreadMarkerEl());
         builder.unreadInserted = true;
       }
 
@@ -226,7 +245,7 @@ export function createLayoutBuilder(
       pStart = groupStartFor(join, pMsg, pStart, msg);
       writeGroupStart(el, pStart);
 
-      parent.appendChild(el);
+      place(el);
       pMsg = msg;
       pEl = el;
       pDay = day;

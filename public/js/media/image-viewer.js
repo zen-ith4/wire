@@ -7,9 +7,16 @@
 // that loadChatImage() already fetched and stored on the attachment
 // element (see attachments.js) instead of loading the image again,
 // and reuses downloadAttachment() itself for the Download button.
+//
+// Navigation: the viewer also builds a thumbnail strip of every image
+// attachment in the same conversation (collected from the rendered
+// message list on open), with prev/next buttons, arrow keys and
+// horizontal swipe. Thumbnails reuse the attachments.js image cache —
+// an already-loaded image is never re-fetched, and uncached ones are
+// loaded through the same loadChatImage() path the message list uses.
 // ============================================================
 
-import { downloadAttachment } from './attachments.js';
+import { downloadAttachment, loadChatImage } from './attachments.js';
 import { avatarHtml } from '../ui/avatar.js';
 import { pushOverlay, closeOverlay } from '../core/navigation.js';
 import { registerActions } from '../ui/actions.js';
@@ -58,6 +65,19 @@ const DOUBLE_TAP_SLOP = 30; // px
 const PAN_TAP_SLOP = 8; // px
 let panMoved = false;
 
+// ---------------------------------------------------------------
+// Navigation state (thumbnail strip + prev/next)
+// ---------------------------------------------------------------
+// navItems: the images of the conversation the viewer was opened
+// from, in DOM order — { el, scope, msgId, filename, username,
+// userId, thumbEl }. navIndex points at the currently shown one.
+// navToken guards async thumbnail loads: a navigation that happened
+// while an image was still loading must not paint over the newer one.
+let navItems = [];
+let navIndex = -1;
+let navToken = 0;
+let thumbObserver = null;
+
 function getEls() {
   return {
     modal: document.getElementById('image-viewer'),
@@ -89,15 +109,409 @@ function clamp(val, min, max) {
   return Math.min(max, Math.max(min, val));
 }
 
-export function openImageViewer(el) {
-  const blobUrl = el.dataset.blobUrl;
-  if (!blobUrl) return; // image hasn't finished loading yet — nothing to show
+// ---------------------------------------------------------------
+// Navigation (thumbnail strip + prev/next)
+// ---------------------------------------------------------------
+// The strip collects every image attachment in the conversation the
+// clicked image belongs to (same scope, same message list container),
+// in DOM order. Thumbnails reuse the attachments.js image cache:
+// already-loaded images are shown straight from their blob URL and
+// uncached ones are fetched through loadChatImage() (which dedupes
+// against the chat list's own loads), so nothing is ever re-downloaded
+// just to fill the strip.
 
-  const { modal, img, usernameEl, avatarSlot } = getEls();
+function collectNavItems(fromEl) {
+  const container = fromEl.closest('.chat-messages');
+  if (!container) {
+    return [];
+  }
+
+  const scope = fromEl.dataset.scope || '';
+  const scopeSelector = scope
+    ? `[data-scope="${CSS.escape(scope)}"]`
+    : '';
+
+  return [...container.querySelectorAll(
+    `.chat-attachment-image${scopeSelector}`
+  )].map((el) => ({
+    el,
+    scope,
+    msgId: el.id.split('-').pop(),
+    filename: el.dataset.filename || 'download',
+    username: el.dataset.username || '',
+    userId: el.dataset.userId || '',
+    thumbEl: null,
+    loadState: 'idle', // idle | loading | loaded | unavailable
+    thumbUrl: el.dataset.blobUrl || '',
+  }));
+}
+
+// Pull the blob URL for one nav item from the shared image cache —
+// fetching it through loadChatImage() when it isn't cached yet, which
+// also warms the chat list's own copy (cache hit => no network).
+// Returns the URL, or '' when the image is unavailable (deleted,
+// removed from the DOM, or fetch failed).
+async function ensureNavItemImage(item) {
+  if (!item) return '';
+
+  if (item.loadState === 'loaded') return item.thumbUrl;
+  if (item.loadState === 'loading') {
+    // Already in flight — wait for the same promise to settle.
+    await item.loadPromise.catch(() => {});
+    return item.thumbUrl;
+  }
+  if (item.loadState === 'unavailable') return '';
+
+  if (!item.el || !document.body.contains(item.el)) {
+    // The conversation changed underneath the open viewer, or the
+    // message was deleted while it was open.
+    item.loadState = 'unavailable';
+    return '';
+  }
+
+  const cached = item.el.dataset.blobUrl;
+  if (cached) {
+    item.thumbUrl = cached;
+    item.loadState = 'loaded';
+    return cached;
+  }
+
+  item.loadState = 'loading';
+  item.loadPromise = loadChatImage(item.msgId, item.scope)
+    .then((url) => {
+      // loadChatImage() resolves with the cached object URL — even
+      // when the chat element was detached mid-fetch — so the
+      // thumbnail still gets its picture.
+      item.thumbUrl = url || '';
+      item.loadState = url ? 'loaded' : 'unavailable';
+      return item.thumbUrl;
+    })
+    .catch(() => {
+      item.loadState = 'unavailable';
+      item.thumbUrl = '';
+      return '';
+    })
+    .finally(() => {
+      item.loadPromise = null;
+    });
+
+  return item.loadPromise;
+}
+
+function updateThumb(item) {
+  if (!item.thumbEl || !item.el) return;
+
+  if (item.loadState === 'loaded' && item.thumbUrl) {
+    let img = item.thumbEl.querySelector('img');
+    if (!img) {
+      img = document.createElement('img');
+      img.alt = '';
+      // Deliberately NOT loading="lazy": the strip is built while the
+      // viewer is still hidden (display:none), and a lazily-loaded img
+      // in a hidden subtree never fires its load/error events — a
+      // revoked blob URL would silently leave the thumb blank instead
+      // of marking it unavailable. Network savings are handled by the
+      // IntersectionObserver gating (uncached thumbs get no src until
+      // they scroll into view), and cached thumbs reuse the already-
+      // decoded blob bitmap, so eager src here costs no extra decode.
+      // A blob URL can go stale between thumbnail creation and paint
+      // (conversation torn down, cache evicted): mark the thumb
+      // unavailable instead of showing a broken-image glyph.
+      img.addEventListener('error', () => {
+        if (item.loadState === 'loaded') {
+          item.loadState = 'unavailable';
+          item.thumbUrl = '';
+          img.remove();
+          item.thumbEl.classList.add('unavailable');
+        }
+      }, { once: true });
+      item.thumbEl.replaceChildren(img);
+    }
+    if (img.src !== item.thumbUrl) img.src = item.thumbUrl;
+    item.thumbEl.classList.remove('unavailable');
+  } else {
+    const img = item.thumbEl.querySelector('img');
+    if (img) img.remove();
+    item.thumbEl.classList.toggle('unavailable', item.loadState === 'unavailable');
+  }
+}
+
+function buildThumbStrip() {
+  const strip = document.getElementById('image-viewer-thumbs');
+  if (!strip) return;
+
+  strip.replaceChildren();
+
+  if (navItems.length <= 1) {
+    strip.hidden = true;
+    return;
+  }
+
+  strip.hidden = false;
+
+  navItems.forEach((item, index) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'image-viewer-thumb';
+    btn.dataset.thumbIndex = String(index);
+    btn.setAttribute('aria-label', item.filename || `Image ${index + 1}`);
+    btn.addEventListener('click', () => navigateTo(index));
+    strip.appendChild(btn);
+    item.thumbEl = btn;
+    updateThumb(item);
+  });
+
+  observeThumbs();
+  scrollActiveThumbIntoView();
+}
+
+// Thumbnails for images that aren't cached yet are fetched lazily:
+// the strip is a horizontal scroller, so only the visible window
+// (plus a margin) triggers a load. This keeps opening the viewer in a
+// long conversation from fanning out into dozens of fetches.
+function observeThumbs() {
+  if (thumbObserver) {
+    thumbObserver.disconnect();
+    thumbObserver = null;
+  }
+
+  const strip = document.getElementById('image-viewer-thumbs');
+  if (!strip || !('IntersectionObserver' in window)) {
+    // No observer support: load the immediate window eagerly instead.
+    preloadThumbsAround(navIndex, 6);
+    return;
+  }
+
+  thumbObserver = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        const index = Number(entry.target.dataset.thumbIndex);
+        if (!Number.isFinite(index)) continue;
+        const item = navItems[index];
+        if (item && item.loadState === 'idle') {
+          ensureNavItemImage(item).then(() => updateThumb(item));
+        }
+      }
+    },
+    { root: strip, rootMargin: '150px 0px' }
+  );
+
+  for (const item of navItems) {
+    if (item.thumbEl) thumbObserver.observe(item.thumbEl);
+  }
+
+  // The current image and its neighbours are visible on open, so load
+  // them eagerly instead of waiting for the observer's first paint.
+  preloadThumbsAround(navIndex, 2);
+}
+
+function preloadThumbsAround(index, radius) {
+  for (
+    let i = Math.max(0, index - radius);
+    i <= Math.min(navItems.length - 1, index + radius);
+    i++
+  ) {
+    const item = navItems[i];
+    if (item && item.loadState === 'idle') {
+      ensureNavItemImage(item).then(() => updateThumb(item));
+    }
+  }
+}
+
+function scrollActiveThumbIntoView() {
+  const item = navItems[navIndex];
+  if (!item || !item.thumbEl) return;
+  item.thumbEl.scrollIntoView({
+    behavior: 'instant',
+    block: 'nearest',
+    inline: 'center',
+  });
+}
+
+function updateNavUi() {
+  const prevBtn = document.getElementById('image-viewer-nav-prev');
+  const nextBtn = document.getElementById('image-viewer-nav-next');
+  const multi = navItems.length > 1;
+
+  // Navigation wraps around (Telegram-style), so the buttons are only
+  // hidden for a conversation that has a single image.
+  if (prevBtn) prevBtn.hidden = !multi;
+  if (nextBtn) nextBtn.hidden = !multi;
+
+  for (let i = 0; i < navItems.length; i++) {
+    const item = navItems[i];
+    if (item.thumbEl) {
+      item.thumbEl.classList.toggle('active', i === navIndex);
+      item.thumbEl.setAttribute(
+        'aria-current',
+        i === navIndex ? 'true' : 'false'
+      );
+    }
+  }
+
+  scrollActiveThumbIntoView();
+}
+
+// Show nav item `index` in the stage. Zoom level is PRESERVED across
+// navigation (the user zoomed in on one image and keeps that zoom
+// while browsing the strip); pan resets so the new image starts
+// centred.
+async function navigateTo(index, { preserveZoom = true } = {}) {
+  if (!navItems.length) return;
+
+  const nextIndex =
+    ((index % navItems.length) + navItems.length) % navItems.length;
+
+  navIndex = nextIndex;
+  navToken += 1;
+  const token = navToken;
+
+  const item = navItems[nextIndex];
+  current = {
+    msgId: item.msgId,
+    scope: item.scope,
+    filename: item.filename,
+  };
+
+  const { img, usernameEl, avatarSlot } = getEls();
+  if (!img) return;
+
+  updateNavUi();
+
+  if (!item.el || !document.body.contains(item.el)) {
+    // Conversation changed / message deleted while browsing: the
+    // image is gone, show the unavailable state instead of the old one
+    // and mark its thumbnail so the strip doesn't keep promising it.
+    item.loadState = 'unavailable';
+    updateThumb(item);
+    showUnavailable();
+    return;
+  }
+
+  if (usernameEl) usernameEl.textContent = item.username || '';
+  if (avatarSlot) {
+    avatarSlot.innerHTML = item.userId
+      ? avatarHtml(item.userId, item.username || '', 'chat-avatar', false, true)
+      : '';
+  }
+
+  img.alt = item.filename || '';
+
+  if (item.loadState === 'unavailable') {
+    // Already known dead (revoked blob URL / removed element): show the
+    // unavailable state straight away instead of assigning an URL the
+    // thumbnail error handler has already proved unusable.
+    showUnavailable();
+    return;
+  }
+
+  const url = item.el.dataset.blobUrl || '';
+  if (url) {
+    if (token === navToken) applyNavImage(url);
+    return;
+  }
+
+  // Not cached yet: show the loading state, fetch through the shared
+  // cache path, then paint. A navigation that happened meanwhile (or
+  // a teardown) makes this resolve into nothing.
+  showLoading();
+  const loaded = await ensureNavItemImage(item);
+  if (token !== navToken) return;
+
+  if (loaded) {
+    applyNavImage(loaded);
+    updateThumb(item);
+  } else {
+    showUnavailable();
+    updateThumb(item);
+  }
+}
+
+function applyNavImage(url) {
+  const { img } = getEls();
+  if (!img) return;
+
+  // Set the new src FIRST, then clear the loading veil — otherwise the
+  // outgoing image stays visible (opacity restored) for a frame while
+  // the new one loads.
+  img.src = url;
+
+  hideUnavailable();
+  hideLoading();
+
+  // Zoom level is PRESERVED across navigation (browsing the strip
+  // keeps whatever zoom the user set); only the pan resets so the new
+  // image starts centred. Pan limits are recomputed when the new
+  // image finishes loading (see the img load handler in initGestures).
+  panX = 0;
+  panY = 0;
+
+  applyTransform(img);
+
+  // A repeat visit to an already-decoded image doesn't fire `load`
+  // (same src), so the pan limits from the previous image would stay
+  // stale — recompute them here when the image is already complete.
+  const stage = getEls().stage;
+  if (img.complete && img.naturalWidth && stage) {
+    updatePanLimits(img, stage);
+    applyTransform(img);
+  }
+}
+
+function showLoading() {
+  const stage = document.querySelector('.image-viewer-stage');
+  if (stage) stage.classList.add('loading');
+}
+
+function hideLoading() {
+  const stage = document.querySelector('.image-viewer-stage');
+  if (stage) stage.classList.remove('loading');
+}
+
+function showUnavailable() {
+  hideLoading();
+  const stage = document.querySelector('.image-viewer-stage');
+  if (!stage) return;
+
+  const { img } = getEls();
+  if (img) img.removeAttribute('src');
+
+  let note = stage.querySelector('.image-viewer-unavailable');
+  if (!note) {
+    note = document.createElement('div');
+    note.className = 'image-viewer-unavailable';
+    note.textContent = 'Image unavailable';
+    stage.appendChild(note);
+  }
+  note.hidden = false;
+}
+
+function hideUnavailable() {
+  const stage = document.querySelector('.image-viewer-stage');
+  const note = stage && stage.querySelector('.image-viewer-unavailable');
+  if (note) note.hidden = true;
+}
+
+export function navigateViewer(delta) {
+  if (navItems.length <= 1) return;
+  navigateTo(navIndex + delta);
+}
+
+export function openImageViewer(el) {
+  const { modal, img } = getEls();
   if (!modal || !img) return;
 
+  // Build the conversation-wide navigation list from the message list
+  // the clicked image lives in (dm / group container, same scope).
+  navItems = collectNavItems(el);
+  navToken += 1;
+
+  const startIndex = navItems.findIndex((item) => item.el === el);
+  navIndex = startIndex >= 0 ? startIndex : 0;
+
   current = {
-    msgId: el.id.split('-').pop(), // same id-parsing approach as cleanupImageUrls()
+    msgId: el.id.split('-').pop(),
     scope: el.dataset.scope,
     filename: el.dataset.filename || 'download',
   };
@@ -107,9 +521,9 @@ export function openImageViewer(el) {
   panX = 0; panY = 0;
   img.style.transform = '';
   img.classList.remove('zoomed', 'panning');
-  img.src = blobUrl;
   img.alt = current.filename;
 
+  const { usernameEl, avatarSlot } = getEls();
   if (usernameEl) usernameEl.textContent = el.dataset.username || '';
   // The sender who uploaded the image, not the logged-in viewer —
   // reuses the same avatarHtml() used everywhere else in the app.
@@ -118,6 +532,28 @@ export function openImageViewer(el) {
     avatarSlot.innerHTML = userId
       ? avatarHtml(userId, el.dataset.username || '', 'chat-avatar', false, true)
       : '';
+  }
+
+  buildThumbStrip();
+  updateNavUi();
+
+  const blobUrl = el.dataset.blobUrl;
+  if (blobUrl) {
+    img.src = blobUrl;
+  } else {
+    // The clicked image hasn't finished loading yet — open anyway and
+    // fetch it through the shared cache path instead of refusing.
+    img.removeAttribute('src');
+    const item = navItems[navIndex];
+    if (item) {
+      showLoading();
+      ensureNavItemImage(item).then((loaded) => {
+        if (loaded) applyNavImage(loaded);
+        else showUnavailable();
+      });
+    } else {
+      showUnavailable();
+    }
   }
 
   modal.classList.add('active');
@@ -138,6 +574,24 @@ export function closeImageViewer() {
   // Keeps navigation history in sync no matter how the viewer was
   // closed — the X button, the backdrop, Escape, or Android Back.
   closeOverlay('image-viewer');
+
+  // Tear down the navigation strip: disconnect its lazy-load observer
+  // and drop the item list (its blob URLs are owned by the attachments
+  // cache, not by the viewer).
+  if (thumbObserver) {
+    thumbObserver.disconnect();
+    thumbObserver = null;
+  }
+  navItems = [];
+  navIndex = -1;
+  navToken += 1;
+  const strip = document.getElementById('image-viewer-thumbs');
+  if (strip) {
+    strip.replaceChildren();
+    strip.hidden = true;
+  }
+  hideUnavailable();
+  hideLoading();
 
   // Don't revoke the blob URL here — it's owned by the attachment
   // element (attachments.js revokes it on cleanup/reload), the
@@ -194,6 +648,8 @@ registerActions({
     if (!e.target.closest('[data-stop]')) closeImageViewer();
   },
   'open-image-viewer': (el) => openImageViewer(el),
+  'image-viewer-nav-prev': () => navigateViewer(-1),
+  'image-viewer-nav-next': () => navigateViewer(1),
 });
 
 // ---------------------------------------------------------------
@@ -246,15 +702,30 @@ registerActions({
     img.classList.remove('panning');
   }
 
+  // Single-pointer swipe navigation (only while not zoomed in): a
+  // horizontal drag of more than SWIPE_MIN_DRX px navigates prev/next
+  // instead of doing nothing (a pan only starts when zoomed, so an
+  // unzoomed drag would otherwise be inert). The pointer must stay
+  // mostly horizontal so vertical scrolling gestures never steal it.
+  const SWIPE_MIN_DRX = 48;
+  let swipeStartX = 0;
+  let swipeStartY = 0;
+  let swipePointerId = null;
+
   img.addEventListener('pointerdown', (e) => {
     activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     img.setPointerCapture(e.pointerId);
     panMoved = false;
 
+    swipePointerId = activePointers.size === 1 ? e.pointerId : null;
+    swipeStartX = e.clientX;
+    swipeStartY = e.clientY;
+
     if (activePointers.size === 2) {
       // Second finger just landed — a pan in progress (if any)
       // becomes a pinch instead.
       endPan();
+      swipePointerId = null;
       const [p1, p2] = [...activePointers.values()];
       isPinching = true;
       pinchStartDist = dist(p1, p2) || 1;
@@ -301,6 +772,18 @@ registerActions({
       activePointers.size === 1 && !isPinching &&
       activePointers.has(e.pointerId) && !panMoved;
 
+    // Swipe-to-navigate: only when not zoomed (a zoomed image must
+    // pan instead) and the gesture stayed mostly horizontal. Swipe
+    // right = previous, left = next, mirroring Telegram.
+    const wasSwipe =
+      swipePointerId === e.pointerId &&
+      !isPinching &&
+      scale <= 1.05 &&
+      Math.abs(e.clientX - swipeStartX) >= SWIPE_MIN_DRX &&
+      Math.abs(e.clientY - swipeStartY) * 2 < Math.abs(e.clientX - swipeStartX);
+
+    const wasSingleTapForSwipe = wasSingleTap && wasSwipe;
+
     activePointers.delete(e.pointerId);
     if (img.hasPointerCapture?.(e.pointerId)) {
       img.releasePointerCapture(e.pointerId);
@@ -327,9 +810,19 @@ registerActions({
 
     if (isPanning) endPan();
 
+    if (wasSwipe && navItems.length > 1) {
+      // A deliberate horizontal swipe: navigate, and consume the tap
+      // bookkeeping so the gesture doesn't also count as a tap.
+      lastTapTime = 0;
+      navigateViewer(
+        e.clientX > swipeStartX ? -1 : 1
+      );
+      return;
+    }
+
     // Double-tap / double-click: two quick, roughly-in-place single-
     // finger (or mouse) taps toggle zoom in and back out.
-    if (wasSingleTap) {
+    if (wasSingleTap && !wasSingleTapForSwipe) {
       const now = Date.now();
       const moved = Math.hypot(e.clientX - lastTapX, e.clientY - lastTapY);
       if (now - lastTapTime < DOUBLE_TAP_MS && moved < DOUBLE_TAP_SLOP) {
@@ -359,6 +852,28 @@ registerActions({
     img.classList.remove('panning');
   });
 
+  // A new src (navigation, or the first paint of an uncached image)
+  // changes the rendered dimensions, so the pan limits computed for
+  // the previous image are stale — recompute once the new image has
+  // decoded.
+  img.addEventListener('load', () => {
+    if (img.getAttribute('src')) {
+      updatePanLimits(img, stage);
+      panX = clamp(panX, -maxPanX, maxPanX);
+      panY = clamp(panY, -maxPanY, maxPanY);
+      applyTransform(img);
+    }
+  });
+
+  // A blob URL can go stale between opening the viewer and painting
+  // it (image deleted, conversation torn down, cache evicted). Show
+  // the unavailable state instead of a broken-image glyph.
+  img.addEventListener('error', () => {
+    if (img.getAttribute('src')) {
+      showUnavailable();
+    }
+  });
+
   // Wheel zoom (desktop). Up/scroll-up zooms in, down/scroll-out zooms
   // out, anchored on the centre like every other zoom step; pan stays
   // clamped inside the stage so zooming never strands blank space.
@@ -381,12 +896,24 @@ registerActions({
 
 })();
 
-// Escape-to-close, registered once — same pattern as the profile
-// card and confirm modal.
+// Escape-to-close and arrow-key navigation, registered once — same
+// pattern as the profile card and confirm modal.
 document.addEventListener('keydown', (e) => {
-  if (e.key !== 'Escape') return;
   const modal = document.getElementById('image-viewer');
-  if (modal && modal.classList.contains('active')) {
+  if (!modal || !modal.classList.contains('active')) return;
+
+  if (e.key === 'Escape') {
     closeImageViewer();
+    return;
+  }
+
+  if (navItems.length > 1) {
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      navigateViewer(-1);
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      navigateViewer(1);
+    }
   }
 });

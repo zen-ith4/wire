@@ -155,6 +155,17 @@
   isolation: isolate;
 
   /*
+   * Pointer-events based seeking (voice-message.js) needs the touch
+   * drag to stay with the player: without this the browser treats a
+   * finger drag across the waveform as a scroll of the chat list
+   * instead. user-select keeps a stray double-tap from selecting
+   * text.
+   */
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+
+  /*
    * This is the inactive/unplayed waveform color.
    * The played portion is handled separately by the canvas.
    */
@@ -813,6 +824,21 @@
   50% {
     opacity: 0.35;
   }
+}
+
+/*
+ * Live waveform while recording: a canvas driven by the mic's actual
+ * input level (see composer.js startWaveform). Fixed size so it fits
+ * the bar on the narrowest supported phone; the drawing is scaled for
+ * the display's pixel ratio.
+ */
+.composer-recording-wave{
+  flex: 0 0 auto;
+
+  display: block;
+
+  width: 72px;
+  height: 18px;
 }
 
 .composer-recording-stop {

@@ -861,61 +861,77 @@ export async function renderAudio(msg, scope, containerEl) {
   );
 
   // ====================================================
-  // SEEK (click / drag on the waveform bar)
+  // SEEK (tap / drag on the waveform bar)
+  //
+  // Pointer Events, not mouse events: a touch drag on the old
+  // mousedown/mousemove/mouseup triad never reached the player on
+  // phones — the browser treated the finger drag as a page scroll and
+  // only a bare tap (via the synthesized click) ever seeked. Pointer
+  // Events cover mouse, touch and pen with one code path, and
+  // setPointerCapture() keeps delivering moves even when the finger
+  // drifts off the bar or outside the player. `.audio-player-waveform`
+  // carries touch-action:none so the drag is never stolen by the
+  // surrounding scroll container.
   // ====================================================
 
   let scrubbing = false;
+  let scrubPointerId = null;
 
-  function onWindowMouseMove(e) {
-    if (!scrubbing) {
+  function endScrub(e) {
+    if (
+      !scrubbing ||
+      (e && e.pointerId !== scrubPointerId)
+    ) {
       return;
     }
 
-    seekToClientX(e.clientX);
-  }
-
-  function onWindowMouseUp() {
     scrubbing = false;
+    scrubPointerId = null;
 
-    window.removeEventListener(
-      'mousemove',
-      onWindowMouseMove
-    );
-
-    window.removeEventListener(
-      'mouseup',
-      onWindowMouseUp
-    );
+    if (waveform.hasPointerCapture?.(e.pointerId)) {
+      waveform.releasePointerCapture(e.pointerId);
+    }
   }
 
   waveform.addEventListener(
-    'mousedown',
+    'pointerdown',
     (e) => {
+      // Only the primary button starts a scrub; right/middle clicks
+      // keep their default behaviour.
+      if (
+        e.pointerType === 'mouse' &&
+        e.button !== 0
+      ) {
+        return;
+      }
+
       scrubbing = true;
+      scrubPointerId = e.pointerId;
 
-      seekToClientX(
-        e.clientX
-      );
-
-      window.addEventListener(
-        'mousemove',
-        onWindowMouseMove
-      );
-
-      window.addEventListener(
-        'mouseup',
-        onWindowMouseUp
-      );
+      waveform.setPointerCapture(e.pointerId);
+      seekToClientX(e.clientX);
     }
   );
 
   waveform.addEventListener(
-    'click',
+    'pointermove',
     (e) => {
-      seekToClientX(
-        e.clientX
-      );
+      if (!scrubbing || e.pointerId !== scrubPointerId) {
+        return;
+      }
+
+      seekToClientX(e.clientX);
     }
+  );
+
+  waveform.addEventListener(
+    'pointerup',
+    endScrub
+  );
+
+  waveform.addEventListener(
+    'pointercancel',
+    endScrub
   );
 
   // ====================================================

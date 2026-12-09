@@ -669,8 +669,21 @@ test('12 group voice: fake-mic record -> send -> receive -> play; server keeps n
   await alicePage.waitForSelector('#group-recording-bar.active', { timeout: 15000 });
   await alicePage.$eval('#group-recording-stop', (el) => el.click());
 
-  const before = await alicePage.$$eval('#group-messages .chat-msg', (e) => e.length);
-  await alicePage.waitForFunction((n0) => document.querySelectorAll('#group-messages .chat-msg').length > n0, { timeout: 60000 }, before);
+  // The optimistic send puts a `.chat-msg.own.pending-send` placeholder
+  // on screen immediately; the confirmed message REPLACES it in place,
+  // so the count of confirmed rows (`.chat-msg:not(.pending-send)`) is
+  // what must grow here.
+  const before = await alicePage.$$eval(
+    '#group-messages .chat-msg:not(.pending-send)',
+    (e) => e.length
+  );
+  await alicePage.waitForFunction(
+    (n0) =>
+      document.querySelectorAll('#group-messages .chat-msg:not(.pending-send)')
+        .length > n0,
+    { timeout: 60000 },
+    before
+  );
   await sleep(1000);
 
   await openGroupUi(bobPage, w.gid);

@@ -270,6 +270,23 @@ function iconForFile(
  *   guard. A hook that returns false (or throws) leaves the send on the
  *   normal text path.
  * @param {(message: object) => void} config.onMessage
+ *   Called with the server-confirmed message after a send succeeded.
+ *   When optimistic sending is enabled (see onSendStart), the second
+ *   argument is the pending-send key that produced this message — the
+ *   consumer uses it to swap the pending row for the real one.
+ * @param {(preview: object) => string|null} [config.onSendStart]
+ *   Optional optimistic-send hook. Called right before a send goes
+ *   out, with a description of what is about to be sent
+ *   (`{kind, text, files, replyToId}`); must return a unique key (any
+ *   truthy value) identifying this pending send, or null/falsy to opt
+ *   this send out of optimistic rendering entirely (the composer then
+ *   behaves exactly as it did before the hook existed). The consumer
+ *   renders its own "sending…" row for that key and, on success or
+ *   failure, is told via onMessage's second argument / onSendFailed.
+ * @param {(key: string, error: Error|null) => void} [config.onSendFailed]
+ *   Optional. Called when a send that started with onSendStart fails,
+ *   so the consumer can turn that pending row into a failed state with
+ *   a retry affordance. When omitted, failures fall back to a toast.
  * @param {{notifyTyping():void, stop():void}} config.typingEmitter
  * @param {() => boolean} [config.canSend]
  * @param {string} [config.inputAreaId]
@@ -312,6 +329,8 @@ export function createComposer(
     uploadHeaders,
     stageLongText,
     onMessage,
+    onSendStart,
+    onSendFailed,
     typingEmitter,
     canSend = () => true,
     inputAreaId,
@@ -356,6 +375,219 @@ export function createComposer(
   // text that is already in flight is the same message pressed twice.
   const sendsInFlight =
     new Set();
+
+  // ==========================================================
+  // OPTIMISTIC SENDS (pending-send bookkeeping)
+  // ==========================================================
+  //
+  // When the consumer supplies onSendStart (see config above), a send
+  // gets a pending key BEFORE anything goes on the wire: the consumer
+  // can put an optimistic "sending…" row in the message list
+  // immediately instead of waiting for the server round-trip. This map
+  // is the composer-side half of that handshake:
+  //
+  //   beginPendingSend(preview) -> key        (before the network)
+  //   onMessage(message, key)                  (success; consumer
+  //                                             swaps the pending row
+  //                                             for the real message)
+  //   onSendFailed(key, error)                 (failure; consumer
+  //                                             shows retry)
+  //   retryPendingSend(key)                    (user pressed retry)
+  //
+  // Entries live until their send settles. A send that never settles
+  // (page closed) just drops its entry — nothing is persisted, and the
+  // server never received anything, so dropping it is correct.
+
+  const pendingSends = new Map();
+
+  /**
+   * Registers a pending send and asks the consumer to draw its
+   * optimistic row. Returns the key the consumer handed back (or null
+   * when optimistic sending is not wired up / the hook threw — in both
+   * cases the send proceeds exactly as if the hook did not exist).
+   */
+  function beginPendingSend(preview) {
+    if (typeof onSendStart !== 'function') {
+      return null;
+    }
+
+    let key = null;
+
+    try {
+      key = onSendStart(preview) || null;
+    } catch (e) {
+      // The optimistic layer must never break an actual send.
+      debugText(
+        `onSendStart threw, falling back to non-optimistic send: ${
+          e?.message || String(e)
+        }`
+      );
+      return null;
+    }
+
+    if (key == null) {
+      return null;
+    }
+
+    pendingSends.set(key, {
+      key,
+      kind: preview?.kind || 'text',
+      text: preview?.text ?? '',
+      files: Array.isArray(preview?.files)
+        ? preview.files.slice()
+        : [],
+      replyToId: preview?.replyToId ?? null,
+      status: 'pending',
+    });
+
+    return key;
+  }
+
+  /** The send settled: drop the entry, no failure state left behind. */
+  function completePendingSend(key) {
+    pendingSends.delete(key);
+  }
+
+  /**
+   * Marks a pending send failed and tells the consumer (whose row
+   * becomes a "send failed — retry" row). Without an onSendFailed
+   * handler there is no pending row to fail — fall back to the toast
+   * the synchronous send paths used to show.
+   */
+  function failPendingSend(key, error) {
+    const entry =
+      key != null ? pendingSends.get(key) : null;
+
+    if (!entry) {
+      return;
+    }
+
+    entry.status = 'failed';
+    entry.error = error || null;
+
+    if (typeof onSendFailed === 'function') {
+      try {
+        onSendFailed(key, error || null);
+      } catch (e) {
+        debugText(
+          `onSendFailed threw: ${e?.message || String(e)}`
+        );
+      }
+    }
+  }
+
+  /**
+   * Re-runs a FAILED pending send with the exact payload that failed
+   * (text + reply target for text; the staged File for attachments and
+   * voice, re-encrypted via the same prepareUpload hook). Returns
+   * true when a retry was actually started.
+   */
+  async function retryPendingSend(key) {
+    const entry =
+      pendingSends.get(key);
+
+    if (!entry || entry.status !== 'failed') {
+      return false;
+    }
+
+    entry.status = 'pending';
+    entry.error = null;
+
+    try {
+      if (entry.kind === 'text') {
+        await retryTextSend(entry);
+        return true;
+      }
+
+      return await retryFileSend(entry);
+    } catch (e) {
+      // The text path can throw before any network call; the file
+      // path's upload failure already failed the entry inside
+      // uploadStagedFile()'s catch, so only fail rows still pending.
+      if (entry.status === 'pending') {
+        failPendingSend(key, e);
+      }
+      return false;
+    }
+  }
+
+  async function retryTextSend(entry) {
+    const textBody =
+      await buildTextBody(
+        entry.text,
+        entry.replyToId
+      );
+
+    const message =
+      await api(
+        sendTextUrl,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type':
+              'application/json',
+          },
+          body:
+            JSON.stringify({
+              ...textBody,
+              reply_to_id:
+                entry.replyToId,
+            }),
+        }
+      );
+
+    completePendingSend(
+      entry.key
+    );
+    onMessage(
+      message,
+      entry.key
+    );
+  }
+
+  async function retryFileSend(entry) {
+    const file =
+      entry.files[0];
+
+    if (!file || !file.file) {
+      throw new Error(
+        'Nothing left to retry — the file is gone'
+      );
+    }
+
+    // Same staged-item shape uploadStagedFile() expects, so the retry
+    // reuses the exact upload path (prepareUpload re-encrypts, progress
+    // bookkeeping is harmless on a detached item). The pending key is
+    // passed through so a failure marks THIS pending row failed
+    // (failPendingSend runs inside uploadStagedFile's catch).
+    const item = {
+      file: file.file,
+      key: `retry-${entry.key}`,
+      status: 'uploading',
+      progress: 0,
+      error: null,
+    };
+
+    const result =
+      await uploadStagedFile(
+        item,
+        entry.kind === 'attachment'
+          ? entry.text
+          : '',
+        entry.replyToId,
+        entry.key,
+        entry.kind === 'voice'
+      );
+
+    if (result && result.ok) {
+      completePendingSend(
+        entry.key
+      );
+    }
+    // Failure path: uploadStagedFile already called
+    // failPendingSend(key, error) — rethrowing here would fail the
+    // pending row twice, so just stop.
+  }
 
   // ==========================================================
   // INPUT
@@ -2543,7 +2775,9 @@ export function createComposer(
   async function uploadStagedFile(
     item,
     caption,
-    replyToId
+    replyToId,
+    pendingKey = null,
+    isVoice = false
   ) {
     item.progress =
       0;
@@ -2559,8 +2793,7 @@ export function createComposer(
                 item.file,
               caption:
                 caption || '',
-              isVoice:
-                false,
+              isVoice,
               // STEP 2A D4: the reply target is bound into the meta/caption
               // AAD, so the hook needs it. Additive: a hook that ignores the
               // extra argument (groups) is unaffected.
@@ -2586,6 +2819,11 @@ export function createComposer(
             value
           );
         }
+      } else if (isVoice) {
+        form.append(
+          'is_voice_message',
+          '1'
+        );
       } else if (caption) {
         form.append(
           'content',
@@ -2637,7 +2875,8 @@ export function createComposer(
       );
 
       onMessage(
-        message
+        message,
+        pendingKey
       );
 
       debugInputState(
@@ -2676,17 +2915,30 @@ export function createComposer(
         e.message ||
         'Upload failed';
 
-      showToast(
-        `${item.file.name}: ${item.error}`,
-        'error'
-      );
+      // With optimistic sends wired up, the failed send has a visible
+      // failed row with its own retry — the toast would be a second,
+      // worse signal. Without the hook, keep the toast (old behaviour).
+      if (pendingKey != null) {
+        failPendingSend(
+          pendingKey,
+          e
+        );
+      } else {
+        showToast(
+          `${item.file.name}: ${item.error}`,
+          'error'
+        );
+      }
 
       return {
         ok:
           false,
 
         key:
-          item.key
+          item.key,
+
+        error:
+          item.error
       };
     }
   }
@@ -2917,10 +3169,21 @@ export function createComposer(
         ? currentReply.id
         : null;
 
+    // Captured BEFORE clearReply() runs below: the optimistic row shows
+    // the reply quote the confirmed row will render, so it looks like
+    // the message it is about to become instead of appearing without
+    // context and gaining its quote on the swap.
+    const replyPreview = currentReply;
+
     if (
       filesToSend.length ===
       0
     ) {
+      // Optimistic row for this send (null when the consumer has not
+      // opted in). Declared OUTSIDE the try so the catch below can
+      // fail it.
+      let pendingKey = null;
+
       try {
         debugInputState(
           inputId,
@@ -2941,6 +3204,18 @@ export function createComposer(
         debugText(
           'TEXT SEND: API START'
         );
+
+        // Registered BEFORE the request goes out so the optimistic row
+        // is on screen while the request is in flight; settled below
+        // (swapped for the real message / flipped to failed).
+        pendingKey =
+          beginPendingSend({
+            kind: 'text',
+            text: content,
+            files: [],
+            replyToId,
+            reply: replyPreview,
+          });
 
         const message =
           await api(
@@ -3008,7 +3283,12 @@ export function createComposer(
           getInput();
 
         onMessage(
-          message
+          message,
+          pendingKey
+        );
+
+        completePendingSend(
+          pendingKey
         );
 
         const nodeAfterMessage =
@@ -3037,10 +3317,19 @@ export function createComposer(
           `TEXT SEND: ERROR | ${e?.message || String(e)}`
         );
 
-        showToast(
-          e.message,
-          'error'
-        );
+        if (pendingKey != null) {
+          // Optimistic row exists: the row itself becomes the failure
+          // surface (failed state + retry), so no toast on top of it.
+          failPendingSend(
+            pendingKey,
+            e
+          );
+        } else {
+          showToast(
+            e.message,
+            'error'
+          );
+        }
       }
 
       return;
@@ -3087,6 +3376,27 @@ export function createComposer(
       `ATTACHMENT SEND: uploads START | count=${filesToSend.length}`
     );
 
+    // One optimistic row per file: each upload settles independently
+    // (one file failing must not drag the others' rows into a failed
+    // state), and each gets its own pending key so onMessage/onSendFailed
+    // can reconcile file by file.
+    const pendingKeys =
+      filesToSend.map(
+        (item, i) =>
+          beginPendingSend({
+            kind: 'attachment',
+            // The caption rides on the first file's row (the server
+            // attaches it to the first file's message too).
+            text:
+              i === 0 ? content : '',
+            replyToId:
+              i === 0 ? replyToId : null,
+            reply:
+              i === 0 ? replyPreview : null,
+            files: [item],
+          })
+      );
+
     const results =
       await Promise.allSettled(
         filesToSend.map(
@@ -3100,7 +3410,9 @@ export function createComposer(
 
               i === 0
                 ? replyToId
-                : null
+                : null,
+
+              pendingKeys[i]
             )
         )
       );
@@ -3151,6 +3463,40 @@ export function createComposer(
       );
 
     renderStaging();
+
+    // With optimistic rows in play, a failed upload already has its
+    // failed row (with retry) in the conversation — dropping the file
+    // from staging too stops it being resent a second time by hand.
+    // Without optimistic rows the old behaviour stands: failed files
+    // stay in the staging area with their error chip.
+    if (
+      pendingKeys.some(
+        k => k != null
+      )
+    ) {
+      const failedKeysWithPending =
+        filesToSend
+          .filter(
+            (item, i) =>
+              failedKeys.has(item.key) &&
+              pendingKeys[i] != null
+          )
+          .map(
+            item => item.key
+          );
+
+      if (failedKeysWithPending.length) {
+        staged =
+          staged.filter(
+            item =>
+              !failedKeysWithPending.includes(
+                item.key
+              )
+          );
+
+        renderStaging();
+      }
+    }
 
     debugInputState(
       inputId,
@@ -3278,6 +3624,14 @@ export function createComposer(
       );
     }
 
+    // The live waveform lives inside the recording indicator and is
+    // only meaningful while a recording is actually running.
+    if (active) {
+      startWaveform();
+    } else {
+      stopWaveform();
+    }
+
     if (
       !active &&
       timeEl
@@ -3285,6 +3639,138 @@ export function createComposer(
       timeEl.textContent =
         '0:00';
     }
+  }
+
+  // ==========================================================
+  // LIVE RECORDING WAVEFORM
+  // ==========================================================
+  //
+  // A rolling bar display driven by the recorder's analyser tap
+  // (onLevel, ~11 samples/sec) — the bars are the actual mic input,
+  // not a canned animation. Silent input shows a flat, faint baseline
+  // so the meter still reads as "alive but quiet"; browsers without
+  // Web Audio never fire onLevel, and the indicator simply keeps its
+  // original dot + timer.
+
+  const WAVE_BAR_COUNT = 24;
+  const WAVE_CSS_WIDTH = 72;
+  const WAVE_CSS_HEIGHT = 18;
+
+  let waveCanvas = null;
+  let waveCtx = null;
+  let waveDpr = 1;
+  let waveBars = [];
+  let waveColor = 'rgb(198,120,120)';
+
+  function startWaveform() {
+    stopWaveform();
+
+    const { bar } = getRecordingEls();
+    if (!bar) return;
+
+    const indicator = bar.querySelector('.composer-recording-indicator');
+    if (!indicator) return;
+
+    const dot = indicator.querySelector('.composer-recording-dot');
+    const dotColor = dot
+      ? getComputedStyle(dot).backgroundColor
+      : '';
+    waveColor =
+      dotColor && dotColor !== 'transparent'
+        ? dotColor
+        : 'rgb(198,120,120)';
+
+    waveDpr = Math.min(window.devicePixelRatio || 1, 2);
+    waveBars = new Array(WAVE_BAR_COUNT).fill(0);
+
+    // The canvas is created lazily on the first level sample, not here:
+    // browsers without Web Audio never fire onLevel, and an empty canvas
+    // would still reserve its 72px in the indicator's flex layout — the
+    // fallback should look exactly like the pre-waveform UI (dot + timer).
+  }
+
+  function stopWaveform() {
+    if (waveCanvas) {
+      waveCanvas.remove();
+    }
+    waveCanvas = null;
+    waveCtx = null;
+    waveBars = [];
+  }
+
+  function pushWaveLevel(level) {
+    // No live meter running (stopped, or no Web Audio): nothing to draw.
+    if (!waveBars.length) return;
+
+    waveBars.shift();
+    waveBars.push(
+      Math.max(0, Math.min(1, Number(level) || 0))
+    );
+
+    ensureWaveCanvas();
+    drawWaveform();
+  }
+
+  function ensureWaveCanvas() {
+    if (waveCanvas) return;
+
+    const { bar } = getRecordingEls();
+    const indicator =
+      bar && bar.querySelector('.composer-recording-indicator');
+    if (!indicator) return;
+
+    const canvas = document.createElement('canvas');
+    canvas.className = 'composer-recording-wave';
+    canvas.setAttribute('aria-hidden', 'true');
+    canvas.width = Math.round(WAVE_CSS_WIDTH * waveDpr);
+    canvas.height = Math.round(WAVE_CSS_HEIGHT * waveDpr);
+    canvas.style.width = `${WAVE_CSS_WIDTH}px`;
+    canvas.style.height = `${WAVE_CSS_HEIGHT}px`;
+
+    indicator.insertBefore(
+      canvas,
+      indicator.querySelector('.composer-recording-time') || null
+    );
+
+    waveCanvas = canvas;
+    waveCtx = canvas.getContext('2d');
+  }
+
+  function drawWaveform() {
+    if (!waveCanvas || !waveCtx) return;
+
+    const w = waveCanvas.width;
+    const h = waveCanvas.height;
+
+    waveCtx.clearRect(0, 0, w, h);
+
+    const gap = 2 * waveDpr;
+    const barW = Math.max(
+      waveDpr,
+      (w - gap * (WAVE_BAR_COUNT - 1)) / WAVE_BAR_COUNT
+    );
+    const maxH = h - 2 * waveDpr;
+    const radius = Math.min(2 * waveDpr, barW / 2);
+
+    for (let i = 0; i < WAVE_BAR_COUNT; i += 1) {
+      const lvl = waveBars[i] || 0;
+      const barH = Math.max(2 * waveDpr, lvl * maxH);
+      const x = i * (barW + gap);
+      const y = (h - barH) / 2;
+
+      waveCtx.fillStyle = waveColor;
+      waveCtx.globalAlpha = 0.35 + 0.65 * lvl;
+
+      if (typeof waveCtx.roundRect === 'function') {
+        waveCtx.beginPath();
+        waveCtx.roundRect(x, y, barW, barH, radius);
+        waveCtx.fill();
+      } else {
+        waveCtx.fillRect(x, y, barW, barH);
+      }
+    }
+
+    waveCtx.globalAlpha = 1;
   }
 
   async function startRecording() {
@@ -3328,6 +3814,14 @@ export function createComposer(
             );
 
             finishRecording();
+          },
+
+        // Live waveform: the recorder samples the mic ~11x/sec and
+        // hands each level (0..1) here; the canvas redraws from a
+        // rolling window. No Web Audio API -> no callback -> no waveform.
+        onLevel:
+          (level) => {
+            pushWaveLevel(level);
           }
       });
 
@@ -3439,7 +3933,24 @@ export function createComposer(
         ? currentReply.id
         : null;
 
+    // See sendOnce(): captured before clearReply() so the optimistic
+    // row can show the reply quote the confirmed row will render.
+    const replyPreview = currentReply;
+
     clearReply();
+
+    // Optimistic row for the voice message (null when the consumer
+    // hasn't opted in). The recording is already in hand, so the row
+    // can show immediately; the retry path re-uploads the same File
+    // via uploadStagedFile with isVoice=true.
+    const pendingKey =
+      beginPendingSend({
+        kind: 'voice',
+        text: '',
+        replyToId,
+        reply: replyPreview,
+        files: [{ file }],
+      });
 
     try {
       const form =
@@ -3503,15 +4014,29 @@ export function createComposer(
         );
 
       onMessage(
-        message
+        message,
+        pendingKey
+      );
+
+      completePendingSend(
+        pendingKey
       );
 
     } catch (e) {
-      showToast(
-        e?.message ||
-          'Failed to send voice message',
-        'error'
-      );
+      if (pendingKey != null) {
+        // The pending row becomes the failure surface (failed state +
+        // retry); no toast on top of it.
+        failPendingSend(
+          pendingKey,
+          e
+        );
+      } else {
+        showToast(
+          e?.message ||
+            'Failed to send voice message',
+          'error'
+        );
+      }
     }
   }
 
@@ -3565,6 +4090,17 @@ export function createComposer(
     debug(
       'DESTROY'
     );
+
+    // Pending sends whose row is gone with this conversation's view:
+    // the map must not outlive the composer that handed out its keys.
+    // Sends still in flight finish on their own — their callbacks
+    // (onMessage/onSendFailed) reach the consumer, which drops keys
+    // it no longer has rows for and falls back to the plain path.
+    pendingSends.clear();
+
+    // The waveform canvas belongs to this composer's DOM; drop it
+    // before the (possibly destroyed) recording bar goes away.
+    stopWaveform();
 
     if (activeRecorder) {
       const recorder =
@@ -3627,6 +4163,9 @@ export function createComposer(
     removeFile,
     clearStaged,
     send,
+    // Optimistic-send support: retry a failed pending send by its key
+    // (the consumer renders the retry affordance on the pending row).
+    retryPendingSend,
     setReplyTo,
     clearReply,
     setEditMessage,

@@ -158,7 +158,7 @@
   background:rgb(var(--indigo));border:0;color:var(--accent-contrast);cursor:pointer;
   transition:background var(--ease-fast),transform var(--motion-fast) var(--motion-ease);
 }
-.fa-play:hover:not(:disabled){background:#87879C;color:#fff;}
+.fa-play:hover:not(:disabled){background:var(--btn-primary-hover);color:#fff;}
 .fa-play:active:not(:disabled){transform:scale(.96);}
 .fa-play:disabled{opacity:.6;cursor:default;}
 .fa-play svg{width:26px;height:26px;}

@@ -49,6 +49,10 @@ import { copyText } from '../files/links.js';
 import { buildReplyQuoteHtml, buildReplyPreview } from './reply.js';
 import { setMessageAccent } from './message-accent.js';
 import {
+    buildPendingSendRow,
+    setPendingSendState,
+} from './pending-send.js';
+import {
     cleanupImageUrls,
     revokeAttachmentImage,
 } from '../media/attachments.js';
@@ -548,13 +552,105 @@ export function createMessageThread(config) {
     // Ids currently being decrypted, so the same message arriving twice
     // at once (socket event + syncSince after a reconnect) is rendered
     // once. cache.ids is only updated AFTER the async decrypt, so it
-    // alone cannot guard that window.
-    const inflight = new Set();
+    // alone cannot guard that window. A Map of the in-flight promise so
+    // a second arrival can AWAIT the first instead of silently
+    // dropping out — optimistic sends rely on that await.
+    const inflight = new Map();
     // Live messages that arrive before the first loadRecent() finished.
     const earlyLive = [];
 
-    async function addLiveMessage(rawMsg) {
-        if (cache.ids.has(rawMsg.id) || inflight.has(rawMsg.id)) return;
+    // Optimistic "sending…" placeholder rows, keyed by the composer's
+    // pending-send key (see chat/pending-send.js). DOM-only — these
+    // never enter `cache` — replaced in place when the server confirms
+    // the send, or flipped to a retry affordance when it fails.
+    const pendingSends = new Map();
+    let pendingSendSeq = 0;
+
+    function renderPendingSend(preview) {
+        const el = container();
+        if (!el || !isMounted()) return null;
+
+        pendingSendSeq += 1;
+        const key = `group-pending-${scope}-${pendingSendSeq}-${Date.now()}`;
+
+        const row = buildPendingSendRow({
+            key,
+            preview,
+            scope,
+            currentUser: getCurrentUser(),
+        });
+
+        el.querySelector('.empty-state')?.remove();
+        el.appendChild(row);
+        el.scrollTop = el.scrollHeight;
+        cache.atBottom = true;
+        pendingSends.set(key, row);
+        return key;
+    }
+
+    function markPendingSendFailed(key) {
+        const row = pendingSends.get(key);
+        if (!row) return;
+
+        setPendingSendState(row, 'failed', () => {
+            if (!row.isConnected) return;
+            setPendingSendState(row, 'sending');
+            Promise.resolve(
+                getComposer()?.retryPendingSend?.(key)
+            ).then((started) => {
+                if (!started && pendingSends.get(key) === row) {
+                    markPendingSendFailed(key);
+                }
+            });
+        });
+    }
+
+    /**
+     * Swap a pending "sending…" row for the confirmed message, rendering
+     * it AT the placeholder's position so a batch of sends whose
+     * server confirmations land out of order still comes back in the
+     * order they were sent. Called from the composer's onMessage hook
+     * with the pending key it handed out.
+     */
+    async function resolvePendingSend(key, rawMsg) {
+        const row = pendingSends.get(key);
+        pendingSends.delete(key);
+        if (!row) return;
+
+        const el = container();
+        if (!el || !isMounted() || !row.isConnected) {
+            // This thread is not on screen (or was rebuilt while the
+            // send was in flight): take the ordinary arrival path.
+            row.remove();
+            await addLiveMessage(rawMsg);
+            return;
+        }
+
+        if (cache.ids.has(rawMsg.id)) {
+            // The socket echo beat the HTTP response to rendering the
+            // real row — the placeholder is now redundant.
+            row.remove();
+            return;
+        }
+
+        try {
+            await addLiveMessage(rawMsg, { anchorEl: row });
+        } catch (e) {
+            console.error(
+                `[thread:${scope}] optimistic swap failed for message ${rawMsg.id}:`,
+                e
+            );
+        } finally {
+            // Whatever happened (a concurrent delivery rendered the
+            // row elsewhere, decrypt failed with no placeholder…), the
+            // placeholder must not stay stuck on "Sending…".
+            if (row.isConnected) row.remove();
+        }
+    }
+
+    async function addLiveMessage(rawMsg, opts = {}) {
+        const id = rawMsg.id;
+        if (cache.ids.has(id)) return;
         noteSeen(rawMsg.timestamp);
 
         if (!cache.initialized) {
@@ -562,15 +658,20 @@ export function createMessageThread(config) {
             return;
         }
 
-        inflight.add(rawMsg.id);
-        try {
-            await addLiveMessageInner(rawMsg);
-        } finally {
-            inflight.delete(rawMsg.id);
+        let running = inflight.get(id);
+        if (!running) {
+            running = addLiveMessageInner(
+                rawMsg,
+                opts.anchorEl ?? null
+            ).finally(() => {
+                inflight.delete(id);
+            });
+            inflight.set(id, running);
         }
+        await running;
     }
 
-    async function addLiveMessageInner(rawMsg) {
+    async function addLiveMessageInner(rawMsg, anchorEl) {
         let decorated = null;
         let placeholder = null;
 
@@ -613,16 +714,50 @@ export function createMessageThread(config) {
 
         const node = buildMessageEl(finalMsg);
         node.classList.add('msg-enter');
-        el.appendChild(node);
+        if (
+            anchorEl &&
+            anchorEl.isConnected &&
+            anchorEl.parentElement === el
+        ) {
+            // Optimistic-send swap: land the confirmed message exactly
+            // where its "sending…" placeholder was, so confirmations
+            // arriving out of order keep send order.
+            el.insertBefore(node, anchorEl);
+            anchorEl.remove();
+        } else {
+            el.appendChild(node);
+        }
         relayout();
         notifyRendered([[finalMsg, node]]);
 
         const currentUser = getCurrentUser();
         const isOwn = decorated && Number(getSenderId(decorated)) === Number(currentUser?.id);
 
+        // One's own message always lands at the bottom — but a send's
+        // composer clears its staged chips/input after onMessage()
+        // resolves, so the container grows a beat after this append.
+        // Re-measure on the second frame so the scroll lands on the
+        // true bottom instead of short of the fold by the composer's
+        // post-send shrink. Received messages keep the synchronous
+        // scroll: wasAtBottom is the reader's own position and must
+        // not be overridden.
+        const pinToBottom = () => {
+          if (!isMounted()) return;
+          const live = container();
+          if (!live || !live.querySelector(`.chat-msg[data-msg-id="${finalMsg.id}"]`)) return;
+          live.scrollTop = live.scrollHeight;
+          cache.atBottom = true;
+        };
+
         if (cache.atBottom || isOwn) {
-            el.scrollTop = el.scrollHeight;
-            cache.atBottom = true;
+            if (isOwn) {
+                requestAnimationFrame(() => {
+                    requestAnimationFrame(pinToBottom);
+                });
+            } else {
+                el.scrollTop = el.scrollHeight;
+                cache.atBottom = true;
+            }
         }
     }
 
@@ -737,6 +872,15 @@ export function createMessageThread(config) {
             cache.scrollTop = scrollTop;
         },
 
+        // ---------- Optimistic sends ----------
+        // Driven by the composer's onSendStart/onSendFailed hooks and
+        // its onMessage hook (see chat/pending-send.js for the row
+        // itself). These live on the instance so the group composer
+        // (created per open group) can reach them through getComposer.
+        renderPendingSend,
+        markPendingSendFailed,
+        resolvePendingSend,
+
         replyTo(id) {
             const msg = cache.byId.get(id);
             const composer = getComposer();
@@ -809,6 +953,11 @@ export function createMessageThread(config) {
             // mounted right now needs its blob: URL revoked before
             // this thread's DOM goes away for good.
             revokeMediaPlayerBlobUrls(container());
+            // Optimistic rows belong to this thread's DOM, which goes
+            // away with the container; sends still in flight complete
+            // server-side and land in the cache when the thread is
+            // reopened.
+            pendingSends.clear();
             if (registry.get(scope) === instance) registry.delete(scope);
         },
     };

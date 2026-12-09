@@ -204,7 +204,7 @@
 
 /* ---------- Validation Error ---------- */
 .field-error{
-  color:#D6A3A3;
+  color:var(--error-text);
   font-size:calc(12.5px * var(--wire-font-scale));
   line-height:1.4;
   min-height:16px;
@@ -327,7 +327,7 @@
 }
 
 .remote-error-card h1{
-  color:#E0A0A0;
+  color:var(--error-text);
 }
 
 .remote-error-card p.hint{

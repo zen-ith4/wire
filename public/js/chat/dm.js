@@ -61,6 +61,10 @@ import { getCurrentUser } from '../core/auth.js';
 import { claimRender } from '../core/view-session.js';
 import { showConfirm } from '../ui/confirm.js';
 import { openEmojiPicker } from '../ui/emoji-picker.js';
+import {
+  buildPendingSendRow,
+  setPendingSendState,
+} from './pending-send.js';
 import { renderReactionsRow, reactButtonHtml, onReactionsUpdated } from './reactions.js';
 import { isEmojiPickerOpen } from '../ui/emoji-picker.js';
 import {
@@ -133,6 +137,14 @@ let dmEntry = null;
 let dmEditingReplyToId = null;
 let dmComposer = null;
 const dmConvMap = new Map();
+
+// Optimistic-send placeholder rows ("sending…"), keyed by the
+// composer's pending-send key. DOM-only — these rows never enter
+// dmCache — and cleared whenever the conversation is torn down, so a
+// stale key can never point at a row from another conversation. See
+// chat/pending-send.js for the row itself.
+const dmPendingSends = new Map();
+let dmPendingSendSeq = 0;
 
 // Last conversation list, previews already decrypted. A tab switch
 // paints from this synchronously and refreshes in the background
@@ -208,11 +220,85 @@ function getOrCreateDmCacheEntry(peerId, username) {
   return entry;
 }
 
+// ---------- Optimistic sends ----------
+//
+// A send shows an optimistic "sending…" row the moment it leaves (the
+// composer's onSendStart hook), swapped for the real message when the
+// server confirms it and flipped to a retry affordance when it fails.
+// The rows are keyed by the composer's pending-send key and live only
+// in the DOM — dmCache stays the single source of truth for real
+// messages. See chat/pending-send.js for the row itself.
+
+function findPendingDmRow(key) {
+  return dmPendingSends.get(String(key)) || null;
+}
+
+function dropPendingDmRow(key) {
+  const row = findPendingDmRow(key);
+  dmPendingSends.delete(String(key));
+  if (row) row.remove();
+}
+
+function markDmPendingSendFailed(key) {
+  const row = findPendingDmRow(key);
+  if (!row) return;
+
+  setPendingSendState(row, 'failed', () => {
+    if (!row.isConnected) return;
+    setPendingSendState(row, 'sending');
+    Promise.resolve(
+      dmComposer?.retryPendingSend?.(String(key))
+    ).then((started) => {
+      if (!started && dmPendingSends.get(String(key)) === row) {
+        markDmPendingSendFailed(key);
+      }
+    });
+  });
+}
+
+function renderPendingDmSend(preview) {
+  const container = document.getElementById('dm-messages');
+  if (!container) return null;
+
+  const currentUser = getCurrentUser();
+  if (!currentUser) return null;
+
+  dmPendingSendSeq += 1;
+  const key = `dm-pending-${dmPendingSendSeq}-${Date.now()}`;
+
+  const row = buildPendingSendRow({
+    key,
+    preview,
+    scope: 'dm',
+    currentUser,
+  });
+
+  const emptyEl = container.querySelector('.empty-state');
+  if (emptyEl) container.innerHTML = '';
+
+  container.appendChild(row);
+  container.scrollTop = container.scrollHeight;
+  if (dmEntry) dmEntry.atBottom = true;
+  refreshJumpToLatestButton();
+
+  dmPendingSends.set(key, row);
+  return key;
+}
+
+// The message row directly above `el`, skipping date dividers and
+// optimistic placeholder rows — used to work out what a message being
+// inserted mid-list groups with.
+function previousMessageRow(el) {
+  let n = el.previousElementSibling;
+  while (n && n.dataset?.msgId == null) n = n.previousElementSibling;
+  return n;
+}
+
 // ---------- Message identity ----------
-// A DM's identity is its server row id. The composer never draws a row before
-// the server has confirmed it, so there is no client-side temporary id to
-// reconcile - but the SAME row still reaches this cache along independent
-// paths:
+// A DM's identity is its server row id. Optimistic "sending…" rows
+// (see the pending-send helpers above) are DOM-only placeholders keyed
+// by the composer's pending-send key — they never enter this cache —
+// but the SAME server row still reaches it along independent paths:
 //   - the composer's own HTTP response AND the socket echo of that send
 //     (emitNewDirectMessage fans out to the sender's room as well);
 //   - a live push that arrived before the thread was ever opened, and then
@@ -968,6 +1054,16 @@ export function destroyDmComposer() {
     dmComposer.destroy();
     dmComposer = null;
   }
+
+  // Pending "sending…" rows belong to the conversation being torn
+  // down: drop them from the map (a retry click can no longer resolve
+  // against a destroyed composer) and from the DOM. Sends still in
+  // flight complete on their own and land in the cache — the next
+  // visit to this conversation shows the real messages.
+  dmPendingSends.clear();
+  document
+    .querySelectorAll('#dm-messages .chat-msg[data-pending-key]')
+    .forEach((el) => el.remove());
 
   // Navigating away: audio/video/voice players own decrypted blob URLs.
   revokeMediaPlayerBlobUrls(document.getElementById('dm-messages'));
@@ -1932,6 +2028,14 @@ thread.innerHTML = `
 
   if (dmComposer) dmComposer.destroy();
 
+  // A previous conversation's optimistic rows die with its container
+  // (rebuilt below); clear their bookkeeping so a late-arriving
+  // confirmation for them can't match a stale key.
+  dmPendingSends.clear();
+  document
+    .querySelectorAll('#dm-messages .chat-msg[data-pending-key]')
+    .forEach((el) => el.remove());
+
   dmComposer = createComposer({
     inputId: 'dm-input',
     fileInputId: 'dm-file-input',
@@ -2008,8 +2112,22 @@ thread.innerHTML = `
 
       return true;
     },
-    onMessage: (message) => {
-      addDmMessage(message);
+    // ---------- Optimistic sending ----------
+    // A "sending…" row goes up before the request leaves (onSendStart);
+    // onMessage swaps it for the real message in place, onSendFailed
+    // flips it to a retry affordance, and retryPendingSend re-runs the
+    // failed send with the exact payload that failed.
+    onSendStart: (preview) => renderPendingDmSend(preview),
+    onSendFailed: (key) => {
+      markDmPendingSendFailed(key);
+    },
+    onMessage: (message, pendingKey) => {
+      addDmMessage(
+        message,
+        pendingKey != null
+          ? { replacePendingKey: pendingKey }
+          : {}
+      );
       // The composer only calls onMessage after the send succeeded
       // (text, file and voice paths alike), so a failed send never
       // reaches this line.
@@ -2874,7 +2992,7 @@ function bindDmMessageActions(container) {
 // Reached for every live row: the Socket.IO 'new-dm-message' event, the
 // composer's own successful send, and held rows released after a key accept.
 // One row id is processed once at a time (see dmIncoming above).
-export async function addDmMessage(msg) {
+export async function addDmMessage(msg, opts = {}) {
   const currentUser = getCurrentUser();
   if (!currentUser || !msg) return;
 
@@ -2888,12 +3006,25 @@ export async function addDmMessage(msg) {
     return;
   }
 
+  // Optimistic-send swap: when this message was the confirmation of an
+  // optimistic "sending…" row, that row's key comes in here so the
+  // placeholder can be replaced in place (send order preserved) instead
+  // of the message landing at the bottom next to it.
+  const replacePendingKey =
+    opts.replacePendingKey != null
+      ? String(opts.replacePendingKey)
+      : null;
+
   // The other delivery of this row is already being processed: wait for it
   // instead of decrypting and inserting the same message a second time.
   const incomingKey = `${peerId}:${msg.id}`;
   const running = dmIncoming.get(incomingKey);
   if (running) {
     await running;
+    // The winning delivery may have been the socket echo (no pending
+    // key of its own) — either way, the row this call represents is
+    // on screen and the placeholder has to go.
+    if (replacePendingKey) dropPendingDmRow(replacePendingKey);
     return;
   }
 
@@ -2909,7 +3040,13 @@ export async function addDmMessage(msg) {
       dmActivePeer?.id === peerId ? dmActivePeer.username : undefined
     );
 
-    if (entry.ids.has(msg.id)) return;
+    if (entry.ids.has(msg.id)) {
+      // Duplicate arrival — typically the socket echo beating the HTTP
+      // response. The real row is already on screen; the only thing left
+      // to do is drop the optimistic row this message replaced.
+      if (replacePendingKey) dropPendingDmRow(replacePendingKey);
+      return;
+    }
 
     let decrypted;
     try {
@@ -2944,8 +3081,14 @@ export async function addDmMessage(msg) {
           const emptyEl = container.querySelector('.empty-state');
           if (emptyEl) container.innerHTML = '';
 
+          // This message failed to decrypt — the optimistic row for
+          // it must not stay stuck on "Sending…".
+          if (replacePendingKey) dropPendingDmRow(replacePendingKey);
+
           container.appendChild(errorEl);
         }
+      } else if (replacePendingKey) {
+        dropPendingDmRow(replacePendingKey);
       }
 
       return;
@@ -2954,6 +3097,7 @@ export async function addDmMessage(msg) {
     // Held by the key-change guard: the raw row is kept in dm-key-trust.js and
     // released once the user accepts the new key, so nothing is lost.
     if (decrypted === null) {
+      if (replacePendingKey) dropPendingDmRow(replacePendingKey);
       return;
     }
 
@@ -2964,7 +3108,10 @@ export async function addDmMessage(msg) {
     // very row into the cache while it was being decrypted. It is the same
     // message, already accounted for (and already drawn, if the thread is open)
     // - inserting it again is exactly the duplicate this guards against.
-    if (entry.ids.has(msg.id)) return;
+    if (entry.ids.has(msg.id)) {
+      if (replacePendingKey) dropPendingDmRow(replacePendingKey);
+      return;
+    }
 
     putDmMessage(entry, decrypted);
 
@@ -3021,7 +3168,10 @@ export async function addDmMessage(msg) {
     const container = document.getElementById('dm-messages');
     if (!container) return;
 
-    if (container.querySelector(`.chat-msg[data-msg-id="${msg.id}"]`)) return;
+    if (container.querySelector(`.chat-msg[data-msg-id="${msg.id}"]`)) {
+      if (replacePendingKey) dropPendingDmRow(replacePendingKey);
+      return;
+    }
 
     const el = buildDmMessageEl(decrypted, currentUser);
     // New-message entrance — only for a message arriving/sent live
@@ -3038,20 +3188,77 @@ export async function addDmMessage(msg) {
         ? entry.messages[entry.messages.length - 2]
         : null;
     const lastEl = container.lastElementChild;
-    createLayoutBuilder(container, {
-      prevMsg,
-      prevEl:
-        lastEl && prevMsg && lastEl.dataset?.msgId === String(prevMsg.id)
-          ? lastEl
-          : null,
-      boundaryId: null,
-      myId: currentUserId()
-    }).add(decrypted, el);
+
+    // Optimistic-send swap: the confirmed message replaces its
+    // "sending…" placeholder IN PLACE, so a batch of sends whose server
+    // confirmations land out of order still comes back in the order
+    // they were sent. The row above the placeholder is what the new
+    // message groups with / gets a date separator against — the
+    // placeholder itself is not part of any group.
+    const pendingRow = replacePendingKey
+      ? findPendingDmRow(replacePendingKey)
+      : null;
+
+    if (pendingRow && pendingRow.parentElement === container) {
+      dmPendingSends.delete(replacePendingKey);
+
+      const prevRowEl = previousMessageRow(pendingRow);
+      createLayoutBuilder(container, {
+        prevMsg:
+          prevRowEl && prevRowEl.dataset.msgId != null
+            ? entry.byId.get(Number(prevRowEl.dataset.msgId)) ?? null
+            : prevMsg,
+        prevEl: prevRowEl,
+        anchorEl: pendingRow,
+        boundaryId: null,
+        myId: currentUserId()
+      }).add(decrypted, el);
+
+      pendingRow.remove();
+    } else {
+      createLayoutBuilder(container, {
+        prevMsg,
+        prevEl:
+          lastEl && prevMsg && lastEl.dataset?.msgId === String(prevMsg.id)
+            ? lastEl
+            : null,
+        boundaryId: null,
+        myId: currentUserId()
+      }).add(decrypted, el);
+    }
 
     const isOwnMessage = Number(msg.sender_id) === Number(currentUser.id);
     const wasAtBottom = dmEntry ? dmEntry.atBottom : true;
 
-    if (wasAtBottom || isOwnMessage) {
+    if (isOwnMessage) {
+      // One's own message always lands at the bottom — but for
+      // attachments and voice the composer clears its staged chips and
+      // input AFTER onMessage() resolves (composer.js sendOnce), so the
+      // composer shrinks and this container grows a beat after the
+      // message is appended. A scroll measured in this frame is stale by
+      // exactly that much and the sent message ends up short of the fold.
+      // Re-measure on the second frame, once that settle has landed;
+      // by then the scroll handler has also settled the atBottom flag
+      // for any scrolling the user did meanwhile, and an own message is
+      // still scrolled to the bottom regardless (the user sent it).
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          if (
+            dmEntry !== entry ||
+            !container.isConnected ||
+            !container.querySelector(
+              `.chat-msg[data-msg-id="${msg.id}"]`
+            )
+          ) {
+            return;
+          }
+
+          container.scrollTop = container.scrollHeight;
+          dmEntry.atBottom = true;
+          refreshJumpToLatestButton();
+        });
+      });
+    } else if (wasAtBottom) {
       container.scrollTop = container.scrollHeight;
       if (dmEntry) dmEntry.atBottom = true;
       refreshJumpToLatestButton();

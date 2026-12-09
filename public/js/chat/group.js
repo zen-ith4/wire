@@ -934,7 +934,36 @@ function renderActiveGroupShell(group) {
                 content: await encryptOutgoingGroupMessage(group.id, content, { replyToId: replyTo }),
             };
         },
-        onMessage: () => {}, // the message comes back over the socket (new-group-message) and lands via addGroupMessage; avoids double-adding it here
+        // ---------- Optimistic sending ----------
+        // A "sending…" row goes up before the request leaves; the
+        // socket echo and the HTTP response deliver the real message
+        // (whichever lands first), and resolvePendingSend swaps the
+        // placeholder for it in place. onMessage used to be a no-op
+        // here because the socket always delivers the message — the
+        // dedupe in addLiveMessage (cache.ids / inflight) makes the
+        // double-delivery harmless, and the HTTP response gives us the
+        // confirmation to reconcile the placeholder with.
+        onSendStart: (preview) => {
+            const thread = groupThreads.get(group.id);
+            // null => composer falls back to a plain (non-optimistic) send
+            return thread ? thread.renderPendingSend(preview) : null;
+        },
+        onMessage: (message, pendingKey) => {
+            const thread =
+                pendingKey != null
+                    ? groupThreads.get(group.id)
+                    : null;
+            if (thread) {
+                thread.resolvePendingSend(pendingKey, message);
+            } else {
+                // No placeholder for this send (the thread was closed
+                // while it was in flight): the socket echo takes over.
+                addGroupMessage(message);
+            }
+        },
+        onSendFailed: (key) => {
+            groupThreads.get(group.id)?.markPendingSendFailed(key);
+        },
         typingEmitter: groupTypingEmitter,
         inputAreaId: 'group-input-area',
         micButtonId: 'group-mic-btn',

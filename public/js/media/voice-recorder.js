@@ -36,6 +36,11 @@ const EXT_BY_BASE_MIME = {
 
 export const MAX_RECORDING_MS = 5 * 60 * 1000; // 5 minutes
 
+// How often the live level meter samples the mic. ~11 samples/sec is
+// smooth enough for a scrolling waveform and costs nothing; faster
+// would only burn CPU on a meter nobody perceives as smoother.
+const LEVEL_INTERVAL_MS = 90;
+
 export function isVoiceRecordingSupported() {
   return !!(
     navigator.mediaDevices &&
@@ -70,8 +75,13 @@ function extensionForMime(mimeType) {
  * @param {object} [handlers]
  * @param {(elapsedMs:number) => void} [handlers.onTick] - fired ~4x/sec while recording
  * @param {() => void} [handlers.onMaxDuration] - fired once MAX_RECORDING_MS is hit; caller is expected to call stop()
+ * @param {(level:number) => void} [handlers.onLevel] - optional live input-level
+ *   meter: fired ~11x/sec with the current mic input level normalized to
+ *   0..1 (RMS, scaled so normal speech lands mid-meter). Purely
+ *   best-effort — browsers without the Web Audio API simply never fire
+ *   it and the caller falls back to a static indicator.
  */
-export function createVoiceRecorder({ onTick, onMaxDuration } = {}) {
+export function createVoiceRecorder({ onTick, onMaxDuration, onLevel } = {}) {
   let stream = null;
   let recorder = null;
   let chunks = [];
@@ -79,10 +89,118 @@ export function createVoiceRecorder({ onTick, onMaxDuration } = {}) {
   let tickInterval = null;
   let maxDurationFired = false;
 
+  // ---- live input-level metering (the recording waveform) ----
+  // A tap off the mic stream into an AnalyserNode, sampled on an
+  // interval and normalized to 0..1. Entirely optional: no Web Audio
+  // API (or any failure building the graph) means no meter, and the
+  // recording itself is unaffected.
+  let audioCtx = null;
+  let analyserNode = null;
+  let analyserSource = null;
+  let levelTimer = null;
+  let levelData = null;
+
   function clearTimer() {
     if (tickInterval) {
       clearInterval(tickInterval);
       tickInterval = null;
+    }
+  }
+
+  function stopLevelMeter() {
+    if (levelTimer) {
+      clearInterval(levelTimer);
+      levelTimer = null;
+    }
+    if (analyserSource) {
+      try {
+        analyserSource.disconnect();
+      } catch (e) {
+        // already disconnected — nothing to do
+      }
+      analyserSource = null;
+    }
+    analyserNode = null;
+    levelData = null;
+    if (audioCtx) {
+      const ctx = audioCtx;
+      audioCtx = null;
+      // close() is async; we don't await it — closing a context whose
+      // source is already disconnected releases the audio thread.
+      if (typeof ctx.close === 'function') {
+        try {
+          ctx.close();
+        } catch (e) {
+          // already closed / never started — nothing to do
+        }
+      }
+    }
+  }
+
+  function startLevelMeter() {
+    if (typeof onLevel !== 'function' || levelTimer) return;
+
+    const AudioCtx =
+      typeof window !== 'undefined' &&
+      (window.AudioContext || window.webkitAudioContext);
+
+    if (!AudioCtx) return;
+
+    try {
+      audioCtx = new AudioCtx();
+
+      // iOS starts new AudioContexts suspended; the mic button's user
+      // activation (start() runs from its click handler) is what lets
+      // us resume. If it refuses to resume, the meter simply stays
+      // silent instead of throwing.
+      if (audioCtx.state === 'suspended') {
+        const resumed = audioCtx.resume();
+        if (resumed && typeof resumed.catch === 'function') {
+          resumed.catch(() => {});
+        }
+      }
+
+      analyserNode = audioCtx.createAnalyser();
+      // 256 samples ≈ 5.8ms of audio at 44.1kHz — plenty of resolution
+      // for a level meter, cheap to poll.
+      analyserNode.fftSize = 256;
+      analyserNode.smoothingTimeConstant = 0.6;
+
+      analyserSource = audioCtx.createMediaStreamSource(stream);
+      analyserSource.connect(analyserNode);
+
+      levelData = new Float32Array(analyserNode.fftSize);
+
+      levelTimer = setInterval(() => {
+        if (!analyserNode || !levelData) return;
+
+        // The context can be suspended mid-recording (tab backgrounded,
+        // OS media policy) — nudge it back rather than reporting zeros.
+        if (audioCtx && audioCtx.state === 'suspended') {
+          const resumed = audioCtx.resume();
+          if (resumed && typeof resumed.catch === 'function') {
+            resumed.catch(() => {});
+          }
+          return;
+        }
+
+        analyserNode.getFloatTimeDomainData(levelData);
+
+        // RMS of the window, sqrt-scaled so normal speech lands in the
+        // middle of the meter instead of hugging the floor.
+        let sum = 0;
+        for (let i = 0; i < levelData.length; i += 1) {
+          const v = levelData[i];
+          sum += v * v;
+        }
+        const rms = Math.sqrt(sum / levelData.length);
+
+        onLevel(Math.min(1, Math.sqrt(rms) * 2.2));
+      }, LEVEL_INTERVAL_MS);
+    } catch (e) {
+      // Metering is a nice-to-have: any failure here leaves the
+      // recording itself untouched.
+      stopLevelMeter();
     }
   }
 
@@ -106,6 +224,7 @@ export function createVoiceRecorder({ onTick, onMaxDuration } = {}) {
   // Idempotent — safe to call more than once.
   function teardown() {
     clearTimer();
+    stopLevelMeter();
     releaseStream();
     if (recorder) {
       // Detach listeners explicitly so a MediaRecorder that fires its
@@ -148,6 +267,10 @@ export function createVoiceRecorder({ onTick, onMaxDuration } = {}) {
       };
 
       recorder.start();
+
+      // Live waveform meter, best-effort: no Web Audio API (or a failed
+      // graph) just means no callback and a static UI.
+      startLevelMeter();
 
       tickInterval = setInterval(() => {
         const elapsedMs = Date.now() - startedAt;

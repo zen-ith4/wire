@@ -46,6 +46,28 @@
   --red:198,120,120;
   --amber:198,168,110;
 
+  /* ---- Semantic status/link text colors ----
+     Semantic text tokens for error/success states and links, so the
+     light theme can swap them without touching the feature CSS. The
+     dark values below are the ones every component used to hard-code;
+     the light-theme block overrides them to AA-contrast values (the
+     soft dark-theme reds/greens sit below 4.5:1 on white). */
+  --error-text:#D6A3A3;
+  --success-text:#A9C7B4;
+  --link:#3b82f6;
+  --link-hover:#2563eb;
+  /* Border-only warning accent (no text uses it): keep it readable as
+     a 1px border on light surfaces too. */
+  --warn:#c8922a;
+  /* Solid fill for the primary button's hover state. The dark value is
+     lighter than the base (accent pop on dark); the light value is
+     darker so white button text stays above 4.5:1. */
+  --btn-primary-hover:#87879C;
+  /* RGB triplet for rgb(var(--surface)) fills (login form surfaces).
+     Undefined before — rgb() with an undefined var silently invalidated
+     every login-form background declaration. */
+  --surface:17,17,22;
+
   --radius:8px;
   --radius-lg:12px;
 
@@ -167,11 +189,30 @@
      of the near-white used on the dark theme. */
   --text:#16161A;
   --muted:#5B5B66;
-  --muted2:#82828C;
+  /* Dark-theme value is #82828C — 3.8:1 on white, below WCAG AA's
+     4.5:1 for the small meta/placeholder text it is used on. #666670
+     is the same hue, just darkened to 5.6:1 on white (4.8:1 on
+     --hover), with --muted still visibly darker so the hierarchy
+     muted < muted2 survives. */
+  --muted2:#666670;
 
   --ink-rgb:255,255,255;
   --ink2-rgb:255,255,255;
   --void-rgb:244,244,246;
+
+  /* Semantic status/link tokens (see the dark block above): the soft
+     dark-theme reds/greens fail AA on white, so light mode swaps them
+     for darker, WCAG-AA-compliant counterparts. Dark-theme values
+     above are untouched. */
+  --error-text:#A84A4A;
+  --success-text:#356E4B;
+  --link:#2563eb;
+  --link-hover:#1d4ed8;
+  --warn:#8a6100;
+  --btn-primary-hover:#464656;
+
+  /* Light login/form surfaces (see --surface in the dark block). */
+  --surface:255,255,255;
 
   /* Syntax palette light-theme counterparts: readable on white cards. */
   --syntax-keyword:#7c3aed;

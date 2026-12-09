@@ -1933,91 +1933,108 @@ export async function renderVoiceMessage(
 
   // ====================================================
   // SEEK
+  //
+  // Pointer Events, not the old mousedown/mousemove/mouseup triad: on
+  // touch devices a finger drag across the waveform used to be
+  // swallowed as a page scroll (the explicit touchstart handler that
+  // used to be here made that worse — every scroll over the bubble
+  // seeked). Pointer Events cover mouse, touch and pen with one code
+  // path, and setPointerCapture() keeps delivering moves while the
+  // finger is off the bar. A bare tap arrives as pointerdown+pointerup,
+  // which seeks exactly like the old click did; the synthesized click
+  // is not handled at all, so a tap seeks once, not twice.
   // ====================================================
 
   let scrubbing =
     false;
 
-  function onWindowMouseMove(
+  let scrubPointerId =
+    null;
+
+  function endScrub(
     event
   ) {
-    if (!scrubbing) {
-      return;
-    }
-
-    seekToClientX(
-      event.clientX
-    );
-  }
-
-  function onWindowMouseUp(
-    event
-  ) {
-    if (!scrubbing) {
-      return;
-    }
-
     if (
-      event &&
-      Number.isFinite(
-        event.clientX
+      !scrubbing ||
+      (
+        event &&
+        event.pointerId !==
+          scrubPointerId
       )
     ) {
-      seekToClientX(
-        event.clientX
-      );
+      return;
     }
 
-    scrubbing = false;
+    scrubbing =
+      false;
 
-    window.removeEventListener(
-      'mousemove',
-      onWindowMouseMove
-    );
+    scrubPointerId =
+      null;
 
-    window.removeEventListener(
-      'mouseup',
-      onWindowMouseUp
-    );
+    if (
+      waveEl.hasPointerCapture?.(
+        event.pointerId
+      )
+    ) {
+      waveEl.releasePointerCapture(
+        event.pointerId
+      );
+    }
   }
 
   waveEl.addEventListener(
-    'mousedown',
+    'pointerdown',
     (event) => {
-      if (event.button !== 0) {
+      // Only the primary button starts a scrub.
+      if (
+        event.pointerType === 'mouse' &&
+        event.button !== 0
+      ) {
         return;
       }
 
       scrubbing =
         true;
 
+      scrubPointerId =
+        event.pointerId;
+
+      waveEl.setPointerCapture(
+        event.pointerId
+      );
+
       seekToClientX(
         event.clientX
-      );
-
-      window.addEventListener(
-        'mousemove',
-        onWindowMouseMove
-      );
-
-      window.addEventListener(
-        'mouseup',
-        onWindowMouseUp
       );
     }
   );
 
   waveEl.addEventListener(
-    'click',
+    'pointermove',
     (event) => {
+      if (
+        !scrubbing ||
+        event.pointerId !==
+          scrubPointerId
+      ) {
+        return;
+      }
+
       seekToClientX(
         event.clientX
       );
     }
   );
 
-  // Touch: a tap fires 'click' (handled above). Seeking on
-  // 'touchstart' made every finger-scroll across a voice bubble seek.
+  waveEl.addEventListener(
+    'pointerup',
+    endScrub
+  );
+
+  waveEl.addEventListener(
+    'pointercancel',
+    endScrub
+  );
 
   // ====================================================
   // SPEED

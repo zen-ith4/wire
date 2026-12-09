@@ -42,6 +42,9 @@ import {
   detectLanguage,
   highlightSource
 } from './syntax-highlight.js';
+import {
+  ensureExpandedCardVisible
+} from '../chat/message-body.js';
 
 // Track pending loads: key = `${prefix}-${id}`, value = { promise, controller }
 const pendingLoads = new Map();
@@ -51,6 +54,19 @@ const pendingLoads = new Map();
 const imageBlobCache = new Map();
 const MAX_CACHED_IMAGES = 80;
 
+// Blob URLs dropped by the LRU eviction below but still referenced by
+// a rendered <img> (its data-blob-url). Revoking those live URLs would
+// break the image viewer — openImageViewer() opens src straight from
+// the dataset — so they stay alive and get swept by cleanupImageUrls()
+// once the DOM no longer references them.
+const evictedBlobUrls = new Set();
+
+function isBlobUrlReferenced(url) {
+  // Blob URLs are "blob:<uuid>" — safe inside a quoted attribute value.
+  return !!document.querySelector(
+    `img[data-blob-url="${url}"]`
+  );
+}
 
 /* =========================================================
  * SHARED DOWNLOAD PROGRESS UI
@@ -627,12 +643,18 @@ function cacheImageUrl(
       oldestKey
     );
 
-    if (
-      oldestUrl
-    ) {
-      URL.revokeObjectURL(
-        oldestUrl
-      );
+    if (oldestUrl) {
+      if (isBlobUrlReferenced(oldestUrl)) {
+        // Still on screen (a long conversation evicts its oldest
+        // images while they are visible): revoking would break the
+        // rendered <img>'s data-blob-url — and the image viewer opens
+        // src straight from that dataset. The blob's decoded bitmap is
+        // resident anyway, so keep it alive and let cleanupImageUrls()
+        // sweep it once the DOM stops referencing it.
+        evictedBlobUrls.add(oldestUrl);
+      } else {
+        URL.revokeObjectURL(oldestUrl);
+      }
     }
   }
 }
@@ -1032,7 +1054,10 @@ export async function loadChatImage(
     el.dataset.blobUrl =
       cachedUrl;
 
-    return;
+    // Resolve with the URL even when the element is gone — callers
+    // that only needed the URL (the image viewer's thumbnail strip)
+    // rely on this; the cache-hit branch must not resolve undefined.
+    return cachedUrl;
   }
 
   if (
@@ -1101,7 +1126,12 @@ export async function loadChatImage(
             liveEl
           )
         ) {
-          return;
+          // The element the caller rendered this for is gone, but the
+          // blob is now cached — hand the URL back anyway so callers
+          // that only wanted the URL (the image viewer's thumbnail
+          // strip) don't lose it, and the next render of that message
+          // hits the cache instead of re-fetching.
+          return objectURL;
         }
 
         liveEl.innerHTML =
@@ -1170,6 +1200,8 @@ export async function loadChatImage(
         liveEl.appendChild(
           img
         );
+
+        return objectURL;
 
       } catch (e) {
         if (
@@ -1307,6 +1339,19 @@ function renderTextPreviewBody(
     meta.textContent =
       `${formatBytes(bytes)} · ${lines} ` +
       `${lines === 1 ? 'line' : 'lines'}`;
+  }
+
+  // The preview content lands asynchronously — a reader can expand the
+  // card while "Loading preview…" is still showing, and the full text
+  // then grows the card by far more than the loading placeholder did.
+  // Re-apply the expand-into-view adjustment once the real content
+  // is in (no-op while the card is collapsed).
+  if (
+    card.classList.contains(
+      'is-expanded'
+    )
+  ) {
+    ensureExpandedCardVisible(card);
   }
 }
 
@@ -1549,6 +1594,18 @@ export function cleanupImageUrls(
       ? 'dm-att'
       : 'att';
 
+  // LRU-evicted blob URLs kept alive because a rendered <img> still
+  // referenced them: this container's images are about to leave the
+  // DOM, so revoke whatever the DOM no longer references.
+  if (evictedBlobUrls.size > 0) {
+    for (const url of evictedBlobUrls) {
+      if (!isBlobUrlReferenced(url)) {
+        URL.revokeObjectURL(url);
+        evictedBlobUrls.delete(url);
+      }
+    }
+  }
+
   container
     .querySelectorAll(
       '.chat-attachment-image'
@@ -1725,6 +1782,42 @@ export function cancelAllAttachmentLoads() {
   }
 
   pendingLoads.clear();
+}
+
+/**
+ * Drops every cached attachment artifact for a logged-out session:
+ * the decrypted-image blob URLs, the decoded text previews, and any
+ * in-flight fetches. This is the session boundary — everything here is
+ * decrypted content belonging to the signed-in identity and must not
+ * outlive the session. Wired to the global wire:logout event (see the
+ * listener at the bottom of this file), mirroring clearAllAttachmentSecrets()
+ * / clearMediaTokenCache() in auth.js's logout sequence.
+ */
+export function clearAttachmentImageCache() {
+  cancelAllAttachmentLoads();
+
+  for (const entry of pendingTextLoads.values()) {
+    try {
+      entry.controller.abort();
+    } catch (e) {
+      // abort() does not throw; defensive only.
+    }
+  }
+  pendingTextLoads.clear();
+  textPreviewCache.clear();
+
+  for (const url of imageBlobCache.values()) {
+    URL.revokeObjectURL(url);
+  }
+  imageBlobCache.clear();
+
+  // Evicted-but-still-referenced URLs held back from revocation earlier
+  // (see cacheImageUrl): none of their images survive a logout, so all
+  // of them can go now.
+  for (const url of evictedBlobUrls) {
+    URL.revokeObjectURL(url);
+  }
+  evictedBlobUrls.clear();
 }
 
 
@@ -2556,3 +2649,18 @@ registerActions({
     downloadAttachment(msgId, filename, scope, mime);
   },
 });
+
+// Session boundary: every cached image blob, decoded text preview and
+// in-flight fetch belongs to the signed-in identity and must not outlive
+// the session. Logout fires wire:logout (core/auth.js), which clears the
+// attachment secrets and media-token cache too — the decrypted media
+// cache is the same boundary. Mirrors voice-waveform.js's listener.
+if (
+  typeof window !== 'undefined' &&
+  typeof window.addEventListener === 'function'
+) {
+  window.addEventListener(
+    'wire:logout',
+    clearAttachmentImageCache
+  );
+}

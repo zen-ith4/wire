@@ -200,15 +200,62 @@ async function main() {
 
         // Cancel closes the preview bar.
         await bob.locator('#dm-reply-preview .reply-preview-close').click();
-        await bob.waitForFunction(() =>
-            !document.getElementById('dm-reply-preview').classList.contains('active'));
+        try {
+            await bob.waitForFunction(() =>
+                !document.getElementById('dm-reply-preview').classList.contains('active'), { timeout: 5000 });
+        } catch (e) {
+            const state = await bob.evaluate(() => {
+                const el = document.getElementById('dm-reply-preview');
+                return {
+                    exists: !!el,
+                    cls: el ? el.className : null,
+                    html: el ? el.outerHTML.slice(0, 400) : null,
+                    previewCount: document.querySelectorAll('.reply-preview-bar').length,
+                };
+            });
+            await bob.screenshot({ path: '/tmp/opencode/reply-close-fail.png' });
+            throw new Error(`preview-close wait failed: ${JSON.stringify(state)}`);
+        }
 
         // Reply again, this time actually sending.
         row = await openRowActions(bob, 'hello bob');
         await row.locator('.chat-msg-actions-bar .chat-msg-reply').click();
         await bob.fill('#dm-input', 'thanks alice');
+
+        // The optimistic "sending…" row already carries the reply quote,
+        // so the bubble the sender sees while sending looks exactly like
+        // the one the server confirms it as. The pending row is replaced
+        // with the confirmed message as soon as the ack lands (a few ms
+        // on localhost), so capture it with a MutationObserver — polling
+        // for a short-lived node is racy.
+        await bob.evaluate(() => {
+            window.__pendingQuote = null;
+            const observer = new MutationObserver((mutations) => {
+                for (const m of mutations) {
+                    for (const node of m.addedNodes) {
+                        if (node.nodeType === 1 && node.classList &&
+                            node.classList.contains('pending-send')) {
+                            const q = node.querySelector('.reply-quote');
+                            window.__pendingQuote = q ? {
+                                name: q.querySelector('.reply-quote-name')?.textContent ?? null,
+                                text: q.querySelector('.reply-quote-text')?.textContent ?? null,
+                            } : null;
+                            observer.disconnect();
+                        }
+                    }
+                }
+            });
+            observer.observe(document.getElementById('dm-messages'), { childList: true, subtree: true });
+        });
+
         await bob.keyboard.press('Enter');
+
         await bubbleWith(bob, 'thanks alice');
+
+        const pendingQuote = await bob.evaluate(() => window.__pendingQuote);
+        assert.ok(pendingQuote, 'an optimistic pending-send row appeared');
+        assert.match(pendingQuote.name ?? '', /alice/i, 'pending row quote names the original sender');
+        assert.match(pendingQuote.text ?? '', /hello bob/, 'pending row quote carries the replied-to text');
 
         const reply = alice.locator('#dm-messages .chat-msg', { hasText: 'thanks alice' })
             .locator('.reply-quote').first();

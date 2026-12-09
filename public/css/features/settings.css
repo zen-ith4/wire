@@ -1422,7 +1422,7 @@
   border:1px solid rgba(var(--red),.3);
   border-radius:var(--radius);
   background:rgba(var(--red),.1);
-  color:#D6A3A3;
+  color:var(--error-text);
   font-size:calc(12px * var(--wire-font-scale));
   line-height:1.4;
 }

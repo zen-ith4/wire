@@ -85,7 +85,8 @@ function makeIsolatedCopy(label, actorKey) {
         `const window = __A.window, document = __A.document, navigator = __A.navigator, ` +
         `localStorage = __A.localStorage, indexedDB = __A.indexedDB, IDBKeyRange = __A.IDBKeyRange, ` +
         `fetch = __A.fetch, HTMLElement = __A.window.HTMLElement, Element = __A.window.Element, ` +
-        `Node = __A.window.Node;\n`;
+        `Node = __A.window.Node, requestAnimationFrame = __A.requestAnimationFrame, ` +
+        `cancelAnimationFrame = __A.cancelAnimationFrame;\n`;
 
     (function walk(d) {
         for (const ent of fs.readdirSync(d, { withFileTypes: true })) {
@@ -243,6 +244,20 @@ export function createBrowserActor(label, serverOrigin, { profileOf = null, fres
         indexedDB: idbFactory,
         IDBKeyRange,
         fetch: baseFetch,
+        // App code legitimately uses requestAnimationFrame (scroll
+        // settling, animations); pretendToBeVisual puts it on the jsdom
+        // window, but module copies resolve bare `requestAnimationFrame`
+        // against the Node realm where it does not exist. Bridge it into
+        // the actor globals (same treatment as window/document) and
+        // shadow it in the module header below.
+        requestAnimationFrame:
+            typeof window.requestAnimationFrame === 'function'
+                ? window.requestAnimationFrame.bind(window)
+                : (cb) => setTimeout(() => cb(performance.now()), 16),
+        cancelAnimationFrame:
+            typeof window.cancelAnimationFrame === 'function'
+                ? window.cancelAnimationFrame.bind(window)
+                : (id) => clearTimeout(id),
     };
 
     /** Still makes this actor's globals the process-wide ones, for the

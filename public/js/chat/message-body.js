@@ -120,6 +120,83 @@ export function messageBodyHtml(text, { undecryptable = false } = {}) {
   });
 }
 
+/**
+ * After a text card expands, make sure its newly revealed content is
+ * actually visible: expand it inside the CHAT scroller, not only inside
+ * the card's own 40vh box.
+ *
+ * Expanding grows the card downward, so a card near the bottom of the
+ * conversation ends up half-below the fold with nowhere left to scroll
+ * (it's the last content) or needing a manual scroll. This scrolls the
+ * chat container just far enough for the card's expanded bottom edge to
+ * be visible — scrolling by exactly the overflow, so the card's TOP
+ * stays exactly where the reader had it (the reading position is
+ * preserved, only the part that was cut off becomes visible).
+ *
+ * Two guards:
+ *  - only when the reader is near the bottom: someone who has scrolled
+ *    away from the card must not get yanked back down ("don't fight
+ *    manual scrolling");
+ *  - only when something is actually cut off: overflow <= 0 means the
+ *    whole card is already visible.
+ *
+ * The expanded geometry is computed instead of measured after the
+ * transition: the body is capped at max-height:40vh, so its rendered
+ * height is min(scrollHeight, 40vh) regardless of animation state,
+ * which also covers the async case — text previews load their content
+ * AFTER the card is rendered, and callers (renderTextPreviewBody, the
+ * group preview renderer) re-run this once the content lands and the
+ * card is already expanded.
+ */
+export function ensureExpandedCardVisible(card) {
+  if (
+    !card ||
+    !card.classList ||
+    !card.classList.contains('is-expanded')
+  ) {
+    return;
+  }
+
+  // Both DM and group threads scroll in a .chat-messages container.
+  const container = card.closest('.chat-messages');
+  if (!container) return;
+
+  const nearBottom =
+    container.scrollHeight -
+      container.scrollTop -
+      container.clientHeight <=
+    80;
+
+  if (!nearBottom) return;
+
+  const head = card.querySelector('.chat-text-card-head');
+  const body = card.querySelector('.chat-text-card-body');
+  if (!head || !body) return;
+
+  // Matches `.chat-text-card.is-expanded .chat-text-card-body`'s
+  // max-height: 40vh in messages.css.
+  const cap =
+    (window.innerHeight || 0) * 0.4;
+
+  const cardTop = card.getBoundingClientRect().top;
+  const containerBottom =
+    container.getBoundingClientRect().bottom;
+
+  const overflow =
+    cardTop + head.offsetHeight + Math.min(body.scrollHeight, cap) -
+    containerBottom;
+
+  if (overflow <= 0) return;
+
+  const maxScroll =
+    Math.max(0, container.scrollHeight - container.clientHeight);
+
+  container.scrollTop = Math.min(
+    container.scrollTop + overflow,
+    maxScroll
+  );
+}
+
 // One delegated handler for both card kinds (DM message cards and
 // text-attachment previews render the same toggle). Registered once
 // at module load — both dm.js and thread.js import this module, and
@@ -140,6 +217,12 @@ registerActions({
     const open = card.classList.toggle('is-expanded');
     btn.setAttribute('aria-expanded', String(open));
     btn.textContent = open ? 'Show less' : 'Show all';
+
+    if (open) {
+      // The card grows downward; keep the revealed part in view inside
+      // the chat scroller (see ensureExpandedCardVisible above).
+      ensureExpandedCardVisible(card);
+    }
   },
 
   // The message card's download button: saves the card's own text as a

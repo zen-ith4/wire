@@ -143,16 +143,24 @@
 
 /* ---------- Close button ---------- */
 
+/* The viewer's scrim (--scrim-rgb) is dark in BOTH themes, so the
+   error-red hover must stay the dark-theme red even in light mode —
+   a dark red on a dark scrim would be invisible. Scoped override, not
+   a hardcoded colour in the rule itself. */
+:root[data-theme="light"] .image-viewer{
+  --error-text:#D6A3A3;
+}
+
 .image-viewer-close:hover{
   background:rgba(var(--red),.16);
 
-  color:#D6A3A3 !important;
-  -webkit-text-fill-color:#D6A3A3 !important;
+  color:var(--error-text) !important;
+  -webkit-text-fill-color:var(--error-text) !important;
 }
 
 .image-viewer-close:hover svg,
 .image-viewer-close:hover svg *{
-  stroke:#D6A3A3 !important;
+  stroke:var(--error-text) !important;
 }
 
 
@@ -219,6 +227,189 @@
 }
 
 
+/* ---------- Navigation (prev / next + thumbnail strip) ---------- */
+
+.image-viewer-nav{
+  position:absolute;
+  top:50%;
+  transform:translateY(-50%);
+
+  z-index:3;
+
+  display:flex;
+  align-items:center;
+  justify-content:center;
+
+  width:38px;
+  height:38px;
+
+  padding:0;
+
+  border:none;
+  border-radius:50%;
+
+  background:rgba(var(--scrim-rgb),.55);
+  color:#fff;
+
+  cursor:pointer;
+
+  transition:background var(--motion-fast) var(--motion-ease);
+}
+
+.image-viewer-nav:hover{
+  background:rgba(var(--scrim-rgb),.8);
+}
+
+.image-viewer-nav svg{
+  color:#fff;
+}
+
+.image-viewer-nav[hidden]{
+  display:none;
+}
+
+.image-viewer-nav-prev{
+  left:calc(12px * var(--wire-density-scale));
+}
+
+.image-viewer-nav-next{
+  right:calc(12px * var(--wire-density-scale));
+}
+
+
+/* Telegram-style thumbnail strip under the image. Shown only when the
+   conversation has more than one image; hidden otherwise. */
+
+.image-viewer-thumbs{
+  position:relative;
+  z-index:2;
+
+  flex-shrink:0;
+
+  display:flex;
+  gap:calc(8px * var(--wire-density-scale));
+
+  overflow-x:auto;
+  overflow-y:hidden;
+
+  padding:calc(10px * var(--wire-density-scale)) calc(20px * var(--wire-density-scale)) calc(16px * var(--wire-density-scale));
+
+  scrollbar-width:thin;
+}
+
+.image-viewer-thumbs[hidden]{
+  display:none;
+}
+
+.image-viewer-thumb{
+  flex:0 0 auto;
+
+  width:56px;
+  height:56px;
+
+  padding:0;
+  border:2px solid transparent;
+  border-radius:calc(8px * var(--wire-density-scale));
+
+  background:rgba(var(--scrim-rgb),.45);
+
+  overflow:hidden;
+
+  cursor:pointer;
+
+  display:flex;
+  align-items:center;
+  justify-content:center;
+
+  transition:border-color var(--motion-fast) var(--motion-ease);
+}
+
+.image-viewer-thumb:hover{
+  border-color:rgba(255,255,255,.45);
+}
+
+.image-viewer-thumb.active{
+  border-color:rgba(255,255,255,.85);
+}
+
+.image-viewer-thumb img{
+  width:100%;
+  height:100%;
+
+  object-fit:cover;
+
+  display:block;
+
+  pointer-events:none;
+}
+
+/* A thumbnail whose image could not be loaded (deleted, failed
+   fetch): a flat, dimmed tile instead of a spinner that never ends. */
+.image-viewer-thumb.unavailable{
+  background:rgba(var(--scrim-rgb),.7);
+}
+
+.image-viewer-thumb.unavailable::after{
+  content:'\2715';
+  color:rgba(255,255,255,.5);
+
+  font-size:18px;
+  line-height:1;
+}
+
+
+/* ---------- Loading / unavailable states on the stage ---------- */
+
+/* A spinner while the navigated-to image is still being fetched
+   (cached images paint instantly, so this only shows on a cold
+   thumbnail or a slow network). */
+.image-viewer-stage.loading::after{
+  content:'';
+  position:absolute;
+  top:50%;
+  left:50%;
+  transform:translate(-50%,-50%);
+  z-index:2;
+
+  width:28px;
+  height:28px;
+
+  border-radius:50%;
+  border:3px solid rgba(255,255,255,.25);
+  border-top-color:#fff;
+
+  animation:spin .7s linear infinite;
+
+  pointer-events:none;
+}
+
+.image-viewer-stage.loading img{
+  opacity:0;
+}
+
+.image-viewer-unavailable{
+  position:absolute;
+
+  top:50%;
+  left:50%;
+  transform:translate(-50%,-50%);
+
+  z-index:1;
+
+  color:rgba(255,255,255,.85);
+
+  font-size:calc(14px * var(--wire-font-scale));
+  font-weight:550;
+
+  padding:calc(8px * var(--wire-density-scale)) calc(14px * var(--wire-density-scale));
+
+  background:rgba(var(--scrim-rgb),.6);
+  border-radius:var(--radius-md);
+
+  pointer-events:none;
+}
+
+
 /* ---------- Mobile ---------- */
 
 @media (max-width:480px){
@@ -243,5 +434,28 @@
 
   .image-viewer-stage{
     padding:0 calc(10px * var(--wire-density-scale)) calc(14px * var(--wire-density-scale));
+  }
+
+  .image-viewer-nav{
+    width:32px;
+    height:32px;
+  }
+
+  .image-viewer-nav-prev{
+    left:calc(8px * var(--wire-density-scale));
+  }
+
+  .image-viewer-nav-next{
+    right:calc(8px * var(--wire-density-scale));
+  }
+
+  .image-viewer-thumbs{
+    gap:calc(6px * var(--wire-density-scale));
+    padding:calc(8px * var(--wire-density-scale)) calc(12px * var(--wire-density-scale)) calc(12px * var(--wire-density-scale));
+  }
+
+  .image-viewer-thumb{
+    width:44px;
+    height:44px;
   }
 }

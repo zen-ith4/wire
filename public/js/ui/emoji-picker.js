@@ -488,10 +488,15 @@ function buildPicker() {
         'active'
       );
 
-      renderBody(
-        el,
-        searchInput.value
-      );
+      // Re-skin the buttons that are ALREADY rendered instead of
+      // rebuilding the whole body: renderBody() replaces
+      // body.innerHTML, which resets the scroll position, collapses
+      // every lazily-rendered category section back to its placeholder
+      // and drops the current search results. Only the glyph inside
+      // each rendered button changes with the skin, so repaint just
+      // those — the user keeps their scroll position, their active
+      // category/search and any sections already lazily rendered.
+      repaintSkinGlyphs(el);
     }
   );
 
@@ -562,6 +567,39 @@ function updateSkinButton(el) {
       currentSkin
     ]
   );
+}
+
+/**
+ * Re-paint the emoji glyph of every button that is already rendered
+ * with the current skin tone, in place.
+ *
+ * Changing the skin tone used to call renderBody(), which rebuilds
+ * body.innerHTML from scratch: the picker's scroll position reset to
+ * the top, the active category/search state collapsed and every
+ * lazily-rendered section was thrown away and re-observed. The glyph
+ * is the only thing that changes with the skin, so swapping each
+ * button's textContent is both correct (emojiChar() reads the current
+ * skin) and cheap — the scroll position, search results and any
+ * already-rendered sections all survive. Sections that have NOT been
+ * rendered yet are unaffected: renderLazySection()/emojiButtonHtml()
+ * read the current skin when they eventually render.
+ */
+function repaintSkinGlyphs(el) {
+  for (const btn of el.querySelectorAll(
+    '.emoji-picker-emoji'
+  )) {
+    const item =
+      emojiById.get(btn.dataset.id);
+
+    if (!item) continue;
+
+    const char =
+      emojiChar(item, currentSkin);
+
+    if (btn.textContent !== char) {
+      btn.textContent = char;
+    }
+  }
 }
 
 // ---------------- Rendering ----------------

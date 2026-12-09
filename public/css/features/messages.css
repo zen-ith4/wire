@@ -865,7 +865,7 @@ input.conv-search-input:focus{
    ================================================================ */
 
 .chat-bubble .chat-link{
-  color:#3b82f6;
+  color:var(--link);
   text-decoration:underline;
   text-decoration-color:transparent;
   word-break:break-word;
@@ -876,7 +876,7 @@ input.conv-search-input:focus{
 
 .chat-bubble .chat-link:hover,
 .chat-bubble .chat-link:focus-visible{
-  color:#2563eb;
+  color:var(--link-hover);
   text-decoration-color:currentColor;
 }
 
@@ -908,6 +908,96 @@ input.conv-search-input:focus{
   font-size:calc(10.5px * var(--wire-font-scale));
   color:var(--muted2);
   font-style:italic;
+}
+
+/* ================================================================
+   OPTIMISTIC-SEND PLACEHOLDER ROWS ("sending…")
+   ================================================================ */
+
+/* A send that is still in flight renders as a dimmed row of the
+   sender's own, so the message list feels instant while the request is
+   on the wire. The confirmed message replaces the row in place. */
+.chat-msg.pending-send{
+  opacity:.62;
+}
+
+.chat-msg.pending-send.is-failed{
+  opacity:1;
+}
+
+.chat-pending-state{
+  display:inline-flex;
+  align-items:center;
+  gap:calc(4px * var(--wire-density-scale));
+  font-size:calc(10.5px * var(--wire-font-scale));
+  color:var(--muted2);
+  align-self:center;
+}
+
+.chat-msg.pending-send.is-failed .chat-pending-state{
+  color:var(--error-text);
+}
+
+.pending-spin{
+  flex-shrink:0;
+  width:calc(10px * var(--wire-font-scale));
+  height:calc(10px * var(--wire-font-scale));
+  border-radius:50%;
+  border:calc(1.5px * var(--wire-font-scale)) solid var(--border);
+  border-top-color:rgb(var(--indigo));
+  animation:spin .7s linear infinite;
+}
+
+.pending-retry-btn{
+  display:inline-flex;
+  align-items:center;
+  gap:calc(3px * var(--wire-font-scale));
+  background:none;
+  border:none;
+  padding:0;
+  margin:0;
+  color:var(--error-text);
+  font-size:calc(10.5px * var(--wire-font-scale));
+  font-family:inherit;
+  line-height:1;
+  cursor:pointer;
+}
+
+.pending-retry-btn:hover{
+  text-decoration:underline;
+}
+
+/* Preview content inside the pending row's bubble: clamped so a long
+   draft doesn't blow up the list before it has even been sent. */
+.chat-msg.pending-send .pending-send-preview{
+  display:-webkit-box;
+  -webkit-line-clamp:5;
+  -webkit-box-orient:vertical;
+  overflow:hidden;
+  white-space:pre-wrap;
+}
+
+.chat-msg.pending-send .pending-send-file{
+  display:flex;
+  align-items:center;
+  gap:calc(4px * var(--wire-density-scale));
+  color:var(--muted);
+}
+
+.chat-msg.pending-send .pending-send-file svg{
+  flex-shrink:0;
+  color:var(--muted2);
+}
+
+.chat-msg.pending-send .pending-send-voice{
+  display:flex;
+  align-items:center;
+  gap:calc(4px * var(--wire-density-scale));
+  color:var(--muted);
+}
+
+.chat-msg.pending-send .pending-send-voice svg{
+  flex-shrink:0;
 }
 
 /* Why it sits where it does: NOT_ENCRYPTED_MARK_HTML in chat/dm-unencrypted.js. The
@@ -980,7 +1070,7 @@ input.conv-search-input:focus{
 
 .chat-msg-delete:hover{
   background:rgba(var(--red),.15);
-  color:#D6A3A3;
+  color:var(--error-text);
 }
 
 
@@ -1298,7 +1388,7 @@ input.conv-search-input:focus{
 
 .reply-preview-close:hover{
   background:rgba(var(--red),.15);
-  color:#D6A3A3;
+  color:var(--error-text);
 }
 
 
@@ -1564,7 +1654,7 @@ input.conv-search-input:focus{
 }
 
 .attach-chip.error .attach-chip-meta{
-  color:#D6A3A3;
+  color:var(--error-text);
 }
 
 .attach-chip-remove{
@@ -1586,7 +1676,7 @@ input.conv-search-input:focus{
 
 .attach-chip-remove:hover{
   background:rgba(var(--red),.15);
-  color:#D6A3A3;
+  color:var(--error-text);
 }
 
 .attach-chip-remove:active{
@@ -1958,7 +2048,7 @@ input.conv-search-input:focus{
 
 /* Links inside a message card follow the bubble's link styling. */
 .chat-text-card-body .chat-link{
-  color:#3b82f6;
+  color:var(--link);
   text-decoration:underline;
   text-decoration-color:transparent;
   word-break:break-word;
@@ -1969,7 +2059,7 @@ input.conv-search-input:focus{
 
 .chat-text-card-body .chat-link:hover,
 .chat-text-card-body .chat-link:focus-visible{
-  color:#2563eb;
+  color:var(--link-hover);
   text-decoration-color:currentColor;
 }
 
@@ -2585,7 +2675,7 @@ input.conv-search-input:focus{
   --dm-key-trust-tint:rgba(200,146,42,.10);
   display:flex;flex-wrap:wrap;align-items:center;gap:10px;
   padding:10px 14px;margin:8px 12px 0;
-  border:1px solid var(--warn,#c8922a);border-radius:12px;
+  border:1px solid var(--warn);border-radius:12px;
   background:var(--dm-key-trust-tint);
   font-size:calc(12.5px * var(--wire-font-scale));
 }
@@ -2611,7 +2701,7 @@ input.conv-search-input:focus{
 .dm-key-trust:empty{display:none;}
 .dm-key-trust-text{flex:1 1 220px;min-width:0;}
 .dm-key-trust-accept{
-  border:1px solid var(--warn,#c8922a);background:transparent;color:var(--text);
+  border:1px solid var(--warn);background:transparent;color:var(--text);
   border-radius:999px;padding:4px 12px;cursor:pointer;
   font-size:calc(12px * var(--wire-font-scale));
 }

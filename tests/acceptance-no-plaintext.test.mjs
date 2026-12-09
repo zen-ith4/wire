@@ -137,12 +137,15 @@ async function runScenario() {
     fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wire-fixture-')); // OUTSIDE the scanned work dir
     const fixture = path.join(fixtureDir, 'notes.txt');
     fs.writeFileSync(fixture, `attachment body ${M.dmFile}\n`.repeat(20));
-    const before = await page.$$eval('#dm-thread .chat-msg', (e) => e.length);
+    // Optimistic sends put a `.chat-msg.own.pending-send` placeholder in
+    // the thread before the server row exists, so the count of CONFIRMED
+    // rows is what proves the send reached the server.
+    const before = await page.$$eval('#dm-thread .chat-msg:not(.pending-send)', (e) => e.length);
     await (await page.$('#dm-file-input')).uploadFile(fixture);
     await page.waitForSelector('#dm-attach-staging .attach-chip', { timeout: 10000 });
     await page.type('#dm-input', M.dmCaption);
     await page.evaluate(() => window.sendDm());
-    const attachSent = await waitFor(async () => (await page.$$eval('#dm-thread .chat-msg', (e) => e.length)) > before, 25000, 250);
+    const attachSent = await waitFor(async () => (await page.$$eval('#dm-thread .chat-msg:not(.pending-send)', (e) => e.length)) > before, 25000, 250);
 
     // what the server really holds (bob reads it as the recipient)
     const dmRecent = await sess.bob.api(`/api/dm/messages/${sess.alice.id}/recent?limit=50`);

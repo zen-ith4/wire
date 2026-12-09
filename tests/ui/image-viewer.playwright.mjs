@@ -17,6 +17,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import {
     startRealApp, launch, signIn, registerUser, resetRegisterRateLimit,
     openMessagesTab, startDmFromPicker, shot, step, failures, log,
@@ -26,6 +27,57 @@ import {
 // A real 1024x1024 PNG (resources/icon.png): big enough that a 1.75x
 // zoom overflows the stage and panning has something to clamp against.
 const PNG = fs.readFileSync(path.resolve(import.meta.dirname, '../../resources/icon.png'));
+
+// A second, visually distinct PNG for the navigation tests: same
+// dimensions, different colour, so the viewer's alt/name check can
+// tell the two images apart.
+const CRC_TABLE = (() => {
+    const t = new Uint32Array(256);
+    for (let i = 0; i < 256; i++) {
+        let c = i;
+        for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+        t[i] = c;
+    }
+    return t;
+})();
+
+function pngChunk(type, data) {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length, 0);
+    const body = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+    const crc = Buffer.alloc(4);
+    let c = ~0;
+    for (const b of body) c = (c >>> 8) ^ CRC_TABLE[(c ^ b) & 0xff];
+    // CRC-32 finishes with a final XOR of 0xFFFFFFFF — omitting it
+    // yields the complement of the real checksum (Chromium/PIL reject
+    // the file as corrupt).
+    crc.writeUInt32BE((c ^ 0xffffffff) >>> 0, 0);
+    return Buffer.concat([len, body, crc]);
+}
+
+/** Minimal solid-colour RGB PNG (filter 0, 8-bit, colour type 2). */
+function solidPNG(w, h, [r, g, b]) {
+    const rowLen = 1 + w * 3;
+    const row = Buffer.alloc(rowLen);
+    for (let x = 0; x < w; x++) {
+        row[1 + x * 3] = r;
+        row[1 + x * 3 + 1] = g;
+        row[1 + x * 3 + 2] = b;
+    }
+    const rows = [];
+    for (let y = 0; y < h; y++) rows.push(row);
+    const ihdr = Buffer.alloc(13);
+    ihdr.writeUInt32BE(w, 0);
+    ihdr.writeUInt32BE(h, 4);
+    ihdr[8] = 8; // bit depth
+    ihdr[9] = 2; // colour type: truecolour RGB
+    return Buffer.concat([
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+        pngChunk('IHDR', ihdr),
+        pngChunk('IDAT', zlib.deflateSync(Buffer.concat(rows))),
+        pngChunk('IEND', Buffer.alloc(0)),
+    ]);
+}
 
 let browser = null, server = null, io = null, origin = '';
 
@@ -220,6 +272,279 @@ async function main() {
             `pan never exceeds the clamp (tx=${state.tx}, max=${maxPanX.toFixed(1)})`
         );
 
+        await closeViewer(bob);
+    });
+
+    // ------------------------------------------------------------------
+    // Navigation: thumbnail strip, prev/next buttons, arrow keys,
+    // swipe, zoom persistence, and the unavailable state.
+    // ------------------------------------------------------------------
+
+    await step('nav-single-image', async () => {
+        // One image in the conversation: no strip, no arrows.
+        await openViewer(bob);
+        await bob.waitForSelector('#image-viewer.active', { timeout: 5000 });
+        assert.equal(
+            await bob.locator('#image-viewer-thumbs:not([hidden])').count(),
+            0,
+            'a single-image conversation hides the thumbnail strip'
+        );
+        assert.equal(
+            await bob.locator('#image-viewer-nav-prev:visible').count(),
+            0,
+            'a single-image conversation hides the prev button'
+        );
+        assert.equal(
+            await bob.locator('#image-viewer-nav-next:visible').count(),
+            0,
+            'a single-image conversation hides the next button'
+        );
+        await closeViewer(bob);
+    });
+
+    // A second, different image so there is something to navigate to.
+    await alice.setInputFiles('#dm-file-input', {
+        name: 'second.png',
+        mimeType: 'image/png',
+        buffer: solidPNG(512, 512, [30, 120, 220]),
+    });
+    await alice.waitForSelector('#dm-attach-staging .attach-chip', { timeout: 10000 });
+    await alice.click('[data-action="dm-send"]');
+    await alice.waitForSelector('.chat-attachment-image img.loaded', { timeout: 20000 });
+    await bob.waitForFunction(
+        () => document.querySelectorAll('.chat-attachment-image img.loaded').length >= 2,
+        null,
+        { timeout: 20000 }
+    );
+
+    // The viewer keys off the attachment filename — read the two that
+    // actually rendered instead of hardcoding the upload names.
+    const alts = await bob.$$eval(
+        '#dm-messages .chat-attachment-image',
+        (els) => els.map((el) => el.dataset.filename || '')
+    );
+    const [alt1, alt2] = alts;
+    assert.ok(alt1 && alt2 && alt1 !== alt2, `two differently-named images (${alts})`);
+
+    await step('nav-strip', async () => {
+        await openViewer(bob);
+
+        const thumbs = bob.locator('#image-viewer-thumbs .image-viewer-thumb');
+        assert.equal(await thumbs.count(), 2, 'both conversation images get a thumbnail');
+
+        // The clicked image (the first one) is the active thumb.
+        assert.equal(
+            await bob.locator('#image-viewer-thumbs .image-viewer-thumb.active').count(),
+            1,
+            'exactly one thumbnail is active'
+        );
+        assert.equal(
+            await bob.evaluate(() => {
+                const active = document.querySelector('#image-viewer-thumbs .image-viewer-thumb.active');
+                return active ? [...document.querySelectorAll('#image-viewer-thumbs .image-viewer-thumb')].indexOf(active) : -1;
+            }),
+            0,
+            'the first thumbnail is the active one'
+        );
+        assert.equal(
+            await bob.locator('#image-viewer-img').getAttribute('alt'),
+            alt1,
+            'the clicked image is the one shown'
+        );
+        await shot(bob, 'image-viewer-strip');
+
+        // Every thumbnail shows its (cached) image — guards against the
+        // thumbs never rendering at all (updateThumb never being invoked
+        // with the item, or lazy imgs in a hidden strip never loading).
+        for (let i = 0; i < 2; i++) {
+            assert.equal(
+                await thumbs.nth(i).locator('img').count(),
+                1,
+                `thumb ${i} renders its <img>`
+            );
+            await thumbs.nth(i).locator('img').waitForFunction(
+                (img) => img.complete && img.naturalWidth > 0,
+                { timeout: 10000 }
+            );
+        }
+
+        // Clicking the second thumbnail navigates to it.
+        await thumbs.nth(1).click();
+        await bob.waitForFunction(
+            (name) => document.getElementById('image-viewer-img')?.alt === name,
+            alt2,
+            { timeout: 5000 }
+        );
+        assert.equal(
+            await bob.locator('#image-viewer-thumbs .image-viewer-thumb.active').count(),
+            1,
+            'exactly one thumbnail stays active after navigating'
+        );
+        assert.ok(
+            await bob.locator('#image-viewer-thumbs .image-viewer-thumb:nth-child(2).active').count(),
+            'the second thumbnail is the active one'
+        );
+        await shot(bob, 'image-viewer-strip-nav');
+        await closeViewer(bob);
+    });
+
+    await step('nav-buttons', async () => {
+        await openViewer(bob);
+        assert.equal(
+            await bob.locator('#image-viewer-img').getAttribute('alt'),
+            alt1
+        );
+
+        // Next -> second image; prev -> wraps back to the first.
+        await bob.click('#image-viewer-nav-next');
+        await bob.waitForFunction(
+            (name) => document.getElementById('image-viewer-img')?.alt === name,
+            alt2,
+            { timeout: 5000 }
+        );
+
+        await bob.click('#image-viewer-nav-prev');
+        await bob.waitForFunction(
+            (name) => document.getElementById('image-viewer-img')?.alt === name,
+            alt1,
+            { timeout: 5000 }
+        );
+
+        // Wrapping: from the first image, "prev" lands on the last one.
+        await bob.click('#image-viewer-nav-prev');
+        await bob.waitForFunction(
+            (name) => document.getElementById('image-viewer-img')?.alt === name,
+            alt2,
+            { timeout: 5000 }
+        );
+        await closeViewer(bob);
+    });
+
+    await step('nav-keyboard', async () => {
+        await openViewer(bob);
+        assert.equal(await bob.locator('#image-viewer-img').getAttribute('alt'), alt1);
+
+        await bob.keyboard.press('ArrowRight');
+        await bob.waitForFunction(
+            (name) => document.getElementById('image-viewer-img')?.alt === name,
+            alt2,
+            { timeout: 5000 }
+        );
+
+        await bob.keyboard.press('ArrowLeft');
+        await bob.waitForFunction(
+            (name) => document.getElementById('image-viewer-img')?.alt === name,
+            alt1,
+            { timeout: 5000 }
+        );
+
+        // Escape still closes the viewer while navigating.
+        await bob.keyboard.press('Escape');
+        await bob.waitForFunction(
+            () => {
+                const el = document.getElementById('image-viewer');
+                return !el || !el.classList.contains('active');
+            },
+            null,
+            { timeout: 5000 }
+        );
+    });
+
+    await step('nav-zoom-kept', async () => {
+        await openViewer(bob);
+
+        // Zoom in on the first image…
+        await bob.dblclick('#image-viewer-img');
+        await waitForScale(bob, 1.75);
+
+        // …navigate to the second image and the zoom level stays.
+        await bob.click('#image-viewer-nav-next');
+        await bob.waitForFunction(
+            (name) => document.getElementById('image-viewer-img')?.alt === name,
+            alt2,
+            { timeout: 5000 }
+        );
+        await waitForScale(bob, 1.75);
+        assert.equal(await imgScale(bob), 1.75, 'zoom survives navigation');
+
+        await closeViewer(bob);
+    });
+
+    await step('nav-swipe', async () => {
+        await openViewer(bob);
+        assert.equal(await bob.locator('#image-viewer-img').getAttribute('alt'), alt1);
+
+        // A horizontal drag on an unzoomed image is a swipe, not a pan:
+        // dragging left moves to the next image.
+        const box = await bob.locator('#image-viewer-img').boundingBox();
+        assert.ok(box, 'the image has a bounding box');
+        await bob.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        await bob.mouse.down();
+        await bob.mouse.move(box.x + box.width / 2 - 160, box.y + box.height / 2, { steps: 12 });
+        await bob.mouse.up();
+
+        await bob.waitForFunction(
+            (name) => document.getElementById('image-viewer-img')?.alt === name,
+            alt2,
+            { timeout: 5000 }
+        );
+
+        // …and dragging right goes back.
+        await bob.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        await bob.mouse.down();
+        await bob.mouse.move(box.x + box.width / 2 + 160, box.y + box.height / 2, { steps: 12 });
+        await bob.mouse.up();
+
+        await bob.waitForFunction(
+            (name) => document.getElementById('image-viewer-img')?.alt === name,
+            alt1,
+            { timeout: 5000 }
+        );
+        await closeViewer(bob);
+    });
+
+    await step('nav-unavailable', async () => {
+        // Revoke the SECOND image's blob URL BEFORE opening the viewer:
+        // the chat <img> keeps displaying its decoded bitmap, but the
+        // viewer can no longer fetch it — the same state a deleted
+        // attachment leaves behind.
+        await bob.evaluate((name) => {
+            const el = document.querySelector(
+                `#dm-messages .chat-attachment-image[data-filename="${name}"]`
+            );
+            const url = el && el.dataset.blobUrl;
+            if (url) URL.revokeObjectURL(url);
+        }, alt2);
+
+        // Open on the FIRST image (still valid), then navigate to the
+        // revoked one: the viewer shows the unavailable state instead
+        // of a broken-image glyph, and the strip marks that thumb too.
+        await openViewer(bob);
+        assert.equal(
+            await bob.locator('#image-viewer-img').getAttribute('alt'),
+            alt1,
+            'the first image opens fine'
+        );
+
+        await bob.click('#image-viewer-nav-next');
+        await bob.waitForSelector('.image-viewer-unavailable:not([hidden])', { timeout: 5000 });
+        assert.equal(
+            await bob.locator('#image-viewer-img').getAttribute('src'),
+            null,
+            'the viewer does not show a broken image src'
+        );
+        const unavail = bob.locator('#image-viewer-thumbs .image-viewer-thumb.unavailable');
+        await unavail.waitFor({ timeout: 5000 });
+        await unavail.locator('img').waitFor({ state: 'detached', timeout: 5000 });
+        await shot(bob, 'image-viewer-unavailable');
+
+        // Navigation still works from the unavailable state.
+        await bob.click('#image-viewer-nav-prev');
+        await bob.waitForFunction(
+            (name) => document.getElementById('image-viewer-img')?.alt === name,
+            alt1,
+            { timeout: 5000 }
+        );
         await closeViewer(bob);
     });
 

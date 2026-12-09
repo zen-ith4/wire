@@ -55,7 +55,7 @@
 .files-action svg{width:16px;height:16px;}
 .files-action:hover{background:var(--hover);color:var(--text);}
 .files-action:active{background:var(--accent-hover-bg);}
-.files-action--danger:hover{background:rgba(var(--red),.14);color:#D6A3A3;}
+.files-action--danger:hover{background:rgba(var(--red),.14);color:var(--error-text);}
 
 /* ================================================================
    SIDEBAR
@@ -87,7 +87,7 @@
 .files-newfolder-row{display:flex;gap:calc(8px * var(--wire-density-scale));align-items:center;}
 .files-newfolder-row .files-input{flex:1;min-width:0;min-height:36px;}
 .files-btn-sm{min-height:36px;padding:0 calc(12px * var(--wire-density-scale));justify-content:center;font-size:calc(12.5px * var(--wire-font-scale));}
-.files-newfolder-error{margin:calc(8px * var(--wire-density-scale)) 0 0;min-height:0;font-size:calc(12px * var(--wire-font-scale));line-height:1.4;color:#D6A3A3;}
+.files-newfolder-error{margin:calc(8px * var(--wire-density-scale)) 0 0;min-height:0;font-size:calc(12px * var(--wire-font-scale));line-height:1.4;color:var(--error-text);}
 .files-newfolder-error:empty{display:none;}
 
 .files-folder-scroll{flex:1;min-height:0;overflow-y:auto;padding:calc(8px * var(--wire-density-scale));overscroll-behavior:contain;-webkit-overflow-scrolling:touch;}

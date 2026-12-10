@@ -828,17 +828,18 @@
 
 /*
  * Live waveform while recording: a canvas driven by the mic's actual
- * input level (see composer.js startWaveform). Fixed size so it fits
- * the bar on the narrowest supported phone; the drawing is scaled for
- * the display's pixel ratio.
+ * input level (see composer.js startWaveform). It STRETCHES to fill
+ * the recording bar up to the send button — flex:1 with min-width:0 —
+ * while the bar count adapts to the width so the bars stay thin. The
+ * drawing is scaled for the display's pixel ratio.
  */
 .composer-recording-wave{
-  flex: 0 0 auto;
+  flex: 1 1 auto;
+  min-width: 0;
 
   display: block;
 
-  width: 112px;
-  height: 26px;
+  height: 30px;
 }
 
 .composer-recording-stop {

@@ -36,10 +36,11 @@ const EXT_BY_BASE_MIME = {
 
 export const MAX_RECORDING_MS = 5 * 60 * 1000; // 5 minutes
 
-// How often the live level meter samples the mic. ~11 samples/sec is
-// smooth enough for a scrolling waveform and costs nothing; faster
-// would only burn CPU on a meter nobody perceives as smoother.
-const LEVEL_INTERVAL_MS = 90;
+// How often the live level meter samples the mic: ~25 samples/sec, so
+// the rolling waveform updates twice as often as the old 90ms cadence
+// and reads livelier. The analyser poll is a few microseconds, so this
+// is still cheap.
+const LEVEL_INTERVAL_MS = 40;
 
 export function isVoiceRecordingSupported() {
   return !!(
@@ -76,7 +77,7 @@ function extensionForMime(mimeType) {
  * @param {(elapsedMs:number) => void} [handlers.onTick] - fired ~4x/sec while recording
  * @param {() => void} [handlers.onMaxDuration] - fired once MAX_RECORDING_MS is hit; caller is expected to call stop()
  * @param {(level:number) => void} [handlers.onLevel] - optional live input-level
- *   meter: fired ~11x/sec with the current mic input level normalized to
+ *   meter: fired ~25x/sec with the current mic input level normalized to
  *   0..1 (RMS, scaled so normal speech lands mid-meter). Purely
  *   best-effort — browsers without the Web Audio API simply never fire
  *   it and the caller falls back to a static indicator.

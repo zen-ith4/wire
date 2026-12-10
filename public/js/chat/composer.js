@@ -3933,24 +3933,31 @@ export function createComposer(
   // ==========================================================
   //
   // A rolling bar display driven by the recorder's analyser tap
-  // (onLevel, ~11 samples/sec) — the bars are the actual mic input,
-  // not a canned animation. Silent input shows a flat, faint baseline
-  // so the meter still reads as "alive but quiet"; browsers without
-  // Web Audio never fire onLevel, and the indicator simply keeps its
-  // original dot + timer.
+  // (onLevel, ~25 samples/sec) — the bars are the actual mic input,
+  // not a canned animation. The meter STRETCHES to fill the recording
+  // bar up to the send button: bar width stays fixed and the bar COUNT
+  // adapts to the available width, so the bars never turn into chunky
+  // blocks on wide screens. Rendered heights are eased toward the
+  // sampled level every animation frame (fast attack, slow release),
+  // so the meter moves smoothly between samples instead of snapping.
+  // Silent input shows a flat, faint baseline so the meter still reads
+  // as "alive but quiet"; browsers without Web Audio never fire
+  // onLevel, and the indicator simply keeps its dot + timer.
 
-  const WAVE_BAR_COUNT = 24;
-  // Wider and taller than the old 72x18: at that size 24 bars came out
-  // ~1px wide — hairlines that read as noise. These dimensions keep the
-  // meter readable on the narrowest phones (see voice-message.css) and
-  // give the bars real presence.
-  const WAVE_CSS_WIDTH = 112;
-  const WAVE_CSS_HEIGHT = 26;
+  const WAVE_BAR_W = 3;       // CSS px — bars never get fatter than this
+  const WAVE_BAR_GAP = 2;     // CSS px
+  const WAVE_MAX_BARS = 96;   // ring length: the meter's rolling window
+  const WAVE_MIN_BARS = 12;   // never fewer bars, however narrow the space
+  const WAVE_CSS_HEIGHT = 30; // was 26 — taller, so the meter has presence
+  const WAVE_MIN_BAR_H = 4;   // CSS px — even silence draws a visible bar
 
   let waveCanvas = null;
   let waveCtx = null;
   let waveDpr = 1;
-  let waveBars = [];
+  let waveBars = [];  // sampled target level per sample, 0..1 (the ring)
+  let waveShown = []; // rendered level, eased toward waveBars each frame
+  let waveRaf = null;
+  let waveCssW = 0;
   let waveColor = 'rgb(198,120,120)';
 
   function startWaveform() {
@@ -3972,34 +3979,70 @@ export function createComposer(
         : 'rgb(198,120,120)';
 
     waveDpr = Math.min(window.devicePixelRatio || 1, 2);
-    waveBars = new Array(WAVE_BAR_COUNT).fill(0);
+    waveBars = new Array(WAVE_MAX_BARS).fill(0);
+    waveShown = new Array(WAVE_MAX_BARS).fill(0);
 
     // The canvas is created lazily on the first level sample, not here:
     // browsers without Web Audio never fire onLevel, and an empty canvas
-    // would still reserve its 72px in the indicator's flex layout — the
+    // would still reserve its width in the indicator's flex layout — the
     // fallback should look exactly like the pre-waveform UI (dot + timer).
   }
 
   function stopWaveform() {
+    if (waveRaf) {
+      cancelAnimationFrame(waveRaf);
+      waveRaf = null;
+    }
     if (waveCanvas) {
       waveCanvas.remove();
     }
     waveCanvas = null;
     waveCtx = null;
     waveBars = [];
+    waveShown = [];
+    waveCssW = 0;
   }
 
   function pushWaveLevel(level) {
     // No live meter running (stopped, or no Web Audio): nothing to draw.
     if (!waveBars.length) return;
 
+    const value = Math.max(0, Math.min(1, Number(level) || 0));
+
     waveBars.shift();
-    waveBars.push(
-      Math.max(0, Math.min(1, Number(level) || 0))
-    );
+    waveBars.push(value);
+
+    // The eased ring shifts in lockstep, with the newest bar seeded at
+    // the sample's level: the leading edge shows the mic's real level
+    // straight away while the trail eases behind it.
+    waveShown.shift();
+    waveShown.push(value);
 
     ensureWaveCanvas();
+
+    // Drawing happens on an animation frame, not here: ~25 samples/sec
+    // and ~60 frames/sec don't line up, and easing between samples is
+    // what makes the meter smooth.
+    if (!waveRaf) {
+      waveRaf = requestAnimationFrame(waveFrame);
+    }
+  }
+
+  // Eases every rendered bar toward its sampled target — fast on the
+  // way up, slow on the way down, like a real VU meter — then redraws.
+  function waveFrame() {
+    waveRaf = null;
+    if (!waveBars.length) return;
+
+    for (let i = 0; i < waveBars.length; i += 1) {
+      const target = waveBars[i] || 0;
+      const shown = waveShown[i] || 0;
+      const k = target > shown ? 0.45 : 0.18;
+      waveShown[i] = shown + (target - shown) * k;
+    }
+
     drawWaveform();
+    waveRaf = requestAnimationFrame(waveFrame);
   }
 
   function ensureWaveCanvas() {
@@ -4013,9 +4056,6 @@ export function createComposer(
     const canvas = document.createElement('canvas');
     canvas.className = 'composer-recording-wave';
     canvas.setAttribute('aria-hidden', 'true');
-    canvas.width = Math.round(WAVE_CSS_WIDTH * waveDpr);
-    canvas.height = Math.round(WAVE_CSS_HEIGHT * waveDpr);
-    canvas.style.width = `${WAVE_CSS_WIDTH}px`;
     canvas.style.height = `${WAVE_CSS_HEIGHT}px`;
 
     indicator.insertBefore(
@@ -4025,29 +4065,64 @@ export function createComposer(
 
     waveCanvas = canvas;
     waveCtx = canvas.getContext('2d');
+    sizeWaveCanvas();
+  }
+
+  // The canvas is flex:1 — it stretches across whatever room the
+  // recording bar leaves after the Cancel button, the dot and the
+  // timer, up to the send button — so its width follows the layout.
+  // The bitmap is re-sized only when the measured width changed; the
+  // clientWidth read forces layout only when something is dirty.
+  function sizeWaveCanvas() {
+    if (!waveCanvas) return;
+
+    const cssW = Math.max(
+      (WAVE_BAR_W + WAVE_BAR_GAP) * WAVE_MIN_BARS,
+      Math.round(waveCanvas.clientWidth)
+    );
+    if (cssW === waveCssW) return;
+
+    waveCssW = cssW;
+    waveCanvas.width = Math.round(cssW * waveDpr);
+    waveCanvas.height = Math.round(WAVE_CSS_HEIGHT * waveDpr);
   }
 
   function drawWaveform() {
     if (!waveCanvas || !waveCtx) return;
+
+    sizeWaveCanvas();
 
     const w = waveCanvas.width;
     const h = waveCanvas.height;
 
     waveCtx.clearRect(0, 0, w, h);
 
-    const gap = 2 * waveDpr;
-    const barW = Math.max(
-      waveDpr,
-      (w - gap * (WAVE_BAR_COUNT - 1)) / WAVE_BAR_COUNT
+    const gap = WAVE_BAR_GAP * waveDpr;
+    const minBarW = WAVE_BAR_W * waveDpr;
+
+    // How many bars fit at the fixed bar width. Whatever count that is,
+    // the LAST `count` samples of the ring are drawn, so the rolling
+    // window always ends on the newest sample.
+    const count = Math.max(
+      WAVE_MIN_BARS,
+      Math.min(
+        WAVE_MAX_BARS,
+        Math.floor((w + gap) / (minBarW + gap))
+      )
     );
+    const barW = (w - gap * (count - 1)) / count;
     const maxH = h - 2 * waveDpr;
     const radius = Math.min(2 * waveDpr, barW / 2);
+    const start = WAVE_MAX_BARS - count;
 
-    for (let i = 0; i < WAVE_BAR_COUNT; i += 1) {
-      const lvl = waveBars[i] || 0;
+    for (let i = 0; i < count; i += 1) {
+      const lvl = waveShown[start + i] || 0;
       // Minimum presence: even a silent stretch draws a visible baseline
       // bar, not a speck.
-      const barH = Math.max(3 * waveDpr, lvl * maxH);
+      const barH = Math.max(
+        WAVE_MIN_BAR_H * waveDpr,
+        lvl * maxH
+      );
       const x = i * (barW + gap);
       const y = (h - barH) / 2;
 
@@ -4109,9 +4184,10 @@ export function createComposer(
             finishRecording();
           },
 
-        // Live waveform: the recorder samples the mic ~11x/sec and
-        // hands each level (0..1) here; the canvas redraws from a
-        // rolling window. No Web Audio API -> no callback -> no waveform.
+        // Live waveform: the recorder samples the mic ~25x/sec and
+        // hands each level (0..1) here; an animation-frame loop eases
+        // the bars between samples and redraws from a rolling window.
+        // No Web Audio API -> no callback -> no waveform.
         onLevel:
           (level) => {
             pushWaveLevel(level);

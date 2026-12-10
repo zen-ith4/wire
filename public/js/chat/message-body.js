@@ -131,7 +131,10 @@ export function messageBodyHtml(text, { undecryptable = false } = {}) {
  * chat container just far enough for the card's expanded bottom edge to
  * be visible — scrolling by exactly the overflow, so the card's TOP
  * stays exactly where the reader had it (the reading position is
- * preserved, only the part that was cut off becomes visible).
+ * preserved, only the part that was cut off becomes visible). The
+ * scroll itself is animated when the Animations setting is on (see
+ * applyExpandedVisibility below), so the reveal feels like part of
+ * the expand transition rather than a jump cut.
  *
  * Two guards:
  *  - only when the reader is near the bottom: someone who has scrolled
@@ -212,10 +215,29 @@ function applyExpandedVisibility(
   const maxScroll =
     Math.max(0, container.scrollHeight - container.clientHeight);
 
-  container.scrollTop = Math.min(
+  const target = Math.min(
     container.scrollTop + overflow,
     maxScroll
   );
+
+  /*
+   * Animate the reveal so the reader follows the card into view the
+   * same way the expand transition unfolds. Animation policy mirrors
+   * the CSS one: on while the Animations setting is on AND the OS
+   * doesn't request reduced motion — the stylesheet zeroes --motion-*
+   * under prefers-reduced-motion, so an always-smooth scroll here
+   * would keep moving where every other transition has stopped.
+   */
+  const animationsOn =
+    document.documentElement.getAttribute('data-animations') === 'on' &&
+    !(window.matchMedia &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+  if (animationsOn) {
+    container.scrollTo({ top: target, behavior: 'smooth' });
+  } else {
+    container.scrollTop = target;
+  }
 }
 
 export function ensureExpandedCardVisible(card, nearBottomBefore) {
@@ -234,11 +256,13 @@ export function ensureExpandedCardVisible(card, nearBottomBefore) {
   // as the class flip measures the container mid-animation: the scroll
   // lands short and the rest of the expansion stays below the fold.
   // Wait for the max-height transition to settle, THEN scroll — one
-  // scroll to the final position. The near-bottom guard uses the
-  // measurement the CALLER took before the card grew (nearBottomBefore);
-  // measuring it here, after the growth, would misjudge a reader who
-  // was at the bottom. With animations off (--motion-base: 0ms) no
-  // transition runs and this applies immediately, exactly as before.
+  // scroll to the final position, animated when animations are on so
+  // the reveal follows the expansion instead of jump-cutting. The
+  // near-bottom guard uses the measurement the CALLER took before the
+  // card grew (nearBottomBefore); measuring it here, after the growth,
+  // would misjudge a reader who was at the bottom. With animations off
+  // (--motion-base: 0ms) no transition runs and this applies
+  // immediately with an instant scroll, exactly as before.
   const running =
     body && typeof body.getAnimations === 'function'
       ? body.getAnimations().filter(

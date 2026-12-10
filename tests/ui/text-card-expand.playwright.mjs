@@ -9,12 +9,13 @@
 // NOT yank a reader who has scrolled away back down to the card.
 //
 //   expand-with-animations — Animations ON (--motion-base > 0): scroll
-//     to the bottom, click "Show all" on the last message; after the
-//     transition settles the expanded card's bottom edge is visible,
-//     the container scrolled, and the body scrolls inside the 40vh cap.
+//     to the bottom, click "Show all" on the last message; the reveal
+//     scroll ANIMATES through intermediate positions (not a jump cut),
+//     the expanded card's bottom edge ends up visible, and the body
+//     scrolls inside the 40vh cap.
 //   expand-no-animation — the shipped default (Animations off,
-//     --motion-base: 0ms): no transition runs, the bottom edge is
-//     visible immediately after the click.
+//     --motion-base: 0ms): no transition and no smooth scroll — the
+//     bottom edge is visible immediately after the click.
 //   expand-when-scrolled-away — a reader positioned mid-thread (card
 //     partially visible, bottom cut off only after expansion) is NOT
 //     scrolled when the card expands.
@@ -211,12 +212,52 @@ async function main() {
             'the seeded thread scrolls (the guard has something to guard)');
 
         await card.locator('.chat-text-card-toggle').click();
+
+        // Sample the container's scroll position every frame for 1.2s:
+        // with animations ON the reveal scroll is smooth, so the
+        // samples must show intermediate positions, not a jump.
+        await A.evaluate(() => {
+            window.__scrollSamples = [];
+            const c = document.querySelector('#group-messages');
+            const t0 = performance.now();
+            const sample = () => {
+                window.__scrollSamples.push(Math.round(c.scrollTop));
+                if (performance.now() - t0 < 1200) {
+                    requestAnimationFrame(sample);
+                }
+            };
+            requestAnimationFrame(sample);
+        });
+
         await A.waitForFunction(
             () => !!document.querySelector('#group-messages .chat-text-card.is-expanded'),
             null, { timeout: 10000 },
         );
-        // Past the max-height transition's settle (220ms + safety net).
-        await sleep(700);
+
+        // Wait out the max-height transition (220ms + safety net); the
+        // reveal scroll only starts once it settles.
+        await A.waitForFunction(() => {
+            const el = document.querySelector(
+                '#group-messages .chat-text-card.is-expanded .chat-text-card-body');
+            if (!el) return false;
+            return !el.getAnimations().some(
+                (a) => a.transitionProperty === 'max-height' && a.playState === 'running');
+        }, null, { timeout: 3000 });
+
+        // …and the smooth scroll has to land the card inside the view.
+        await A.waitForFunction(() => {
+            const c = document.querySelector('#group-messages');
+            const el = c.querySelector('.chat-text-card.is-expanded .chat-text-card-body');
+            if (!el) return false;
+            const cardEl = el.closest('.chat-text-card');
+            return cardEl.getBoundingClientRect().bottom <=
+                c.getBoundingClientRect().bottom + 4;
+        }, null, { timeout: 3000 });
+
+        const samples = await A.evaluate(() => window.__scrollSamples);
+        const distinct = new Set(samples).size;
+        assert.ok(distinct >= 3,
+            `the reveal scroll animates through intermediate positions (${distinct} distinct scrollTop values over 1.2s)`);
 
         await assertExpandedVisible(A, card);
         const scrollTopAfter = await A.evaluate(
@@ -262,6 +303,23 @@ async function main() {
             () => document.querySelector('#group-messages').scrollTop);
         assert.ok(scrollBefore > 0, 'the seeded thread scrolls');
 
+        // No transition runs and no smooth scroll: the reveal must be
+        // instant. Sample scrollTop every frame for 1.2s — an animated
+        // scroll would show intermediate positions; an instant one
+        // shows at most the before/after pair.
+        await B.evaluate(() => {
+            window.__scrollSamples = [];
+            const c = document.querySelector('#group-messages');
+            const t0 = performance.now();
+            const sample = () => {
+                window.__scrollSamples.push(Math.round(c.scrollTop));
+                if (performance.now() - t0 < 1200) {
+                    requestAnimationFrame(sample);
+                }
+            };
+            requestAnimationFrame(sample);
+        });
+
         await card.locator('.chat-text-card-toggle').click();
 
         // No transition runs: the scroll is applied in the same frame.
@@ -273,7 +331,22 @@ async function main() {
         });
         assert.equal(running, 0, 'no max-height transition runs with animations off');
 
-        await sleep(150);
+        // …and the card must be fully visible almost immediately.
+        await B.waitForFunction(() => {
+            const c = document.querySelector('#group-messages');
+            const el = c.querySelector('.chat-text-card.is-expanded .chat-text-card-body');
+            if (!el) return false;
+            const cardEl = el.closest('.chat-text-card');
+            return cardEl.getBoundingClientRect().bottom <=
+                c.getBoundingClientRect().bottom + 4;
+        }, null, { timeout: 300 });
+        await sleep(1250); // let the sampler finish
+
+        const samples = await B.evaluate(() => window.__scrollSamples);
+        const distinct = new Set(samples).size;
+        assert.ok(distinct <= 2,
+            `the reveal scroll is instant, not animated (${distinct} distinct scrollTop values)`);
+
         await assertExpandedVisible(B, card);
         const scrollAfter = await B.evaluate(
             () => document.querySelector('#group-messages').scrollTop);

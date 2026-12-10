@@ -62,6 +62,11 @@ registerActions({
     if (!instance) return;
     instance.cancelUpload(el.dataset.key);
   },
+  'composer-retry-upload': (el) => {
+    const instance = composerInstances.get(el.dataset.stagingId);
+    if (!instance) return;
+    instance.retryStagedUpload(el.dataset.key);
+  },
   'composer-attach-remove': (el) => {
     const instance = composerInstances.get(el.dataset.stagingId);
     if (!instance) return;
@@ -357,24 +362,37 @@ export function createComposer(
   let currentEdit =
     null;
 
-  // Prevent one Enter action from triggering both keydown
-  // and beforeinput.
-  let sendInProgress =
-    false;
-
-  // Duplicate-trigger guard for send(). sendInProgress above only covers the
-  // Enter path (beginSendFromInput); the Send button and any programmatic
-  // caller reach send() directly. send() clears the input only AFTER it has
-  // sealed and posted the message, so a second trigger inside that window
-  // re-read the SAME input text and posted it again (two rapid clicks on Send
-  // = two messages).
+  // Duplicate-trigger guard for send(). The composer clears its input the
+  // MOMENT a send starts (before any await), so a second trigger almost
+  // always finds an empty input and aborts on its own — this Set is the
+  // second line of defence for two triggers that land inside the same task,
+  // and for a second send of the SAME text while the first is still in
+  // flight (that is the same message pressed twice).
   //
-  // The guard is keyed on the input text a send took, not "one send at a time":
-  // concurrent sends of DIFFERENT texts are legitimate (the F9 web-locks tests
-  // fire several at once and every message must arrive), only a second send of
-  // text that is already in flight is the same message pressed twice.
+  // Concurrent sends of DIFFERENT texts are legitimate and must never be
+  // blocked (the F9 web-locks tests fire several at once and every message
+  // must arrive). Empty-text sends (attachments) therefore get a UNIQUE key
+  // instead of sharing '': an attachment send in flight must not silently
+  // swallow a later send that has its own files staged.
   const sendsInFlight =
     new Set();
+
+  let sendSeq =
+    0;
+
+  // Edit submissions are serialized per message: the input still shows
+  // the OLD text while the PATCH is in flight, so a second Send click on
+  // the same edit would PATCH the same message twice.
+  let editingInFlight =
+    null;
+
+  // One "claim staged files + run the long-text routing hook" step at a
+  // time across concurrent sends. Claiming is what stops two concurrent
+  // sends from uploading the SAME staged file twice (the bug this queue
+  // prevents); only that step is serialized — the uploads themselves,
+  // which are the slow part, still run in parallel.
+  let sendClaimQueue =
+    Promise.resolve();
 
   // ==========================================================
   // OPTIMISTIC SENDS (pending-send bookkeeping)
@@ -587,6 +605,71 @@ export function createComposer(
     // Failure path: uploadStagedFile already called
     // failPendingSend(key, error) — rethrowing here would fail the
     // pending row twice, so just stop.
+  }
+
+  // Retry a FAILED staged upload from its staging chip. Ordinary
+  // attachments have no pending chat row (the chip IS their
+  // progress/failure surface), so this is their retry path. It re-runs
+  // the SAME upload with the SAME caption/reply the original send had
+  // (recorded on the staged item at claim time) — whatever the composer
+  // holds now must not leak into a retry.
+  function retryStagedUpload(
+    key
+  ) {
+    const item =
+      staged.find(
+        (i) =>
+          i.key ===
+          key
+      );
+
+    if (
+      !item ||
+      item.status !==
+        'error'
+    ) {
+      return;
+    }
+
+    item.status =
+      'uploading';
+
+    item.progress =
+      0;
+
+    item.error =
+      null;
+
+    renderStaging();
+
+    uploadStagedFile(
+      item,
+      item.retryCaption ??
+        '',
+      item.retryReplyToId ??
+        null,
+      // No pending row for attachments — the chip itself is the
+      // failure surface, and uploadStagedFile re-toasts on failure.
+      null
+    ).then(
+      (result) => {
+        if (
+          result &&
+          result.ok
+        ) {
+          staged =
+            staged.filter(
+              (i) =>
+                i.key !==
+                key
+            );
+        }
+
+        // Failure: uploadStagedFile already flipped the chip to the
+        // error state and toasted it — just re-render.
+        renderStaging();
+      }
+    );
   }
 
   // ==========================================================
@@ -935,6 +1018,31 @@ export function createComposer(
                 ${ICONS.close}
               </button>
             `
+            : item.status === 'error'
+            ? `
+              <button
+                type="button"
+                class="attach-chip-retry"
+                title="Retry upload"
+                aria-label="Retry upload"
+                data-action="composer-retry-upload"
+                data-staging-id="${stagingId}"
+                data-key="${item.key}"
+              >
+                ${ICONS.reset}
+              </button>
+
+              <button
+                type="button"
+                class="attach-chip-remove"
+                title="Remove"
+                data-action="composer-attach-remove"
+                data-staging-id="${stagingId}"
+                data-key="${item.key}"
+              >
+                ${ICONS.close}
+              </button>
+            `
             : `
               <button
                 type="button"
@@ -1029,7 +1137,7 @@ export function createComposer(
     renderStaging();
   }
 
-  composerInstances.set(stagingId, { removeFile, cancelUpload, clearReply, cancelEdit });
+  composerInstances.set(stagingId, { removeFile, cancelUpload, retryStagedUpload, clearReply, cancelEdit });
 
   function cancelUpload(
     key
@@ -2369,22 +2477,14 @@ export function createComposer(
       }
     );
 
-    if (sendInProgress) {
-      debugText(
-        `SEND IGNORED duplicate | source=${source}`
-      );
-
-      return;
-    }
-
-    sendInProgress =
-      true;
-
+    // No sendInProgress gate any more: sendOnce() clears the input
+    // synchronously, so a key-repeat or a double-click lands on an empty
+    // input and its own send aborts there, and send()'s sendsInFlight key
+    // still dedupes two triggers of the SAME text inside one task. The
+    // composer stays usable while a send is in the air (a second send of
+    // different text is a legitimate concurrent send).
     void send()
       .finally(() => {
-        sendInProgress =
-          false;
-
         debugInputState(
           inputId,
           `SEND FINISHED source=${source}`
@@ -2947,12 +3047,16 @@ export function createComposer(
     const input =
       getInput();
 
-    // Same synchronous read sendOnce() makes first thing, so the key is the
-    // text this very call is about to send.
+    // Same synchronous read sendOnce() makes first thing, so the key is
+    // the text this very call is about to send. Empty-text sends
+    // (attachments) get a UNIQUE key: they must not share a key with each
+    // other, or an attachment send in flight would silently swallow a
+    // later send that has its own files staged.
     const key =
-      input
+      input &&
+      input.value
         ? input.value
-        : '';
+        : `empty-${++sendSeq}`;
 
     if (sendsInFlight.has(key)) {
       debugText(
@@ -2969,6 +3073,238 @@ export function createComposer(
     } finally {
       sendsInFlight.delete(key);
     }
+  }
+
+  // ==========================================================
+  // SEND PLANNING (claim + routing)
+  // ==========================================================
+
+  /**
+   * Clears the input ONLY while it still holds exactly the text this
+   * send snapshotted. Text the user typed while the send was being set
+   * up (the claim/route phase can await) belongs to their NEXT message
+   * and must not be wiped by a send that completes later.
+   */
+  function clearComposerInput(
+    rawWhenSent
+  ) {
+    const input =
+      getInput();
+
+    if (
+      !input ||
+      input.value !== rawWhenSent
+    ) {
+      return;
+    }
+
+    input.value =
+      '';
+
+    clearBidiCaretState();
+
+    resetTextareaHeight();
+  }
+
+  /**
+   * Claims one staged file for this send: it becomes 'uploading' so no
+   * other concurrent send can claim it (claiming is what prevents two
+   * concurrent sends from uploading the SAME staged file twice).
+   * Returns false when the file was already claimed by another send.
+   */
+  function claimStagedItem(
+    item
+  ) {
+    if (
+      item.status ===
+      'uploading'
+    ) {
+      return false;
+    }
+
+    item.status =
+      'uploading';
+
+    item.progress =
+      0;
+
+    item.error =
+      null;
+
+    return true;
+  }
+
+  /**
+   * Claims this send's staged files and runs the long-text routing
+   * hook (stageLongText) as ONE queued step, so concurrent sends never
+   * claim the same staged file: a file claimed by send A can never be
+   * picked up by send B, and a file the hook staged for send A can never
+   * be stolen by send B (the queue serialises the two steps). Only this
+   * step is serialised — the uploads themselves still run in parallel.
+   *
+   * Returns the payload shape for this send: { content, files }, where
+   * `files` are the files claimed FOR THIS send (the ones the hook
+   * staged included) and `content` is the post-routing text ('' when
+   * the text was routed into attachment files).
+   */
+  function claimAndRouteSend(
+    content
+  ) {
+    const next =
+      sendClaimQueue.then(
+        async () => {
+          const claimed =
+            [];
+
+          let routedContent =
+            content;
+
+          try {
+            // Everything staged and not yet claimed by another send is
+            // this send's. Claiming is what keeps two concurrent sends
+            // from uploading the SAME staged file twice.
+            for (const item of staged) {
+              if (
+                claimStagedItem(
+                  item
+                )
+              ) {
+                claimed.push(
+                  item
+                );
+              }
+            }
+
+            let routed =
+              false;
+
+            if (
+              stageLongText &&
+              content
+            ) {
+              let result;
+
+              try {
+                result =
+                  await stageLongText(
+                    {
+                      content
+                    }
+                  );
+              } catch (e) {
+                debugText(
+                  `stageLongText failed | ${
+                    e?.message || String(e)
+                  }`
+                );
+
+                result = false;
+              }
+
+              let fresh =
+                [];
+
+              if (
+                Array.isArray(
+                  result
+                )
+              ) {
+                // Precise contract: the hook hands back exactly the
+                // files it staged for THIS send.
+                fresh =
+                  result.filter(
+                    (item) =>
+                      item &&
+                      staged.includes(
+                        item
+                      ) &&
+                      item.status !==
+                        'uploading'
+                  );
+              } else if (
+                result === true
+              ) {
+                // Boolean contract: the hook staged files itself; claim
+                // whatever is newly staged (the queue guarantees no
+                // other send staged anything meanwhile).
+                fresh =
+                  staged.filter(
+                    (item) =>
+                      item.status !==
+                        'uploading' &&
+                      !claimed.includes(
+                        item
+                      )
+                  );
+              }
+
+              if (
+                fresh.length >
+                0
+              ) {
+                routed =
+                  true;
+
+                // The text now travels as staged files; sending it
+                // along as a caption too would resend the same bytes
+                // and fail on the same limit.
+                routedContent =
+                  '';
+
+                for (const item of fresh) {
+                  if (
+                    claimStagedItem(
+                      item
+                    )
+                  ) {
+                    claimed.push(
+                      item
+                    );
+                  }
+                }
+              }
+            }
+          } catch (e) {
+            // A hook (or the claim itself) that throws must not wedge
+            // the queue or lose the staged files: whatever was claimed
+            // so far still belongs to this send, and the send falls
+            // through to the text path.
+            debugText(
+              `claimAndRouteSend failed | ${
+                e?.message || String(e)
+              }`
+            );
+          }
+
+          // The staging UI reflects the claim either way.
+          renderStaging();
+
+          return {
+            content:
+              routedContent,
+
+            files:
+              claimed
+          };
+        }
+      );
+
+    // The queue must never be left rejected: one throwing step must
+    // not wedge the NEXT send's claim step.
+    sendClaimQueue =
+      next.catch(
+        (e) => {
+          debugText(
+            `claimAndRouteSend queue failure | ${
+              e?.message || String(e)
+            }`
+          );
+
+          return null;
+        }
+      );
+
+    return next;
   }
 
   async function sendOnce() {
@@ -2993,12 +3329,34 @@ export function createComposer(
     const input =
       getInput();
 
-    // `let`: the stageLongText hook below may clear the input and drop the
-    // text from the send path when it stages it as attachments instead.
-    let content =
+    // ---- SNAPSHOT -------------------------------------------------
+    // Everything this send needs is captured BEFORE the first await:
+    // what the user saw at press time is exactly what goes out, no
+    // matter what happens to the composer while the request is in the
+    // air (a faster second send clears the input, the reply preview can
+    // be replaced or cleared, the routing hook can stage files).
+    // `let`: the routing hook below may turn the text into attachments.
+    const rawValue =
       input
-        ? input.value.trim()
+        ? input.value
         : '';
+
+    let content =
+      rawValue.trim();
+
+    // Captured BEFORE anything else runs, so a reply the user cancels or
+    // changes while this send is in flight can never leak into it (or be
+    // lost from the optimistic row that quotes it).
+    const replyToId =
+      currentReply
+        ? currentReply.id
+        : null;
+
+    // Captured BEFORE clearReply() runs below: the optimistic row shows
+    // the reply quote the confirmed row will render, so it looks like
+    // the message it is about to become instead of appearing without
+    // context and gaining its quote on the swap.
+    const replyPreview = currentReply;
 
     // ========================================================
     // EDIT SUBMIT
@@ -3019,9 +3377,32 @@ export function createComposer(
       const editingId =
         currentEdit.id;
 
+      // A second Send click while this message's PATCH is still in
+      // flight must not PATCH the same message a second time: the input
+      // still shows the OLD text until the PATCH lands, so a second
+      // click would re-submit a stale edit and race the first one.
+      if (
+        editingInFlight ===
+        editingId
+      ) {
+        debugText(
+          'SEND IGNORED | edit already in flight'
+        );
+
+        return;
+      }
+
+      editingInFlight =
+        editingId;
+
       typingEmitter.stop();
 
       try {
+        debugInputState(
+          inputId,
+          'EDIT SEND: before buildEditBody'
+        );
+
         const editBody =
           await buildEditBody(
             content
@@ -3048,10 +3429,32 @@ export function createComposer(
             }
           );
 
-        // Ends edit mode and clears the input — same "back to
-        // normal, nothing left staged" outcome as a successful
-        // reply-attached send.
+        // Ends edit mode. If the user typed something WHILE the PATCH
+        // was in flight, that newer text is the NEXT message: put it
+        // back instead of letting the cancel clear it away.
+        const typedDuringEdit =
+          getInput()
+            ? getInput().value
+            : '';
+
         cancelEdit();
+
+        if (
+          typedDuringEdit &&
+          typedDuringEdit !== content
+        ) {
+          const el =
+            getInput();
+
+          if (el) {
+            el.value =
+              typedDuringEdit;
+
+            clearBidiCaretState();
+
+            resetTextareaHeight();
+          }
+        }
 
         if (onEdit) {
           onEdit(
@@ -3063,83 +3466,92 @@ export function createComposer(
           e.message,
           'error'
         );
+      } finally {
+        editingInFlight =
+          null;
       }
 
       return;
     }
 
-    let filesToSend =
-      staged.filter(
+    // ========================================================
+    // EMPTY-SEND PRE-CHECK (before any side effect)
+    // ========================================================
+    //
+    // Nothing to send and nothing staged: abort WITHOUT touching the
+    // composer, so a stray Send click on an empty composer does not
+    // wipe an open reply preview. (A send that does proceed clears the
+    // composer below, before anything goes on the wire.)
+    if (
+      !content &&
+      !staged.some(
         item =>
           item.status !==
           'uploading'
+      )
+    ) {
+      debugText(
+        'SEND ABORT | empty message'
       );
 
+      return;
+    }
+
+    typingEmitter.stop();
+
     // ========================================================
-    // LONG-TEXT REROUTE (optional stageLongText hook)
+    // CLEAR THE COMPOSER NOW
     // ========================================================
     //
-    // DM hands its long-text policy to the composer through this hook:
-    // text that cannot travel as a message (over the encrypted-envelope
-    // cap, which encryptDmTextV2 refuses before the request) is staged as
-    // attachment files instead, and the send then takes the attachment path
-    // below. The hook owns staging; the composer owns the rest: it clears
-    // the input so the staged files go out WITHOUT the text riding along as
-    // a caption (which would fail for the same reason), and re-reads the
-    // staged list. A hook that fails, or one that staged nothing, falls
-    // through to the text path and its own error handling.
-    if (
-      stageLongText &&
-      content
-    ) {
-      let routed =
-        false;
+    // The payload is fully snapshotted above, so the input and the reply
+    // preview are cleared BEFORE anything goes on the wire: the user can
+    // type the next message while this one travels, and a later send
+    // finishing can never wipe text typed in the meantime. The clear is
+    // guarded — only text this send snapshotted is cleared.
+    clearComposerInput(
+      rawValue
+    );
 
-      try {
-        routed =
-          await stageLongText({
-            content
-          });
-      } catch (e) {
-        debugText(
-          `stageLongText failed | ${
-            e?.message || String(e)
-          }`
-        );
+    clearReply();
+
+    // ========================================================
+    // CLAIM THIS SEND'S FILES + ROUTE
+    // ========================================================
+    //
+    // Claiming happens inside sendClaimQueue so it is ONE atomic step
+    // per send: two concurrent sends (the composer must not block
+    // concurrent sends — see sendsInFlight) can never claim the same
+    // staged file, so no file is ever uploaded twice. The routing hook
+    // (DM's long-text stageLongText) runs inside the same step, so a
+    // concurrent send cannot steal the files it just staged.
+    const routed =
+      await claimAndRouteSend(
+        content
+      );
+
+    content =
+      routed.content;
+
+    const filesToSend =
+      routed.files;
+
+    // The caption and reply target belong to the FIRST file of this send
+    // (the server attaches them to the first file's message). Recorded on
+    // each file so a retry from the error chip re-sends exactly the
+    // original send's caption/reply, not whatever the composer holds now.
+    filesToSend.forEach(
+      (item, i) => {
+        item.retryCaption =
+          i === 0
+            ? content
+            : '';
+
+        item.retryReplyToId =
+          i === 0
+            ? replyToId
+            : null;
       }
-
-      const stagedNow =
-        staged.filter(
-          item =>
-            item.status !==
-            'uploading'
-        );
-
-      if (
-        routed &&
-        stagedNow.length > filesToSend.length
-      ) {
-        const inputAfterRoute =
-          getInput();
-
-        if (inputAfterRoute) {
-          inputAfterRoute.value =
-            '';
-
-          clearBidiCaretState();
-
-          resetTextareaHeight();
-        }
-
-        // The text now travels as staged files; sending it along as a
-        // caption too would resend the same bytes and fail on the same
-        // limit.
-        content = '';
-
-        filesToSend =
-          stagedNow;
-      }
-    }
+    );
 
     debugText(
       `SEND STATE | ` +
@@ -3147,9 +3559,11 @@ export function createComposer(
       `contentLength=${content.length} | ` +
       `stagedCount=${staged.length} | ` +
       `filesToSend=${filesToSend.length} | ` +
-      `replyId=${currentReply?.id ?? 'null'}`
+      `replyId=${replyToId ?? 'null'}`
     );
 
+    // Safety net: the pre-check above guarantees files or content, and
+    // claimAndRouteSend never drops claimed files.
     if (
       filesToSend.length ===
         0 &&
@@ -3162,26 +3576,15 @@ export function createComposer(
       return;
     }
 
-    typingEmitter.stop();
-
-    const replyToId =
-      currentReply
-        ? currentReply.id
-        : null;
-
-    // Captured BEFORE clearReply() runs below: the optimistic row shows
-    // the reply quote the confirmed row will render, so it looks like
-    // the message it is about to become instead of appearing without
-    // context and gaining its quote on the swap.
-    const replyPreview = currentReply;
-
     if (
       filesToSend.length ===
       0
     ) {
       // Optimistic row for this send (null when the consumer has not
       // opted in). Declared OUTSIDE the try so the catch below can
-      // fail it.
+      // fail it. Created BEFORE the encryption/network await so the
+      // "sending…" row is up while the request travels, and it becomes
+      // the failure surface (failed + Retry) if the send fails.
       let pendingKey = null;
 
       try {
@@ -3189,6 +3592,15 @@ export function createComposer(
           inputId,
           'TEXT SEND: before buildTextBody'
         );
+
+        pendingKey =
+          beginPendingSend({
+            kind: 'text',
+            text: content,
+            files: [],
+            replyToId,
+            reply: replyPreview,
+          });
 
         const textBody =
           await buildTextBody(
@@ -3204,18 +3616,6 @@ export function createComposer(
         debugText(
           'TEXT SEND: API START'
         );
-
-        // Registered BEFORE the request goes out so the optimistic row
-        // is on screen while the request is in flight; settled below
-        // (swapped for the real message / flipped to failed).
-        pendingKey =
-          beginPendingSend({
-            kind: 'text',
-            text: content,
-            files: [],
-            replyToId,
-            reply: replyPreview,
-          });
 
         const message =
           await api(
@@ -3249,38 +3649,10 @@ export function createComposer(
           'TEXT SEND: after API'
         );
 
-        const inputBeforeClear =
-          getInput();
-
-        debugText(
-          `TEXT SEND: clearing input | ` +
-          `sameNode=${inputBeforeClear === input} | ` +
-          `connected=${!!inputBeforeClear && inputBeforeClear.isConnected}`
-        );
-
-        if (input) {
-          input.value =
-            '';
-
-          clearBidiCaretState();
-
-          resetTextareaHeight();
-        }
-
-        debugInputState(
-          inputId,
-          'TEXT SEND: after input clear'
-        );
-
-        clearReply();
-
         debugInputState(
           inputId,
           'TEXT SEND: before onMessage'
         );
-
-        const nodeBeforeMessage =
-          getInput();
 
         onMessage(
           message,
@@ -3289,22 +3661,6 @@ export function createComposer(
 
         completePendingSend(
           pendingKey
-        );
-
-        const nodeAfterMessage =
-          getInput();
-
-        debugText(
-          `TEXT SEND: onMessage DOM comparison | ` +
-          `sameOriginal=${input === nodeAfterMessage} | ` +
-          `sameBeforeAfter=${nodeBeforeMessage === nodeAfterMessage} | ` +
-          `originalConnected=${!!input && input.isConnected} | ` +
-          `currentConnected=${!!nodeAfterMessage && nodeAfterMessage.isConnected}`
-        );
-
-        debugInputState(
-          inputId,
-          'TEXT SEND: after onMessage'
         );
 
         debugInputLifecycle(
@@ -3341,62 +3697,21 @@ export function createComposer(
 
     debugInputState(
       inputId,
-      'ATTACHMENT SEND: before clear'
+      'ATTACHMENT SEND: before uploads'
     );
-
-    if (input) {
-      input.value =
-        '';
-
-      clearBidiCaretState();
-
-      resetTextareaHeight();
-    }
-
-    debugInputState(
-      inputId,
-      'ATTACHMENT SEND: after clear'
-    );
-
-    clearReply();
-
-    filesToSend.forEach(
-      item => {
-        item.status =
-          'uploading';
-
-        item.progress =
-          0;
-      }
-    );
-
-    renderStaging();
 
     debugText(
       `ATTACHMENT SEND: uploads START | count=${filesToSend.length}`
     );
 
-    // One optimistic row per file: each upload settles independently
-    // (one file failing must not drag the others' rows into a failed
-    // state), and each gets its own pending key so onMessage/onSendFailed
-    // can reconcile file by file.
-    const pendingKeys =
-      filesToSend.map(
-        (item, i) =>
-          beginPendingSend({
-            kind: 'attachment',
-            // The caption rides on the first file's row (the server
-            // attaches it to the first file's message too).
-            text:
-              i === 0 ? content : '',
-            replyToId:
-              i === 0 ? replyToId : null,
-            reply:
-              i === 0 ? replyPreview : null,
-            files: [item],
-          })
-      );
-
+    // Ordinary file/image attachments get NO pending chat bubble: the
+    // composer's staging chips already show each file's upload progress
+    // and error state, so a second "sending..." bubble per file was pure
+    // duplication (one row per file AND a chip per file for the same
+    // file). A failed upload therefore lands on its chip — error text
+    // plus a Retry button that re-runs that exact upload with the
+    // caption/reply the original send had. Voice messages have no chip,
+    // so they keep their pending row (see finishRecording).
     const results =
       await Promise.allSettled(
         filesToSend.map(
@@ -3412,7 +3727,9 @@ export function createComposer(
                 ? replyToId
                 : null,
 
-              pendingKeys[i]
+              // No optimistic row for ordinary attachments — the chip
+              // above the input is their progress/error surface.
+              null
             )
         )
       );
@@ -3451,6 +3768,10 @@ export function createComposer(
           )
       );
 
+    // Successful uploads leave the staging area; failed files STAY as
+    // error chips (uploadStagedFile set their status/error and toasted
+    // them) with a Retry button — the failure surface for a send that
+    // has no pending chat row to show "Send failed".
     staged =
       staged.filter(
         item =>
@@ -3463,40 +3784,6 @@ export function createComposer(
       );
 
     renderStaging();
-
-    // With optimistic rows in play, a failed upload already has its
-    // failed row (with retry) in the conversation — dropping the file
-    // from staging too stops it being resent a second time by hand.
-    // Without optimistic rows the old behaviour stands: failed files
-    // stay in the staging area with their error chip.
-    if (
-      pendingKeys.some(
-        k => k != null
-      )
-    ) {
-      const failedKeysWithPending =
-        filesToSend
-          .filter(
-            (item, i) =>
-              failedKeys.has(item.key) &&
-              pendingKeys[i] != null
-          )
-          .map(
-            item => item.key
-          );
-
-      if (failedKeysWithPending.length) {
-        staged =
-          staged.filter(
-            item =>
-              !failedKeysWithPending.includes(
-                item.key
-              )
-          );
-
-        renderStaging();
-      }
-    }
 
     debugInputState(
       inputId,

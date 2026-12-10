@@ -20,7 +20,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import {
     startRealApp, launch, signIn, registerUser, resetRegisterRateLimit,
-    openMessagesTab, startDmFromPicker, shot, step, failures, log,
+    openMessagesTab, startDmFromPicker, shot, step, failures, log, sleep,
     assertNoCsp, cspProblems, SHOTS,
 } from './_helpers.mjs';
 
@@ -500,6 +500,109 @@ async function main() {
             alt1,
             { timeout: 5000 }
         );
+        await closeViewer(bob);
+    });
+
+    // ------------------------------------------------------------------
+    // Thumbnail-strip centering (issue 3): plain `justify-content:
+    // center` with overflow-x:auto makes the LEFT overflow of a too-wide
+    // strip unreachable — the first thumbnail gets clipped off-screen
+    // and can never be scrolled to. `safe center` falls back to start
+    // alignment on overflow. Regression check on both sides:
+    //   narrow viewport + many thumbs -> first thumb fully visible;
+    //   wide viewport + same thumbs  -> strip centered, not start-aligned.
+    // ------------------------------------------------------------------
+    await step('thumb-strip-centering', async () => {
+        // Upload 8 more images so the conversation holds 10 — enough to
+        // overflow the strip on a phone-width viewport but still fit
+        // comfortably on a desktop one.
+        for (let i = 0; i < 8; i++) {
+            await alice.setInputFiles('#dm-file-input', {
+                name: `strip-${i}.png`,
+                mimeType: 'image/png',
+                buffer: solidPNG(64, 64, [i * 17 % 255, (i + 1) * 37 % 255, (i + 2) * 59 % 255]),
+            });
+            await alice.waitForSelector('#dm-attach-staging .attach-chip', { timeout: 10000 });
+            await alice.click('[data-action="dm-send"]');
+            await alice.waitForFunction(
+                (n) => document.querySelectorAll('.chat-attachment-image img.loaded').length >= n,
+                i + 3, { timeout: 20000 }
+            );
+        }
+        await bob.waitForFunction(
+            () => document.querySelectorAll('.chat-attachment-image img.loaded').length >= 10,
+            null, { timeout: 20000 }
+        );
+
+        // --- Narrow viewport: the strip must overflow, and the FIRST
+        // thumbnail must still be fully visible (not clipped into the
+        // unreachable left overflow that plain `center` produces). ---
+        await bob.setViewportSize({ width: 390, height: 844 });
+        await sleep(150);
+        await openViewer(bob);
+
+        const narrow = await bob.evaluate(() => {
+            const strip = document.getElementById('image-viewer-thumbs');
+            const thumbs = strip.querySelectorAll('.image-viewer-thumb');
+            const stripRect = strip.getBoundingClientRect();
+            const first = thumbs[0].getBoundingClientRect();
+            const last = thumbs[thumbs.length - 1].getBoundingClientRect();
+            return {
+                count: thumbs.length,
+                hidden: strip.hidden,
+                scrollWidth: strip.scrollWidth,
+                clientWidth: strip.clientWidth,
+                firstLeft: first.left,
+                stripLeft: stripRect.left,
+                lastRight: last.right,
+                stripRight: stripRect.right,
+                scrollLeft: strip.scrollLeft,
+                justify: getComputedStyle(strip).justifyContent,
+            };
+        });
+
+        assert.equal(narrow.hidden, false, 'the strip shows with 10 images');
+        assert.equal(narrow.count, 10, 'all 10 images get a thumbnail');
+        assert.ok(narrow.scrollWidth > narrow.clientWidth,
+            `10 thumbs overflow the strip (${narrow.scrollWidth} > ${narrow.clientWidth})`);
+        assert.ok(narrow.firstLeft >= narrow.stripLeft - 1,
+            `the FIRST thumbnail is fully visible, not clipped into the unreachable left overflow ` +
+            `(thumb left ${narrow.firstLeft.toFixed(1)} vs strip left ${narrow.stripLeft.toFixed(1)})`);
+        assert.equal(narrow.scrollLeft, 0, 'the strip starts at its start-aligned position');
+        // The far end IS reachable: overflow-x:auto still scrolls.
+        await bob.evaluate(() => { document.getElementById('image-viewer-thumbs').scrollLeft = 999; });
+        const scrolled = await bob.evaluate(() => document.getElementById('image-viewer-thumbs').scrollLeft);
+        assert.ok(scrolled > 0, `the overflowing end is scrollable to (scrollLeft ${scrolled})`);
+
+        // --- Wide viewport: everything fits, so the strip centers
+        // instead of being start-aligned. ---
+        await closeViewer(bob);
+        await bob.setViewportSize({ width: 1280, height: 900 });
+        await sleep(150);
+        await openViewer(bob);
+
+        const wide = await bob.evaluate(() => {
+            const strip = document.getElementById('image-viewer-thumbs');
+            const thumbs = strip.querySelectorAll('.image-viewer-thumb');
+            const stripRect = strip.getBoundingClientRect();
+            const first = thumbs[0].getBoundingClientRect();
+            const last = thumbs[thumbs.length - 1].getBoundingClientRect();
+            return {
+                scrollWidth: strip.scrollWidth,
+                clientWidth: strip.clientWidth,
+                leftGap: first.left - stripRect.left,
+                rightGap: stripRect.right - last.right,
+                scrollLeft: strip.scrollLeft,
+            };
+        });
+
+        assert.ok(wide.scrollWidth <= wide.clientWidth,
+            `10 thumbs fit the desktop strip (${wide.scrollWidth} <= ${wide.clientWidth})`);
+        assert.ok(wide.leftGap > 40,
+            `the strip is centered, not start-aligned (left gap ${wide.leftGap.toFixed(1)}px)`);
+        assert.ok(Math.abs(wide.leftGap - wide.rightGap) < 6,
+            `gaps balance around the center (left ${wide.leftGap.toFixed(1)} vs right ${wide.rightGap.toFixed(1)})`);
+
         await closeViewer(bob);
     });
 

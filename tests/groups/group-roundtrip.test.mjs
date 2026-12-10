@@ -136,16 +136,14 @@ test('group.js real round trip: Alice sends, Bob receives and decrypts via the r
     input.value = plaintext;
 
     // composer.js's send() intentionally has no meaningful return value
-    // (see its `return;` after both the success and catch paths, and
-    // the no-op `onMessage` group.js wires up — the sent message comes
-    // back over the socket like any other, deliberately avoiding a
-    // double-add). Success is instead observed the same way a user
-    // watching the screen would see it: the input is cleared only on
-    // the success path (composer.js clears it before `clearReply()`,
-    // inside the try block — never on the catch path), and the
-    // decrypted text actually lands in the recipient's DOM below.
+    // (see its `return;` after both the success and catch paths). The
+    // composer clears the input the MOMENT a send starts (payload
+    // snapshotted first), so "the input is empty" no longer proves the
+    // send SUCCEEDED — it proves the send STARTED. Actual delivery is
+    // proven below, the same way a user watching the screen would see
+    // it: the decrypted text lands in the recipient's DOM.
     await alice.window.sendGroupMessage();
-    assert.equal(input.value, '', 'Alice: composer input was not cleared — send() likely hit its catch branch');
+    assert.equal(input.value, '', 'Alice: composer input was not cleared — send() did not start');
 
     // ---------- Receiving through the REAL path: the real server
     //            emitting 'new-group-message' over the real socket

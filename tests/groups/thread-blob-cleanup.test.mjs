@@ -58,7 +58,7 @@ mock.module(jsPath('media/attachments.js'), {
 
 const { createMessageThread } = await import(jsPath('chat/thread.js'));
 
-function freshThread(id) {
+function freshThread(id, extraConfig = {}) {
     document.querySelectorAll(`#${id}`).forEach((n) => n.remove());
     const el = document.createElement('div');
     el.id = id;
@@ -71,6 +71,7 @@ function freshThread(id) {
         fetchBefore: async () => [],
         canDelete: () => true,
         deleteMessage: async () => {},
+        ...extraConfig,
     });
     return { thread, el };
 }
@@ -121,4 +122,41 @@ test('thread.js removeMessage()/destroy() tolerate media without a blob URL and 
     el.remove();
     assert.doesNotThrow(() => thread.destroy());              // container gone
     assert.deepEqual(revokedUrls, []);
+});
+
+test('thread.js removeMessage() calls the onMessageRemoved hook (deletion invalidation)', () => {
+    // group.js wires this hook to forgetGroupAttachmentRow +
+    // forgetVoiceWaveform: a deleted group message must not leave its
+    // decrypted attachment bytes (group-attachments.js rows map) or its
+    // voice-waveform cache entry behind. The hook must fire for BOTH
+    // deletion paths - a message with a DOM node and one deleted while
+    // off-screen (no DOM node in this container) - and a throwing hook
+    // must never break the removal itself.
+    revokedUrls.length = 0;
+    const removed = [];
+    const { thread, el } = freshThread('tb-hook', {
+        onMessageRemoved: (id) => removed.push(id),
+    });
+    el.append(msgEl(801, '<audio data-blob-url="blob:h1"></audio>'));
+    el.append(msgEl(802, '<div>no attachment</div>'));
+
+    thread.removeMessage(801);
+    assert.deepEqual(removed, [801], 'the hook fires with the removed message id');
+    assert.deepEqual(revokedUrls, ['blob:h1'], 'the DOM-side cleanup still ran');
+    assert.equal(el.querySelector('.chat-msg[data-msg-id="801"]'), null);
+
+    // Off-screen deletion (the node is not in this container) and a second
+    // call for an unknown id both still report the removal - the hook must
+    // not depend on the DOM lookup succeeding.
+    thread.removeMessage(802);
+    thread.removeMessage(99999);
+    assert.deepEqual(removed, [801, 802, 99999]);
+
+    // A throwing hook must not break the removal.
+    const { thread: t2, el: el2 } = freshThread('tb-hook2', {
+        onMessageRemoved: () => { throw new Error('hook blew up'); },
+    });
+    el2.append(msgEl(901, '<div>x</div>'));
+    assert.doesNotThrow(() => t2.removeMessage(901));
+    assert.equal(el2.querySelector('.chat-msg[data-msg-id="901"]'), null, 'the message is still removed');
 });

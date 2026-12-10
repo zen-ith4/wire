@@ -334,9 +334,25 @@ export async function sendComposerMessage(page) {
   } else {
     await page.click('[data-action="dm-send"]');
   }
-  // Wait for the composer input to clear (send completed)
+  // The composer clears its input the MOMENT a send starts (the payload is
+  // snapshotted first), so "the input cleared" only proves the send STARTED.
+  // Wait for the send to SETTLE instead: the optimistic row either resolved
+  // (replaced by the message row) or failed (marked .is-failed, still in the
+  // DOM) — either way there is no pending row left in the sending state.
   await pollUntil(
-    async () => (await page.evaluate(() => document.getElementById('dm-input')?.value ?? null)) === '',
-    { what: 'the composer input to clear after sending' }
+    async () => {
+      const started = await page.evaluate(
+        () => document.getElementById('dm-input')?.value === ''
+      );
+      if (!started) return null;
+
+      const settling = await page.evaluate(
+        () => !!document.querySelector(
+          '#dm-messages .chat-msg.pending-send:not(.is-failed)'
+        )
+      );
+      return settling ? null : 'settled';
+    },
+    { what: 'the send to settle' }
   );
 }

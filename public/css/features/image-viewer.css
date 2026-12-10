@@ -287,6 +287,14 @@
   flex-shrink:0;
 
   display:flex;
+
+  /* Center the strip horizontally; `safe` falls back to start-alignment
+     when the strip would overflow, so the leftmost thumbs never get
+     scrolled out of reach (plain `center` + overflow-x:auto clips the
+     overflow start). The plain `center` line is the fallback for
+     engines that don't understand `safe`. */
+  justify-content:center;
+  justify-content:safe center;
   gap:calc(8px * var(--wire-density-scale));
 
   overflow-x:auto;

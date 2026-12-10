@@ -120,16 +120,24 @@ async function main() {
     });
 
     await step('shift-enter', async () => {
-        const before = await bubbleCount(A);
         await A.fill('#group-input', 'Line one');
         await A.press('#group-input', 'Shift+Enter');
         assert.equal((await inputState(A)).value, 'Line one\n', 'Shift+Enter inserts a newline');
         await A.type('#group-input', 'Line two');
         assert.equal((await inputState(A)).value, 'Line one\nLine two', 'the second line is typed below the first');
 
-        const sentEarly = await A.waitForFunction((n) => document.querySelectorAll('#group-messages .chat-msg').length > n, before, { timeout: 1000 })
-            .then(() => true).catch(() => false);
+        // "Nothing was sent" — asserted by TEXT, not by row count: with
+        // optimistic sends the previous message's placeholder and its
+        // confirmed row can momentarily coexist (the socket echo renders
+        // the real row before resolvePendingSend swaps the placeholder
+        // out), which would make a bare row-count check flaky.
+        const sentEarly = await A.waitForFunction(
+            () => [...document.querySelectorAll('#group-messages .chat-bubble')]
+                .some((e) => e.textContent.includes('Line two')),
+            null, { timeout: 1000 }
+        ).then(() => true).catch(() => false);
         assert.equal(sentEarly, false, 'Shift+Enter alone never sends');
+        assert.equal((await inputState(A)).value, 'Line one\nLine two', 'the typed text is still there after Shift+Enter');
 
         await A.press('#group-input', 'Enter');
         await waitBubble(A, 'Line one\nLine two');
@@ -153,6 +161,15 @@ async function main() {
             assert.deepEqual(padded, ['padded text'], 'surrounding whitespace is trimmed');
             assert.equal(await A.locator('#group-messages .chat-bubble', { hasText: 'padded text' }).count(), 1, 'the trimmed text is shown once');
 
+            // Wait until the "padded text" send has fully settled (its
+            // optimistic placeholder swapped for the real row) BEFORE
+            // zeroing the POST counter — otherwise the still-in-flight
+            // POST lands after the reset and falsely looks like an
+            // empty-send POST.
+            await A.waitForFunction(
+                () => !document.querySelector('#group-messages .chat-msg.pending-send'),
+                null, { timeout: 15000 }
+            );
             const before = await bubbleCount(A);
             posts.length = 0;
             await A.focus('#group-input');

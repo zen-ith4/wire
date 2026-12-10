@@ -85,9 +85,14 @@ import {
     downloadGroupAttachment,
     revokeAllGroupAttachments,
     abortDetachedGroupAttachments,
+    forgetGroupAttachmentRow,
     resetGroupAttachmentAutoLoadBudget,
     sanitiseGroupFileName,
 } from './group-attachments.js';
+import {
+    forgetVoiceWaveform,
+    voiceWaveformKey,
+} from '../media/voice-waveform.js';
 import { setActiveGroupIdGetter } from './reactions.js';
 import {
     renderGroupKeyTrustBanner,
@@ -480,6 +485,14 @@ function getOrCreateThread(groupId) {
         onDecorateError: onGroupDecorateError,
         canDelete: canDeleteGroupMessage,
         deleteMessage: (id) => api(`/api/groups/${groupId}/messages/${id}`, { method: 'DELETE' }),
+        // A deleted group message must not leave its decrypted attachment
+        // bytes in the rows cache (or its voice waveform entry): the
+        // message is gone from the DOM and the cache, so nothing can render
+        // or fetch them again.
+        onMessageRemoved: (id) => {
+            forgetGroupAttachmentRow(id);
+            forgetVoiceWaveform(voiceWaveformKey('group', id));
+        },
         getComposer: () => groupComposer,
     });
 

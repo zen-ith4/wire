@@ -1488,6 +1488,38 @@ export function abortGroupAttachment(id) {
 }
 
 /**
+ * Drops every trace one message's attachment left behind, for when the
+ * message ITSELF is gone (deleted locally or by its sender): the decrypted
+ * bytes, the staged metadata, the blob URL and any queued download.
+ *
+ * Unlike abortGroupAttachment() this also deletes the row - abort() keeps
+ * the row (its state, its bytes) around for a re-render, which is right for
+ * a repaint but wrong for a deleted message: the row can never be rendered
+ * again, so its decrypted bytes would sit in memory until the thread is
+ * torn down or the user logs out. The DM path invalidates like this too
+ * (dm.js's removeDmMessage calls forgetAttachmentSecret +
+ * forgetVoiceWaveform); this is the group-side equivalent, wired through
+ * thread.js's onMessageRemoved hook.
+ */
+export function forgetGroupAttachmentRow(id) {
+    const key = String(id);
+
+    // Aborts any in-flight download (the decrypt checks state === 'aborted'
+    // and never renders), revokes the row's blob URL and clears its queue
+    // slot.
+    abortGroupAttachment(key);
+
+    // The row itself goes too: a message that is gone will never render
+    // again, and its decrypted bytes must not outlive the message.
+    rows.delete(key);
+
+    // The staged metadata (signed meta + binding) goes too: keeping it
+    // would let a later re-render re-download and re-decrypt the bytes of
+    // a message that no longer exists.
+    staged.delete(key);
+}
+
+/**
  * Aborts only the in-flight download of a row (the row's element is gone,
  * so the result would be thrown away). The bytes of a LOADED row are kept:
  * the thread repaints and the loader re-renders the content into the new

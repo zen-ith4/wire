@@ -136,19 +136,27 @@ export function messageBodyHtml(text, { undecryptable = false } = {}) {
  * Two guards:
  *  - only when the reader is near the bottom: someone who has scrolled
  *    away from the card must not get yanked back down ("don't fight
- *    manual scrolling");
+ *    manual scrolling"). This is judged from the scroll position BEFORE
+ *    the expansion — callers pass it in (see nearBottomBefore); judging
+ *    it from the post-expansion geometry would fail for every expansion
+ *    taller than the 80px margin, exactly when the reveal is needed.
  *  - only when something is actually cut off: overflow <= 0 means the
  *    whole card is already visible.
  *
- * The expanded geometry is computed instead of measured after the
- * transition: the body is capped at max-height:40vh, so its rendered
- * height is min(scrollHeight, 40vh) regardless of animation state,
- * which also covers the async case — text previews load their content
- * AFTER the card is rendered, and callers (renderTextPreviewBody, the
- * group preview renderer) re-run this once the content lands and the
- * card is already expanded.
+ * The expanded geometry is computed from the FINAL layout rather than
+ * the mid-transition one: the body is capped at max-height:40vh, so its
+ * rendered height is min(scrollHeight, 40vh) once the expand transition
+ * has settled. The async case is covered the same way — text previews
+ * load their content AFTER the card is rendered, and callers
+ * (renderTextPreviewBody, the group preview renderer) re-run
+ * ensureExpandedCardVisible() once the content lands and the card is
+ * already expanded, passing their own pre-growth scroll measurement;
+ * no transition runs there, so it applies at once.
  */
-export function ensureExpandedCardVisible(card) {
+function applyExpandedVisibility(
+  card,
+  nearBottomBefore
+) {
   if (
     !card ||
     !card.classList ||
@@ -161,11 +169,24 @@ export function ensureExpandedCardVisible(card) {
   const container = card.closest('.chat-messages');
   if (!container) return;
 
+  /*
+   * "Near the bottom" MUST be judged from the scroll position BEFORE
+   * the expansion: expanding grows the container's scrollHeight by
+   * exactly the card's growth, so measuring after the fact judges a
+   * reader who was sitting exactly at the bottom as "more than the
+   * 80px margin away" for every card whose expansion exceeds that
+   * margin — and skips the scroll precisely when it is needed.
+   * Callers pass the pre-expansion measurement; when absent, fall back
+   * to the current geometry (the async preview path measures before
+   * its content lands, so its measurement is equally pre-growth).
+   */
   const nearBottom =
-    container.scrollHeight -
-      container.scrollTop -
-      container.clientHeight <=
-    80;
+    nearBottomBefore !== undefined && nearBottomBefore !== null
+      ? nearBottomBefore
+      : container.scrollHeight -
+          container.scrollTop -
+          container.clientHeight <=
+        80;
 
   if (!nearBottom) return;
 
@@ -197,6 +218,62 @@ export function ensureExpandedCardVisible(card) {
   );
 }
 
+export function ensureExpandedCardVisible(card, nearBottomBefore) {
+  if (
+    !card ||
+    !card.classList ||
+    !card.classList.contains('is-expanded')
+  ) {
+    return;
+  }
+
+  const body = card.querySelector('.chat-text-card-body');
+
+  // With animations enabled (--motion-base > 0) the expand transition
+  // animates max-height from 9.5em to 40vh. Scrolling in the same frame
+  // as the class flip measures the container mid-animation: the scroll
+  // lands short and the rest of the expansion stays below the fold.
+  // Wait for the max-height transition to settle, THEN scroll — one
+  // scroll to the final position. The near-bottom guard uses the
+  // measurement the CALLER took before the card grew (nearBottomBefore);
+  // measuring it here, after the growth, would misjudge a reader who
+  // was at the bottom. With animations off (--motion-base: 0ms) no
+  // transition runs and this applies immediately, exactly as before.
+  const running =
+    body && typeof body.getAnimations === 'function'
+      ? body.getAnimations().filter(
+          a =>
+            a.transitionProperty === 'max-height' &&
+            a.playState === 'running'
+        )
+      : [];
+
+  if (running.length === 0) {
+    applyExpandedVisibility(card, nearBottomBefore);
+    return;
+  }
+
+  let settled = false;
+  const settle = () => {
+    if (settled) return;
+    settled = true;
+    applyExpandedVisibility(card, nearBottomBefore);
+  };
+
+  running[0].finished.then(
+    settle,
+    settle
+  );
+
+  // Safety net: a transition that is interrupted by another style
+  // change can leave `finished` unresolved; never leave the card
+  // unscrolled because of a lost event.
+  setTimeout(
+    settle,
+    600
+  );
+}
+
 // One delegated handler for both card kinds (DM message cards and
 // text-attachment previews render the same toggle). Registered once
 // at module load — both dm.js and thread.js import this module, and
@@ -214,6 +291,19 @@ registerActions({
     // as before.
     if (card.classList.contains('is-expanded')) body.scrollTop = 0;
 
+    // Measure "is the reader at the bottom?" BEFORE the class flips:
+    // expanding grows the thread's scrollHeight by the card's growth,
+    // and measuring that against the post-expansion geometry would
+    // judge a reader who was exactly at the bottom as scrolled away —
+    // skipping the reveal precisely when it is needed.
+    const container = card.closest('.chat-messages');
+    const nearBottomBefore =
+      container
+        ? container.scrollHeight -
+            container.scrollTop -
+            container.clientHeight <= 80
+        : null;
+
     const open = card.classList.toggle('is-expanded');
     btn.setAttribute('aria-expanded', String(open));
     btn.textContent = open ? 'Show less' : 'Show all';
@@ -221,7 +311,7 @@ registerActions({
     if (open) {
       // The card grows downward; keep the revealed part in view inside
       // the chat scroller (see ensureExpandedCardVisible above).
-      ensureExpandedCardVisible(card);
+      ensureExpandedCardVisible(card, nearBottomBefore);
     }
   },
 

@@ -1683,6 +1683,39 @@ input.conv-search-input:focus{
   background:rgba(var(--red),.24);
 }
 
+/* Retry affordance on a FAILED staging chip: the chip is the failure
+   surface for attachments (no pending chat bubble is created for
+   ordinary uploads), so the retry lives here instead of on a chat row. */
+.attach-chip-retry{
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  flex-shrink:0;
+  width:22px;
+  height:22px;
+  border-radius:6px;
+  background:transparent;
+  border:none;
+  color:var(--error-text);
+  cursor:pointer;
+  transition:
+    background .15s,
+    color .15s;
+}
+
+.attach-chip-retry:hover{
+  background:rgba(var(--red),.15);
+}
+
+.attach-chip-retry:active{
+  background:rgba(var(--red),.24);
+}
+
+.attach-chip-retry svg{
+  width:13px;
+  height:13px;
+}
+
 .attach-chip.uploading{
   padding-bottom:calc(9px * var(--wire-density-scale));
 }

@@ -36,6 +36,8 @@ const FILES = [
     'bubbles.playwright.mjs',
     'message-actions.playwright.mjs',
     'composer-and-realtime.playwright.mjs',
+    'composer-send-flow.playwright.mjs',
+    'text-card-expand.playwright.mjs',
     'layout-matrix.playwright.mjs',
     'a11y-and-security.playwright.mjs',
 

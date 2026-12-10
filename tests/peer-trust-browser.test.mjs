@@ -344,22 +344,25 @@ async function openThread(page, peerId, displayName) {
 /**
  * Send through the thread's own composer, exactly as the Send button does.
  *
- * The observable is the composer's input value, which composer.js clears only
- * after the POST returns. So:
- *   sent: true   - the input was cleared, so the message went out
- *   sent: false  - the input still holds the text when the wait expires, so the
- *                  send was refused before it left the page
+ * The composer clears its input the MOMENT a send starts (before any network
+ * call), so "the input was cleared" no longer proves the send succeeded. The
+ * observable outcomes are the thread rows themselves:
+ *   sent: true           - a rendered message row carries the text: the send
+ *                          went out and came back
+ *   sent: false,
+ *   failedRow: true      - the optimistic row flipped to its failed state
+ *                          (retry affordance): the send was refused on the page
+ *   sent: false,
+ *   timedOut: true       - neither outcome within the wait: the caller must
+ *                          decide whether that counts as a refusal
  *
  * This is the whole point of driving window.sendDm(): it runs the composer, which
  * calls encryptForActivePeer(), which calls the gate. Calling the gate directly
  * would have proved only that the gate throws.
  *
- * A timeout is therefore NOT an error here - it is the blocked case. The caller
- * decides: `sent: true` is asserted where a send must succeed, `sent: false` is
- * asserted where it must be refused. What is never allowed is to read `sent`
- * without also reading `leftBehind`, because a send that silently failed for an
- * unrelated reason (a dead composer, a 500) would look identical to a refusal.
- * The callers below assert `leftBehind` in every blocked case.
+ * A failed send leaves the composer's input EMPTY (it is cleared at send start),
+ * so `leftBehind` is reported for the record but is no longer evidence of a
+ * refusal - the failed pending row is. The callers below assert `failedRow`.
  */
 async function sendThroughComposer(page, text, { timeout = 8000 } = {}) {
     await page.evaluate((body) => {
@@ -373,21 +376,55 @@ async function sendThroughComposer(page, text, { timeout = 8000 } = {}) {
     try {
         return await pollUntil(
             async () => {
-                const cleared = await page.evaluate(
-                    () => document.getElementById('dm-input')?.value === ''
+                const outcome = await page.evaluate(
+                    (needle) => {
+                        // Success: a real message row carries the text (the
+                        // optimistic row was swapped for it on arrival).
+                        const sent = [...document.querySelectorAll(
+                                '#dm-messages .chat-msg[data-msg-id]'
+                            )]
+                            .some((el) => el.textContent.includes(needle));
+
+                        if (sent) return 'sent';
+
+                        // Refusal: THIS send's optimistic row flipped to its
+                        // failed state (retry affordance). Scoped to rows
+                        // carrying THIS send's text so a failed row left
+                        // behind by an earlier refused send cannot match.
+                        const failed = [...document.querySelectorAll(
+                                '#dm-messages .chat-msg.pending-send.is-failed'
+                            )]
+                            .some((el) => el.textContent.includes(needle));
+
+                        if (failed) return 'failed';
+
+                        return null;
+                    },
+                    text
                 );
-                return cleared ? { sent: true } : null;
+
+                if (outcome === 'sent') {
+                    return { sent: true };
+                }
+
+                if (outcome === 'failed') {
+                    const leftBehind = await page.evaluate(
+                        () => document.getElementById('dm-input')?.value ?? null
+                    );
+                    return { sent: false, failedRow: true, leftBehind };
+                }
+
+                return null;
             },
-            { timeout, what: `the composer to accept ${JSON.stringify(text)}` }
+            { timeout, what: `the send to settle (${JSON.stringify(text)})` }
         );
     } catch {
-        // Not cleared in time: the send was refused. Report the text that is
-        // still sitting in the composer, so the caller can prove the refusal
-        // was the gate and not a composer that never ran.
+        // Neither outcome within the wait. Report the composer's state so the
+        // caller can tell a refusal apart from a send that never started.
         const leftBehind = await page.evaluate(
             () => document.getElementById('dm-input')?.value ?? null
         );
-        return { sent: false, leftBehind };
+        return { sent: false, timedOut: true, leftBehind };
     }
 }
 
@@ -726,11 +763,13 @@ test('a peer key change stops the real send, holds every row through the real de
 
     // 6. The REAL send path must refuse. Nothing about the gate is called here:
     //    dm.js's own composer runs encryptForActivePeer() -> the gate.
+    //    The composer clears its input at send START (not on success), so the
+    //    refusal surface is the failed optimistic row, not leftover input text.
     const blocked = await sendThroughComposer(a.page, 'this must not go out');
     assert.equal(blocked.sent, false,
-        `the composer cleared its input, so the blocked message went out: ${JSON.stringify(blocked)}`);
-    assert.equal(blocked.leftBehind, 'this must not go out',
-        `a refused send must leave the text in the composer: ${JSON.stringify(blocked)}`);
+        `the blocked message went out: ${JSON.stringify(blocked)}`);
+    assert.equal(blocked.failedRow, true,
+        `a refused send must land on the failed row (retry affordance): ${JSON.stringify(blocked)}`);
 
     // Proof from the server's side, not from the page's own report.
     const rowsAfterBlockedSend = await recentRowIds(a.page, bobId);

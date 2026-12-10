@@ -1317,6 +1317,18 @@ function renderTextPreviewBody(
     ? detectLanguage(msg.attachment_name, msg.attachment_mime)
     : null;
 
+  // Capture the reader's scroll position BEFORE the content lands: the
+  // full text grows the card by far more than the "Loading preview…"
+  // placeholder did, and the expand-into-view guard must judge the
+  // reader's position from before that growth (see ensureExpandedCardVisible).
+  const container = card.closest('.chat-messages');
+  const nearBottomBefore =
+    container
+      ? container.scrollHeight -
+          container.scrollTop -
+          container.clientHeight <= 80
+      : null;
+
   body.innerHTML = text
     ? language
       ? highlightSource(text, language)
@@ -1345,13 +1357,14 @@ function renderTextPreviewBody(
   // card while "Loading preview…" is still showing, and the full text
   // then grows the card by far more than the loading placeholder did.
   // Re-apply the expand-into-view adjustment once the real content
-  // is in (no-op while the card is collapsed).
+  // is in (no-op while the card is collapsed), judging the reader's
+  // position from before the growth.
   if (
     card.classList.contains(
       'is-expanded'
     )
   ) {
-    ensureExpandedCardVisible(card);
+    ensureExpandedCardVisible(card, nearBottomBefore);
   }
 }
 

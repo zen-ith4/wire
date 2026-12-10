@@ -214,10 +214,11 @@ const envelopeOf = (row) => JSON.parse(row.content);
  *                        {dsid:"3", text:"......probe-one..."} ]
  *
  * Every count in this file is exact, so a silent double-send makes them all wrong.
- * So: press Enter once, then poll the composer's own postcondition - it clears
- * the input only after the POST returns. If a send were REFUSED (the trust gate,
- * a block) the input never clears and this times out saying so, which is the
- * blocked case handled explicitly in test (h).
+ * So: press Enter once, then wait for the send to SETTLE — the composer clears
+ * its input at send start (payload snapshotted first), so the settle wait
+ * (input empty + no optimistic row left in the sending state) proves the send
+ * ran to a terminal state, not merely that it started. A REFUSED send (the
+ * trust gate, a block) lands on a failed optimistic row instead of hanging.
  */
 async function sendOnce(page, text) {
     await page.type('#dm-input', text);

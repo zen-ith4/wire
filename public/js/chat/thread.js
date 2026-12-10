@@ -143,6 +143,14 @@ const registry = new Map();
  *   depends on group role, a dimension neither of those has, so
  *   there is no safe shared default to fall back to.
  * @param {(id: number) => Promise<void>} config.deleteMessage DELETE call
+ * @param {(id: number) => void} [config.onMessageRemoved] called (best
+ *   effort, exceptions swallowed) right after a message is dropped from
+ *   the thread cache, BEFORE its DOM node is removed, when the message is
+ *   deleted — locally or by the server. Gives the owning scope a hook to
+ *   invalidate per-message caches of its own: group attachments keep their
+ *   decrypted bytes keyed by message id (see group-attachments.js's
+ *   forgetGroupAttachmentRow), which nothing else on the deletion path
+ *   touches.
  * @param {() => object|null} [config.getComposer] returns the
  *   createComposer() instance, for setReplyTo wiring
  * @param {() => boolean} [config.isMounted] is THIS thread the one
@@ -170,6 +178,7 @@ export function createMessageThread(config) {
         getSenderName = (m) => m.sender_username,
         canDelete,
         deleteMessage: deleteMessageApi,
+        onMessageRemoved = null,
         getComposer = () => null,
         isMounted = () => true,
     } = config;
@@ -823,6 +832,21 @@ export function createMessageThread(config) {
         cache.ids.delete(id);
         cache.byId.delete(id);
         cache.messages = cache.messages.filter((m) => m.id !== id);
+
+        // Scope-specific per-message cleanup, BEFORE any DOM work: the
+        // scope may keep decrypted per-message state outside this module
+        // (group attachments keep their decrypted bytes in group-
+        // attachments.js's rows map, and voice messages a waveform entry
+        // in media/voice-waveform.js), which nothing else on the deletion
+        // path touches. Best effort: a throwing hook must never block the
+        // removal itself.
+        if (typeof onMessageRemoved === 'function') {
+            try {
+                onMessageRemoved(id);
+            } catch (e) {
+                console.error(`[thread:${scope}] onMessageRemoved failed:`, e);
+            }
+        }
 
         const el = container();
         if (!el) {

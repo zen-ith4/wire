@@ -31,7 +31,6 @@ import {
   handleGroupKdmDelivered as onGroupKdmDelivered,
   handleGroupUpdated as onGroupUpdated,
   handleGroupSocketConnected as onGroupSocketConnected,
-  getActiveGroupId,
 } from '../chat/group.js';
 
 import {
@@ -453,7 +452,6 @@ export async function reconnectSocket() {
 }
 
 function handleDirectMessage(message) {
-  const currentUser = getCurrentUser();
   const activePeer = getDmActivePeer();
 
   const isRelevant =
@@ -465,20 +463,13 @@ function handleDirectMessage(message) {
 
   addDmMessage(message);
 
-  if (
-    document.getElementById('dm-messages') &&
-    isRelevant
-  ) {
-    const input =
-      document.getElementById('dm-input');
-
-    if (
-      input &&
-      message.sender_id === currentUser?.id
-    ) {
-      input.value = '';
-    }
-  }
+  // NOTE: this handler used to clear #dm-input when the sender was the
+  // current user. That was a backstop for the pre-optimistic composer
+  // (which cleared its input only AFTER the POST resolved). The composer
+  // now clears the input the MOMENT a send starts, so the echo must NOT
+  // touch the input: text typed AFTER a send started belongs to the next
+  // message, and this echo (which arrives while that next message is in
+  // flight) would otherwise wipe it. Same reasoning for the group handler.
 
   if (
     document.getElementById('dm-conv-list')
@@ -553,16 +544,12 @@ function handleProfileBannerUpdated({
 function handleGroupMessage(message) {
   addGroupMessage(message);
 
-  const input =
-    document.getElementById('group-input');
-
-  if (
-    input &&
-    message.group_id === getActiveGroupId() &&
-    message.sender_id === getCurrentUser()?.id
-  ) {
-    input.value = '';
-  }
+  // NOTE: this handler used to clear #group-input when the sender was
+  // the current user. The composer now clears the input the MOMENT a
+  // send starts, so the echo must NOT touch the input: text typed AFTER
+  // a send started belongs to the next message, and this echo (which
+  // arrives while that next message is in flight) would otherwise wipe
+  // it. Same reasoning as the DM handler above.
 }
 
 function handleGroupMessageDeleted({ id, group_id }) {

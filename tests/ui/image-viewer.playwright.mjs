@@ -550,10 +550,13 @@ async function main() {
                     clientWidth: strip.clientWidth,
                     firstLeft: first.left,
                     stripLeft: stripRect.left,
+                    stripWidth: stripRect.width,
+                    innerWidth: window.innerWidth,
+                    innerHeight: window.innerHeight,
+                    stripBottom: stripRect.bottom,
                     firstTop: first.top,
                     firstBottom: first.bottom,
                     stripTop: stripRect.top,
-                    stripBottom: stripRect.bottom,
                     scrollLeft: strip.scrollLeft,
                     expectMax: Math.ceil(limit * thumbW + (limit - 1) * gap + padding),
                 };
@@ -577,6 +580,13 @@ async function main() {
             `(thumb left ${narrow.firstLeft.toFixed(1)} vs strip left ${narrow.stripLeft.toFixed(1)})`);
         assert.ok(narrow.firstTop >= narrow.stripTop - 1 && narrow.firstBottom <= narrow.stripBottom + 1,
             'the active thumbnail is inside the capped window');
+        // The capped strip stays BOTTOM-CENTERED, not stuck to the left.
+        assert.ok(Math.abs(narrow.stripLeft - (narrow.innerWidth - narrow.stripWidth) / 2) <= 4,
+            `the capped strip is horizontally centered, not left-stuck ` +
+            `(left ${narrow.stripLeft.toFixed(1)}px vs centered ` +
+            `${((narrow.innerWidth - narrow.stripWidth) / 2).toFixed(1)}px)`);
+        assert.ok(narrow.stripBottom >= narrow.innerHeight - 8,
+            'the strip sits at the bottom of the screen');
         // The far end IS reachable: the capped strip still scrolls.
         await bob.evaluate(() => { document.getElementById('image-viewer-thumbs').scrollLeft = 999; });
         const scrolled = await bob.evaluate(() => document.getElementById('image-viewer-thumbs').scrollLeft);
@@ -596,6 +606,13 @@ async function main() {
             `10 thumbs overflow the 9-thumb window (${wide.scrollWidth} > ${wide.clientWidth})`);
         assert.ok(wide.firstLeft >= wide.stripLeft - 1,
             'the first thumbnail is fully visible on desktop too');
+        // Same bottom-centering guarantee on desktop.
+        assert.ok(Math.abs(wide.stripLeft - (wide.innerWidth - wide.stripWidth) / 2) <= 4,
+            `the capped strip is horizontally centered on desktop ` +
+            `(left ${wide.stripLeft.toFixed(1)}px vs centered ` +
+            `${((wide.innerWidth - wide.stripWidth) / 2).toFixed(1)}px)`);
+        assert.ok(wide.stripBottom >= wide.innerHeight - 8,
+            'the strip sits at the bottom of the screen on desktop too');
 
         await closeViewer(bob);
     });

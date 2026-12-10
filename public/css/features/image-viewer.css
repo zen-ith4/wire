@@ -359,6 +359,14 @@
 
   flex-shrink:0;
 
+  /* Keep the strip BOTTOM-CENTERED. Without this, a strip capped by
+     max-width (see applyThumbWindow in image-viewer.js) would stick
+     to the left edge once its content overflows the cap. The auto
+     margins only take effect once a max-width is set; when the strip
+     stretches to full width (short conversations) they collapse to 0
+     and justify-content:center does the centering as before. */
+  margin-inline:auto;
+
   display:flex;
 
   /* Center the strip horizontally; `safe` falls back to start-alignment

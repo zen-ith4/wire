@@ -504,18 +504,18 @@ async function main() {
     });
 
     // ------------------------------------------------------------------
-    // Thumbnail-strip centering (issue 3): plain `justify-content:
-    // center` with overflow-x:auto makes the LEFT overflow of a too-wide
-    // strip unreachable — the first thumbnail gets clipped off-screen
-    // and can never be scrolled to. `safe center` falls back to start
-    // alignment on overflow. Regression check on both sides:
-    //   narrow viewport + many thumbs -> first thumb fully visible;
-    //   wide viewport + same thumbs  -> strip centered, not start-aligned.
+    // Thumbnail-strip window: at most 9 thumbnails visible at once on
+    // desktop, 5 on phones (Telegram keeps its strip to a similar
+    // window). Long conversations get a capped, scrollable strip with
+    // the active thumb scrolled into it — and the FIRST thumb must stay
+    // reachable on narrow viewports (plain `justify-content:center`
+    // with overflow clips the start into an unreachable left overflow;
+    // `safe center` is the guard). Conversations shorter than the cap
+    // are covered by the nav-strip step (all thumbs, centered).
     // ------------------------------------------------------------------
-    await step('thumb-strip-centering', async () => {
-        // Upload 8 more images so the conversation holds 10 — enough to
-        // overflow the strip on a phone-width viewport but still fit
-        // comfortably on a desktop one.
+    await step('thumb-window-cap', async () => {
+        // Upload 8 more images so the conversation holds 10 — more than
+        // either cap, so the window must kick in on both viewports.
         for (let i = 0; i < 8; i++) {
             await alice.setInputFiles('#dm-file-input', {
                 name: `strip-${i}.png`,
@@ -534,81 +534,77 @@ async function main() {
             null, { timeout: 20000 }
         );
 
-        // --- Narrow viewport: the strip must overflow, and the FIRST
-        // thumbnail must still be fully visible (not clipped into the
-        // unreachable left overflow that plain `center` produces). ---
+        /** Strip metrics + the window width the cap expects for a
+         *  given thumb size / gap / horizontal padding. */
+        const windowMetrics = (page, limit, thumbW, gap, padding) =>
+            page.evaluate(([limit, thumbW, gap, padding]) => {
+                const strip = document.getElementById('image-viewer-thumbs');
+                const thumbs = strip.querySelectorAll('.image-viewer-thumb');
+                const stripRect = strip.getBoundingClientRect();
+                const first = thumbs[0].getBoundingClientRect();
+                return {
+                    count: thumbs.length,
+                    hidden: strip.hidden,
+                    maxWidth: strip.style.maxWidth || '',
+                    scrollWidth: strip.scrollWidth,
+                    clientWidth: strip.clientWidth,
+                    firstLeft: first.left,
+                    stripLeft: stripRect.left,
+                    firstTop: first.top,
+                    firstBottom: first.bottom,
+                    stripTop: stripRect.top,
+                    stripBottom: stripRect.bottom,
+                    scrollLeft: strip.scrollLeft,
+                    expectMax: Math.ceil(limit * thumbW + (limit - 1) * gap + padding),
+                };
+            }, [limit, thumbW, gap, padding]);
+
+        // --- Phone viewport (<=480px): cap of 5 thumbs — 44px each,
+        // 6px gaps, 12px+12px horizontal padding. ---
         await bob.setViewportSize({ width: 390, height: 844 });
         await sleep(150);
         await openViewer(bob);
 
-        const narrow = await bob.evaluate(() => {
-            const strip = document.getElementById('image-viewer-thumbs');
-            const thumbs = strip.querySelectorAll('.image-viewer-thumb');
-            const stripRect = strip.getBoundingClientRect();
-            const first = thumbs[0].getBoundingClientRect();
-            const last = thumbs[thumbs.length - 1].getBoundingClientRect();
-            return {
-                count: thumbs.length,
-                hidden: strip.hidden,
-                scrollWidth: strip.scrollWidth,
-                clientWidth: strip.clientWidth,
-                firstLeft: first.left,
-                stripLeft: stripRect.left,
-                lastRight: last.right,
-                stripRight: stripRect.right,
-                scrollLeft: strip.scrollLeft,
-                justify: getComputedStyle(strip).justifyContent,
-            };
-        });
-
+        const narrow = await windowMetrics(bob, 5, 44, 6, 24);
         assert.equal(narrow.hidden, false, 'the strip shows with 10 images');
         assert.equal(narrow.count, 10, 'all 10 images get a thumbnail');
+        assert.ok(Math.abs(narrow.clientWidth - narrow.expectMax) <= 4,
+            `the strip is capped to 5 thumbs wide (${narrow.clientWidth}px vs expected ${narrow.expectMax}px)`);
         assert.ok(narrow.scrollWidth > narrow.clientWidth,
-            `10 thumbs overflow the strip (${narrow.scrollWidth} > ${narrow.clientWidth})`);
+            `10 thumbs overflow the 5-thumb window (${narrow.scrollWidth} > ${narrow.clientWidth})`);
         assert.ok(narrow.firstLeft >= narrow.stripLeft - 1,
             `the FIRST thumbnail is fully visible, not clipped into the unreachable left overflow ` +
             `(thumb left ${narrow.firstLeft.toFixed(1)} vs strip left ${narrow.stripLeft.toFixed(1)})`);
-        assert.equal(narrow.scrollLeft, 0, 'the strip starts at its start-aligned position');
-        // The far end IS reachable: overflow-x:auto still scrolls.
+        assert.ok(narrow.firstTop >= narrow.stripTop - 1 && narrow.firstBottom <= narrow.stripBottom + 1,
+            'the active thumbnail is inside the capped window');
+        // The far end IS reachable: the capped strip still scrolls.
         await bob.evaluate(() => { document.getElementById('image-viewer-thumbs').scrollLeft = 999; });
         const scrolled = await bob.evaluate(() => document.getElementById('image-viewer-thumbs').scrollLeft);
         assert.ok(scrolled > 0, `the overflowing end is scrollable to (scrollLeft ${scrolled})`);
 
-        // --- Wide viewport: everything fits, so the strip centers
-        // instead of being start-aligned. ---
+        // --- Desktop viewport: cap of 9 thumbs — 56px each, 8px gaps,
+        // 20px+20px horizontal padding. ---
         await closeViewer(bob);
         await bob.setViewportSize({ width: 1280, height: 900 });
         await sleep(150);
         await openViewer(bob);
 
-        const wide = await bob.evaluate(() => {
-            const strip = document.getElementById('image-viewer-thumbs');
-            const thumbs = strip.querySelectorAll('.image-viewer-thumb');
-            const stripRect = strip.getBoundingClientRect();
-            const first = thumbs[0].getBoundingClientRect();
-            const last = thumbs[thumbs.length - 1].getBoundingClientRect();
-            return {
-                scrollWidth: strip.scrollWidth,
-                clientWidth: strip.clientWidth,
-                leftGap: first.left - stripRect.left,
-                rightGap: stripRect.right - last.right,
-                scrollLeft: strip.scrollLeft,
-            };
-        });
-
-        assert.ok(wide.scrollWidth <= wide.clientWidth,
-            `10 thumbs fit the desktop strip (${wide.scrollWidth} <= ${wide.clientWidth})`);
-        assert.ok(wide.leftGap > 40,
-            `the strip is centered, not start-aligned (left gap ${wide.leftGap.toFixed(1)}px)`);
-        assert.ok(Math.abs(wide.leftGap - wide.rightGap) < 6,
-            `gaps balance around the center (left ${wide.leftGap.toFixed(1)} vs right ${wide.rightGap.toFixed(1)})`);
+        const wide = await windowMetrics(bob, 9, 56, 8, 40);
+        assert.ok(Math.abs(wide.clientWidth - wide.expectMax) <= 4,
+            `the strip is capped to 9 thumbs wide (${wide.clientWidth}px vs expected ${wide.expectMax}px)`);
+        assert.ok(wide.scrollWidth > wide.clientWidth,
+            `10 thumbs overflow the 9-thumb window (${wide.scrollWidth} > ${wide.clientWidth})`);
+        assert.ok(wide.firstLeft >= wide.stripLeft - 1,
+            'the first thumbnail is fully visible on desktop too');
 
         await closeViewer(bob);
     });
 
     await step('nav-animation', async () => {
-        // The switch animation only arms while animations are ON —
-        // same policy as every other motion surface (data-animations
+        // The switch is a Telegram-style cross-slide: the outgoing
+        // image slides out as a ghost clone while the incoming one
+        // slides in. Both only arm while animations are ON — same
+        // policy as every other motion surface (data-animations
         // attribute, forced to 0ms by prefers-reduced-motion).
         await bob.evaluate(async () => {
             const m = await import('/js/settings/theme.js');
@@ -618,8 +614,19 @@ async function main() {
         await openViewer(bob);
         assert.equal(await bob.locator('#image-viewer-img').getAttribute('alt'), alt1);
 
-        // Next: the incoming image slides in from the right.
+        // Next: the outgoing image starts sliding out immediately...
         await bob.click('#image-viewer-nav-next');
+        await bob.waitForFunction(
+            () => {
+                const g = document.querySelector('.image-viewer-switch-ghost');
+                return g && g.classList.contains('img-exit-next') &&
+                    getComputedStyle(g).animationName.includes('motion-img-exit') &&
+                    parseFloat(getComputedStyle(g).animationDuration) > 0;
+            },
+            null, { timeout: 2000 },
+        );
+
+        // ...and the incoming image slides in from the right.
         await bob.waitForFunction(
             () => document.getElementById('image-viewer-img')
                 ?.classList.contains('img-switch-next'),
@@ -634,8 +641,8 @@ async function main() {
         assert.ok(parseFloat(anim.duration) > 0,
             `the switch animation has a duration (${anim.duration})`);
 
-        // The animation ends and cleans its class up; the image has
-        // switched.
+        // The animations end and clean up: the switch classes come off
+        // and the ghost is gone; the image has switched.
         await bob.waitForFunction(
             () => !document.getElementById('image-viewer-img')
                 ?.classList.contains('img-switch-next'),
@@ -645,9 +652,21 @@ async function main() {
             (name) => document.getElementById('image-viewer-img')?.alt === name,
             alt2, { timeout: 2000 },
         );
+        await bob.waitForFunction(
+            () => !document.querySelector('.image-viewer-switch-ghost'),
+            null, { timeout: 2000 },
+        );
 
-        // Prev: slides in from the left.
+        // Prev: the ghost exits to the right, the new image comes in
+        // from the left.
         await bob.click('#image-viewer-nav-prev');
+        await bob.waitForFunction(
+            () => {
+                const g = document.querySelector('.image-viewer-switch-ghost');
+                return g && g.classList.contains('img-exit-prev');
+            },
+            null, { timeout: 2000 },
+        );
         await bob.waitForFunction(
             () => document.getElementById('image-viewer-img')
                 ?.classList.contains('img-switch-prev'),
@@ -657,9 +676,13 @@ async function main() {
             (name) => document.getElementById('image-viewer-img')?.alt === name,
             alt1, { timeout: 2000 },
         );
+        await bob.waitForFunction(
+            () => !document.querySelector('.image-viewer-switch-ghost'),
+            null, { timeout: 2000 },
+        );
 
         // Zoomed in: the inline transform owns translate/scale, so a
-        // sliding keyframe would stomp on it — fade only.
+        // sliding keyframe would stomp on it — fade only, and no ghost.
         await bob.dblclick('#image-viewer-img');
         await waitForScale(bob, 1.75);
         await bob.click('#image-viewer-nav-next');
@@ -668,11 +691,12 @@ async function main() {
                 ?.classList.contains('img-switch-fade'),
             null, { timeout: 2000 },
         );
-        await bob.waitForFunction(
-            () => !document.getElementById('image-viewer-img')
-                ?.classList.contains('img-switch-fade'),
-            null, { timeout: 2000 },
+        await sleep(400); // past the ghost's lifetime, if one were armed
+        const ghostZoomed = await bob.evaluate(
+            () => !!document.querySelector('.image-viewer-switch-ghost'),
         );
+        assert.equal(ghostZoomed, false,
+            'zoomed switches do not slide a ghost (fade only)');
 
         // Animations OFF: nothing is armed at all — the switch still
         // happens, just without any animation.
@@ -689,10 +713,11 @@ async function main() {
         const armed = await bob.evaluate(
             () => document.getElementById('image-viewer-img')?.classList.contains('img-switch-fade') ||
                 document.getElementById('image-viewer-img')?.classList.contains('img-switch-next') ||
-                document.getElementById('image-viewer-img')?.classList.contains('img-switch-prev'),
+                document.getElementById('image-viewer-img')?.classList.contains('img-switch-prev') ||
+                !!document.querySelector('.image-viewer-switch-ghost'),
         );
         assert.equal(armed, false,
-            'with animations off, no switch animation is armed');
+            'with animations off, no switch animation or ghost is armed');
 
         await closeViewer(bob);
     });

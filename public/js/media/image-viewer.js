@@ -78,6 +78,17 @@ let navIndex = -1;
 let navToken = 0;
 let thumbObserver = null;
 
+// The outgoing image's slide: a cloned ghost of the image being
+// switched AWAY from, appended to the stage and animated out in the
+// direction of travel while the incoming image slides in (the Telegram
+// cross-slide). Tracked so a new navigation can cancel the previous
+// one; removed by its own animationend plus a safety timer.
+let switchGhost = null;
+
+// Resize handler for the thumbnail-strip window (attached while the
+// viewer is open, removed on close — see applyThumbWindow()).
+let thumbWindowListener = null;
+
 function getEls() {
   return {
     modal: document.getElementById('image-viewer'),
@@ -329,6 +340,57 @@ function scrollActiveThumbIntoView() {
   });
 }
 
+// ---------------------------------------------------------------
+// Thumbnail-strip window (Telegram-style cap)
+// ---------------------------------------------------------------
+// The strip shows AT MOST this many thumbnails at once — 5 on phones,
+// 9 everywhere else. Conversations with fewer images than the cap show
+// all of them (centered, as before); only longer strips get the window,
+// with the active thumbnail scrolled into it and the strip still
+// scrollable by hand.
+function thumbWindowLimit() {
+  return window.innerWidth <= 480 ? 5 : 9;
+}
+
+// Applies the cap as a max-width on the strip, measured against the
+// LIVE thumb size (the 480px breakpoint and the density scale both
+// change it, so a resize re-applies rather than guessing). Callers:
+// openImageViewer (after the modal becomes visible — the strip is
+// display:none until then, so measuring earlier yields zeros) and the
+// resize handler.
+function applyThumbWindow() {
+  const strip = document.getElementById('image-viewer-thumbs');
+  if (!strip || !navItems.length) return;
+
+  const limit = thumbWindowLimit();
+  if (navItems.length <= limit) {
+    strip.style.maxWidth = '';
+    return;
+  }
+
+  const first = navItems[0].thumbEl;
+  if (!first) return;
+
+  const thumbW = first.getBoundingClientRect().width;
+  if (!thumbW) return; // still hidden — re-applied once visible
+
+  const cs = getComputedStyle(strip);
+  const gap = parseFloat(cs.columnGap || cs.gap) || 0;
+  const padding = cs.boxSizing === 'border-box'
+    ? (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0)
+    : 0;
+
+  strip.style.maxWidth =
+    `${Math.ceil(limit * thumbW + (limit - 1) * gap + padding)}px`;
+}
+
+function onThumbWindowResize() {
+  const modal = document.getElementById('image-viewer');
+  if (!modal || !modal.classList.contains('active')) return;
+  applyThumbWindow();
+  scrollActiveThumbIntoView();
+}
+
 function updateNavUi() {
   const prevBtn = document.getElementById('image-viewer-nav-prev');
   const nextBtn = document.getElementById('image-viewer-nav-next');
@@ -420,6 +482,12 @@ async function navigateTo(index, { preserveZoom = true } = {}) {
     return;
   }
 
+  // Telegram-style cross-slide: the outgoing image starts sliding out
+  // NOW (before the new one is even fetched), so a cached switch feels
+  // instantaneous and a cold one keeps the old image on screen until
+  // the new one arrives. No-op when there's nothing to animate.
+  startSwitchGhost(dir);
+
   const url = item.el.dataset.blobUrl || '';
   if (url) {
     if (token === navToken) applyNavImage(url, dir);
@@ -450,6 +518,17 @@ function applyNavImage(url, dir = null) {
   // outgoing image stays visible (opacity restored) for a frame while
   // the new one loads.
   const previousSrc = img.getAttribute('src') || '';
+  const srcChanged = previousSrc !== url;
+
+  // Keep the incoming image hidden until its entry animation starts —
+  // otherwise it paints at full opacity for a frame before sliding in.
+  // Armed only when an animation will actually run (playSwitchIn arms
+  // the same conditions), so the class can never be left stranded.
+  img.classList.toggle(
+    'img-switch-pending',
+    srcChanged && !!dir && motionAllowed()
+  );
+
   img.src = url;
 
   hideUnavailable();
@@ -504,6 +583,11 @@ function playSwitchIn(img, dir, srcChanged) {
     if (started) return;
     started = true;
 
+    // Lift the entry veil (applyNavImage's img-switch-pending) and
+    // restart in the same task, so the slide-in begins from the very
+    // first paint of the new image instead of after a visible pop.
+    img.classList.remove('img-switch-pending');
+
     // Restart on repeated navigation: force a reflow so re-adding the
     // class re-runs the animation instead of being a no-op.
     void img.offsetWidth;
@@ -543,6 +627,80 @@ function motionAllowed() {
     !(window.matchMedia &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches)
   );
+}
+
+// ---------------------------------------------------------------
+// Outgoing-image slide (the Telegram cross-slide)
+// ---------------------------------------------------------------
+// The stage holds ONE <img>, so the image being switched away from has
+// to be cloned into a decorative ghost that slides out while the real
+// image slides in — both on screen at once, moving in opposite
+// directions, like Telegram's media viewer. The ghost is purely
+// cosmetic: removed by its animationend (plus a safety timer) and by
+// the next navigation.
+function removeSwitchGhost() {
+  if (switchGhost) {
+    switchGhost.remove();
+    switchGhost = null;
+  }
+}
+
+function startSwitchGhost(dir) {
+  // Cancels a ghost still exiting from the previous navigation.
+  removeSwitchGhost();
+
+  const { img, stage } = getEls();
+  if (!img || !stage || !dir) return;
+
+  // Zoomed in, the img's inline transform owns translate/scale and the
+  // stage is already full of the zoomed image — no slide, fade only.
+  if (scale > 1.001 || !motionAllowed()) return;
+
+  const src = img.getAttribute('src');
+  if (!src) return;
+
+  // Position the clone EXACTLY over the outgoing image's rendered box
+  // (measured, not re-derived from flex geometry — robust across the
+  // breakpoint/density-scale differences the strip and stage use).
+  const stageRect = stage.getBoundingClientRect();
+  const rect = img.getBoundingClientRect();
+  if (!rect.width || !rect.height) return;
+
+  const ghost = img.cloneNode(false);
+  ghost.removeAttribute('id');
+  ghost.setAttribute('aria-hidden', 'true');
+  ghost.style.position = 'absolute';
+  ghost.style.left = `${rect.left - stageRect.left}px`;
+  ghost.style.top = `${rect.top - stageRect.top}px`;
+  ghost.style.width = `${rect.width}px`;
+  ghost.style.height = `${rect.height}px`;
+
+  // Strip any switch state the outgoing image was carrying — the ghost
+  // must not replay the PREVIOUS switch-in animation.
+  ghost.classList.remove(
+    'img-switch-fade',
+    'img-switch-next',
+    'img-switch-prev',
+    'img-switch-pending',
+    'zoomed',
+    'panning'
+  );
+  ghost.classList.add(
+    'image-viewer-switch-ghost',
+    dir === 'next' ? 'img-exit-next' : 'img-exit-prev'
+  );
+
+  stage.appendChild(ghost);
+  switchGhost = ghost;
+
+  const cleanup = () => {
+    if (switchGhost === ghost) switchGhost = null;
+    ghost.remove();
+  };
+  ghost.addEventListener('animationend', cleanup, { once: true });
+  // Safety net: an animation that never ends (interrupted by a style
+  // change) must not leave the ghost stuck on screen.
+  setTimeout(cleanup, 600);
 }
 
 function showLoading() {
@@ -610,8 +768,10 @@ export function openImageViewer(el) {
   img.classList.remove(
     'img-switch-fade',
     'img-switch-next',
-    'img-switch-prev'
+    'img-switch-prev',
+    'img-switch-pending'
   );
+  removeSwitchGhost();
   img.alt = current.filename;
 
   const { usernameEl, avatarSlot } = getEls();
@@ -650,6 +810,15 @@ export function openImageViewer(el) {
   modal.classList.add('active');
   document.body.style.overflow = 'hidden';
 
+  // The strip is measurable only once the modal is visible: cap it to
+  // the thumb-window limit and center the active thumb inside it.
+  applyThumbWindow();
+  scrollActiveThumbIntoView();
+  if (!thumbWindowListener) {
+    thumbWindowListener = onThumbWindowResize;
+    window.addEventListener('resize', thumbWindowListener);
+  }
+
   // Android Back should close the viewer and reveal the DM thread it
   // was opened from, not navigate away from the conversation.
   pushOverlay('image-viewer', closeImageViewer);
@@ -676,10 +845,16 @@ export function closeImageViewer() {
   navItems = [];
   navIndex = -1;
   navToken += 1;
+  removeSwitchGhost();
+  if (thumbWindowListener) {
+    window.removeEventListener('resize', thumbWindowListener);
+    thumbWindowListener = null;
+  }
   const strip = document.getElementById('image-viewer-thumbs');
   if (strip) {
     strip.replaceChildren();
     strip.hidden = true;
+    strip.style.maxWidth = '';
   }
   hideUnavailable();
   hideLoading();
@@ -694,7 +869,8 @@ export function closeImageViewer() {
     img.classList.remove(
       'img-switch-fade',
       'img-switch-next',
-      'img-switch-prev'
+      'img-switch-prev',
+      'img-switch-pending'
     );
   }
   zoomIndex = 0;

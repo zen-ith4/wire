@@ -227,22 +227,25 @@
 }
 
 
-/* ---------- Image switch transition ----------
+/* ---------- Image switch transition (Telegram cross-slide) ----------
  * Navigating between images (prev/next buttons, arrow keys, swipe,
- * thumbnail clicks) fades the incoming image in, with a small slide
- * from the direction of travel. Zoomed in, the img's inline transform
- * owns translate/scale and a keyframed transform would stomp on it, so
- * zoomed images get the fade only. Animations off (or reduced motion)
- * never arm these classes — see playSwitchIn() in image-viewer.js.
+ * thumbnail clicks) slides BOTH images: the outgoing one — cloned into
+ * .image-viewer-switch-ghost, since the stage holds a single <img> —
+ * slides out in the direction of travel while the incoming one slides
+ * in from the opposite side, with a fade on both. Zoomed in, the img's
+ * inline transform owns translate/scale and a keyframed transform would
+ * stomp on it, so zoomed switches get the fade only. Animations off (or
+ * reduced motion) arm nothing at all — see playSwitchIn() and
+ * startSwitchGhost() in image-viewer.js.
  */
 
 @keyframes motion-img-switch-next{
-  from{ opacity:0; transform:translateX(14px); }
+  from{ opacity:0; transform:translateX(28px); }
   to{ opacity:1; transform:translateX(0); }
 }
 
 @keyframes motion-img-switch-prev{
-  from{ opacity:0; transform:translateX(-14px); }
+  from{ opacity:0; transform:translateX(-28px); }
   to{ opacity:1; transform:translateX(0); }
 }
 
@@ -261,6 +264,39 @@
 
 .image-viewer-stage img.img-switch-fade{
   animation:motion-img-switch-fade var(--motion-base) var(--motion-ease);
+}
+
+/* The incoming image stays hidden until its entry animation starts
+   (see applyNavImage in image-viewer.js), so it never paints at full
+   opacity for a frame before sliding in. */
+.image-viewer-stage img.img-switch-pending{
+  opacity:0;
+}
+
+/* The outgoing image: an aria-hidden clone positioned exactly over the
+   real image's rendered box, sliding out opposite to the incoming
+   slide. Purely decorative — the module removes it when the animation
+   ends (and the next navigation cancels any leftover ghost). */
+.image-viewer-switch-ghost{
+  pointer-events:none;
+}
+
+.image-viewer-switch-ghost.img-exit-next{
+  animation:motion-img-exit-next var(--motion-base) var(--motion-ease);
+}
+
+.image-viewer-switch-ghost.img-exit-prev{
+  animation:motion-img-exit-prev var(--motion-base) var(--motion-ease);
+}
+
+@keyframes motion-img-exit-next{
+  from{ opacity:1; transform:translateX(0); }
+  to{ opacity:0; transform:translateX(-28px); }
+}
+
+@keyframes motion-img-exit-prev{
+  from{ opacity:1; transform:translateX(0); }
+  to{ opacity:0; transform:translateX(28px); }
 }
 
 
@@ -428,7 +464,10 @@
   pointer-events:none;
 }
 
-.image-viewer-stage.loading img{
+/* Only the stage image itself is veiled while a new image is being
+   fetched — NOT any .image-viewer-switch-ghost, which must stay
+   visible as the outgoing image during a cold navigation. */
+.image-viewer-stage.loading #image-viewer-img{
   opacity:0;
 }
 

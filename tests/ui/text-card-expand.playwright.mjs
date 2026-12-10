@@ -2,11 +2,15 @@
 //
 // Regression tests for the "Show all" card-expand scroll (issue 2):
 // expanding a long-message card must scroll the chat scroller so the
-// card's expanded bottom edge is visible without manual scrolling —
-// and with animations ON it must wait for the max-height transition to
-// SETTLE before measuring. Measuring mid-animation scrolled short of
-// the target and left the expanded part below the fold. It also must
-// NOT yank a reader who has scrolled away back down to the card.
+// card's expanded bottom edge is visible without manual scrolling.
+// Measuring/scrolling against the mid-animation geometry scrolled
+// short of the target and left the expanded part below the fold, and
+// waiting for the transition to settle first left a visible pause
+// before the scroll started — the reveal scroll now TRACKS the
+// expansion frame by frame: it starts with the first growth frame,
+// animates through intermediate positions, and lands exactly on
+// target. It also must NOT yank a reader who has scrolled away back
+// down to the card.
 //
 //   expand-with-animations — Animations ON (--motion-base > 0): scroll
 //     to the bottom, click "Show all" on the last message; the reveal
@@ -188,7 +192,8 @@ async function main() {
     await sleep(500); // let the KDM exchange settle
 
     // ------------------------------------------------------------------
-    // Step 1: Animations ON — the transition must settle before scrolling.
+    // Step 1: Animations ON — the reveal scroll animates (tracking the
+    // expansion frame by frame, not waiting for it and then jumping).
     // ------------------------------------------------------------------
     await step('expand-with-animations', async () => {
         await enableAnimations(A);
@@ -234,8 +239,8 @@ async function main() {
             null, { timeout: 10000 },
         );
 
-        // Wait out the max-height transition (220ms + safety net); the
-        // reveal scroll only starts once it settles.
+        // The reveal scroll rides the max-height transition and lands
+        // when it ends; wait that out.
         await A.waitForFunction(() => {
             const el = document.querySelector(
                 '#group-messages .chat-text-card.is-expanded .chat-text-card-body');
@@ -244,7 +249,7 @@ async function main() {
                 (a) => a.transitionProperty === 'max-height' && a.playState === 'running');
         }, null, { timeout: 3000 });
 
-        // …and the smooth scroll has to land the card inside the view.
+        // …and the scroll has to land the card inside the view.
         await A.waitForFunction(() => {
             const c = document.querySelector('#group-messages');
             const el = c.querySelector('.chat-text-card.is-expanded .chat-text-card-body');

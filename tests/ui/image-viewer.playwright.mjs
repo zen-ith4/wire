@@ -606,6 +606,97 @@ async function main() {
         await closeViewer(bob);
     });
 
+    await step('nav-animation', async () => {
+        // The switch animation only arms while animations are ON —
+        // same policy as every other motion surface (data-animations
+        // attribute, forced to 0ms by prefers-reduced-motion).
+        await bob.evaluate(async () => {
+            const m = await import('/js/settings/theme.js');
+            m.applyAnimationsEnabled(true, { persist: false });
+        });
+
+        await openViewer(bob);
+        assert.equal(await bob.locator('#image-viewer-img').getAttribute('alt'), alt1);
+
+        // Next: the incoming image slides in from the right.
+        await bob.click('#image-viewer-nav-next');
+        await bob.waitForFunction(
+            () => document.getElementById('image-viewer-img')
+                ?.classList.contains('img-switch-next'),
+            null, { timeout: 2000 },
+        );
+        const anim = await bob.evaluate(() => {
+            const cs = getComputedStyle(document.getElementById('image-viewer-img'));
+            return { name: cs.animationName, duration: cs.animationDuration };
+        });
+        assert.ok(anim.name.includes('motion-img-switch'),
+            `the switch animation runs (${anim.name})`);
+        assert.ok(parseFloat(anim.duration) > 0,
+            `the switch animation has a duration (${anim.duration})`);
+
+        // The animation ends and cleans its class up; the image has
+        // switched.
+        await bob.waitForFunction(
+            () => !document.getElementById('image-viewer-img')
+                ?.classList.contains('img-switch-next'),
+            null, { timeout: 2000 },
+        );
+        await bob.waitForFunction(
+            (name) => document.getElementById('image-viewer-img')?.alt === name,
+            alt2, { timeout: 2000 },
+        );
+
+        // Prev: slides in from the left.
+        await bob.click('#image-viewer-nav-prev');
+        await bob.waitForFunction(
+            () => document.getElementById('image-viewer-img')
+                ?.classList.contains('img-switch-prev'),
+            null, { timeout: 2000 },
+        );
+        await bob.waitForFunction(
+            (name) => document.getElementById('image-viewer-img')?.alt === name,
+            alt1, { timeout: 2000 },
+        );
+
+        // Zoomed in: the inline transform owns translate/scale, so a
+        // sliding keyframe would stomp on it — fade only.
+        await bob.dblclick('#image-viewer-img');
+        await waitForScale(bob, 1.75);
+        await bob.click('#image-viewer-nav-next');
+        await bob.waitForFunction(
+            () => document.getElementById('image-viewer-img')
+                ?.classList.contains('img-switch-fade'),
+            null, { timeout: 2000 },
+        );
+        await bob.waitForFunction(
+            () => !document.getElementById('image-viewer-img')
+                ?.classList.contains('img-switch-fade'),
+            null, { timeout: 2000 },
+        );
+
+        // Animations OFF: nothing is armed at all — the switch still
+        // happens, just without any animation.
+        await bob.evaluate(async () => {
+            const m = await import('/js/settings/theme.js');
+            m.applyAnimationsEnabled(false, { persist: false });
+        });
+        await bob.click('#image-viewer-nav-prev');
+        await bob.waitForFunction(
+            (name) => document.getElementById('image-viewer-img')?.alt === name,
+            alt1, { timeout: 2000 },
+        );
+        await sleep(250); // past any armed animation's lifetime
+        const armed = await bob.evaluate(
+            () => document.getElementById('image-viewer-img')?.classList.contains('img-switch-fade') ||
+                document.getElementById('image-viewer-img')?.classList.contains('img-switch-next') ||
+                document.getElementById('image-viewer-img')?.classList.contains('img-switch-prev'),
+        );
+        assert.equal(armed, false,
+            'with animations off, no switch animation is armed');
+
+        await closeViewer(bob);
+    });
+
     await step('nav-unavailable', async () => {
         // Revoke the SECOND image's blob URL BEFORE opening the viewer:
         // the chat <img> keeps displaying its decoded bitmap, but the

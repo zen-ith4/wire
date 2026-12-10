@@ -3940,8 +3940,12 @@ export function createComposer(
   // original dot + timer.
 
   const WAVE_BAR_COUNT = 24;
-  const WAVE_CSS_WIDTH = 72;
-  const WAVE_CSS_HEIGHT = 18;
+  // Wider and taller than the old 72x18: at that size 24 bars came out
+  // ~1px wide — hairlines that read as noise. These dimensions keep the
+  // meter readable on the narrowest phones (see voice-message.css) and
+  // give the bars real presence.
+  const WAVE_CSS_WIDTH = 112;
+  const WAVE_CSS_HEIGHT = 26;
 
   let waveCanvas = null;
   let waveCtx = null;
@@ -4041,7 +4045,9 @@ export function createComposer(
 
     for (let i = 0; i < WAVE_BAR_COUNT; i += 1) {
       const lvl = waveBars[i] || 0;
-      const barH = Math.max(2 * waveDpr, lvl * maxH);
+      // Minimum presence: even a silent stretch draws a visible baseline
+      // bar, not a speck.
+      const barH = Math.max(3 * waveDpr, lvl * maxH);
       const x = i * (barW + gap);
       const y = (h - barH) / 2;
 

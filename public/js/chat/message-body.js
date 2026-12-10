@@ -131,10 +131,7 @@ export function messageBodyHtml(text, { undecryptable = false } = {}) {
  * chat container just far enough for the card's expanded bottom edge to
  * be visible — scrolling by exactly the overflow, so the card's TOP
  * stays exactly where the reader had it (the reading position is
- * preserved, only the part that was cut off becomes visible). The
- * scroll itself is animated when the Animations setting is on (see
- * applyExpandedVisibility below), so the reveal feels like part of
- * the expand transition rather than a jump cut.
+ * preserved, only the part that was cut off becomes visible).
  *
  * Two guards:
  *  - only when the reader is near the bottom: someone who has scrolled
@@ -146,20 +143,34 @@ export function messageBodyHtml(text, { undecryptable = false } = {}) {
  *  - only when something is actually cut off: overflow <= 0 means the
  *    whole card is already visible.
  *
- * The expanded geometry is computed from the FINAL layout rather than
- * the mid-transition one: the body is capped at max-height:40vh, so its
- * rendered height is min(scrollHeight, 40vh) once the expand transition
- * has settled. The async case is covered the same way — text previews
- * load their content AFTER the card is rendered, and callers
- * (renderTextPreviewBody, the group preview renderer) re-run
- * ensureExpandedCardVisible() once the content lands and the card is
- * already expanded, passing their own pre-growth scroll measurement;
- * no transition runs there, so it applies at once.
+ * With animations enabled, the reveal scroll TRACKS the expansion frame
+ * by frame — every frame adds whatever the container grew that frame to
+ * scrollTop — instead of waiting for the max-height transition to settle
+ * and then jumping once. The scroll therefore starts with the card's
+ * first growth frame (no pause before it moves), rides the expansion's
+ * own easing, and lands exactly on the computed target. A manual scroll
+ * during the expansion is respected: once scrollTop drifts from the
+ * value we set, we stop chasing and leave the reader's position alone.
+ * With animations off (--motion-base: 0ms) no transition runs and the
+ * scroll is a single instant jump.
+ *
+ * The scroll target is computed from the FINAL layout before the card
+ * has grown a pixel: body.scrollHeight is the full content height
+ * regardless of the transition, and the head/card/container bottom
+ * edges don't move during the expansion. The async case is covered the
+ * same way — text previews load their content AFTER the card is
+ * rendered, and callers (renderTextPreviewBody, the group preview
+ * renderer) re-run ensureExpandedCardVisible() once the content lands
+ * and the card is already expanded, passing their own pre-growth scroll
+ * measurement; no transition runs there, so the scroll applies at once.
  */
-function applyExpandedVisibility(
-  card,
-  nearBottomBefore
-) {
+
+// A second expand on the same container cancels the first reveal's
+// frame-tracking loop, so two cards expanding at once never fight over
+// scrollTop.
+let revealScrollToken = 0;
+
+export function ensureExpandedCardVisible(card, nearBottomBefore) {
   if (
     !card ||
     !card.classList ||
@@ -171,6 +182,10 @@ function applyExpandedVisibility(
   // Both DM and group threads scroll in a .chat-messages container.
   const container = card.closest('.chat-messages');
   if (!container) return;
+
+  const head = card.querySelector('.chat-text-card-head');
+  const body = card.querySelector('.chat-text-card-body');
+  if (!head || !body) return;
 
   /*
    * "Near the bottom" MUST be judged from the scroll position BEFORE
@@ -193,10 +208,6 @@ function applyExpandedVisibility(
 
   if (!nearBottom) return;
 
-  const head = card.querySelector('.chat-text-card-head');
-  const body = card.querySelector('.chat-text-card-body');
-  if (!head || !body) return;
-
   // Matches `.chat-text-card.is-expanded .chat-text-card-body`'s
   // max-height: 40vh in messages.css.
   const cap =
@@ -212,59 +223,25 @@ function applyExpandedVisibility(
 
   if (overflow <= 0) return;
 
-  const maxScroll =
-    Math.max(0, container.scrollHeight - container.clientHeight);
-
-  const target = Math.min(
-    container.scrollTop + overflow,
-    maxScroll
-  );
+  const target = container.scrollTop + overflow;
 
   /*
-   * Animate the reveal so the reader follows the card into view the
-   * same way the expand transition unfolds. Animation policy mirrors
-   * the CSS one: on while the Animations setting is on AND the OS
-   * doesn't request reduced motion — the stylesheet zeroes --motion-*
-   * under prefers-reduced-motion, so an always-smooth scroll here
-   * would keep moving where every other transition has stopped.
+   * Animation policy mirrors the CSS one: on while the Animations
+   * setting is on AND the OS doesn't request reduced motion — the
+   * stylesheet zeroes --motion-* under prefers-reduced-motion, so an
+   * always-animated scroll here would keep moving where every other
+   * transition has stopped.
    */
   const animationsOn =
     document.documentElement.getAttribute('data-animations') === 'on' &&
     !(window.matchMedia &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 
-  if (animationsOn) {
-    container.scrollTo({ top: target, behavior: 'smooth' });
-  } else {
-    container.scrollTop = target;
-  }
-}
-
-export function ensureExpandedCardVisible(card, nearBottomBefore) {
-  if (
-    !card ||
-    !card.classList ||
-    !card.classList.contains('is-expanded')
-  ) {
-    return;
-  }
-
-  const body = card.querySelector('.chat-text-card-body');
-
-  // With animations enabled (--motion-base > 0) the expand transition
-  // animates max-height from 9.5em to 40vh. Scrolling in the same frame
-  // as the class flip measures the container mid-animation: the scroll
-  // lands short and the rest of the expansion stays below the fold.
-  // Wait for the max-height transition to settle, THEN scroll — one
-  // scroll to the final position, animated when animations are on so
-  // the reveal follows the expansion instead of jump-cutting. The
-  // near-bottom guard uses the measurement the CALLER took before the
-  // card grew (nearBottomBefore); measuring it here, after the growth,
-  // would misjudge a reader who was at the bottom. With animations off
-  // (--motion-base: 0ms) no transition runs and this applies
-  // immediately with an instant scroll, exactly as before.
+  // With animations off — or with no expand transition to track (the
+  // async preview path, whose content already landed) — a single
+  // instant jump is the correct reveal.
   const running =
-    body && typeof body.getAnimations === 'function'
+    animationsOn && typeof body.getAnimations === 'function'
       ? body.getAnimations().filter(
           a =>
             a.transitionProperty === 'max-height' &&
@@ -273,29 +250,62 @@ export function ensureExpandedCardVisible(card, nearBottomBefore) {
       : [];
 
   if (running.length === 0) {
-    applyExpandedVisibility(card, nearBottomBefore);
+    container.scrollTop = Math.min(
+      target,
+      Math.max(0, container.scrollHeight - container.clientHeight)
+    );
     return;
   }
 
-  let settled = false;
-  const settle = () => {
-    if (settled) return;
-    settled = true;
-    applyExpandedVisibility(card, nearBottomBefore);
+  const token = ++revealScrollToken;
+  let expected = container.scrollTop;
+  let lastHeight = container.scrollHeight;
+  const startedAt = performance.now();
+
+  const follow = (now) => {
+    if (token !== revealScrollToken || !container.isConnected) return;
+
+    const height = container.scrollHeight;
+    const delta = height - lastHeight;
+    lastHeight = height;
+
+    // A scroll we didn't cause is the reader taking over mid-expansion
+    // — stop chasing them and leave their position alone.
+    if (Math.abs(container.scrollTop - expected) > 2) return;
+
+    const maxScroll =
+      container.scrollHeight - container.clientHeight;
+
+    if (delta > 0 && expected < target) {
+      expected = Math.min(expected + delta, maxScroll);
+      container.scrollTop = expected;
+    }
+
+    // Keep following while the expansion is still growing — judged by
+    // the transition's own state, with the growth itself as a fallback
+    // in case the transition is never observed.
+    const transitioning =
+      typeof body.getAnimations === 'function' &&
+      body.getAnimations().some(
+        a =>
+          a.transitionProperty === 'max-height' &&
+          a.playState === 'running'
+      );
+
+    if ((transitioning || delta > 0) && now - startedAt < 2000) {
+      requestAnimationFrame(follow);
+      return;
+    }
+
+    // Expansion done: land exactly on target (a no-op when the frame
+    // tracking already got us there).
+    container.scrollTop = Math.min(
+      expected,
+      Math.max(0, container.scrollHeight - container.clientHeight)
+    );
   };
 
-  running[0].finished.then(
-    settle,
-    settle
-  );
-
-  // Safety net: a transition that is interrupted by another style
-  // change can leave `finished` unresolved; never leave the card
-  // unscrolled because of a lost event.
-  setTimeout(
-    settle,
-    600
-  );
+  requestAnimationFrame(follow);
 }
 
 // One delegated handler for both card kinds (DM message cards and

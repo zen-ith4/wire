@@ -275,72 +275,31 @@ function drawWaveform(
   );
 
   /*
-   * Bar geometry. A bar narrower than ~2.4px reads as noise, so when
-   * the strip is too narrow to fit every analysed peak at a readable
-   * pitch, neighbouring peaks are averaged into fewer, wider bars — the
-   * loud/quiet shape of the recording survives, the hairlines don't.
-   * The count is rounded up to whole groups so the last bar is never a
-   * stub, and the bars then fill the strip width exactly.
+   * Do not force a 2px minimum width here.
+   *
+   * On narrow phones, 32 bars + gaps may simply not fit.
+   * Let the bars shrink instead of overflowing/clipping.
    */
-  const BAR_GAP_CSS = 1.2;
-  const MIN_BAR_WIDTH_CSS = 2.4;
+  const gapCss = Math.min(
+    2,
+    Math.max(
+      0.75,
+      rect.width / bars.length * 0.12
+    )
+  );
 
-  let barCount = bars.length;
-
-  const readablePitch =
-    MIN_BAR_WIDTH_CSS + BAR_GAP_CSS;
-
-  const fittedCount =
-    rect.width > 0
-      ? Math.floor(rect.width / readablePitch)
-      : bars.length;
-
-  if (fittedCount < barCount && fittedCount >= 6) {
-    barCount = fittedCount;
-  }
-
-  const groupSize =
-    barCount < bars.length
-      ? Math.ceil(bars.length / barCount)
-      : 1;
-
-  const drawnBars = [];
-
-  if (groupSize <= 1) {
-    drawnBars.push(...bars);
-  } else {
-    for (
-      let start = 0;
-      start < bars.length;
-      start += groupSize
-    ) {
-      const group = bars.slice(
-        start,
-        start + groupSize
-      );
-
-      let sum = 0;
-
-      for (const value of group) {
-        sum += Number(value) || 0;
-      }
-
-      drawnBars.push(
-        sum / group.length
-      );
-    }
-  }
-
-  const drawnCount = drawnBars.length;
-
-  const gapCss = BAR_GAP_CSS;
+  const totalGapCss =
+    gapCss * Math.max(
+      0,
+      bars.length - 1
+    );
 
   const barWidthCss = Math.max(
     1,
     (
       rect.width -
-      (drawnCount - 1) * gapCss
-    ) / drawnCount
+      totalGapCss
+    ) / bars.length
   );
 
   const radiusCss = Math.min(
@@ -348,7 +307,7 @@ function drawWaveform(
     barWidthCss / 2
   );
 
-  for (let i = 0; i < drawnCount; i++) {
+  for (let i = 0; i < bars.length; i++) {
     const xCss =
       i * (
         barWidthCss +
@@ -360,14 +319,12 @@ function drawWaveform(
         100,
         Math.max(
           0,
-          Number(drawnBars[i]) || 0
+          Number(bars[i]) || 0
         )
       ) / 100;
 
-    // Minimum presence: even the quietest analysed stretch still draws
-    // a visible bar, not a speck.
     const barHeightCss = Math.max(
-      3,
+      2,
       rect.height *
         normalizedHeight
     );

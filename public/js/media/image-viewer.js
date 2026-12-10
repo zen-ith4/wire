@@ -363,6 +363,7 @@ async function navigateTo(index, { preserveZoom = true } = {}) {
   const nextIndex =
     ((index % navItems.length) + navItems.length) % navItems.length;
 
+  const prevIndex = navIndex;
   navIndex = nextIndex;
   navToken += 1;
   const token = navToken;
@@ -373,6 +374,19 @@ async function navigateTo(index, { preserveZoom = true } = {}) {
     scope: item.scope,
     filename: item.filename,
   };
+
+  // Direction of travel for the switch animation: one step forward is
+  // "next" (slides in from the right), everything else — including the
+  // wrap from the first image to the last — is "prev" (from the left).
+  // null when there is nothing to animate (a repeat visit to the same
+  // image, or a single-image conversation).
+  const dir =
+    navItems.length > 1 && nextIndex !== prevIndex
+      ? (((nextIndex - prevIndex) + navItems.length) %
+          navItems.length) === 1
+        ? 'next'
+        : 'prev'
+      : null;
 
   const { img, usernameEl, avatarSlot } = getEls();
   if (!img) return;
@@ -408,7 +422,7 @@ async function navigateTo(index, { preserveZoom = true } = {}) {
 
   const url = item.el.dataset.blobUrl || '';
   if (url) {
-    if (token === navToken) applyNavImage(url);
+    if (token === navToken) applyNavImage(url, dir);
     return;
   }
 
@@ -420,7 +434,7 @@ async function navigateTo(index, { preserveZoom = true } = {}) {
   if (token !== navToken) return;
 
   if (loaded) {
-    applyNavImage(loaded);
+    applyNavImage(loaded, dir);
     updateThumb(item);
   } else {
     showUnavailable();
@@ -428,13 +442,14 @@ async function navigateTo(index, { preserveZoom = true } = {}) {
   }
 }
 
-function applyNavImage(url) {
+function applyNavImage(url, dir = null) {
   const { img } = getEls();
   if (!img) return;
 
   // Set the new src FIRST, then clear the loading veil — otherwise the
   // outgoing image stays visible (opacity restored) for a frame while
   // the new one loads.
+  const previousSrc = img.getAttribute('src') || '';
   img.src = url;
 
   hideUnavailable();
@@ -457,6 +472,77 @@ function applyNavImage(url) {
     updatePanLimits(img, stage);
     applyTransform(img);
   }
+
+  playSwitchIn(img, dir, previousSrc !== url);
+}
+
+/*
+ * Animate the switch between images: the incoming image fades in, with
+ * a small slide from the direction of travel when it isn't zoomed in.
+ *
+ * Zoomed in, the img's inline transform owns translate/scale, and a
+ * keyframed `transform` would stomp on it mid-animation — so a zoomed
+ * image gets the fade only. Animations off (or prefers-reduced-motion)
+ * arm nothing at all: --motion-base is 0ms there, and arming the class
+ * would still briefly animate the duration-0 keyframes.
+ *
+ * The animation only starts once the NEW image is decoded — until
+ * then the old paint is still on screen, and fading that out would
+ * read as a flicker, not a switch.
+ */
+function playSwitchIn(img, dir, srcChanged) {
+  img.classList.remove(
+    'img-switch-fade',
+    'img-switch-next',
+    'img-switch-prev'
+  );
+
+  if (!dir || !srcChanged || !motionAllowed()) return;
+
+  let started = false;
+  const begin = () => {
+    if (started) return;
+    started = true;
+
+    // Restart on repeated navigation: force a reflow so re-adding the
+    // class re-runs the animation instead of being a no-op.
+    void img.offsetWidth;
+
+    img.classList.add(
+      scale <= 1.001
+        ? (dir === 'next' ? 'img-switch-next' : 'img-switch-prev')
+        : 'img-switch-fade'
+    );
+
+    img.addEventListener(
+      'animationend',
+      () => {
+        img.classList.remove(
+          'img-switch-fade',
+          'img-switch-next',
+          'img-switch-prev'
+        );
+      },
+      { once: true }
+    );
+  };
+
+  // Cached images decode within a frame or two; uncached ones only
+  // reach here after their fetch already completed (the loading veil
+  // hides the img until then). A safety timer covers engines that
+  // don't re-fire `load` for an already-decoded source.
+  img.addEventListener('load', begin, { once: true });
+  setTimeout(begin, 150);
+}
+
+// Mirrors the CSS animation policy: on while the Animations setting is
+// on AND the OS doesn't request reduced motion.
+function motionAllowed() {
+  return (
+    document.documentElement.getAttribute('data-animations') === 'on' &&
+    !(window.matchMedia &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+  );
 }
 
 function showLoading() {
@@ -521,6 +607,11 @@ export function openImageViewer(el) {
   panX = 0; panY = 0;
   img.style.transform = '';
   img.classList.remove('zoomed', 'panning');
+  img.classList.remove(
+    'img-switch-fade',
+    'img-switch-next',
+    'img-switch-prev'
+  );
   img.alt = current.filename;
 
   const { usernameEl, avatarSlot } = getEls();
@@ -600,6 +691,11 @@ export function closeImageViewer() {
     img.removeAttribute('src');
     img.style.transform = '';
     img.classList.remove('zoomed', 'panning');
+    img.classList.remove(
+      'img-switch-fade',
+      'img-switch-next',
+      'img-switch-prev'
+    );
   }
   zoomIndex = 0;
   scale = 1;

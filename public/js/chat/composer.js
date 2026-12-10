@@ -362,23 +362,41 @@ export function createComposer(
   let currentEdit =
     null;
 
-  // Duplicate-trigger guard for send(). The composer clears its input the
-  // MOMENT a send starts (before any await), so a second trigger almost
-  // always finds an empty input and aborts on its own — this Set is the
-  // second line of defence for two triggers that land inside the same task,
-  // and for a second send of the SAME text while the first is still in
-  // flight (that is the same message pressed twice).
+  // ----------------------------------------------------------
+  // Client-side spam guard
+  // ----------------------------------------------------------
+  // A normal user presses Enter every few seconds; someone typing word
+  // by word fires sub-second Enters and, worse, the refused ones leave
+  // fragments behind that pile into one ever-growing message (the old
+  // text-key dedup did exactly that). Two independent triggers cover
+  // both flavours:
   //
-  // Concurrent sends of DIFFERENT texts are legitimate and must never be
-  // blocked (the F9 web-locks tests fire several at once and every message
-  // must arrive). Empty-text sends (attachments) therefore get a UNIQUE key
-  // instead of sharing '': an attachment send in flight must not silently
-  // swallow a later send that has its own files staged.
-  const sendsInFlight =
-    new Set();
+  //  - IN-FLIGHT: SPAM_MAX_INFLIGHT text sends still on the wire mark
+  //    a pile-up. This is the primary trigger: it bounds how many
+  //    pending rows spam can create no matter how fast the server is,
+  //    and it is the one that matters on real networks, where a send
+  //    takes a round trip.
+  //  - STREAK: SPAM_MAX_FAST consecutive sends less than
+  //    SPAM_FAST_GAP_MS apart mark a burst. Backstop for a server so
+  //    fast that sends never overlap in flight.
+  //
+  // Either trigger refuses the send with a toast and blocks sends for
+  // about a second; the server's rate limiter enforces the same rule
+  // one round-trip later. A gap above the threshold resets the streak,
+  // so a 2-3 second cadence (fast but legitimate) is never affected.
+  // The thresholds are deliberately generous: interactive flows that
+  // wait for each send to land (send, confirm, edit, attach-and-send)
+  // still produce runs of a handful of quick sends, and none of those
+  // may ever be blocked — only unbounded spam is.
+  const SPAM_FAST_GAP_MS = 1200;
+  const SPAM_MAX_FAST = 10;
+  const SPAM_MAX_INFLIGHT = 5;
+  const SPAM_COOLDOWN_MS = 1000;
 
-  let sendSeq =
-    0;
+  let lastSendAt = 0;
+  let fastSendStreak = 0;
+  let spamCooldownUntil = 0;
+  let inflightTextSends = 0;
 
   // Edit submissions are serialized per message: the input still shows
   // the OLD text while the PATCH is in flight, so a second Send click on
@@ -2479,10 +2497,10 @@ export function createComposer(
 
     // No sendInProgress gate any more: sendOnce() clears the input
     // synchronously, so a key-repeat or a double-click lands on an empty
-    // input and its own send aborts there, and send()'s sendsInFlight key
-    // still dedupes two triggers of the SAME text inside one task. The
-    // composer stays usable while a send is in the air (a second send of
-    // different text is a legitimate concurrent send).
+    // input and its own send aborts there. The composer stays usable
+    // while a send is in the air (a second send of different text is a
+    // legitimate concurrent send); a sub-second Enter cadence is held
+    // back by send()'s spam guard instead.
     void send()
       .finally(() => {
         debugInputState(
@@ -3047,31 +3065,71 @@ export function createComposer(
     const input =
       getInput();
 
-    // Same synchronous read sendOnce() makes first thing, so the key is
-    // the text this very call is about to send. Empty-text sends
-    // (attachments) get a UNIQUE key: they must not share a key with each
-    // other, or an attachment send in flight would silently swallow a
-    // later send that has its own files staged.
-    const key =
-      input &&
-      input.value
-        ? input.value
-        : `empty-${++sendSeq}`;
+    const raw =
+      input ? input.value : '';
 
-    if (sendsInFlight.has(key)) {
+    // ---- SPAM GUARD ------------------------------------------------
+    // An empty composer has nothing to limit or queue: sendOnce()
+    // aborts it without touching anything, so stray Enters must not
+    // count as sends (or burn the streak).
+    if (!raw.trim()) {
+      return await sendOnce();
+    }
+
+    // Inside a cooldown started by an earlier burst: refuse — and drop
+    // the fragment that just arrived instead of leaving it in the box.
+    // A leftover fragment would silently merge into the next send,
+    // which is exactly the accumulation word-by-word spam produces.
+    const now = performance.now();
+
+    if (now < spamCooldownUntil) {
+      clearComposerInput(raw);
       debugText(
-        'SEND IGNORED duplicate | same input text already being sent'
+        'SEND IGNORED | spam cooldown active'
       );
 
       return;
     }
 
-    sendsInFlight.add(key);
+    const fast =
+      now - lastSendAt < SPAM_FAST_GAP_MS;
+
+    fastSendStreak = fast
+      ? fastSendStreak + 1
+      : 0;
+    lastSendAt = now;
+
+    if (
+      fastSendStreak >= SPAM_MAX_FAST ||
+      inflightTextSends >= SPAM_MAX_INFLIGHT
+    ) {
+      debugText(
+        'SEND IGNORED | spam burst limited for ' +
+        SPAM_COOLDOWN_MS + 'ms'
+      );
+      fastSendStreak = 0;
+      spamCooldownUntil =
+        now + SPAM_COOLDOWN_MS;
+
+      clearComposerInput(raw);
+
+      showToast(
+        'You\'re sending messages too quickly!',
+        'error'
+      );
+
+      return;
+    }
+
+    // Counted against SPAM_MAX_INFLIGHT until sendOnce() settles,
+    // whatever its outcome: a send that is still on the wire is still
+    // a pending row, and spam must not pile up those.
+    inflightTextSends++;
 
     try {
       return await sendOnce();
     } finally {
-      sendsInFlight.delete(key);
+      inflightTextSends--;
     }
   }
 
@@ -3520,7 +3578,7 @@ export function createComposer(
     //
     // Claiming happens inside sendClaimQueue so it is ONE atomic step
     // per send: two concurrent sends (the composer must not block
-    // concurrent sends — see sendsInFlight) can never claim the same
+    // concurrent sends — see the spam guard) can never claim the same
     // staged file, so no file is ever uploaded twice. The routing hook
     // (DM's long-text stageLongText) runs inside the same step, so a
     // concurrent send cannot steal the files it just staged.

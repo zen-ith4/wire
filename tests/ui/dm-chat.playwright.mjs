@@ -88,6 +88,14 @@ async function bulkSend(page, from, count) {
         for (let i = start; i < start + n; i++) {
             input.value = `bulk-${String(i).padStart(2, '0')}`;
             await window.sendDm();
+            // The composer's client-side spam guard starts a ~1s
+            // cooldown after a burst of sub-second sends, so fixture
+            // seeding has to pace itself like a human would — same
+            // spirit as disabling the server rate limiter above: this
+            // is seeding, not behaviour under test.
+            if (i < start + n - 1) {
+                await new Promise((r) => setTimeout(r, 1250));
+            }
         }
     }, [from, count]);
 }

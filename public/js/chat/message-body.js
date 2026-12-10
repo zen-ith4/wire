@@ -134,12 +134,18 @@ export function messageBodyHtml(text, { undecryptable = false } = {}) {
  * preserved, only the part that was cut off becomes visible).
  *
  * Two guards:
- *  - only when the reader is near the bottom: someone who has scrolled
- *    away from the card must not get yanked back down ("don't fight
- *    manual scrolling"). This is judged from the scroll position BEFORE
- *    the expansion — callers pass it in (see nearBottomBefore); judging
- *    it from the post-expansion geometry would fail for every expansion
- *    taller than the 80px margin, exactly when the reveal is needed.
+ *  - only when the reader is near the bottom OR can still see the card:
+ *    someone who has scrolled the card completely out of sight must not
+ *    get yanked back down ("don't fight manual scrolling"). A card in
+ *    the MIDDLE of a conversation counts: if the reader can see it, the
+ *    expansion pushes its revealed content below the fold just like it
+ *    does at the bottom of the thread, and the reveal scroll must fire
+ *    there too — only an off-screen card (reachable solely through the
+ *    async re-run path, after the reader has moved on) skips it. This
+ *    is judged from the scroll position BEFORE the expansion — callers
+ *    pass it in (see nearBottomBefore); judging it from the
+ *    post-expansion geometry would fail for every expansion taller than
+ *    the 80px margin, exactly when the reveal is needed.
  *  - only when something is actually cut off: overflow <= 0 means the
  *    whole card is already visible.
  *
@@ -206,7 +212,21 @@ export function ensureExpandedCardVisible(card, nearBottomBefore) {
           container.clientHeight <=
         80;
 
-  if (!nearBottom) return;
+  /*
+   * Mid-conversation reveal: a card sitting in the middle of the thread
+   * is not near the bottom, but the reader clicked "Show all" on a card
+   * they can see — the expansion still pushes the revealed content below
+   * the fold, so scroll. Only a card scrolled completely out of sight
+   * (the async re-run path, where the reader has moved on since the
+   * click) must not be chased.
+   */
+  const containerRect = container.getBoundingClientRect();
+  const cardRect = card.getBoundingClientRect();
+  const cardVisible =
+    cardRect.bottom > containerRect.top + 1 &&
+    cardRect.top < containerRect.bottom - 1;
+
+  if (!nearBottom && !cardVisible) return;
 
   // Matches `.chat-text-card.is-expanded .chat-text-card-body`'s
   // max-height: 40vh in messages.css.

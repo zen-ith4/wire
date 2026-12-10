@@ -20,9 +20,14 @@
 //   expand-no-animation — the shipped default (Animations off,
 //     --motion-base: 0ms): no transition and no smooth scroll — the
 //     bottom edge is visible immediately after the click.
-//   expand-when-scrolled-away — a reader positioned mid-thread (card
-//     partially visible, bottom cut off only after expansion) is NOT
-//     scrolled when the card expands.
+//   expand-mid-conversation — a card sitting in the MIDDLE of the
+//     thread (fully visible, far from the bottom) DOES scroll on
+//     expand: the reader can see the card, so its revealed content
+//     must not stay below the fold.
+//   expand-when-scrolled-away — a reader scrolled to the top, with the
+//     card completely out of sight, is NOT scrolled when the card
+//     expands (the old near-bottom-only guard let this case through
+//     for any card that was merely partially visible).
 //
 // A GROUP is used: a >600-char message renders as this exact card in
 // the group thread, with the full text present immediately (the DM
@@ -179,6 +184,18 @@ async function main() {
     const A = (await signIn(origin, 'alice')).page;
     await A.setViewportSize({ width: 1280, height: 900 });
     await B.setViewportSize({ width: 1280, height: 900 });
+
+    // Log every group-message send's HTTP status — a 429 from the
+    // per-user write limiter shows up as a failed pending row and is
+    // otherwise invisible here.
+    for (const [label, p] of [['A', A], ['B', B]]) {
+        p.on('response', (r) => {
+            const u = r.url();
+            if (u.includes('/messages')) {
+                log(`send [${label}] ${r.request().method()} ${r.status()} ${u.slice(0, 80)}`);
+            }
+        });
+    }
 
     const token = await tokenFromPage(A);
     const users = await listUsersViaApi(origin, token);
@@ -360,62 +377,199 @@ async function main() {
     });
 
     // ------------------------------------------------------------------
-    // Step 3: Scrolled away — expanding must not scroll the thread.
+    // Step 3: Mid-conversation — the card is NOT near the bottom of the
+    // thread, but the reader can see it, so expanding must still scroll
+    // and bring the revealed content into view.
     // ------------------------------------------------------------------
-    await step('expand-when-scrolled-away', async () => {
-        await seedUntilOverflow(A);
-        await sendAndAwaitCard(A, LONG_TEXT);
+    await step('expand-mid-conversation', async () => {
+        // B, not A: the server limits chat sends to 30/min per user,
+        // and A's seeding already spent most of that budget — running
+        // this step on B keeps every step's send count well under it.
+        // seedUntilOverflow is a no-op here because B's thread already
+        // overflows from the previous step.
+        await seedUntilOverflow(B);
+        await sendAndAwaitCard(B, LONG_TEXT);
 
-        const card = A.locator('#group-messages .chat-text-card').last();
-        await assertCollapsed(A, card);
+        // More messages AFTER the card: it is now mid-thread, not the
+        // last message, and there is scroll room below it.
+        for (let i = 0; i < 6; i++) {
+            await B.fill('#group-input', `after card message number ${i + 1}`);
+            await B.press('#group-input', 'Enter');
+            await sleep(60);
+        }
+        await sleep(400); // let the last send's pin-to-bottom settle
 
-        // The card is the LAST message, so "scrolled away" means being
-        // 120px short of the bottom: the card stays partially visible
-        // (its top is mid-viewport) but the reader is beyond the 80px
-        // near-bottom guard — and the expansion will overflow the
-        // viewport bottom, so a guard-less implementation would scroll.
-        await A.evaluate(() => {
+        const card = B.locator('#group-messages .chat-text-card').last();
+        await assertCollapsed(B, card);
+
+        // Put the collapsed card in the middle of the viewport: its top
+        // ~72% down, fully visible, with content below it.
+        await B.evaluate(() => {
             const c = document.querySelector('#group-messages');
-            c.scrollTop = c.scrollHeight - c.clientHeight - 120;
+            const el = [...c.querySelectorAll('.chat-text-card')].pop();
+            const rel = el.getBoundingClientRect().top - c.getBoundingClientRect().top;
+            c.scrollTop += rel - c.clientHeight * 0.72;
         });
         await sleep(200);
 
-        const before = await A.evaluate(() => {
+        const before = await B.evaluate(() => {
             const c = document.querySelector('#group-messages');
-            const cards = c.querySelectorAll('.chat-text-card');
-            const el = cards[cards.length - 1];
+            const el = [...c.querySelectorAll('.chat-text-card')].pop();
+            const r = el.getBoundingClientRect();
+            const cr = c.getBoundingClientRect();
             return {
                 scrollTop: c.scrollTop,
                 distanceFromBottom: c.scrollHeight - c.scrollTop - c.clientHeight,
-                cardVisibleTop: el.getBoundingClientRect().top - c.getBoundingClientRect().top,
+                top: r.top - cr.top,
+                bottom: r.bottom - cr.top,
                 contHeight: c.clientHeight,
             };
         });
         assert.ok(before.distanceFromBottom > 80,
-            `the reader is scrolled away from the bottom (distance ${before.distanceFromBottom.toFixed(0)}px)`);
-        assert.ok(before.cardVisibleTop > 0 && before.cardVisibleTop < before.contHeight,
-            `the card is still partially visible (top at ${before.cardVisibleTop.toFixed(0)}px)`);
+            `the card is mid-thread, not near the bottom (${before.distanceFromBottom.toFixed(0)}px away)`);
+        assert.ok(before.top > 0 && before.bottom < before.contHeight,
+            `the collapsed card is fully visible in the middle of the viewport ` +
+            `(top ${before.top.toFixed(0)}, bottom ${before.bottom.toFixed(0)} of ${before.contHeight}px)`);
 
-        await card.locator('.chat-text-card-toggle').click({ force: true });
-        await sleep(700); // past the transition settle window
+        await card.locator('.chat-text-card-toggle').click();
 
-        const after = await A.evaluate(() => {
+        // Wait out the reveal scroll, then check where it landed.
+        await B.waitForFunction(() => {
+            const el = document.querySelector(
+                '#group-messages .chat-text-card.is-expanded .chat-text-card-body');
+            if (!el) return false;
+            return !el.getAnimations().some(
+                (a) => a.transitionProperty === 'max-height' && a.playState === 'running');
+        }, null, { timeout: 3000 });
+        await sleep(250);
+
+        const after = await B.evaluate(() => {
             const c = document.querySelector('#group-messages');
-            const expanded = c.querySelector('.chat-text-card.is-expanded');
+            const cr = c.getBoundingClientRect();
+            const expanded = [...c.querySelectorAll('.chat-text-card.is-expanded')];
             return {
                 scrollTop: c.scrollTop,
-                expanded: !!expanded,
-                cardBottom: expanded ? expanded.getBoundingClientRect().bottom - c.getBoundingClientRect().top : null,
+                cards: expanded.map((el) => {
+                    const r = el.getBoundingClientRect();
+                    return {
+                        top: +(r.top - cr.top).toFixed(1),
+                        bottom: +(r.bottom - cr.top).toFixed(1),
+                        bodyLen: el.querySelector('.chat-text-card-body')
+                            ?.textContent.length ?? 0,
+                    };
+                }),
+                contHeight: c.clientHeight,
+                scrollHeight: c.scrollHeight,
+                maxScroll: c.scrollHeight - c.clientHeight,
+            };
+        });
+        assert.ok(after.scrollTop > before.scrollTop,
+            `the mid-conversation reveal scrolled (${before.scrollTop.toFixed(1)} -> ${after.scrollTop.toFixed(1)})`);
+        // The clicked card is the NEWEST expanded one; assert on it
+        // specifically (earlier steps can leave other cards expanded).
+        const clicked = after.cards[after.cards.length - 1];
+        assert.ok(clicked, `the clicked card expanded (${JSON.stringify(after.cards)})`);
+        assert.ok(clicked.bottom <= after.contHeight + 4,
+            `the expanded card's bottom edge is visible (bottom ${clicked.bottom} <= ${after.contHeight}px)`);
+
+        await assertExpandedVisible(B, card);
+    });
+
+    // ------------------------------------------------------------------
+    // Step 4: Scrolled away — a card completely out of sight must not
+    // pull the thread back when it expands.
+    // ------------------------------------------------------------------
+    await step('expand-when-scrolled-away', async () => {
+        // No seeding here: the thread already overflows after the
+        // mid-conversation step. Every extra send burns the server's
+        // per-user message limiter (30/min per user), so each step
+        // stays on a page whose send budget is comfortably under it —
+        // a 429 here would show up as a failed pending row and the
+        // card would never render.
+        log('scrolled-away: sending card');
+        const beforeCards = await B.$$eval('#group-messages .chat-text-card',
+            (els) => els.length);
+        log('scrolled-away: cards before send =', beforeCards);
+        await B.fill('#group-input', LONG_TEXT);
+        await B.press('#group-input', 'Enter');
+        log('scrolled-away: sent, waiting for the card to render');
+        try {
+            await B.waitForFunction(
+                ([t, n]) =>
+                    [...document.querySelectorAll('#group-messages .chat-text-card')].length > n &&
+                    [...document.querySelectorAll('#group-messages .chat-text-card-body')]
+                        .some((e) => e.textContent === t),
+                [LONG_TEXT, beforeCards], { timeout: 25000 },
+            );
+        } catch (err) {
+            const dump = await B.evaluate(() => {
+                const c = document.querySelector('#group-messages');
+                const cards = [...c.querySelectorAll('.chat-text-card')];
+                const pend = [...c.querySelectorAll('.chat-msg.pending-send')];
+                return {
+                    cards: cards.length,
+                    cardInfo: cards.map((el) => ({
+                        inPending: !!el.closest('.chat-msg.pending-send'),
+                        msgId: el.closest('.chat-msg')?.dataset?.msgId || null,
+                        head: el.closest('.chat-text-card-body')?.textContent?.slice(0, 24) ?? '',
+                        exact: el.closest('.chat-text-card-body')?.textContent?.length ?? 0,
+                    })),
+                    pending: pend.map((el) => ({
+                        key: el.dataset.pendingKey || null,
+                        failed: el.classList.contains('is-failed'),
+                        text: el.textContent.trim().slice(0, 30),
+                    })),
+                };
+            });
+            console.log('DUMP', JSON.stringify(dump));
+            throw err;
+        }
+        log('scrolled-away: card rendered, waiting for pending row to clear');
+        await B.waitForFunction(
+            () => !document.querySelector('#group-messages .chat-msg.pending-send'),
+            null, { timeout: 25000 },
+        );
+        await sleep(250);
+        log('scrolled-away: card sent, scrolling to top');
+
+        const card = A.locator('#group-messages .chat-text-card').last();
+
+        // Scroll to the TOP of the thread: the card (the last message)
+        // ends up far below the viewport.
+        await B.evaluate(() => {
+            const c = document.querySelector('#group-messages');
+            c.scrollTop = 0;
+        });
+        await sleep(200);
+
+        const offscreen = await B.evaluate(() => {
+            const c = document.querySelector('#group-messages');
+            const el = [...c.querySelectorAll('.chat-text-card')].pop();
+            const r = el.getBoundingClientRect();
+            const cr = c.getBoundingClientRect();
+            return {
+                rTop: r.top - cr.top,
                 contHeight: c.clientHeight,
             };
         });
+        assert.ok(offscreen.rTop >= offscreen.contHeight,
+            `the card is completely below the viewport (top ${offscreen.rTop.toFixed(0)} >= ${offscreen.contHeight}px)`);
+
+        // DOM click: the toggle is off-screen so a regular click cannot
+        // reach it — expansion still has to honour the guard.
+        await card.evaluate((el) => el.querySelector('.chat-text-card-toggle').click());
+        await sleep(700); // past the transition settle window
+
+        const after = await B.evaluate(() => {
+            const c = document.querySelector('#group-messages');
+            return {
+                scrollTop: c.scrollTop,
+                expanded: !!c.querySelector('.chat-text-card.is-expanded'),
+            };
+        });
         assert.ok(after.expanded, 'the card still expanded');
-        assert.ok(Math.abs(after.scrollTop - before.scrollTop) <= 2,
-            `a scrolled-away reader is not scrolled when the card expands (scrollTop ${before.scrollTop.toFixed(1)} -> ${after.scrollTop.toFixed(1)})`);
-        // The expanded card's bottom really IS below the fold — proving
-        // the guard skipped a scroll that would otherwise be needed.
-        assert.ok(after.cardBottom > after.contHeight,
-            `the expanded card stays below the fold for the scrolled-away reader (bottom ${after.cardBottom.toFixed(1)} vs ${after.contHeight}px viewport)`);
+        assert.equal(after.scrollTop, 0,
+            'a scrolled-away reader is not yanked back to the card');
     });
 }
 

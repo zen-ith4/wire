@@ -462,8 +462,8 @@ export function validateDmV2Envelope(payload) {
     if (typeof encryption.ciphertext === 'string' && encryption.ciphertext.length > MAX_CIPHERTEXT_BASE64_CHARS) {
         throw new DmV2ValidationError('Ciphertext is too large');
     }
-    const ciphertextLength = base64ToBytes(encryption.ciphertext, 'ciphertext').length;
-    if (ciphertextLength > DM_V2_MAX_CIPHERTEXT_LENGTH) {
+    const ciphertextBytes = base64ToBytes(encryption.ciphertext, 'ciphertext');
+    if (ciphertextBytes.length > DM_V2_MAX_CIPHERTEXT_LENGTH) {
         throw new DmV2ValidationError('Ciphertext is too large');
     }
 
@@ -473,7 +473,10 @@ export function validateDmV2Envelope(payload) {
         iv: bytesToBase64(iv),
         senderFp: bytesToBase64(senderFp),
         msgId,
-        ciphertext: encryption.ciphertext,
+        // Re-encode like iv/senderFp: atob accepts missing padding and embedded
+        // whitespace, so returning the raw string would let two wire spellings
+        // of the same ciphertext produce two different normalised envelopes.
+        ciphertext: bytesToBase64(ciphertextBytes),
         senderId,
         recipientId
     };

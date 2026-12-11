@@ -14,7 +14,7 @@ const DM_SELECT = `
          dm.reply_to_id,
          rdm.id AS reply_id, rdm.sender_id AS reply_user_id,
          rsu.username AS reply_username, rdm.content AS reply_content,
-         rdm.created_at AS reply_timestamp,
+         rdm.created_at AS reply_timestamp, rdm.reply_to_id AS reply_reply_to_id,
          rdm.attachment_name AS reply_attachment_name,
          rdm.attachment_mime AS reply_attachment_mime,
          rdm.attachment_meta AS reply_attachment_meta,
@@ -36,6 +36,7 @@ function shapeReplyTo(row) {
     reply_username,
     reply_content,
     reply_timestamp,
+    reply_reply_to_id,
     reply_attachment_name,
     reply_attachment_mime,
     reply_attachment_meta,
@@ -49,6 +50,12 @@ function shapeReplyTo(row) {
         username: reply_username,
         content: reply_content,
         timestamp: reply_timestamp,
+        // The quoted row's OWN reply target. A v2 envelope binds replyToId into
+        // its AAD, so opening a quoted row that was itself a reply needs this
+        // exact value. The REST reads attach it too (attachDmReplyToIds in
+        // controllers/dm.controller.js); this keeps the live socket row - the
+        // same shape, delivered by emitNewDirectMessage - in parity with them.
+        reply_to_id: reply_reply_to_id == null ? null : Number(reply_reply_to_id),
         has_attachment: Boolean(reply_attachment_name),
         attachment_name: reply_attachment_name,
         attachment_mime: reply_attachment_mime,

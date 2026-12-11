@@ -22,6 +22,38 @@ without detection: both are bound into the v2 AAD.
 - `tests/dm-v2-attachments-browser.test.mjs` — test `e3. tamper: meta recipientId rewritten -> "Attachment unavailable" only`
 - `tests/dm-v2-attachments-browser.test.mjs` — test `e4. tamper: row reply_to_id changed -> the WHOLE row renders "Unable to decrypt" (reply_to_id is in BOTH the meta and the caption AAD)`
 
+## DM text and attachments: a quoted reply opens the same live and after a reload
+
+A v2 quoted row is opened with the QUOTED row's own `reply_to_id`. The REST reads
+and the live socket row must carry that value identically, or a nested reply is
+readable after a reload but shows "Unable to decrypt" when it arrives live.
+
+- `services/dm.service.js` — symbol `shapeReplyTo`
+- `controllers/dm.controller.js` — symbol `attachDmReplyToIds`
+- `tests/dm-live-nested-reply-browser.test.mjs` — test `live: a reply to a reply opens over the socket exactly as it does after a REST reload`
+
+## DM text and attachments: one ciphertext spelling
+
+`validateDmV2Envelope` re-encodes the base64 fields it returns. `atob()` accepts
+missing padding and embedded whitespace, so echoing the wire spelling would let
+one ciphertext produce several different normalised envelopes. Unpadded or
+whitespace-split input is accepted and normalised to canonical base64.
+
+- `public/js/crypto/messages/dm-v2.js` — symbol `validateDmV2Envelope`
+- `tests/dm-v2.test.mjs` — test `normalised: ciphertext is re-encoded to canonical base64`
+
+## Deleted rows in the main database file
+
+Every connection opened by `initDatabase` sets `secure_delete = ON`, so deleted
+row content is zeroed in the main database file by a TRUNCATE checkpoint. This
+is not whole-disk erasure: the WAL, the pre-migration backup, snapshots, the
+filesystem journal and SSD remapping are outside that pragma. The limits are
+recorded in `docs/PROD_CHECKS.md` §8.
+
+- `config/database.js` — symbol `initDatabase`
+- `tests/database/secure-delete-wal.test.mjs` — test `config: config/database.js opens connections with secure_delete = ON`
+- `tests/database/secure-delete-wal.test.mjs` — test `secure_delete ON scrubs the deleted row after checkpoint; the OFF control still finds it`
+
 ## Legacy DM envelope v1: refused end to end
 
 The v1 DM envelope had no AAD, so a server could reflect or relabel a row and it

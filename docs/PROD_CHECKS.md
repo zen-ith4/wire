@@ -175,16 +175,22 @@ covered by that pragma:
 - **WAL**: the `-wal` file is written before a checkpoint, and old frames can
   survive until SQLite truncates/overwrites them. The test's TRUNCATE checkpoint
   is what makes the ON column clean; an unclean shutdown leaves the WAL in place.
-- **Backups**: `database/backup.js` (`backupBeforeCredentialMigration`) writes an
-  **unencrypted** `VACUUM INTO` copy named `<db>.pre-f12.<UTC timestamp>` before
-  the first credential-schema upgrade. It contains whatever the live database
-  holds, including legacy plaintext message rows, password hashes and metadata.
-  On this host the created file measured mode `0644` with the server process's
-  uid/gid; `database/backup.js` does not set permissions explicitly. Proposed
-  hardening, **not applied by this branch**: create it `0600` (or `0640` with a
-  dedicated group), e.g. `fs.chmodSync(target, 0o600)` immediately after the
-  `VACUUM INTO`. Measure the mode again on the production host before changing
-  anything there.
+- **Backups**: `database/backup.js` writes **unencrypted** `VACUUM INTO` copies
+  before one-way schema upgrades: `<db>.pre-f12.<UTC timestamp>` before the
+  first credential-schema upgrade (`backupBeforeCredentialMigration`), and
+  `<db>.pre-dm-min-version-drop.<UTC timestamp>` before the DM floor column is
+  dropped (`backupBeforeDmMinVersionDrop`). Each contains whatever the live
+  database holds, including legacy plaintext message rows, password hashes and
+  metadata. Immediately after creation the code restricts each backup to mode
+  `0600` on POSIX (`fs.chmodSync(target, 0o600)`, best effort, skipped on
+  Windows) — pinned by
+  `tests/database/backup-permissions.test.mjs` — test `pre-dm-min-version-drop backup is 0600 and is created only once per database state`.
+  `0600` limits who can read the copy; the file is still **not encrypted**, so
+  anyone who can read it as the owner (or root) has the whole database. The
+  pre-dm-min-version-drop backup is taken once per database state: if the
+  column drop is skipped because another object references the column, later
+  boots do not mint a fresh copy every time while an earlier one still exists
+  next to the database.
 - **Snapshots / volume copies**: filesystem or hypervisor snapshots taken before
   the delete keep the old file bytes.
 - **Filesystem journal** and **SSD wear leveling**: the filesystem may retain old
@@ -197,8 +203,9 @@ files. `secure_delete` reduces what remains inside the database file; it does no
 replace encryption at rest.
 
 **Backup retention: `OWNER TO DECIDE: ___` days.** Nothing in this tree deletes
-`<db>.pre-f12.*` automatically, and it must not start to: the copy is the only
-rollback point for the one-way credential migration. The owner should decide a
-retention window, then remove old copies manually (or with an explicitly
-reviewed operator script) only after the migration has been stable for that
-window. Do not add automatic deletion as part of this change.
+`<db>.pre-f12.*` or `<db>.pre-dm-min-version-drop.*` automatically, and it must
+not start to: the copies are the only rollback points for those one-way
+migrations. The owner should decide a retention window, then remove old copies
+manually (or with an explicitly reviewed operator script) only after the
+migration has been stable for that window. Do not add automatic deletion as
+part of this change.

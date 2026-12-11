@@ -19,6 +19,24 @@
 // old code, so restore the backup rather than the live file).
 
 const fs = require('fs');
+const path = require('path');
+
+/*
+ * Backups are unencrypted VACUUM INTO copies of the whole database —
+ * password hashes and all row content included. VACUUM INTO creates them
+ * with the process umask (typically 0644, world-readable). Restrict each
+ * one to owner-only (0600) immediately after creation. Best effort and
+ * POSIX-only: on Windows there is no mode-bit equivalent to set here, and
+ * a chmod failure must never block the migration the backup protects.
+ */
+function restrictBackupPermissions(target) {
+  if (process.platform === 'win32') return;
+  try {
+    fs.chmodSync(target, 0o600);
+  } catch (err) {
+    console.warn(`[db] WARNING: could not chmod 0600 backup ${target}: ${err.message}`);
+  }
+}
 
 function timestamp(d = new Date()) {
   return d.toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
@@ -53,6 +71,7 @@ function backupBeforeCredentialMigration(db, dbPath, now = new Date()) {
 
   // VACUUM INTO cannot run inside a transaction; callers invoke this before ensureSchema().
   db.prepare('VACUUM INTO ?').run(target);
+  restrictBackupPermissions(target);
 
   const rows = db.prepare('SELECT COUNT(*) AS n FROM users').get().n;
   console.log(`[db] pre-migration backup written: ${target} (${rows} users)`);
@@ -86,6 +105,17 @@ function backupBeforeDmMinVersionDrop(db, dbPath, now = new Date()) {
   if (!dbPath || dbPath === ':memory:' || dbPath.startsWith('file::memory:')) return null;
   if (!needsDmMinVersionDrop(db)) return null;
 
+  // Once per database state: if the drop was skipped on an earlier boot
+  // (some other object still references the column, see migrations.js),
+  // the column is still here on the next boot — but a pre-drop backup
+  // from that same state already exists next to the database, so do not
+  // mint a fresh copy on every boot. Deleting the old backups manually
+  // re-arms exactly one new backup on the next boot.
+  const prefix = `${path.basename(dbPath)}.pre-dm-min-version-drop.`;
+  const alreadyBackedUp = fs.readdirSync(path.dirname(dbPath) || '.')
+    .some((name) => name.startsWith(prefix));
+  if (alreadyBackedUp) return null;
+
   const target = `${dbPath}.pre-dm-min-version-drop.${timestamp(now)}`;
 
   if (fs.existsSync(target)) {
@@ -93,6 +123,7 @@ function backupBeforeDmMinVersionDrop(db, dbPath, now = new Date()) {
   }
 
   db.prepare('VACUUM INTO ?').run(target);
+  restrictBackupPermissions(target);
 
   const rows = db.prepare('SELECT COUNT(*) AS n FROM users').get().n;
   console.log(`[db] pre-migration backup written: ${target} (${rows} users)`);

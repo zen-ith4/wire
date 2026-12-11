@@ -40,6 +40,24 @@ button{font-family:inherit;}
 .btn-send:hover{background:var(--accent-bg);border-color:var(--accent-border);color:var(--text);}
 .btn-send:active{background:var(--accent-hover-bg);transform:scale(.94);}
 
+/* The send button is the composer's primary action, so it should read
+   as one the moment there is something to send: filled with the accent
+   as soon as the input holds real text (not just its placeholder) or a
+   file is staged. Pure CSS via :has() — the composer never has to
+   track this state in JS, so there is no way for the look and the
+   behaviour to drift apart. */
+.composer-wrapper:has(textarea:not(:placeholder-shown)) .btn-send,
+.composer-wrapper:has(.attach-chip) .btn-send{
+  background:rgb(var(--accent));
+  border-color:rgb(var(--accent));
+  color:var(--accent-contrast);
+}
+.composer-wrapper:has(textarea:not(:placeholder-shown)) .btn-send:hover,
+.composer-wrapper:has(.attach-chip) .btn-send:hover{
+  background:color-mix(in srgb, rgb(var(--accent)) 88%, #fff);
+  border-color:color-mix(in srgb, rgb(var(--accent)) 88%, #fff);
+}
+
 .btn-new-message{
   padding:calc(7px * var(--wire-density-scale)) calc(14px * var(--wire-density-scale));border-radius:var(--radius);border:1px solid var(--border);
   background:transparent;color:var(--muted);cursor:pointer;font-size:calc(12px * var(--wire-font-scale));font-weight:500;

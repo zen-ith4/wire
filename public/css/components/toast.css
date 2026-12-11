@@ -6,6 +6,7 @@
 background:rgba(var(--ink2-rgb),.92);
   backdrop-filter:blur(12px);
   border:1px solid var(--border);
+  box-shadow:var(--shadow-2);
   animation:toastIn var(--motion-fast) var(--motion-ease);
 }
 .toast.error{border-color:rgba(var(--red),.4);color:var(--error-text);}

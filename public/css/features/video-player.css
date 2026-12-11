@@ -164,7 +164,7 @@
   border: none;
   cursor: pointer;
   margin-top: calc(-1 * (4px * var(--wire-density-scale)));
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+  box-shadow: var(--shadow-1);
   transition: transform var(--ease-fast);
 }
 
@@ -191,7 +191,7 @@
   background: rgb(var(--indigo));
   border: none;
   cursor: pointer;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+  box-shadow: var(--shadow-1);
   transition: transform var(--ease-fast);
 }
 
@@ -274,7 +274,7 @@
   background: rgb(var(--indigo));
   margin-top: calc(-1 * (4px * var(--wire-density-scale)));
   cursor: pointer;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+  box-shadow: var(--shadow-1);
 }
 
 .video-volume-slider::-moz-range-track {
@@ -296,7 +296,7 @@
   background: rgb(var(--indigo));
   border: none;
   cursor: pointer;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+  box-shadow: var(--shadow-1);
 }
 
 /* Touch has no hover, so :hover-to-reveal (above) never fires.

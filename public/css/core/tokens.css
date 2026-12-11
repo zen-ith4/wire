@@ -19,7 +19,12 @@
   --border-soft:#1c1c22;
   --text:#F5F5F7;
   --muted:#9A9AA3;
-  --muted2:#6B6B75;
+  /* Dark-theme muted2 carried 10-11px meta text (times, placeholders,
+     section labels) at ~4.3:1 on --void — just under WCAG AA's 4.5:1.
+     #7E7E89 is the same hue family lifted to ~4.8:1 on void and ~4.5:1
+     on the lightest surface it appears on, matching the light theme's
+     equivalent fix. */
+  --muted2:#7E7E89;
 
   /* Reference's accent system, fixed to its default "Neutral" preset
      (the reference lets the demo user pick from 6 accent swatches —
@@ -30,6 +35,11 @@
      rgb(var(--indigo)) / rgba(var(--indigo),X) call site throughout
      this file keeps working unchanged. */
   --indigo:92,92,110;
+  /* Raw accent as an RGB triplet (no alpha). theme.js's applyAccent()
+     overwrites this per user accent choice, before first paint; the
+     static value is the default Neutral preset so `rgb(var(--accent))`
+     never resolves invalid on an un-themed frame. */
+  --accent:92,92,110;
   --cyan:92,92,110;
   /* Secondary atmospheric hue, hue-shifted from --indigo (see
      secondaryRgbString() in theme.js). Static fallback here matches
@@ -70,6 +80,30 @@
 
   --radius:8px;
   --radius-lg:12px;
+
+  /* ---- Elevation ----
+     Three steps of lift for things that float or sit above the page
+     (menus, modals, pickers, the composer's focus state). Dark theme
+     drops them as pure black so they read as depth on near-black
+     surfaces; light theme uses a soft grey so they read on white. */
+  --shadow-1:0 1px 2px rgb(0 0 0 / .35);
+  --shadow-2:0 4px 12px rgb(0 0 0 / .40);
+  --shadow-3:0 12px 32px rgb(0 0 0 / .50), 0 2px 8px rgb(0 0 0 / .35);
+
+  /* ---- Focus ----
+     One ring for every interactive element that doesn't define its
+     own (see core/base.css). Offset keeps it clear of 1px borders;
+     the ring color is the accent's translucent variant so it reads on
+     both themes without a second declaration. */
+  --focus-ring:2px solid var(--accent-ring);
+  --focus-offset:2px;
+
+  /* ---- Default bubble depth ----
+     The filled bubble style (the shipped default) is a flat chip on
+     the page; this gives it one hair of lift so it reads as an object
+     on the thread instead of a painted rectangle. The soft/outline/
+     clean styles define their own --bubble-shadow and ignore this. */
+  --bubble-shadow-token:0 1px 2px rgb(0 0 0 / .24);
 
   --sidebar-width:224px;
   --topbar-height:48px;
@@ -199,6 +233,12 @@
   --ink-rgb:255,255,255;
   --ink2-rgb:255,255,255;
   --void-rgb:244,244,246;
+
+  /* Light-theme elevation: grey, not black. */
+  --shadow-1:0 1px 2px rgb(16 16 24 / .10);
+  --shadow-2:0 4px 12px rgb(16 16 24 / .14);
+  --shadow-3:0 12px 32px rgb(16 16 24 / .22), 0 2px 8px rgb(16 16 24 / .10);
+  --bubble-shadow-token:0 1px 2px rgb(16 16 24 / .12);
 
   /* Semantic status/link tokens (see the dark block above): the soft
      dark-theme reds/greens fail AA on white, so light mode swaps them

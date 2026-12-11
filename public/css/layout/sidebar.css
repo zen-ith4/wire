@@ -81,13 +81,16 @@ body.sidebar-resizing *{
   user-select:none !important;
 }
 
+/* Section labels are sentence case, not tracked-out caps: at 11px the
+   all-caps treatment reads as decoration and costs legibility, while
+   a normal "Workspace" is instantly parseable and calmer next to the
+   nav rows below it. */
 .nav-group-label,
 .nav-section-label{
-  font-size:calc(10px * var(--wire-font-scale));
-  font-weight:550;
-  text-transform:uppercase;
-  letter-spacing:.06em;
-  color:var(--muted2);
+  font-size:calc(11px * var(--wire-font-scale));
+  font-weight:600;
+  letter-spacing:.01em;
+  color:var(--muted);
   padding:calc(14px * var(--wire-density-scale)) calc(20px * var(--wire-density-scale)) calc(8px * var(--wire-density-scale));
 }
 

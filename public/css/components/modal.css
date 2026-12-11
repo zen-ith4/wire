@@ -17,6 +17,10 @@
   background:rgba(var(--ink2-rgb),var(--sf-modal-alpha, .92));
   backdrop-filter:var(--sf-modal-filter,blur(20px));-webkit-backdrop-filter:var(--sf-modal-filter,blur(20px));
   border:1px solid var(--border);
+  /* The one strongly-elevated layer in the app: a scrim-blurred panel
+     floating over the page gets the deepest shadow, so it reads as
+     above everything else instead of merely another flat rectangle. */
+  box-shadow:var(--shadow-3);
   border-radius:var(--radius-lg);
   padding:calc(26px * var(--wire-density-scale));width:100%;max-width:900px;
   position:relative;max-height:88vh;max-height:88dvh;overflow:auto;

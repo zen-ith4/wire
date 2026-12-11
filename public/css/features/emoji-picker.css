@@ -6,7 +6,7 @@
   backdrop-filter:var(--sf-popover-filter,blur(16px));-webkit-backdrop-filter:var(--sf-popover-filter,blur(16px));
   border:1px solid var(--border);
   border-radius:var(--radius-lg);
-  box-shadow:0 16px 40px -8px rgba(0,0,0,.55), 0 4px 12px -2px rgba(0,0,0,.35);
+  box-shadow:var(--shadow-3);
   /* Mostly opens upward from its trigger, so it settles down onto it. */
   opacity:0;transform:translateY(4px) scale(.985);
   pointer-events:none;
@@ -42,7 +42,7 @@ input.emoji-picker-search:focus{border-color:var(--accent-border);}
   display:none;gap:calc(6px * var(--wire-density-scale));padding:8px;
   background:rgba(var(--ink2-rgb),var(--sf-popover-alpha, .98));backdrop-filter:var(--sf-popover-filter,blur(16px));-webkit-backdrop-filter:var(--sf-popover-filter,blur(16px));
   border:1px solid var(--border);border-radius:var(--radius);
-  box-shadow:0 8px 24px -6px rgba(0,0,0,.5);
+  box-shadow:var(--shadow-2);
 }
 .emoji-picker-skin-menu.active{display:flex;}
 .emoji-picker-skin-swatch{

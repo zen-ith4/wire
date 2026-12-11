@@ -715,7 +715,7 @@ input.conv-search-input:focus{
   --bubble-border:1px solid var(--border);
   --bubble-color:var(--message-accent-contrast, var(--text));
   --bubble-radius:var(--radius-lg) var(--radius-lg) var(--radius-lg) 3px;
-  --bubble-shadow:none;
+  --bubble-shadow:var(--bubble-shadow-token);
   --bubble-padding:calc(6px * var(--wire-density-scale)) calc(12px * var(--wire-density-scale));
 }
 
@@ -902,6 +902,10 @@ input.conv-search-input:focus{
 .chat-time{
   font-size:calc(10.5px * var(--wire-font-scale));
   color:var(--muted2);
+  /* Times are the only numerals that change on their own (clock
+     ticks, date dividers); tabular figures stop them jittering as
+     minutes roll over. */
+  font-variant-numeric:tabular-nums;
 }
 
 .chat-edited-flag{
@@ -1501,14 +1505,19 @@ input.conv-search-input:focus{
   background:var(--ink2);
   border:1px solid var(--border);
   border-radius:var(--radius-lg);
+  /* The composer is the thread's anchor layer — one hair of lift so
+     it reads as sitting above the message list instead of painted
+     onto it. */
+  box-shadow:var(--shadow-1);
   display:flex;
   flex-direction:column;
   flex-shrink:0;
-  transition:border-color var(--ease-fast);
+  transition:border-color var(--ease-fast),box-shadow var(--ease-fast);
 }
 
 .composer-wrapper:focus-within{
   border-color:var(--accent-border);
+  box-shadow:var(--shadow-2);
 }
 
 /* Editing an existing message — see chat/composer.js's

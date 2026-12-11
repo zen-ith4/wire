@@ -317,6 +317,13 @@ function iconForFile(
  *   pressed in an EMPTY input while not already editing — the caller
  *   decides which message (if any) is the "last editable" one and
  *   starts the edit via setEditMessage().
+ * @param {(item: object, message: object) => void} [config.onUploaded]
+ *   Called with the staged file and the server's message after a
+ *   successful upload, BEFORE onMessage. The consumer can remember
+ *   the sent file on this device (see media/attachment-cache.js) so
+ *   the echo render that follows — and every later reopen — never has
+ *   to re-download it from the server. Optional and best-effort: an
+ *   absent or throwing hook leaves the send untouched.
  */
 export function createComposer(
   config
@@ -336,6 +343,7 @@ export function createComposer(
     onMessage,
     onSendStart,
     onSendFailed,
+    onUploaded,
     typingEmitter,
     canSend = () => true,
     inputAreaId,
@@ -2982,6 +2990,19 @@ export function createComposer(
 
       const message =
         await uploadPromise;
+
+      // The plaintext this device just sent is handed to the consumer
+      // (DM/group) to remember on-device, so the echo render that
+      // follows — and every later reopen — never re-downloads it from
+      // the server. Best-effort: an absent or throwing hook leaves the
+      // send untouched.
+      if (onUploaded) {
+        try {
+          onUploaded(item, message);
+        } catch {
+          // Caching must never fail the send.
+        }
+      }
 
       debugText(
         `uploadStagedFile: onMessage BEFORE | key=${item.key}`

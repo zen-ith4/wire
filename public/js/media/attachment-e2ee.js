@@ -35,6 +35,12 @@ import {
   streamBytesToBase64,
   AttachmentDecryptError,
 } from '../crypto/messages/attachment-stream.js';
+import {
+  readPersistedAttachment,
+  persistAttachment,
+  forgetPersistedAttachment,
+  clearPersistedAttachments,
+} from './attachment-cache.js';
 
 const secrets = new Map();
 const unreadable = new Set();
@@ -78,6 +84,9 @@ export function forgetAttachmentSecret(scope, id) {
     decryptedCacheBytes -= cached.size;
     decryptedCache.delete(key);
   }
+  // The message is gone: its decrypted bytes must not outlive it on
+  // disk either (fire-and-forget; persist never throws).
+  forgetPersistedAttachment(scope, id);
 }
 
 export function clearAllAttachmentSecrets() {
@@ -86,6 +95,25 @@ export function clearAllAttachmentSecrets() {
   inflight.clear();
   decryptedCache.clear();
   decryptedCacheBytes = 0;
+  // Session boundary: the persistent attachment cache holds decrypted
+  // content of this identity and is wiped with everything else.
+  clearPersistedAttachments();
+}
+
+/**
+ * Remembers the bytes of an attachment this device just SENT (or
+ * otherwise obtained verbatim, e.g. a staged long-text file), keyed by
+ * the message id the server assigned. Warms BOTH tiers: the in-memory
+ * cache for the echo render that follows immediately, and the
+ * persistent store for every later reopen — so neither ever has to
+ * re-download the file from the server.
+ */
+export function rememberAttachmentBlob(scope, id, blob) {
+  if (!id || !blob || typeof blob.size !== 'number' || blob.size <= 0) {
+    return;
+  }
+  cacheDecrypted(secretKey(scope, id), blob);
+  persistAttachment(scope, id, blob);
 }
 
 function cacheDecrypted(key, blob) {
@@ -226,6 +254,18 @@ export async function fetchDecryptedAttachment(scope, id, { signal } = {}) {
     return cached;
   }
 
+  // The device-level persistent cache: bytes this device already
+  // downloaded, verified and decrypted for this exact message survive
+  // a page reload here, so a reopened chat (or the sender's own echo
+  // after a reload) never re-downloads them. The hit warms the
+  // in-memory cache above so the rest of this session keeps serving
+  // it without touching IndexedDB.
+  const persisted = await readPersistedAttachment(scope, id);
+  if (persisted) {
+    cacheDecrypted(key, persisted);
+    return persisted;
+  }
+
   if (inflight.has(key) && !signal) return inflight.get(key);
 
   const work = (async () => {
@@ -252,6 +292,9 @@ export async function fetchDecryptedAttachment(scope, id, { signal } = {}) {
 
     const blob = await decryptAttachmentStream(source, secret.rawKey, secret.baseIv, secret.mime);
     cacheDecrypted(key, blob);
+    // Disk tier: fire-and-forget — the response above must not wait on
+    // IndexedDB, and a failed write only costs a future download.
+    persistAttachment(scope, id, blob);
     return blob;
   })();
 

@@ -74,6 +74,7 @@ import { createMessageThread, wirePasteImage } from './thread.js';
 import { bindTapReveal } from './tap-reveal.js';
 import { bindSwipeToReply } from './swipe-reply.js';
 import { isGroupAttachmentsUiEnabled } from './group-attachments-flag.js';
+import { persistAttachment } from '../media/attachment-cache.js';
 import {
     prepareGroupAttachmentUpload,
     parseGroupAttachmentPlaintext,
@@ -923,6 +924,15 @@ function renderActiveGroupShell(group) {
                     groupId: group.id,
                     isVoice: !!isVoice,
                 });
+            },
+            // Cache the sent file on THIS device keyed by the new
+            // message id: runDownload serves it from the persistent
+            // cache instead of re-downloading it from the server, both
+            // for the sender's echo and for any later reopen.
+            onUploaded: (item, message) => {
+                if (item && item.file && message && message.id) {
+                    persistAttachment('group', message.id, item.file);
+                }
             },
         } : {}),
         // The reply target is part of the SIGNED envelope (the composer sends the same id

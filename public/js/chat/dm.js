@@ -50,7 +50,8 @@ import {
   applyAttachmentMeta,
   applyReplyAttachmentMeta,
   forgetAttachmentSecret,
-  prepareDmAttachmentUpload
+  prepareDmAttachmentUpload,
+  rememberAttachmentBlob
 } from '../media/attachment-e2ee.js';
 import {
   forgetVoiceWaveform,
@@ -2132,6 +2133,15 @@ thread.innerHTML = `
       // (text, file and voice paths alike), so a failed send never
       // reaches this line.
       messageSoundManager.playSent(message?.id);
+    },
+    // Cache the sent file on THIS device (in memory + IndexedDB) keyed
+    // by the new message id: the echo render that follows must not
+    // re-download it from the server, and neither must any later
+    // reopen — the persistent tier is served by fetchDecryptedAttachment.
+    onUploaded: (item, message) => {
+      if (item && item.file && message && message.id) {
+        rememberAttachmentBlob('dm', message.id, item.file);
+      }
     },
     typingEmitter: dmTypingEmitter,
     canSend: () => !!dmActivePeer,

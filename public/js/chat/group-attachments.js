@@ -38,6 +38,14 @@ import {
     readTextPreview,
     TEXT_PREVIEW_MAX_BYTES,
 } from '../media/text-kinds.js';
+// Persistent on-device cache of DECRYPTED group attachment bytes: a
+// file this device already downloaded and verified under a message id
+// is never re-downloaded from the server (see media/attachment-cache.js).
+import {
+    readPersistedAttachment,
+    persistAttachment,
+    forgetPersistedAttachment,
+} from '../media/attachment-cache.js';
 
 /* =========================================================
  * Limits (see docs/archive/GROUP_ATTACHMENTS_E2EE.md, section "3C")
@@ -1181,6 +1189,22 @@ export function groupAttachmentRowState(id) {
 
 async function runDownload(row) {
     try {
+        // The device cache first: a file this device already downloaded,
+        // authenticated and decrypted under THIS message id never hits the
+        // server again. The cached bytes were verified (signed binding +
+        // att_len) and nonce-claimed when they were first stored, so a hit
+        // skips fetch, decrypt and the claim in one go: re-downloading the
+        // same message id is the idempotent 'same' case anyway, and a replay
+        // under a DIFFERENT message id is a cache miss that takes the full
+        // verification path below.
+        const cached = await readPersistedAttachment('group', row.raw.id);
+        if (cached) {
+            if (row.state === 'aborted') return;
+            row.bytes = new Uint8Array(await cached.arrayBuffer());
+            finalizeLoadedRow(row);
+            return;
+        }
+
         // STEP 3E item 0: the download is bounded by the SIGNED size (the
         // verified att_len) and by the client's own maximum - never by what
         // the server chooses to send.
@@ -1201,29 +1225,11 @@ async function runDownload(row) {
             ref: `att:${row.raw.id}`,
         });
         if (row.state === 'aborted') return;
-        const inlineMime = sniffInlineImageMime(bytes);
         row.bytes = bytes;
-        row.inlineMime = inlineMime && INLINE_IMAGE_MIMES.includes(inlineMime) ? inlineMime : null;
-        row.name = sanitiseGroupFileName(row.meta?.file?.name);
-        // Group voice: the flag is honoured only when the (decrypted) mime is
-        // an allowlisted audio type - a flag on anything else means "normal
-        // attachment" (the DM rule, mirrored client-side).
-        row.voice = isGroupVoiceAttachment({ voice: row.meta?.file?.voice, mime: row.meta?.file?.mime });
-        // Text-ish files render as an inline preview card (the DM preview
-        // parity card) instead of the plain name + download card. The
-        // SIGNED size gated the download; the decoded bytes get the final
-        // say, exactly like the DM preview's post-fetch size re-check.
-        row.textPreview =
-            isGroupTextPreviewRow(row) &&
-            row.bytes &&
-            row.bytes.length <= TEXT_PREVIEW_MAX_BYTES;
-        row.state = 'loaded';
-        // The auto-load budget is spent by the bytes that were auto-loaded.
-        if (row.autoLoaded) {
-            autoLoadBytes += Number(row.size) || 0;
-            row.autoLoaded = false;
-        }
-        renderRow(row);
+        // Fire-and-forget: the render below must not wait on IndexedDB,
+        // and a failed write only costs a future download.
+        persistAttachment('group', row.raw.id, new Blob([bytes]));
+        finalizeLoadedRow(row);
     } catch (e) {
         if (row.state === 'aborted') return;
         if (e?.name === 'AbortError') {
@@ -1241,6 +1247,37 @@ async function runDownload(row) {
         }
         renderRow(row);
     }
+}
+
+/**
+ * Shared post-processing for a loaded row, whether the bytes came from
+ * the device cache or from a fresh download: sniff the inline type,
+ * classify voice/text previews, spend the auto-load budget and render.
+ * `row.bytes` must already hold the DECRYPTED bytes.
+ */
+function finalizeLoadedRow(row) {
+    const inlineMime = sniffInlineImageMime(row.bytes);
+    row.inlineMime = inlineMime && INLINE_IMAGE_MIMES.includes(inlineMime) ? inlineMime : null;
+    row.name = sanitiseGroupFileName(row.meta?.file?.name);
+    // Group voice: the flag is honoured only when the (decrypted) mime is
+    // an allowlisted audio type - a flag on anything else means "normal
+    // attachment" (the DM rule, mirrored client-side).
+    row.voice = isGroupVoiceAttachment({ voice: row.meta?.file?.voice, mime: row.meta?.file?.mime });
+    // Text-ish files render as an inline preview card (the DM preview
+    // parity card) instead of the plain name + download card. The
+    // SIGNED size gated the download; the decoded bytes get the final
+    // say, exactly like the DM preview's post-fetch size re-check.
+    row.textPreview =
+        isGroupTextPreviewRow(row) &&
+        row.bytes &&
+        row.bytes.length <= TEXT_PREVIEW_MAX_BYTES;
+    row.state = 'loaded';
+    // The auto-load budget is spent by the bytes that were auto-loaded.
+    if (row.autoLoaded) {
+        autoLoadBytes += Number(row.size) || 0;
+        row.autoLoaded = false;
+    }
+    renderRow(row);
 }
 
 /**
@@ -1517,6 +1554,10 @@ export function forgetGroupAttachmentRow(id) {
     // would let a later re-render re-download and re-decrypt the bytes of
     // a message that no longer exists.
     staged.delete(key);
+
+    // The device cache goes too: the message is gone, so its decrypted
+    // bytes must not outlive it on disk (fire-and-forget; never throws).
+    forgetPersistedAttachment('group', key);
 }
 
 /**

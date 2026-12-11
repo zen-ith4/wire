@@ -7,17 +7,17 @@
 // What is pinned here:
 //   - the seam: the REAL prepare function's output is accepted by the REAL
 //     server, and the REAL receive path opens what came back
-//   - version selection per peer: a min-1 peer gets v1 envelopes byte-shape
-//     unchanged, a min-2 peer gets v2 for BOTH meta and caption
-//   - the version/pin gate runs BEFORE the file is read or encoded
+//   - no version selection any more: a peer still stored at min 1 and a peer
+//     stored at min 2 both get v2 for BOTH meta and caption
+//   - the peer-key gate runs BEFORE the file is read or encoded
 //   - a v2 caption over the server's 2000-char cap is refused client-side
 //   - a text envelope can never be opened as attachment meta, or the reverse
-//   - decryptIncomingMessage still refuses a v2 payload without row context
-//   - nothing imports the dead encryptAttachmentForDm/decryptAttachmentForDm
+//   - decryptDmTextV2 refuses a non-v2 payload before any key work
+//   - nothing imports the deleted encryptAttachmentForDm/decryptAttachmentForDm
 //
-// The registration default is pinned to 1 with an env var (not an app edit) so a
-// v1 recipient exists to compare against; carol is raised to 2 with one UPDATE,
-// which the ratchet triggers allow (they refuse only a LOWERING).
+// The registration default is pinned to 1 with an env var (not an app edit) so
+// bob is still stored at min 1; carol is raised to 2 with one UPDATE. The
+// stored value must not change the wire version any more.
 
 import './dm-attachments/_env.mjs';
 
@@ -35,7 +35,6 @@ const {
 } = await import('../public/js/crypto/messages/attachment-stream.js');
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const META_V1_KEYS = ['algorithm', 'ciphertext', 'iv', 'version'];  // sorted: compared with .sort()
 
 let server, alice, bob, carol;
 
@@ -128,19 +127,19 @@ test('2A.4 seam: the real prepare output is accepted by the real server and the 
     assert.deepEqual(new Uint8Array(await blob.arrayBuffer()), bytes);
 });
 
-// ---------------------------------------------------------------- version choice
+// ---------------------------------------------------------------- no version choice: v2 for everyone
 
-test('2A.4: a min-1 peer gets v1 meta and v1 caption, byte-shape unchanged', async () => {
+test('2A.4: a peer still stored at min 1 gets v2 meta and v2 caption', async () => {
     const sent = await send(alice, bob, { bytes: bytesPattern(64, 9), name: 'legacy.bin', caption: 'legacy caption' });
     assert.equal(sent.status, 200, JSON.stringify(sent.body));
 
     const row = stored(sent.body.id);
     const meta = JSON.parse(row.attachment_meta);
-    assert.equal(meta.encryption.version, 1);
-    assert.deepEqual(Object.keys(meta.encryption).sort(), META_V1_KEYS, 'the v1 envelope must gain no field');
-    assert.equal(meta.encryption.senderFp, undefined);
-    assert.equal(meta.encryption.msgId, undefined);
-    assert.equal(JSON.parse(row.content).encryption.version, 1);
+    assert.equal(meta.encryption.version, 2, 'a stored dm_e2ee_min_version of 1 must not select v1 any more');
+    assert.equal(typeof meta.encryption.senderFp, 'string');
+    assert.match(meta.encryption.msgId, /^[0-9a-f]{16}$/);
+    assert.equal(JSON.parse(row.content).encryption.version, 2);
+    assert.notEqual(meta.encryption.iv, JSON.parse(row.content).encryption.iv);
 });
 
 test('2A.4: a min-2 peer gets v2 meta and v2 caption', async () => {
@@ -186,19 +185,16 @@ function instrumentedFile(actor, bytes, timeline) {
 // because the actor installs its fetch in a context the test cannot wrap (two
 // attempts, both saw an empty timeline). Reported rather than papered over.
 
-test('2A.4: the version decision happens before ANY file work - a failed gate leaves the file untouched', async () => {
-    // NOTE on reachability, reported rather than papered over: with the shipped
-    // chooseDmVersion() a v1 decision for a pin-2 peer is UNREACHABLE - the pin
-    // alone already makes chooseDmVersion() return 2 - so assertDmVersionAllowed
-    // (and therefore DmDowngradeRefusedError) cannot fire through this function.
-    // It is defence in depth, exactly as in the text path. The ORDERING that
-    // decision requires is what is testable, and it is what this pins.
+test('2A.4: the peer-key gate runs before ANY file work - a failed gate leaves the file untouched', async () => {
+    // resolveDmAttachmentVersion() is now only the peer-key gate (there is no
+    // version to choose), and prepareDmAttachmentUpload runs it before touching
+    // the file. The ORDERING is what is testable, and it is what this pins.
     alice.actor.use();
     const e2ee = await alice.actor.importModule('media/attachment-e2ee.js');
     const timeline = [];
     const file = instrumentedFile(alice.actor, bytesPattern(256, 6), timeline);
 
-    // An invalid peer id makes the version gate throw before any file work.
+    // An invalid peer id makes the peer-key gate throw before any file work.
     await assert.rejects(
         () => e2ee.prepareDmAttachmentUpload({
             file, caption: 'x', isVoice: false, senderId: alice.id, recipientId: 0, replyToId: 0
@@ -279,13 +275,15 @@ test('2A.4: a TEXT v2 envelope in the meta slot becomes the placeholder, never a
     assert.equal(msg.attachment_mime, 'application/octet-stream');
 });
 
-test('2A.4: decryptIncomingMessage still refuses a v2 payload without row context', async () => {
+test('2A.4: decryptDmTextV2 refuses a non-v2 payload before any key work', async () => {
     carol.actor.use();
     const crypto = await carol.actor.importModule('crypto/messages/message-crypto.js');
     const row = stored((await send(alice, carol, { bytes: bytesPattern(16, 17), caption: 'no context' })).body.id);
+    const payload = JSON.parse(row.content);
+    payload.encryption.version = 1;
     await assert.rejects(
-        () => crypto.decryptIncomingMessage(JSON.parse(row.content), alice.id),
-        /cannot read a v2 payload/
+        () => crypto.decryptDmTextV2(payload, alice.id, { replyToId: 0, rowId: row.id }),
+        (e) => e && e.code === 'DM_ENVELOPE_UNSUPPORTED'
     );
 });
 
@@ -321,5 +319,5 @@ test('2A.4: nothing imports the dead encryptAttachmentForDm / decryptAttachmentF
 
     const re = /import\s*\{[^}]*\b(?:encryptAttachmentForDm|decryptAttachmentForDm)\b[^}]*\}\s*from|require\(\s*['"][^'"]*attachment-crypto[^'"]*['"]\s*\)\s*\.\s*(?:encryptAttachmentForDm|decryptAttachmentForDm)/;
     const offenders = files.filter((f) => re.test(fs.readFileSync(f, 'utf8')));
-    assert.deepEqual(offenders, [], 'attachment-crypto.js DM helpers must stay unused');
+    assert.deepEqual(offenders, [], 'attachment-crypto.js DM helpers must stay deleted');
 });

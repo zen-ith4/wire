@@ -24,7 +24,6 @@ const sessionProvider = makeSessionKeyProvider(identities);
 
 mock.module('../../public/js/crypto/keys/session.js', {
     namedExports: {
-        getOrCreateSessionKey: (id) => sessionProvider.getOrCreateSessionKey(id),
         getOrCreateGroupKdmKey: (id) => sessionProvider.getOrCreateGroupKdmKey(id),
     },
 });
@@ -38,6 +37,7 @@ const store = await import('../../public/js/crypto/groups/sender-key-store.js');
 const ids = await import('../../public/js/crypto/groups/sender-key-id.js');
 const codec = await import('../../public/js/crypto/groups/codec.js');
 const { encryptBytes } = await import('../../public/js/crypto/groups/aead.js');
+const { deriveDmV2Key } = await import('../../public/js/crypto/messages/dm-v2.js');
 
 async function device(identity) {
     const storage = newDeviceStorage();
@@ -113,9 +113,11 @@ test('F2-a: a relabelled KDM row (group / epoch / recipient / sender) fails to u
     }
 });
 
-test('F2-b: a 32-byte ciphertext made with the 1:1 DM session key cannot be accepted as a KDM', async () => {
+test('F2-b: a 32-byte ciphertext made with the 1:1 DM v2 key cannot be accepted as a KDM', async () => {
     const s = await setup({ groupId: 52 });
-    const dmKey = await s.aliceDev.run(() => sessionProvider.getOrCreateSessionKey(s.bob.userId));
+    const dmKey = await s.aliceDev.run(() => deriveDmV2Key(
+        s.alice.userId, s.bob.userId, s.alice.privateKey, s.bob._publicKeyCryptoKey
+    ));
     const raw = crypto.getRandomValues(new Uint8Array(32));
 
     // Exactly what a hostile relay could do with a captured DM: same plaintext size, same envelope shape.

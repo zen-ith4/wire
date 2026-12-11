@@ -99,10 +99,12 @@ test('a DM to an active user is still delivered (row written, 200 response)', ()
 
   const result = send(activeBobId, JSON.stringify({
     encryption: {
-      version: 1,
+      version: 2,
       algorithm: 'AES-GCM',
       iv: Buffer.alloc(12).toString('base64'),
       ciphertext: Buffer.from('aabbcc', 'hex').toString('base64'),
+      senderFp: Buffer.alloc(32).toString('base64'),
+      msgId: '0123456789abcdef',
     },
   }));
 

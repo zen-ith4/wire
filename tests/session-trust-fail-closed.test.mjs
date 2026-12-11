@@ -1,9 +1,9 @@
 // B2 (part 3): when getPeerTrustContext() returns null (not logged in, no server
 // endpoint, or storage unavailable), peer trust fails closed for retired keys:
-// getTrustedPeerKeys() throws, so createSessionKey()/getOrCreateSessionKey()
-// cannot create an encrypt key; buildArchivedSessionKeys() skips all retired
-// keys, so getSessionKeyCandidates() returns only the current key (when it
-// exists) with no archived additions.
+// getTrustedPeerKeys() throws, so the DM v2 sender-key selection/decrypt path has
+// no accepted key; buildArchivedSessionKeys() skips all retired keys, so
+// getSessionKeyCandidates() returns only the current key (when it exists) with no
+// archived additions.
 import { test, beforeEach, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

@@ -613,7 +613,7 @@ async function seedAttachment(rs, { bytes, name = 'big.wav', mime = 'audio/wav',
     height,
   });
   const ivB64 = Buffer.from(material.baseIv).toString('base64');
-  const metaEnv = JSON.stringify({ encryption: { version: 1, algorithm: 'AES-GCM', iv: ivB64, ciphertext: Buffer.from(metaPlain).toString('base64') } });
+  const metaEnv = JSON.stringify({ encryption: { version: 2, algorithm: 'AES-GCM', iv: ivB64, ciphertext: Buffer.from(metaPlain).toString('base64'), senderFp: Buffer.alloc(32, 7).toString('base64'), msgId: '0123456789abcdef' }, senderId: alice.id, recipientId: bob.id });
 
   const form = new FormData();
   form.append('file', new Blob([cipherBuf], { type: 'application/octet-stream' }), name + '.enc');

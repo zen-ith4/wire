@@ -10,6 +10,10 @@
 //   zoom-button  — the toolbar button cycles 1x -> 1.75x -> 2.5x -> 1x
 //   pan-clamp    — dragging a zoomed image never strands blank space
 //   touch        — the same double-tap path via real touch events
+//   sequence     — only CONSECUTIVE image messages share the strip and
+//                   a prev/next cycle (Telegram-style): a text message
+//                   ends the run, and the image after the break is its
+//                   own context
 //
 //   CHROMIUM_DIR=/usr/lib/node_modules/playwright PW_USE_BUNDLED=1 \
 //     node --env-file=tests/test.env tests/ui/image-viewer.playwright.mjs
@@ -613,6 +617,106 @@ async function main() {
             `${((wide.innerWidth - wide.stripWidth) / 2).toFixed(1)}px)`);
         assert.ok(wide.stripBottom >= wide.innerHeight - 8,
             'the strip sits at the bottom of the screen on desktop too');
+
+        await closeViewer(bob);
+    });
+
+    // ------------------------------------------------------------------
+    // Sequence grouping (Telegram-style): only CONSECUTIVE image
+    // messages share a strip and a prev/next cycle. A non-image message
+    // ends the run, so the images before and after a text break are
+    // separate navigation contexts.
+    // ------------------------------------------------------------------
+    await step('nav-sequence-break', async () => {
+        // A TEXT message splits the ten-image run from whatever comes
+        // after it.
+        await alice.fill('#dm-input', 'sequence break');
+        await alice.click('[data-action="dm-send"]');
+        await alice.waitForFunction(
+            () => [...document.querySelectorAll('#dm-messages .chat-bubble')]
+                .some((el) => el.textContent.trim() === 'sequence break'),
+            null,
+            { timeout: 20000 },
+        );
+
+        // One lone image AFTER the break.
+        await alice.setInputFiles('#dm-file-input', {
+            name: 'after-break.png',
+            mimeType: 'image/png',
+            buffer: solidPNG(64, 64, [200, 50, 50]),
+        });
+        await alice.waitForSelector('#dm-attach-staging .attach-chip', { timeout: 10000 });
+        await alice.click('[data-action="dm-send"]');
+        await bob.waitForFunction(
+            () => [...document.querySelectorAll('#dm-messages .chat-attachment-image')]
+                .some((el) => (el.dataset.filename || '').startsWith('after-break')),
+            null,
+            { timeout: 20000 },
+        );
+
+        const afterBreakName = await bob.evaluate(() => {
+            const el = document.querySelector(
+                '#dm-messages .chat-attachment-image[data-filename^="after-break"]'
+            );
+            return el ? el.dataset.filename : '';
+        });
+        assert.ok(afterBreakName, 'the after-break image rendered');
+
+        // --- The lone after-break image is its own run: no strip, no
+        //     arrows, nothing to navigate to. ---
+        await bob.click('#dm-messages .chat-attachment-image[data-filename^="after-break"]');
+        await bob.waitForSelector('#image-viewer.active', { timeout: 10000 });
+        assert.equal(
+            await bob.locator('#image-viewer-thumbs:not([hidden])').count(),
+            0,
+            'a run of one image hides the thumbnail strip'
+        );
+        assert.equal(
+            await bob.locator('#image-viewer-nav-prev:visible').count(),
+            0,
+            'a run of one image hides prev'
+        );
+        assert.equal(
+            await bob.locator('#image-viewer-nav-next:visible').count(),
+            0,
+            'a run of one image hides next'
+        );
+        await closeViewer(bob);
+
+        // --- The run BEFORE the break keeps all ten images — and the
+        //     after-break image is NOT among them. ---
+        await bob.click('.chat-attachment-image'); // first image of the ten-image run
+        await bob.waitForSelector('#image-viewer.active', { timeout: 10000 });
+
+        const expectedNames = await bob.$$eval(
+            '#dm-messages .chat-attachment-image',
+            (els) => els.slice(0, 10).map((el) => el.dataset.filename),
+        );
+        const thumbNames = await bob.$$eval(
+            '#image-viewer-thumbs .image-viewer-thumb',
+            (els) => els.map((el) => el.getAttribute('aria-label')),
+        );
+        assert.equal(thumbNames.length, 10, 'the run holds exactly the ten pre-break images');
+        assert.ok(!thumbNames.includes(afterBreakName),
+            'the after-break image is NOT in the run');
+        assert.deepEqual(thumbNames, expectedNames,
+            'the run is the ten pre-break images, in conversation order');
+
+        // --- Navigation stays inside the run: to the last thumb, then
+        //     ArrowRight wraps WITHIN the run (back to its first image)
+        //     instead of stepping over the text break. ---
+        await bob.click('#image-viewer-thumbs .image-viewer-thumb:nth-child(10)');
+        await bob.waitForFunction(
+            (name) => document.getElementById('image-viewer-img')?.alt === name,
+            expectedNames[9],
+            { timeout: 5000 },
+        );
+        await bob.keyboard.press('ArrowRight');
+        await bob.waitForFunction(
+            (name) => document.getElementById('image-viewer-img')?.alt === name,
+            expectedNames[0],
+            { timeout: 5000 },
+        );
 
         await closeViewer(bob);
     });

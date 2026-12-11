@@ -68,9 +68,11 @@ let panMoved = false;
 // ---------------------------------------------------------------
 // Navigation state (thumbnail strip + prev/next)
 // ---------------------------------------------------------------
-// navItems: the images of the conversation the viewer was opened
-// from, in DOM order — { el, scope, msgId, filename, username,
-// userId, thumbEl }. navIndex points at the currently shown one.
+// navItems: the CONSECUTIVE run of image messages containing the image
+// the viewer was opened from (Telegram-style grouping: a non-image
+// message ends the run), in DOM order — { el, scope, msgId, filename,
+// username, userId, thumbEl }. navIndex points at the currently shown
+// one.
 // navToken guards async thumbnail loads: a navigation that happened
 // while an image was still loading must not paint over the newer one.
 let navItems = [];
@@ -123,13 +125,15 @@ function clamp(val, min, max) {
 // ---------------------------------------------------------------
 // Navigation (thumbnail strip + prev/next)
 // ---------------------------------------------------------------
-// The strip collects every image attachment in the conversation the
-// clicked image belongs to (same scope, same message list container),
-// in DOM order. Thumbnails reuse the attachments.js image cache:
-// already-loaded images are shown straight from their blob URL and
-// uncached ones are fetched through loadChatImage() (which dedupes
-// against the chat list's own loads), so nothing is ever re-downloaded
-// just to fill the strip.
+// The strip collects only the CONSECUTIVE run of image messages
+// containing the clicked image (same scope, same message list
+// container), in DOM order: any message that is not an image message
+// ends the run, so images separated by text, files or reactions never
+// share a strip or a prev/next cycle. Thumbnails reuse the
+// attachments.js image cache: already-loaded images are shown straight
+// from their blob URL and uncached ones are fetched through
+// loadChatImage() (which dedupes against the chat list's own loads),
+// so nothing is ever re-downloaded just to fill the strip.
 
 function collectNavItems(fromEl) {
   const container = fromEl.closest('.chat-messages');
@@ -142,19 +146,57 @@ function collectNavItems(fromEl) {
     ? `[data-scope="${CSS.escape(scope)}"]`
     : '';
 
-  return [...container.querySelectorAll(
-    `.chat-attachment-image${scopeSelector}`
-  )].map((el) => ({
-    el,
-    scope,
-    msgId: el.id.split('-').pop(),
-    filename: el.dataset.filename || 'download',
-    username: el.dataset.username || '',
-    userId: el.dataset.userId || '',
-    thumbEl: null,
-    loadState: 'idle', // idle | loading | loaded | unavailable
-    thumbUrl: el.dataset.blobUrl || '',
-  }));
+  // Walk outward from the clicked image's message row, one row at a
+  // time, and keep going only while each row is itself an image
+  // message: the first non-image message (text, a file, anything) ends
+  // the run in both directions.
+  const clickedRow = fromEl.closest('.chat-msg');
+  if (!clickedRow) {
+    return [];
+  }
+
+  const rows = [...container.querySelectorAll('.chat-msg')];
+  const start = rows.indexOf(clickedRow);
+  if (start < 0) {
+    return [];
+  }
+
+  const imageItem = (row) => {
+    const el = row.querySelector(
+      `.chat-attachment-image${scopeSelector}`
+    );
+    return el
+      ? {
+          el,
+          scope,
+          msgId: el.id.split('-').pop(),
+          filename: el.dataset.filename || 'download',
+          username: el.dataset.username || '',
+          userId: el.dataset.userId || '',
+          thumbEl: null,
+          loadState: 'idle', // idle | loading | loaded | unavailable
+          thumbUrl: el.dataset.blobUrl || '',
+        }
+      : null;
+  };
+
+  const items = [];
+  const clicked = imageItem(clickedRow);
+  if (clicked) items.push(clicked);
+
+  for (let i = start - 1; i >= 0; i--) {
+    const item = imageItem(rows[i]);
+    if (!item) break;
+    items.unshift(item);
+  }
+
+  for (let i = start + 1; i < rows.length; i++) {
+    const item = imageItem(rows[i]);
+    if (!item) break;
+    items.push(item);
+  }
+
+  return items;
 }
 
 // Pull the blob URL for one nav item from the shared image cache —
@@ -396,8 +438,8 @@ function updateNavUi() {
   const nextBtn = document.getElementById('image-viewer-nav-next');
   const multi = navItems.length > 1;
 
-  // Navigation wraps around (Telegram-style), so the buttons are only
-  // hidden for a conversation that has a single image.
+  // Navigation wraps around within the image run (Telegram-style), so
+  // the buttons are only hidden for a run of a single image.
   if (prevBtn) prevBtn.hidden = !multi;
   if (nextBtn) nextBtn.hidden = !multi;
 
@@ -746,8 +788,9 @@ export function openImageViewer(el) {
   const { modal, img } = getEls();
   if (!modal || !img) return;
 
-  // Build the conversation-wide navigation list from the message list
-  // the clicked image lives in (dm / group container, same scope).
+  // Build the navigation list: the consecutive run of image messages
+  // the clicked image lives in (dm / group container, same scope) — a
+  // non-image message ends the run.
   navItems = collectNavItems(el);
   navToken += 1;
 

@@ -1,10 +1,9 @@
 // public/js/crypto/messages/attachment-crypto.js
 //
-// Phase 4: encrypts/decrypts attachment file bytes with the SAME key
-// as the message they're attached to (DM session key / group Sender
-// Key), but always under their OWN fresh nonce — reusing a message's
-// nonce for its attachment would be catastrophic nonce reuse under
-// AES-GCM (same key + same nonce, two different plaintexts).
+// Group attachments are encrypted with the group Sender Key under their own
+// fresh nonce. (The old DM helpers that used the v1 per-peer session key were
+// deleted with DM envelope v1 in roadmap step 05; DM attachments now travel as
+// v2 envelopes and their bytes as an encrypted stream, see attachment-e2ee.js.)
 //
 // Deliberately does NOT reuse groups/aead.js's encryptBytes/
 // decryptBytes here: those base64-encode the ciphertext, which is
@@ -15,7 +14,6 @@
 // matching how they're already uploaded (FormData) and downloaded
 // (fetch + arrayBuffer()).
 
-import { getOrCreateSessionKey } from '../keys/session.js';
 import { bytesToBase64, base64ToBytes } from '../groups/codec.js';
 import { reserveNextCounter } from '../groups/nonce-lock.js';
 import { nonceFromCounter, readNonce, attachmentAad, acceptNonceOnce, ReplayedMessageError, UnverifiedMessageError } from '../groups/message-crypto.js';
@@ -54,48 +52,6 @@ function constantTimeEqual(a, b) {
         diff |= a[i] ^ b[i];
     }
     return diff === 0;
-}
-
-/**
- * @param {number} peerId
- * @param {ArrayBuffer} fileBytes
- * @returns {Promise<{ivBase64: string, ciphertext: ArrayBuffer}>}
- */
-export async function encryptAttachmentForDm(peerId, fileBytes) {
-    const sessionKey = await getOrCreateSessionKey(peerId);
-    const iv = crypto.getRandomValues(new Uint8Array(12));
-
-    const ciphertext = await crypto.subtle.encrypt(
-        { name: 'AES-GCM', iv },
-        sessionKey,
-        fileBytes
-    );
-
-    return { ivBase64: bytesToBase64(iv), ciphertext };
-}
-
-/**
- * @param {number} peerId
- * @param {ArrayBuffer} ciphertext
- * @param {string} ivBase64
- * @returns {Promise<ArrayBuffer>} plaintext file bytes
- */
-export async function decryptAttachmentForDm(peerId, ciphertext, ivBase64) {
-    const sessionKey = await getOrCreateSessionKey(peerId);
-    const iv = base64ToBytes(ivBase64);
-
-    let plaintext;
-    try {
-        plaintext = await crypto.subtle.decrypt(
-            { name: 'AES-GCM', iv },
-            sessionKey,
-            ciphertext
-        );
-    } catch {
-        throw new Error('Attachment authentication failed');
-    }
-
-    return plaintext;
 }
 
 /**

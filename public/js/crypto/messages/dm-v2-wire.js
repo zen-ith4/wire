@@ -4,26 +4,17 @@
 // dm-v2.js (1A) and is called from here unmodified. What is here is POLICY and
 // STORAGE, which the design doc deliberately keeps out of the crypto module:
 //
-//   - version selection per peer        doc 5.4  (the sender picks, per peer)
-//   - the layer-2 client pin            doc 5.2  (localStorage, refuses v1 to a pinned peer)
 //   - the iv replay store               doc 4.3  (bounded, per conversation)
-//   - the one-time "downgraded" notice  doc 5.2
 //
-// The three layers in doc 5, and which of them this file is:
-//
-//   5.1 server-authoritative floor   -> the users.dm_e2ee_min_version column (server)
-//   5.2 client pin                  -> HERE
-//   5.3 key separation + AAD        -> dm-v2.js (already true in 1A, nothing to add)
-//
-// Layer 3 is the one that actually makes a downgrade fail, and it needs nothing
-// from the server. Layer 2 is the only thing that catches a FIRST-CONTACT
-// downgrade, and only if this browser has seen the conversation before - doc 5.3
-// and doc 7.1 say that plainly and so do we; see tag docs-archive-2026-12: docs/archive/DM_V2_WIRE.md.
+// DM envelope v1 and the layer-2 "version pin" that existed to refuse a v1
+// downgrade were deleted in roadmap step 05. There is no version to choose:
+// this client only reads and writes v2, and the server refuses v1 outright.
+// The v1 row-replay/replay-store reasoning below is unchanged. See tag
+// docs-archive-2026-12: docs/archive/DM_V2_WIRE.md for the history.
 
 import { getServerEndpoint } from '../../core/server.js';
 import { getCurrentUser } from '../../core/auth.js';
 import { getCurrentIdentity } from '../identity-service.js';
-import { getPeerDmMinVersion } from '../keys/peer-keys.js';
 import { bytesToBase64, base64ToBytes } from '../keys/peer-trust.js';
 import {
     DM_V2_VERSION,
@@ -65,19 +56,16 @@ export const DM_V2_REPLAY_MAX_CONVERSATIONS = 50;
  * (config/dm-stream.js DM_MAX_CONTENT_CHARS, shared with the v2 client guard by
  * tests/dm-attachments/dm-stream-constants.test.mjs).
  *
- * A v2 envelope is bigger than a v1 one (senderFp 44 base64 chars + msgId 16 +
- * two key names), so the plaintext budget is correspondingly smaller. Sending an
- * envelope that the server will reject produces a failed send, and the old
- * truncation produced a row that cannot be decrypted by anyone, ever. Both the
- * v2 builder and the v1 branch of encryptDmTextV2 now measure the REAL
- * serialised envelope and refuse before the request.
+ * Sending an envelope that the server will reject produces a failed send, and
+ * the old truncation produced a row that cannot be decrypted by anyone, ever.
+ * buildDmV2Content() measures the REAL serialised envelope and refuses before
+ * the request.
  */
 export const DM_V2_MAX_CONTENT_CHARS = 2000;
 
 /**
- * Pure guard used by buildDmV2Content and the v1 branch of encryptDmTextV2.
- * Throws DmV2TooLargeError when the serialised envelope would exceed the
- * server's content cap.
+ * Pure guard used by buildDmV2Content. Throws DmV2TooLargeError when the
+ * serialised envelope would exceed the server's content cap.
  */
 export function assertDmV2ContentFits(contentChars) {
     if (!Number.isInteger(Number(contentChars)) || Number(contentChars) < 0) {
@@ -89,7 +77,6 @@ export function assertDmV2ContentFits(contentChars) {
     return Number(contentChars);
 }
 
-const PIN_STORAGE_KEY = 'wire.dm.v2.pins';
 // v2 = keyed by the AAD-bound iv. The old `wire.dm.v2.replay` key holds
 // msgId -> row entries and must never be misread as iv -> row entries.
 const REPLAY_STORAGE_KEY = 'wire.dm.v2.replay.v2';
@@ -97,27 +84,6 @@ const REPLAY_STORAGE_KEY = 'wire.dm.v2.replay.v2';
 /* =========================================================
  * Errors
  * ========================================================= */
-
-/**
- * Sending v1 to a peer this browser has already exchanged v2 with (doc 5.2).
- *
- * Deliberately NOT a silent fallback: the caller shows this to the user. Layer 3
- * would make the downgrade fail anyway; refusing here means the user is told
- * instead of watching their message disappear.
- */
-export class DmDowngradeRefusedError extends Error {
-    constructor(peerId, pinned) {
-        super(
-            'Refusing to send a legacy-encrypted message to this conversation: ' +
-            'this browser has already exchanged DM v2 here, and a server that ' +
-            'asked for the old format is treated as a downgrade attempt.'
-        );
-        this.name = 'DmDowngradeRefusedError';
-        this.code = 'DM_DOWNGRADE_REFUSED';
-        this.peerId = Number(peerId);
-        this.pinned = Number(pinned);
-    }
-}
 
 /** The envelope would exceed the server's content cap, so it would arrive truncated. */
 export class DmV2TooLargeError extends Error {
@@ -138,11 +104,12 @@ export class DmV2TooLargeError extends Error {
  *
  * `${serverEndpoint}|${localUserId}|${peerUserId}` - the same shape
  * account-kdf.js keys its scheme-2 pins with, so two accounts in one browser,
- * or one account against two servers, cannot see each other's state.
+ * or one account against two servers, cannot see each other's state. It keys
+ * the iv replay store only now; the version pin was deleted with DM v1.
  * ========================================================= */
 
 /**
- * The storage key for one conversation's pin and replay store.
+ * The storage key for one conversation's iv replay store.
  *
  * Pure, and exported so the collision property can be asserted directly rather
  * than inferred: two accounts on one server, or one account on two servers, must
@@ -176,7 +143,7 @@ function readJsonStore(key) {
  *
  * A full localStorage (QuotaExceededError) must not turn a message that was
  * perfectly encryptable into a send failure, so the write is best-effort: the
- * caller loses the pin/replay record, not the message.
+ * caller loses the replay record, not the message.
  */
 function writeJsonStore(key, value) {
     try {
@@ -184,81 +151,6 @@ function writeJsonStore(key, value) {
         return true;
     } catch {
         return false;
-    }
-}
-
-/* =========================================================
- * Layer 2 - the client pin (doc 5.2)
- * ========================================================= */
-
-function normaliseVersion(value) {
-    const n = Number(value);
-    // Anything missing, non-numeric, or below 1 is treated as "1": the pin is
-    // hardening, and a corrupt pin must never make v2 unreachable.
-    if (!Number.isInteger(n) || n < 1) return 1;
-    return n > DM_V2_VERSION ? DM_V2_VERSION : n;
-}
-
-/**
- * The highest envelope version this browser has ever sent to or received from
- * `peerId`, or 1 when there is nothing recorded.
- *
- * Storage unavailable is a no-op that reports 1, the safe direction: the DM v2
- * version pin is hardening (it must never block a send), and layer 3 (peer
- * trust via mayTryRetiredKey) still holds the gate for retiring keys.
- */
-export function readDmV2Pin(peerId) {
-    try {
-        return normaliseVersion(readJsonStore(PIN_STORAGE_KEY)[scopeKey(peerId)]);
-    } catch {
-        return 1;
-    }
-}
-
-/** Record the highest version seen for a peer. Never lowers an existing pin. */
-export function noteDmV2Version(peerId, version) {
-    const v = normaliseVersion(version);
-    if (v < DM_V2_VERSION) return readDmV2Pin(peerId);
-    try {
-        const pins = readJsonStore(PIN_STORAGE_KEY);
-        const k = scopeKey(peerId);
-        if (normaliseVersion(pins[k]) >= v) return normaliseVersion(pins[k]);
-        pins[k] = v;
-        writeJsonStore(PIN_STORAGE_KEY, pins);
-    } catch {
-        /* storage unavailable: the DM v2 version pin is hardening (must not block
-         * sends); peer trust (mayTryRetiredKey) still fails closed below. */
-    }
-    return v;
-}
-
-/**
- * Which version to SEND to this peer right now (doc 5.4).
- *
- * The sender picks, from local state plus the server's floor. No negotiation and
- * no capability exchange: the envelope is self-describing.
- *
- * @param {number} peerId
- * @param {number} peerMinVersion the peer's server-side dm_e2ee_min_version
- * @returns {number} 1 or 2
- */
-export function chooseDmVersion(peerId, peerMinVersion) {
-    if (readDmV2Pin(peerId) >= DM_V2_VERSION) {
-        return DM_V2_VERSION;
-    }
-    return normaliseVersion(peerMinVersion) >= DM_V2_VERSION ? DM_V2_VERSION : 1;
-}
-
-/**
- * The send-side gate. Throws rather than falling back (doc 5.2).
- *
- * Called on the path where the caller has already decided to emit v1 - i.e. it is
- * the last line of defence, not the version chooser.
- */
-export function assertDmVersionAllowed(peerId, version) {
-    const pinned = readDmV2Pin(peerId);
-    if (normaliseVersion(version) < DM_V2_VERSION && pinned >= DM_V2_VERSION) {
-        throw new DmDowngradeRefusedError(peerId, pinned);
     }
 }
 
@@ -367,29 +259,6 @@ export function classifyDmV2Iv(peerId, iv, rowId) {
 
     writeJsonStore(storeKey, store);
     return DM_V2_IV_NEW;
-}
-
-/* =========================================================
- * Downgrade notice (doc 5.2)
- *
- * A v1 envelope from a peer this browser is pinned at >= 2 with is still
- * decrypted - history is not the attack - but the user is told ONCE per
- * conversation per page load.
- * ========================================================= */
-
-const noticedDowngrades = new Set();
-
-/** @returns {boolean} true the first time for this conversation in this page load. */
-export function takeDmDowngradeNotice(peerId) {
-    const k = scopeKey(peerId);
-    if (noticedDowngrades.has(k)) return false;
-    noticedDowngrades.add(k);
-    return true;
-}
-
-/** Test seam: forget which conversations have already been flagged. */
-export function resetDmDowngradeNotices() {
-    noticedDowngrades.clear();
 }
 
 /* =========================================================
@@ -687,5 +556,3 @@ export function envelopeVersion(payload) {
 export function isDmV2Envelope(payload) {
     return envelopeVersion(payload) === DM_V2_VERSION;
 }
-
-export { getPeerDmMinVersion };

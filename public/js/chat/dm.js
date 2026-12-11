@@ -100,17 +100,9 @@ import {
 import { createComposer } from './composer.js';
 import { setMessageAccent } from './message-accent.js';
 import {
-  encryptOutgoingMessage,
-  decryptIncomingMessage,
   encryptDmTextV2,
   decryptDmTextV2
 } from '../crypto/messages/message-crypto.js';
-
-import {
-  readDmV2Pin,
-  takeDmDowngradeNotice,
-  DmDowngradeRefusedError
-} from '../crypto/messages/dm-v2-wire.js';
 import { maybeNotifyDM } from '../notifications/notification-manager.js';
 import { messageSoundManager } from '../notifications/message-sounds.js';
 import {
@@ -507,44 +499,21 @@ async function decryptDmMessage(msg, { arrivedNow = false } = {}) {
 
     // No payload here: history that passed the check above.
     if (payload) {
-      const encVer = payload.encryption.version;
-      if (
-        (encVer !== 1 && encVer !== 2) ||
-        payload.encryption.algorithm !== 'AES-GCM'
-      ) {
+      // A non-v2 envelope is refused inside decryptDmTextV2 before any key is
+      // derived; the row keeps its place as the fixed placeholder. There is no
+      // v1 fallback and no downgrade notice: v1 is not a message this client
+      // can verify, and the server refuses to store one.
+      if (payload.encryption.algorithm !== 'AES-GCM') {
         throw new Error(
           `Unsupported encryption format for DM ${msg.id}`
         );
       }
 
-      if (encVer === 2) {
-        decryptedContent = await decryptDmTextV2(
-          payload,
-          peerId,
-          { replyToId: msg.reply_to_id, rowId: msg.id }
-        );
-      } else {
-        decryptedContent = await decryptIncomingMessage(
-          payload,
-          peerId
-        );
-        // STEP 1B: a v1 envelope from a peer pinned at >= 2 is still decrypted
-        // (history is not the attack), but the user is told once per
-        // conversation per page load.
-        if (
-          readDmV2Pin(peerId) >= 2 &&
-          takeDmDowngradeNotice(peerId)
-        ) {
-          try {
-            showToast(
-              'This conversation was downgraded to legacy encryption.',
-              'warning'
-            );
-          } catch {
-            // no-op
-          }
-        }
-      }
+      decryptedContent = await decryptDmTextV2(
+        payload,
+        peerId,
+        { replyToId: msg.reply_to_id, rowId: msg.id }
+      );
 
       if (typeof decryptedContent !== 'string') {
         throw new Error(
@@ -585,32 +554,20 @@ async function decryptDmMessage(msg, { arrivedNow = false } = {}) {
       // Only decrypt content that is actually an encrypted
       // DM payload. A quote with nothing sealed was settled above.
       if (replyPayload) {
-        const replyVer = replyPayload.encryption.version;
-        if (
-          (replyVer !== 1 && replyVer !== 2) ||
-          replyPayload.encryption.algorithm !== 'AES-GCM'
-        ) {
+        if (replyPayload.encryption.algorithm !== 'AES-GCM') {
           throw new Error(
             `Unsupported encryption format for reply target of DM ${msg.id}`
           );
         }
 
-        let replyPlaintext;
-        if (replyVer === 2) {
-          replyPlaintext = await decryptDmTextV2(
-            replyPayload,
-            peerId,
-            {
-              replyToId: msg.reply_to ? (msg.reply_to.reply_to_id == null ? 0 : Number(msg.reply_to.reply_to_id)) : 0,
-              rowId: msg.reply_to ? msg.reply_to.id : null
-            }
-          );
-        } else {
-          replyPlaintext = await decryptIncomingMessage(
-            replyPayload,
-            peerId
-          );
-        }
+        const replyPlaintext = await decryptDmTextV2(
+          replyPayload,
+          peerId,
+          {
+            replyToId: msg.reply_to ? (msg.reply_to.reply_to_id == null ? 0 : Number(msg.reply_to.reply_to_id)) : 0,
+            rowId: msg.reply_to ? msg.reply_to.id : null
+          }
+        );
 
         if (typeof replyPlaintext !== 'string') {
           throw new Error(
@@ -770,15 +727,8 @@ async function encryptForActivePeer(content, replyToId = 0) {
   const senderId = Number(currentUser.id);
   const recipientId = Number(dmActivePeer.id);
 
-  // STEP 1B: version choice per peer (doc 5.4). encryptDmTextV2 runs the
-  // layer-2 pin check and throws DmDowngradeRefusedError rather than falling
-  // back silently.
+  // v2 is the only envelope this client can produce.
   const result = await encryptDmTextV2(content, senderId, recipientId, replyToId);
-  if (result.version === 1) {
-    // Keep using the unchanged v1 path's output shape. encryptDmTextV2 already
-    // produced a JSON string for v1; pass it through.
-    return result.content;
-  }
   return result.content;
 }
 
@@ -807,11 +757,7 @@ async function decryptConversationPreview(
   }
 
   // Encrypted data must never fall through to the UI.
-  const previewVer = payload.encryption.version;
-  if (
-    (previewVer !== 1 && previewVer !== 2) ||
-    payload.encryption.algorithm !== 'AES-GCM'
-  ) {
+  if (payload.encryption.algorithm !== 'AES-GCM') {
     console.error(
       'Unsupported encryption format in conversation preview'
     );
@@ -834,22 +780,14 @@ async function decryptConversationPreview(
   }
 
   try {
-    let plaintext;
-    if (previewVer === 2) {
-      plaintext = await decryptDmTextV2(
-        payload,
-        peerId,
-        {
-          replyToId: replyToId == null ? 0 : Number(replyToId),
-          rowId: rowId == null ? null : Number(rowId)
-        }
-      );
-    } else {
-      plaintext = await decryptIncomingMessage(
-        payload,
-        peerId
-      );
-    }
+    const plaintext = await decryptDmTextV2(
+      payload,
+      peerId,
+      {
+        replyToId: replyToId == null ? 0 : Number(replyToId),
+        rowId: rowId == null ? null : Number(rowId)
+      }
+    );
 
     if (typeof plaintext !== 'string') {
       throw new Error(

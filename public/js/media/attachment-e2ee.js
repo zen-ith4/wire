@@ -18,8 +18,6 @@ import { getToken, logout } from '../core/auth.js';
 import { api } from '../core/api.js';
 import { resolveServerUrl } from '../core/server.js';
 import {
-  encryptOutgoingMessage,
-  decryptIncomingMessage,
   encryptDmTextV2,
   resolveDmAttachmentVersion,
   encryptDmAttachmentMetaV2,
@@ -110,23 +108,21 @@ function cacheDecrypted(key, blob) {
  * @param {string} envelopeString
  * @param {number} peerId
  * @param {{replyToId?: number, rowId?: number}} [ctx] the STORED row's values.
- *   Required for a v2 envelope (its AAD binds replyToId and its replay check
- *   needs the row id) and ignored for v1.
+ *   The v2 AAD binds replyToId and the replay check needs the row id.
  * @returns the parsed metadata (with key material) or null when the
- * envelope is missing, tampered, or malformed. Never throws.
+ * envelope is missing, tampered, malformed, or not v2. Never throws.
  */
 export async function decryptAttachmentMetaEnvelope(envelopeString, peerId, ctx = {}) {
   try {
     if (typeof envelopeString !== 'string' || !envelopeString) return null;
     const payload = JSON.parse(envelopeString);
-    // STEP 2A: a v2 meta opens under the attachment label 'dm-att-v2'; a v1
-    // meta keeps the unchanged v1 path. A text envelope in this slot fails the
-    // AEAD and becomes the "Attachment unavailable" placeholder - it can never be
-    // opened as a message.
-    const version = payload && payload.encryption ? Number(payload.encryption.version) : null;
-    const plaintext = version === 2
-      ? await decryptDmAttachmentMetaV2(payload, peerId, ctx)
-      : await decryptIncomingMessage(payload, Number(peerId));
+    // A meta opens under the attachment label 'dm-att-v2'. Anything that is
+    // not v2 (including a legacy v1 meta) is not attempted: it becomes the
+    // "Attachment unavailable" placeholder and can never be read as a message.
+    if (!payload || !payload.encryption || Number(payload.encryption.version) !== 2) {
+      return null;
+    }
+    const plaintext = await decryptDmAttachmentMetaV2(payload, peerId, ctx);
     if (typeof plaintext !== 'string') return null;
     return parseAttachmentMeta(plaintext);
   } catch {
@@ -328,9 +324,9 @@ export async function prepareDmAttachmentUpload({ file, caption, isVoice, sender
     throw new AttachmentTooLargeError(maxMb);
   }
 
-  // STEP 2A D5: version choice + layer-2 pin, BEFORE anything reads, decodes or
-  // encrypts the file. A refusal (v1 to a peer this browser is pinned at 2 with)
-  // therefore costs nothing: no bytes read, nothing uploaded, no file written.
+  // STEP 2A D5: the peer-key gate, BEFORE anything reads, decodes or encrypts
+  // the file. A refusal (changed key) therefore costs nothing: no bytes read,
+  // nothing uploaded, no file written. There is no version choice: v2 only.
   const { version } = await resolveDmAttachmentVersion(recipientId);
 
   let width = null;
@@ -370,15 +366,11 @@ export async function prepareDmAttachmentUpload({ file, caption, isVoice, sender
     height,
   });
 
-  // Meta envelope: v2 under 'dm-att-v2', or v1 unchanged for a v1 peer. The
-  // version was decided before the file was touched, so both branches are the
-  // same value for the meta, the caption and the pin.
-  let metaContent;
-  if (version === 2) {
-    metaContent = (await encryptDmAttachmentMetaV2(metaPlain, senderId, recipientId, replyToId)).content;
-  } else {
-    metaContent = JSON.stringify(await encryptOutgoingMessage(metaPlain, Number(senderId), Number(recipientId)));
+  // Meta envelope: always v2 under 'dm-att-v2'.
+  if (version !== 2) {
+    throw new Error('attachment meta version must be 2');
   }
+  const metaContent = (await encryptDmAttachmentMetaV2(metaPlain, senderId, recipientId, replyToId)).content;
 
   const fields = {
     attachment_meta: metaContent,
@@ -386,20 +378,13 @@ export async function prepareDmAttachmentUpload({ file, caption, isVoice, sender
   };
 
   if (caption) {
-    if (version === 2) {
-      // The caption is text, so it uses the unchanged v2 text path and the
-      // 'dm-msg-v2' label - which is also what the receiver's text path opens.
-      const captionEnvelope = await encryptDmTextV2(caption, senderId, recipientId, replyToId);
-      if (captionEnvelope.version !== 2) {
-        // Unreachable unless the peer or the pin changed mid-send. Refuse
-        // rather than store a v2 meta beside a v1 caption for the same row.
-        throw new Error('attachment caption version did not follow the attachment version');
-      }
-      fields.content = captionEnvelope.content;
-    } else {
-      const captionEnvelope = await encryptOutgoingMessage(caption, Number(senderId), Number(recipientId));
-      fields.content = JSON.stringify(captionEnvelope);
+    // The caption is text, so it uses the v2 text path and the 'dm-msg-v2'
+    // label - which is also what the receiver's text path opens.
+    const captionEnvelope = await encryptDmTextV2(caption, senderId, recipientId, replyToId);
+    if (captionEnvelope.version !== 2) {
+      throw new Error('attachment caption version must be 2');
     }
+    fields.content = captionEnvelope.content;
   }
 
   return {

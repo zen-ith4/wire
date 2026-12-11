@@ -1,42 +1,59 @@
-import {
-    encryptMessage
-} from './encrypt.js';
-
-import {
-    decryptMessage
-} from './decrypt.js';
-
-import {
-    createEncryptedMessagePayload,
-    validateEncryptedMessagePayload
-} from './payload.js';
+// public/js/crypto/messages/message-crypto.js
+//
+// DM envelope v2 only (roadmap step 05). The v1 envelope (AES-GCM under a
+// per-peer session key, no AAD) was deleted: a server can relabel or reflect a
+// v1 row, and nothing on the receiving side can tell. Every outgoing DM text,
+// reply, edit, attachment meta and caption is now built as v2 and every
+// received envelope must be v2.
+//
+// The v2 envelope, its AAD, its HKDF labels and its key schedule live in
+// dm-v2.js and are NOT changed here.
 
 import {
     buildDmV2Content,
     buildDmV2AttachmentMetaContent,
     openDmV2Envelope,
     openDmV2AttachmentEnvelope,
-    noteDmV2Version,
-    chooseDmVersion,
-    assertDmVersionAllowed,
-    assertDmV2ContentFits,
-    assertDmPeerKeyUsable,
-    getPeerDmMinVersion,
-    DmDowngradeRefusedError
+    assertDmPeerKeyUsable
 } from './dm-v2-wire.js';
 
 import { getCurrentUser } from '../../core/auth.js';
 
 
+/**
+ * A DM row carries an envelope this client does not implement (v1, or a
+ * future/unknown version). The row must render as the fixed placeholder and
+ * never as a message.
+ *
+ * Deliberately NOT a downgrade path: there is nothing to fall back to.
+ */
+export class UnsupportedDmEnvelopeError extends Error {
+    constructor(version) {
+        super(
+            `Unsupported DM envelope version: ${JSON.stringify(version)}. ` +
+            'This client only reads DM envelope v2.'
+        );
+        this.name = 'UnsupportedDmEnvelopeError';
+        this.code = 'DM_ENVELOPE_UNSUPPORTED';
+        this.version = version;
+    }
+}
+
+
 /* =========================================================
- * Encrypt outgoing message
+ * Send
  * ========================================================= */
 
-export async function encryptOutgoingMessage(
-    plaintext,
-    senderId,
-    recipientId
-) {
+/**
+ * Encrypt one DM text message as a v2 envelope.
+ *
+ * @param {string} plaintext
+ * @param {number} senderId
+ * @param {number} recipientId
+ * @param {number} [replyToId] 0 when absent - MUST be the value the server keeps
+ * @returns {Promise<{version: number, content: string, msgId: string}>}
+ */
+export async function encryptDmTextV2(plaintext, senderId, recipientId, replyToId = 0) {
     if (
         typeof plaintext !== 'string' ||
         !plaintext.length
@@ -64,116 +81,6 @@ export async function encryptOutgoingMessage(
         );
     }
 
-    const encrypted =
-        await encryptMessage(
-            plaintext,
-            Number(recipientId)
-        );
-
-    return createEncryptedMessagePayload(
-        encrypted,
-        Number(senderId),
-        Number(recipientId)
-    );
-}
-
-
-/* =========================================================
- * Decrypt incoming message
- * ========================================================= */
-
-export async function decryptIncomingMessage(
-    payload,
-    peerUserId
-) {
-    // STEP 1B: attachments and other v1-only callers must never be able to
-    // open or mint a v2 envelope. A v2 payload here is a mistake or an attack,
-    // and we refuse rather than try to decode it.
-    if (payload && payload.encryption && payload.encryption.version !== 1) {
-        throw new Error(
-            'decryptIncomingMessage cannot read a v2 payload; use decryptDmTextV2'
-        );
-    }
-
-    const encrypted =
-        validateEncryptedMessagePayload(
-            payload
-        );
-
-    if (
-        !Number.isInteger(Number(peerUserId)) ||
-        Number(peerUserId) <= 0
-    ) {
-        throw new Error(
-            'Invalid peer user ID'
-        );
-    }
-
-    return decryptMessage(
-        encrypted,
-        Number(peerUserId)
-    );
-}
-
-
-/* =========================================================
- * STEP 1B - DM v2 text
- *
- * These are deliberately separate from the v1 two above, which stay
- * byte-identical: encryptOutgoingMessage/decryptIncomingMessage are still
- * called by the attachment path (attachment-e2ee.js) and must not change.
- * ========================================================= */
-
-/**
- * Encrypt one DM text message as a v2 envelope, choosing the version per peer.
- *
- * @param {string} plaintext
- * @param {number} senderId
- * @param {number} recipientId
- * @param {number} [replyToId] 0 when absent - MUST be the value the server keeps
- * @returns {Promise<{version: number, content: string, msgId: string, peerMinVersion: number}>}
- */
-export async function encryptDmTextV2(plaintext, senderId, recipientId, replyToId = 0) {
-    if (
-        typeof plaintext !== 'string' ||
-        !plaintext.length
-    ) {
-        throw new Error(
-            'Message cannot be empty'
-        );
-    }
-
-    // Version choice per peer: peer min 1 -> v1 via the unchanged path,
-    // peer >= 2 -> v2. The layer-2 pin can only raise this decision, never
-    // lower it: sending v1 to a pinned-2 peer is a downgrade and is refused.
-    const peerMinVersion = await getPeerDmMinVersion(recipientId);
-    const version = chooseDmVersion(recipientId, peerMinVersion);
-
-    if (version === 1) {
-        assertDmVersionAllowed(recipientId, 1);
-        const payload = await encryptOutgoingMessage(
-            plaintext,
-            Number(senderId),
-            Number(recipientId)
-        );
-        const content = JSON.stringify(payload);
-
-        // R2: v1 is subject to the same server cap. Measure the serialised
-        // envelope (the value the server stores), not the plaintext, so this is
-        // the exact boundary the server checks. Refuse instead of letting a cut
-        // envelope reach the row.
-        assertDmV2ContentFits(content.length);
-
-        return {
-            version: 1,
-            content,
-            msgId: null,
-            peerMinVersion
-        };
-    }
-
-    assertDmVersionAllowed(recipientId, 2);
-
     const { content, msgId } = await buildDmV2Content({
         plaintext,
         senderId: Number(senderId),
@@ -181,19 +88,23 @@ export async function encryptDmTextV2(plaintext, senderId, recipientId, replyToI
         replyToId: Number(replyToId) || 0
     });
 
-    // Record the highest version seen for this peer on the send side.
-    noteDmV2Version(recipientId, 2);
-
     return {
         version: 2,
         content,
-        msgId,
-        peerMinVersion
+        msgId
     };
 }
 
+
+/* =========================================================
+ * Receive
+ * ========================================================= */
+
 /**
  * Decrypt a received DM text envelope.
+ *
+ * A non-v2 envelope is refused BEFORE any key is derived: it is not a message
+ * this client can verify, so the caller renders the fixed placeholder.
  *
  * On a v2 envelope the caller MUST supply the stored row's reply_to_id and id
  * (via `rowId`) - the AAD binds replyToId, and the msgId replay check needs the
@@ -207,16 +118,8 @@ export async function encryptDmTextV2(plaintext, senderId, recipientId, replyToI
 export async function decryptDmTextV2(payload, peerId, ctx = {}) {
     const version = payload && payload.encryption ? Number(payload.encryption.version) : null;
 
-    if (version === 1) {
-        const plaintext = await decryptIncomingMessage(payload, peerId);
-        // A v1 envelope from a peer pinned at >= 2 is still decrypted (history
-        // is not the attack), but the caller is told so it can surface the
-        // one-time downgrade notice.
-        return plaintext;
-    }
-
     if (version !== 2) {
-        throw new Error('Unsupported encryption version');
+        throw new UnsupportedDmEnvelopeError(version);
     }
 
     const { plaintext } = await openDmV2Envelope({
@@ -227,48 +130,35 @@ export async function decryptDmTextV2(payload, peerId, ctx = {}) {
         rowId: ctx ? ctx.rowId : null
     });
 
-    noteDmV2Version(peerId, 2);
     return plaintext;
 }
 
 /* =========================================================
- * STEP 2A - DM attachments
+ * DM attachments
  *
  * The attachment meta gets the v2 envelope under its own AAD label
- * ('dm-att-v2'); the caption is TEXT and uses the unchanged v2 text path. The
- * version choice and the layer-2 pin are the text rules, unchanged (docs 5.4).
+ * ('dm-att-v2'); the caption is TEXT and uses the v2 text path. Both are v2
+ * unconditionally.
  * ========================================================= */
 
 /**
- * The version to use for this upload, decided and pin-checked BEFORE any file is
- * read, decoded or encrypted (STEP 2A D5).
- *
- * Split from the encryption on purpose: prepareDmAttachmentUpload must refuse a
- * downgrade while it still has nothing on disk and nothing in memory, and a test
- * proves it by spying on the File's read methods.
- *
- * The peer key gate runs here for the same reason, and because this is the only
- * check a file, a voice message or a caption passes: the composer's upload path
- * never goes through the thread's text gate.
+ * Run the peer-key gate BEFORE any file is read, decoded or encrypted (STEP 2A
+ * D5). There is no version choice any more - v2 is the only envelope this
+ * client can produce - but the gate must still run while the upload has nothing
+ * on disk and nothing in memory.
  *
  * @param {number} recipientId
- * @returns {Promise<{version: number, peerMinVersion: number}>}
+ * @returns {Promise<{version: number}>}
  */
 export async function resolveDmAttachmentVersion(recipientId) {
     await assertDmPeerKeyUsable(recipientId);
-
-    const peerMinVersion = await getPeerDmMinVersion(recipientId);
-    const version = chooseDmVersion(recipientId, peerMinVersion);
-    // Throws DmDowngradeRefusedError rather than silently sending v1 to a peer
-    // this browser has already exchanged v2 with.
-    assertDmVersionAllowed(recipientId, version);
-    return { version, peerMinVersion };
+    return { version: 2 };
 }
 
 /**
  * Encrypt one attachment-meta JSON string as a v2 envelope (label 'dm-att-v2').
  *
- * @returns {Promise<{version: number, content: string, msgId: string, peerMinVersion: number}>}
+ * @returns {Promise<{version: number, content: string, msgId: string}>}
  */
 export async function encryptDmAttachmentMetaV2(metaPlain, senderId, recipientId, replyToId = 0) {
     const { content, msgId } = await buildDmV2AttachmentMetaContent({
@@ -277,8 +167,7 @@ export async function encryptDmAttachmentMetaV2(metaPlain, senderId, recipientId
         recipientId: Number(recipientId),
         replyToId: Number(replyToId) || 0
     });
-    noteDmV2Version(recipientId, 2);
-    return { version: 2, content, msgId, peerMinVersion: null };
+    return { version: 2, content, msgId };
 }
 
 /**
@@ -300,9 +189,5 @@ export async function decryptDmAttachmentMetaV2(payload, peerId, ctx = {}) {
         replyToId: Number((ctx && ctx.replyToId) || 0),
         rowId: ctx ? ctx.rowId : null
     });
-    noteDmV2Version(peerId, 2);
     return plaintext;
 }
-
-// Re-export so callers importing from message-crypto see the same surface.
-export { DmDowngradeRefusedError } from './dm-v2-wire.js';

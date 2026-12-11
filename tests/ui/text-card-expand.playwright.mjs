@@ -48,6 +48,15 @@ import {
     step, failures, log, sleep,
 } from './_helpers.mjs';
 
+// Seeding sends 10-30 messages per step through the real composer; the
+// server's 30/min-per-user chat write limiter would 429 mid-run, so
+// rate limiting is disabled for this process only — fixture seeding,
+// not behaviour under test (same pattern as dm-chat's bulkSend). The
+// CLIENT-side spam guard is NOT disabled: seeded sends still pace
+// themselves past its gaps (see seedSend) so the suite exercises the
+// real composer, just like a human would type.
+process.env.LOADTEST_DISABLE_RATE_LIMITS = 'true';
+
 let server = null, io = null, browser = null;
 
 /** ~990 chars / 28 lines: above LONG_MESSAGE_THRESHOLD (renders as a
@@ -58,6 +67,28 @@ const LONG_TEXT = Array.from(
 ).join('\n');
 
 /**
+ * Send one fixture message the way a paced user does. The composer's
+ * client-side spam guard (chat/composer.js) refuses a send after 10
+ * consecutive sends less than SPAM_FAST_GAP_MS (1200ms) apart, and the
+ * refused message never renders — so a seed loop that fires every ~50ms
+ * trips the guard mid-run and every later wait times out on a bubble
+ * that is never coming. Waiting for the CONFIRMED row (not the
+ * optimistic pending preview, which appears instantly) and then pacing
+ * past the guard's gap keeps the streak permanently reset and the run
+ * deterministic.
+ */
+async function seedSend(page, text) {
+    await page.fill('#group-input', text);
+    await page.press('#group-input', 'Enter');
+    await page.waitForFunction(
+        (tx) => [...document.querySelectorAll('#group-messages .chat-msg:not(.pending-send) .chat-bubble')]
+            .some((e) => e.textContent.trim() === tx),
+        text, { timeout: 25000 },
+    );
+    await sleep(1250);
+}
+
+/**
  * Seed short messages until the thread scrolls. A fixed seed count is
  * not enough: row heights vary (joined-message rows are shorter) and
  * the container height depends on the viewport, so overflow is
@@ -65,13 +96,7 @@ const LONG_TEXT = Array.from(
  */
 async function seedUntilOverflow(page, minOverflow = 260) {
     for (let i = 0; i < 40; i++) {
-        await page.fill('#group-input', `seed message number ${i + 1} for scroll room`);
-        await page.press('#group-input', 'Enter');
-        await page.waitForFunction(
-            (t) => [...document.querySelectorAll('#group-messages .chat-bubble')]
-                .some((e) => e.textContent.trim() === t),
-            `seed message number ${i + 1} for scroll room`, { timeout: 25000 },
-        );
+        await seedSend(page, `seed message number ${i + 1} for scroll room`);
         const overflow = await page.evaluate(
             () => {
                 const c = document.querySelector('#group-messages');
@@ -391,13 +416,13 @@ async function main() {
         await sendAndAwaitCard(B, LONG_TEXT);
 
         // More messages AFTER the card: it is now mid-thread, not the
-        // last message, and there is scroll room below it.
+        // last message, and there is scroll room below it. seedSend's
+        // confirmed-wait + pacing keeps this burst under the composer's
+        // spam guard and gives the last send's pin-to-bottom time to
+        // settle before the scroll position is measured.
         for (let i = 0; i < 6; i++) {
-            await B.fill('#group-input', `after card message number ${i + 1}`);
-            await B.press('#group-input', 'Enter');
-            await sleep(60);
+            await seedSend(B, `after card message number ${i + 1}`);
         }
-        await sleep(400); // let the last send's pin-to-bottom settle
 
         const card = B.locator('#group-messages .chat-text-card').last();
         await assertCollapsed(B, card);

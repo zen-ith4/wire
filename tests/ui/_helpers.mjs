@@ -227,8 +227,13 @@ export async function shot(page, name) {
     }
 }
 
+// Waits for the CONFIRMED bubble, not the optimistic pending-send preview:
+// pending rows are DOM-only placeholders without a server id, and a send
+// whose request is still in flight when the test moves on (reload, view
+// switch) is cancelled — waiting for confirmation keeps every caller's
+// "message is there" meaning exactly that.
 export const waitBubble = (page, text) =>
-    page.waitForFunction((tx) => [...document.querySelectorAll('#group-messages .chat-bubble')].some((e) => e.textContent.trim() === tx), text, { timeout: 25000 });
+    page.waitForFunction((tx) => [...document.querySelectorAll('#group-messages .chat-msg:not(.pending-send) .chat-bubble')].some((e) => e.textContent.trim() === tx), text, { timeout: 25000 });
 
 export async function send(page, text) {
     await page.fill('#group-input', text);
@@ -310,8 +315,9 @@ export async function openSettingsCategory(page, id) {
     await page.waitForSelector(`#settings-category-row-${id}`);
 }
 
+// Same confirmed-row semantics as waitBubble above (see its comment).
 export const waitDmBubble = (page, text) =>
-    page.waitForFunction((tx) => [...document.querySelectorAll('#dm-messages .chat-bubble')]
+    page.waitForFunction((tx) => [...document.querySelectorAll('#dm-messages .chat-msg:not(.pending-send) .chat-bubble')]
         .some((e) => e.textContent.trim() === tx), text, { timeout: 30000 });
 
 /** Open "New message", filter to `username`, and open that conversation. */

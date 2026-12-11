@@ -40,8 +40,18 @@ let server = null, io = null, browser = null;
 const rowSel = (id) => `#group-messages .chat-msg[data-msg-id="${id}"]`;
 
 async function idByText(page, text) {
+    // Pending-send rows carry the draft text the instant a send starts,
+    // but they are DOM-only placeholders without a data-msg-id. This
+    // helper resolves the ID of a message, so it must wait for the
+    // CONFIRMED row (the pending preview is swapped for it in place).
+    await page.waitForFunction(
+        (t) => [...document.querySelectorAll('#group-messages .chat-msg:not(.pending-send)')]
+            .some((x) => x.querySelector('.chat-bubble')?.textContent === t),
+        text,
+        { timeout: 25000 },
+    );
     const id = await page.evaluate((t) => {
-        const r = [...document.querySelectorAll('#group-messages .chat-msg')]
+        const r = [...document.querySelectorAll('#group-messages .chat-msg:not(.pending-send)')]
             .find((x) => x.querySelector('.chat-bubble')?.textContent === t);
         return r ? Number(r.dataset.msgId) : null;
     }, text);

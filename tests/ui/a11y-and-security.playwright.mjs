@@ -290,6 +290,16 @@ async function main() {
         assert.equal(bubble.scripts, 0, 'a script tag in a message does not create a script element');
         assert.equal(await A.evaluate(() => window.__xssMsg), undefined, 'the onerror handler never ran');
         assert.equal(await A.evaluate(() => window.__xssScript), undefined, 'the script never ran');
+        // The list preview refreshes when the sender's own message lands
+        // (group.js onMessage repaints after the swap); wait for that
+        // repaint instead of reading the row a microtask early.
+        await A.waitForFunction(
+            () => [...document.querySelectorAll('#group-list .group-row')]
+                .some((r) => r.querySelector('.dm-conv-name')?.textContent === 'Shared'
+                    && (r.querySelector('.dm-conv-preview')?.textContent || '').includes('<img src=x')),
+            null,
+            { timeout: 10000 },
+        );
         const preview = (await groupRows(A)).find((r) => r.name === 'Shared').preview;
         assert.ok(preview.includes('<img src=x'), 'the list preview also shows the literal text');
         assert.equal(await A.evaluate(() => document.querySelectorAll('#group-list img[src="x"]').length), 0,

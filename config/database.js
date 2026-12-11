@@ -3,7 +3,7 @@ const constants = require('./constants');
 
 const { ensureSchema } = require('../database/schema');
 const { seedDatabase } = require('../database/seed');
-const { backupBeforeCredentialMigration } = require('../database/backup');
+const { backupBeforeCredentialMigration, backupBeforeDmMinVersionDrop } = require('../database/backup');
 
 let db = null;
 
@@ -45,6 +45,13 @@ function initDatabase() {
   // F12: snapshot an existing database BEFORE its first credential-scheme upgrade.
   // Throws (server refuses to start) if the backup cannot be written.
   backupBeforeCredentialMigration(db, constants.DB_PATH);
+
+  // Roadmap 05: same snapshot BEFORE users.dm_e2ee_min_version is dropped.
+  // The F12 backup above does not cover this: it only fires when
+  // `auth_scheme` is missing, so an already-F12 database (the normal case)
+  // would otherwise drop the column with no pre-upgrade copy. Must stay
+  // before ensureSchema, which is where the drop runs.
+  backupBeforeDmMinVersionDrop(db, constants.DB_PATH);
 
   ensureSchema(db);
 

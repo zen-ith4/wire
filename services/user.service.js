@@ -108,15 +108,13 @@ async function createAdmin(username, password) {
       (
         username,
         password_hash,
-        is_admin,
-        dm_e2ee_min_version
+        is_admin
       )
-      VALUES (?, ?, 1, ?)
+      VALUES (?, ?, 1)
     `)
     .run(
       username,
-      hash,
-      constants.DM_E2EE_DEFAULT_MIN_VERSION
+      hash
     );
 }
 
@@ -308,10 +306,9 @@ async function createUser(username, email, creds, isAdmin) {
         auth_scheme,
         kdf_salt,
         kdf_iterations,
-        must_change_password,
-        dm_e2ee_min_version
+        must_change_password
       )
-      VALUES (?, ?, ?, ?, ?, 2, ?, ?, 1, ?)
+      VALUES (?, ?, ?, ?, ?, 2, ?, ?, 1)
     `).run(
       username,
       email,
@@ -319,8 +316,7 @@ async function createUser(username, email, creds, isAdmin) {
       emailVerified,
       0,
       creds.kdfSalt,
-      creds.kdfIterations,
-      constants.DM_E2EE_DEFAULT_MIN_VERSION
+      creds.kdfIterations
     );
 
     userId =

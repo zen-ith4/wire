@@ -827,6 +827,18 @@ async function scenario(t, cspEnforce) {
                 if (row) {
                     await row.click();
                     await sleep(700);
+                    // Opening a category swaps the two panes sharing one grid
+                    // cell: .category-open makes the LIST pane invisible and
+                    // pointer-events:none (settings.css), so the next row is
+                    // not clickable until the user goes back — exactly like a
+                    // real user, who presses #settings-category-back first.
+                    // (Clicking the next row directly clicks the hidden list;
+                    // puppeteer reports the detail pane covering it.)
+                    const back = await sweepPage.$('#settings-category-back');
+                    if (back) {
+                        await back.click();
+                        await sleep(700);
+                    }
                 }
             }
             for (const hash of ['#admin-users', '#admin-folders', '#admin-permissions', '#admin-audit', '#admin-wireguard']) {

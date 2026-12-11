@@ -80,8 +80,6 @@ mock.module(jsPath('core/server.js'), {
 });
 mock.module(jsPath('crypto/messages/attachment-crypto.js'), {
     namedExports: {
-        decryptAttachmentForDm: async (peerId, buf) => new Uint8Array(buf),
-        encryptAttachmentForDm: async () => ({}),
         computeImageDimensions: async () => null,
         // STEP 3C: chat/group-attachments.js imports the group half.
         encryptAttachmentForGroup: async () => ({ ivBase64: 'AAAAAAAAAAAAAAAA', ciphertext: new Uint8Array(16) }),
@@ -154,16 +152,14 @@ mock.module(jsPath('chat/message-accent.js'), {
 });
 mock.module(jsPath('crypto/messages/message-crypto.js'), {
     namedExports: {
-        encryptOutgoingMessage: async () => ({}),
-        decryptIncomingMessage: async () => ({}),
-        encryptDmTextV2: async () => ({ version: 1, content: '{}', msgId: null, peerMinVersion: 1 }),
+        encryptDmTextV2: async () => ({ version: 2, content: '{}', msgId: null }),
         decryptDmTextV2: async () => 'decrypted',
         // STEP 2A: dm.js loads media/attachment-e2ee.js for real, and that module
         // now imports these from message-crypto.js. A mock that does not provide
         // them makes the module LINK fail ("does not provide an export named
         // ...") before a single assertion runs - which is what happened. Additive
         // only: no assertion and no production line changed.
-        resolveDmAttachmentVersion: async () => ({ version: 1, peerMinVersion: 1 }),
+        resolveDmAttachmentVersion: async () => ({ version: 2 }),
         encryptDmAttachmentMetaV2: async () => ({ version: 2, content: '{}', msgId: null }),
         decryptDmAttachmentMetaV2: async () => '{}',
     },

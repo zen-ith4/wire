@@ -16,7 +16,7 @@ import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { META, Database, assertFixtureUntouched, cleanupTmp, copyLegacyFixture } from './_fixture.mjs';
+import { ROOT, META, Database, assertFixtureUntouched, cleanupTmp, copyLegacyFixture } from './_fixture.mjs';
 import { bootServer, cred, unwrapIdentityV2 } from './_server.mjs';
 
 const CHROMIUM_DIR = process.env.CHROMIUM_DIR || '/tmp/browser-check';
@@ -39,7 +39,60 @@ before(async () => {
     const c = copyLegacyFixture();
     dbPath = c.dbPath;
     srv = await bootServer(dbPath, c.dir);
+    await seedV2DmRow('hello bob, this v2 DM is stored before the credential migration');
 });
+
+const V2_DM_PLAINTEXT = 'hello bob, this v2 DM is stored before the credential migration';
+
+// After the v1 envelope was deleted there is no client-side way to read the fixture's
+// legacy DM row (that row is refused with the fixed placeholder on purpose). The
+// identity-preservation proof is therefore kept on a REAL v2 envelope sealed to bob's
+// fixture public key before login: if migration changed bob's private key, it cannot
+// be opened after login. The legacy v1 row is still fetched and must be refused.
+async function seedV2DmRow(plaintext) {
+    const dm = await import(pathToFileURL(path.join(ROOT, 'public/js/crypto/messages/dm-v2.js')).href);
+    const ident = await import(pathToFileURL(path.join(ROOT, 'public/js/crypto/identity.js')).href);
+    const bytesOf = (b64) => { const b = Buffer.from(b64, 'base64'); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); };
+    const alicePriv = await ident.importPrivateKey(bytesOf(META.private_keys_pkcs8.alice));
+    const bobPub = await crypto.subtle.importKey('raw', Buffer.from(META.public_keys.bob, 'base64'), { name: 'X25519' }, false, []);
+    const key = await dm.deriveDmV2Key(META.ids.alice, META.ids.bob, alicePriv, bobPub);
+    const fp = await dm.senderKeyFingerprint(Buffer.from(META.public_keys.alice, 'base64'));
+    const { envelope } = await dm.encryptDmV2({
+        plaintext,
+        fromUserId: META.ids.alice,
+        toUserId: META.ids.bob,
+        senderKeyFp: fp,
+        key,
+        replyToId: 0,
+    });
+    const db = new Database(dbPath);
+    try {
+        db.prepare('INSERT INTO direct_messages (sender_id, recipient_id, content) VALUES (?, ?, ?)')
+            .run(META.ids.alice, META.ids.bob, JSON.stringify(envelope));
+    } finally {
+        db.close();
+    }
+}
+
+// Fetch bob's DM history and decrypt it in the REAL browser: v2 rows must open,
+// a legacy v1 row must be refused with the fixed "unsupported" code.
+async function readDmHistory(page, aliceId) {
+    return page.evaluate(async (peerId) => {
+        const { decryptDmTextV2 } = await import('/js/crypto/messages/message-crypto.js');
+        const res = await fetch(`/api/dm/messages/${peerId}/recent`, { headers: { Authorization: `Bearer ${localStorage.getItem(`token::${location.origin}`)}` } });
+        const data = await res.json();
+        const list = Array.isArray(data) ? data : (data.messages || []);
+        const out = [];
+        for (const m of list) {
+            try {
+                out.push(await decryptDmTextV2(JSON.parse(m.content), peerId, { replyToId: m.reply_to_id || 0, rowId: m.id }));
+            } catch (e) {
+                out.push(`refused:${e.code || e.name}`);
+            }
+        }
+        return out;
+    }, aliceId);
+}
 after(async () => { await browser?.close().catch(() => {}); await srv?.stop(); cleanupTmp(); assertFixtureUntouched(); });
 
 const row = (sql, ...a) => { const d = new Database(dbPath, { readonly: true }); try { return d.prepare(sql).get(...a); } finally { d.close(); } };
@@ -102,17 +155,11 @@ test('legacy account: real login form -> background migration, key pair and DM h
     assert.equal(id.salt, u.kdf_salt);
     assert.equal(unwrapIdentityV2({ encryptedPrivateKey: id.encrypted_private_key, iv: id.iv, salt: id.salt, kdfParams: JSON.parse(id.kdf_params) }, pw), META.private_keys_pkcs8.bob);
 
-    // 3. the DM written by the BASE code before the migration still decrypts in the browser
-    const plain = await page.evaluate(async (alice) => {
-        const { decryptMessage } = await import('/js/crypto/messages/decrypt.js');
-        const res = await fetch(`/api/dm/messages/${alice}/recent`, { headers: { Authorization: `Bearer ${localStorage.getItem(`token::${location.origin}`)}` } });
-        const data = await res.json();
-        const list = Array.isArray(data) ? data : (data.messages || []);
-        const out = [];
-        for (const m of list) out.push(await decryptMessage(JSON.parse(m.content), alice));
-        return out;
-    }, META.ids.alice);
-    assert.ok(plain.includes(META.dm.plaintext), `DM history must still decrypt, got ${JSON.stringify(plain)}`);
+    // 3. a v2 DM sealed to the fixture's bob public key before the migration still decrypts,
+    //    and the fixture's legacy v1 row is refused rather than rendered as a message
+    const plain = await readDmHistory(page, META.ids.alice);
+    assert.ok(plain.includes(V2_DM_PLAINTEXT), `v2 DM history must still decrypt, got ${JSON.stringify(plain)}`);
+    assert.ok(plain.includes('refused:DM_ENVELOPE_UNSUPPORTED'), `the v1 row must be refused, got ${JSON.stringify(plain)}`);
 
     // 4. no request after the login ever contained the raw password
     const loginIdx = log.findIndex((r) => r.url.startsWith('/api/auth/login') && r.method === 'POST');
@@ -248,16 +295,9 @@ test('change password in the browser: fresh salt, same identity, DM history stil
     // the new password opens the account and the old DM history; the old one does not
     const again = await newPage();
     await uiLogin(again.page, 'bob', newPw);
-    const plain = await again.page.evaluate(async (alice) => {
-        const { decryptMessage } = await import('/js/crypto/messages/decrypt.js');
-        const res = await fetch(`/api/dm/messages/${alice}/recent`, { headers: { Authorization: `Bearer ${localStorage.getItem(`token::${location.origin}`)}` } });
-        const data = await res.json();
-        const list = Array.isArray(data) ? data : (data.messages || []);
-        const out = [];
-        for (const m of list) out.push(await decryptMessage(JSON.parse(m.content), alice));
-        return out;
-    }, META.ids.alice);
-    assert.ok(plain.includes(META.dm.plaintext));
+    const plain = await readDmHistory(again.page, META.ids.alice);
+    assert.ok(plain.includes(V2_DM_PLAINTEXT), `v2 DM history must still decrypt, got ${JSON.stringify(plain)}`);
+    assert.ok(plain.includes('refused:DM_ENVELOPE_UNSUPPORTED'), `the v1 row must be refused, got ${JSON.stringify(plain)}`);
     await again.page.close();
 
     const old = await newPage();

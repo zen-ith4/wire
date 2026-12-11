@@ -22,6 +22,21 @@ without detection: both are bound into the v2 AAD.
 - `tests/dm-v2-attachments-browser.test.mjs` — test `e3. tamper: meta recipientId rewritten -> "Attachment unavailable" only`
 - `tests/dm-v2-attachments-browser.test.mjs` — test `e4. tamper: row reply_to_id changed -> the WHOLE row renders "Unable to decrypt" (reply_to_id is in BOTH the meta and the caption AAD)`
 
+## Legacy DM envelope v1: refused end to end
+
+The v1 DM envelope had no AAD, so a server could reflect or relabel a row and it
+still decrypted. It is deleted: the server refuses a v1-shaped text envelope on
+send and edit with 400 `DM_V1_REJECTED`, refuses v1 attachment metadata and
+captions, and the browser renders a stored v1 row only as the fixed
+`Unable to decrypt` placeholder.
+
+- `controllers/dm.controller.js` — symbol `dmV1Rejected`
+- `controllers/dm.controller.js` — symbol `isDmV2EnvelopeShape`
+- `public/js/crypto/messages/message-crypto.js` — symbol `decryptDmTextV2`
+- `tests/dm-v1-refusal.test.mjs` — test `send: a v1-shaped envelope is refused with 400 DM_V1_REJECTED and nothing is stored`
+- `tests/dm-v1-refusal.test.mjs` — test `edit: a v1-shaped envelope is refused with 400 DM_V1_REJECTED and the row is unchanged`
+- `tests/dm-v1-row-browser.test.mjs` — test `a v1 row inserted straight into the database renders only the fixed placeholder`
+
 ## Group messages: sender authentication and KDM binding
 
 A group message is signed over the group, sender key id, counter, IV,

@@ -260,7 +260,7 @@ test('enforced: malformed encrypted-shape uploads are rejected', async () => {
     ['missing iv', { attachment_meta: f.attachment_meta }, goodBytes],
     ['meta not an envelope', { ...f, attachment_meta: JSON.stringify({ hello: 'world' }) }, goodBytes],
     ['meta not JSON', { ...f, attachment_meta: 'plain text' }, goodBytes],
-    ['meta too large', { ...f, attachment_meta: JSON.stringify({ encryption: { version: 1, algorithm: 'AES-GCM', iv: 'A'.repeat(16), ciphertext: 'A'.repeat(9000) } }) }, goodBytes],
+    ['meta too large', { ...f, attachment_meta: JSON.stringify({ encryption: { version: 2, algorithm: 'AES-GCM', iv: 'A'.repeat(16), ciphertext: 'A'.repeat(9000), senderFp: Buffer.alloc(32).toString('base64'), msgId: '0123456789abcdef' } }) }, goodBytes],
     ['plaintext caption', { ...f, content: 'hello in the clear' }, goodBytes],
   ];
   for (const [label, fields, bytes] of cases) {
@@ -404,7 +404,7 @@ test('UI: reply preview of an encrypted attachment is decrypted for display', as
   const replyRes = await globalThis.__nodeFetch(`${server.origin}/api/dm/messages/${bob.id}`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${bob.token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ recipient_id: alice.id, content: JSON.stringify({ encryption: { version: 1, algorithm: 'AES-GCM', iv: 'AAAAAAAAAAAAAAAA', ciphertext: 'AAAAAAAAAAAAAAAAAAAAAA==' } }), reply_to_id: sent.body.id }),
+    body: JSON.stringify({ recipient_id: alice.id, content: JSON.stringify({ encryption: { version: 2, algorithm: 'AES-GCM', iv: 'AAAAAAAAAAAAAAAA', ciphertext: 'AAAAAAAAAAAAAAAAAAAAAA==', senderFp: Buffer.alloc(32).toString('base64'), msgId: '0123456789abcdef' } }), reply_to_id: sent.body.id }),
   }).catch(() => null);
   void replyRes; // endpoint shape is not part of this test's contract
 
@@ -446,10 +446,10 @@ test('flag OFF (rollback): legacy plaintext uploads work again; encrypted upload
 // ------------------------------------------- non-attachment regression tour
 
 test('regression: DM text, reply (incl. reply to an attachment), reactions, conversation list', async () => {
-  const enc = async (sender, peer, text) => {
+  const enc = async (sender, peer, text, replyToId = 0) => {
     sender.actor.use();
     const mod = await sender.actor.importModule('crypto/messages/message-crypto.js');
-    return JSON.stringify(await mod.encryptOutgoingMessage(text, sender.id, peer.id));
+    return (await mod.encryptDmTextV2(text, sender.id, peer.id, replyToId)).content;
   };
   const post = async (user, body) => {
     const res = await globalThis.__nodeFetch(`${server.origin}/api/dm/messages`, {
@@ -462,7 +462,7 @@ test('regression: DM text, reply (incl. reply to an attachment), reactions, conv
   const dec = async (user, peer, row) => {
     user.actor.use();
     const mod = await user.actor.importModule('crypto/messages/message-crypto.js');
-    return mod.decryptIncomingMessage(JSON.parse(row.content), peer.id);
+    return mod.decryptDmTextV2(JSON.parse(row.content), peer.id, { replyToId: row.reply_to_id || 0, rowId: row.id });
   };
 
   // plain text DM, both directions
@@ -473,14 +473,14 @@ test('regression: DM text, reply (incl. reply to an attachment), reactions, conv
   assert.equal(await dec(bob, alice, t1.body), 'hello bob');
 
   // reply to the text message
-  const t2 = await post(bob, { recipient_id: alice.id, content: await enc(bob, alice, 'hi alice'), reply_to_id: t1.body.id });
+  const t2 = await post(bob, { recipient_id: alice.id, content: await enc(bob, alice, 'hi alice', t1.body.id), reply_to_id: t1.body.id });
   assert.equal(t2.status, 200);
   assert.equal(t2.body.reply_to?.id, t1.body.id);
   assert.equal(t2.body.reply_to.attachment_meta ?? null, null);
 
   // reply to an ATTACHMENT message: preview carries only the opaque envelope
   const att = await send(alice, bob, { bytes: bytesPattern(50), name: 'reply-target.pdf', mime: 'application/pdf' });
-  const t3 = await post(bob, { recipient_id: alice.id, content: await enc(bob, alice, 'nice file'), reply_to_id: att.body.id });
+  const t3 = await post(bob, { recipient_id: alice.id, content: await enc(bob, alice, 'nice file', att.body.id), reply_to_id: att.body.id });
   assert.equal(t3.status, 200);
   assert.equal(t3.body.reply_to.id, att.body.id);
   assert.equal(t3.body.reply_to.attachment_name, 'encrypted-attachment');
@@ -516,7 +516,7 @@ test('regression: DM text, reply (incl. reply to an attachment), reactions, conv
 test('regression: text-only DM edits and deletes still work', async () => {
   alice.actor.use();
   const mod = await alice.actor.importModule('crypto/messages/message-crypto.js');
-  const enc = async (text) => JSON.stringify(await mod.encryptOutgoingMessage(text, alice.id, bob.id));
+  const enc = async (text) => (await mod.encryptDmTextV2(text, alice.id, bob.id, 0)).content;
   const sent = await globalThis.__nodeFetch(`${server.origin}/api/dm/messages`, {
     method: 'POST', headers: { Authorization: `Bearer ${alice.token}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ recipient_id: bob.id, content: await enc('first') }),

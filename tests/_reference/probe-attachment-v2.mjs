@@ -27,7 +27,6 @@ async function run(name, optin) {
   const dir = tmpDir(); const dbPath = path.join(dir, 'wire.db'); fs.copyFileSync(FIXTURE_DB, dbPath);
   const { runMigrations } = await import('../../database/migrations.js');
   const d0 = new Database(dbPath); runMigrations(d0); d0.close();
-  if (optin) spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'dm-e2ee-optin.mjs'), 'bob'], { cwd: ROOT, env: { ...process.env, DB_PATH: dbPath }, encoding: 'utf8' });
   const server = await startRealServer({ work: dir, extraEnv: { DB_PATH: dbPath } });
   const fx = fs.mkdtempSync(path.join(os.tmpdir(), 'attfx-')); const file = path.join(fx, 'probe-notes.txt'); fs.writeFileSync(file, 'attachment body probe\n'.repeat(30));
   try {

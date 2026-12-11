@@ -690,10 +690,9 @@ class SetupWizard {
                     is_admin,
                     auth_scheme,
                     kdf_salt,
-                    kdf_iterations,
-                    dm_e2ee_min_version
+                    kdf_iterations
                 )
-                VALUES (?, ?, ?, ?, 1, 2, ?, ?, ?)
+                VALUES (?, ?, ?, ?, 1, 2, ?, ?)
             `);
 
             const result = stmt.run(
@@ -702,8 +701,7 @@ class SetupWizard {
                 hashedPassword,
                 emailVerified,
                 kdfSalt,
-                KDF_ITERATIONS,
-                constants.DM_E2EE_DEFAULT_MIN_VERSION
+                KDF_ITERATIONS
             );
 
             const userId =

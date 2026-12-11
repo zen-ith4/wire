@@ -115,15 +115,16 @@ WHERE name IN ('attachment_path', 'attachment_iv', 'is_voice_message', 'reply_to
 
 SELECT name, type, "notnull", dflt_value
 FROM pragma_table_info('users')
-WHERE name IN ('is_active', 'must_change_password', 'dm_e2ee_min_version',
+WHERE name IN ('is_active', 'must_change_password',
                'legacy_login_closed', 'legacy_login_closed_at');
 ```
 
-Expected: every row listed (5 columns for `users`, 5 for `direct_messages`,
+Expected: every row listed (4 columns for `users`, 5 for `direct_messages`,
 4 for `group_messages`). A missing row means production is behind `github/main`
-and must be updated **before** this deploy; the trigger-based ratchet in
-`database/migrations.js` runs at boot and would not be able to add a column the
-code reads.
+and must be updated **before** this deploy; migrations in
+`database/migrations.js` run at boot and would not be able to add a column the
+code reads. (Roadmap 05 commit 2 drops `users.dm_e2ee_min_version` at boot;
+its absence after that deploy is expected.)
 
 ## 6. Filesystem checks (not SQL — run on the server host)
 

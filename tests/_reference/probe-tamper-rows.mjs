@@ -33,7 +33,6 @@ async function runCase(name) {
   fs.copyFileSync(FIXTURE_DB, dbPath);
   const { runMigrations } = await import('../database/migrations.js');
   const d0 = new Database(dbPath); runMigrations(d0); d0.close();
-  spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'dm-e2ee-optin.mjs'), 'bob'], { cwd: ROOT, env: { ...process.env, DB_PATH: dbPath }, encoding: 'utf8' });
   const server = await startRealServer({ work: dir, extraEnv: { DB_PATH: dbPath } });
   try {
     const a = await newUserPage(); const b = await newUserPage();

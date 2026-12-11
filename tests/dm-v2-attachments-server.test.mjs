@@ -3,20 +3,13 @@
 // STEP 2A.3: real server, no browser. What the upload route now accepts and
 // refuses:
 //   - the v2 envelope shape for BOTH attachment_meta and the caption
-//   - the floor is pinned at v2: the stored dm_e2ee_min_version no longer
-//     changes what the upload route accepts
 //   - a v1 envelope in EITHER field is refused with DM_V1_REJECTED
 //   - the server never alters a stored byte
 //
-// The env default is pinned to 1 here (env var, not an edit to the app) so that
-// a recipient still stored at min 1 exists; carol is raised to 2 with one
-// UPDATE. Both must now behave identically for v2 (accepted) and v1 (refused).
+// There is no per-recipient version floor any more: every recipient is
+// treated identically (v2 accepted, v1 refused).
 
 import './dm-attachments/_env.mjs';
-
-// config/constants.js reads the default ONCE, at its first require, so this must
-// be set before anything that pulls the server in - hence the dynamic imports.
-process.env.DM_E2EE_DEFAULT_MIN_VERSION = '1';
 
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -104,12 +97,8 @@ const fileCount = () => fs.readdirSync(DM_DIR).length;
 before(async () => {
     server = await startDmServer();
     alice = await createUser(server, 'alice');
-    bob = await createUser(server, 'bob');      // min 1 (the pinned default)
+    bob = await createUser(server, 'bob');
     carol = await createUser(server, 'carol');
-    server.db.prepare('UPDATE users SET dm_e2ee_min_version = 2 WHERE id = ?').run(carol.id);
-    const mins = server.db.prepare('SELECT username, dm_e2ee_min_version FROM users WHERE id IN (?, ?) ORDER BY id')
-        .all(bob.id, carol.id);
-    assert.deepEqual(mins.map((m) => m.dm_e2ee_min_version), [1, 2]);
 });
 
 after(async () => {
@@ -119,7 +108,7 @@ after(async () => {
 
 // ---------------------------------------------------------------- accepted
 
-test('2A.3: a v2 meta AND a v2 caption are stored verbatim for a min-2 recipient', async () => {
+test('2A.3: a v2 meta AND a v2 caption are stored verbatim for a recipient', async () => {
     const meta = v2Envelope(alice.id, carol.id);
     const caption = v2Envelope(alice.id, carol.id, {}, 'fedcba9876543210');
     const before = rows();
@@ -144,7 +133,7 @@ test('2A.3: a v2 meta with NO caption is stored (the caption is optional)', asyn
 
 // ---------------------------------------------------------------- refused: the rule
 
-test('2A.3: a v2 meta for a recipient still stored at min 1 is accepted and stored verbatim', async () => {
+test('2A.3: a v2 meta is accepted and stored verbatim (second recipient)', async () => {
     const meta = v2Envelope(alice.id, bob.id);
     const before = rows();
 
@@ -155,7 +144,7 @@ test('2A.3: a v2 meta for a recipient still stored at min 1 is accepted and stor
     assert.equal(rowOf(res.body.id).attachment_meta, meta, 'the server must not alter a stored meta byte');
 });
 
-test('2A.3: a v2 caption for a recipient still stored at min 1 is accepted and stored verbatim', async () => {
+test('2A.3: a v2 caption is accepted and stored verbatim (second recipient)', async () => {
     const meta = v2Envelope(alice.id, bob.id, {}, 'aaaabbbbccccddd1');
     const caption = v2Envelope(alice.id, bob.id, {}, '1111222233334444');
     const before = rows();

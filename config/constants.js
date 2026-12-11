@@ -10,24 +10,13 @@ const {
 
 const isProduction = process.env.NODE_ENV === 'production';
 
-// DM E2EE: default floor for NEWLY REGISTERED accounts (docs/archive/e2ee-dm-hardening.md 5.1).
-// Read in ONE place. Unset -> 2. Exactly "1"/"2" accepted. Anything else is fatal.
-function getDmE2eeDefaultMinVersion() {
-  const raw = process.env.DM_E2EE_DEFAULT_MIN_VERSION;
-  if (raw === undefined) {
-    return 2;
-  }
-  if (raw === '1') {
-    return 1;
-  }
-  if (raw === '2') {
-    return 2;
-  }
-  console.error(
-    '❌ FATAL: DM_E2EE_DEFAULT_MIN_VERSION must be unset, "1", or "2" ' +
-      '(got ' + JSON.stringify(raw) + ').'
-  );
-  process.exit(1);
+// Roadmap 05 commit 2: DM_E2EE_DEFAULT_MIN_VERSION used to default the
+// per-account DM version floor (users.dm_e2ee_min_version). The floor is
+// gone — every client speaks v2 and the server refuses v1 — so the
+// variable is obsolete. An environment that still sets it must NOT fail
+// startup: log one line and ignore it.
+if (process.env.DM_E2EE_DEFAULT_MIN_VERSION !== undefined) {
+  console.warn('[config] DM_E2EE_DEFAULT_MIN_VERSION is obsolete and ignored (the DM version floor was removed)');
 }
 
 // Example secrets that shipped in .env.example are defined in
@@ -120,9 +109,6 @@ const constants = {
     process.env.ALLOWED_SUBNET || '10.10.0.0/24',
 
   JWT_SECRET: getJwtSecret(),
-
-  // Default DM E2EE floor for new accounts (docs/archive/e2ee-dm-hardening.md 5.1).
-  DM_E2EE_DEFAULT_MIN_VERSION: getDmE2eeDefaultMinVersion(),
 
   // ======================================================
   // WireGuard

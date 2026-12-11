@@ -7,7 +7,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 
 import { Database, cleanupTmp, tmpDir, FIXTURE_DB } from './credentials/_fixture.mjs';
@@ -42,12 +42,10 @@ before(async () => {
     const db0 = new Database(dbPath, { readonly: false });
     runMigrations(db0);
     db0.close();
-    const script = path.join(ROOT, 'scripts', 'dm-e2ee-optin.mjs');
-    spawnSync(process.execPath, [script, 'bob'], { cwd: ROOT, env: { ...process.env, DB_PATH: dbPath }, encoding: 'utf8' });
 
     const dirs = makeServerDirs(dir);
     const port = 39500 + Math.floor(Math.random() * 100);
-    const env = serverEnv({ dirs, port, nodeEnv: 'test', jwtSecret: 'x'.repeat(48), dmE2eeDefaultMinVersion: 2, extraEnv: { DB_PATH: dbPath, BCRYPT_ROUNDS: '4', ALLOWED_SUBNET: '127.0.0.0/8' } });
+    const env = serverEnv({ dirs, port, nodeEnv: 'test', jwtSecret: 'x'.repeat(48), extraEnv: { DB_PATH: dbPath, BCRYPT_ROUNDS: '4', ALLOWED_SUBNET: '127.0.0.0/8' } });
     const child = spawn(process.execPath, ['server.js'], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '';
     child.stdout.on('data', (d) => { out += d; });
@@ -96,19 +94,19 @@ async function unlock(username, password) {
 }
 
 // Scenario 1
-test('1. new account is 2; v1-created (fixture) is 1', async () => {
+test('1. a new account registers; the fixture account stays intact', async () => {
     const reg = await fetch(serverOrigin + '/api/auth/register', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: 'proto-new2', email: 'p2@x.invalid', password: 'Passw0rd!x' }) });
     assert.equal(reg.status, 201);
     const regBody = await reg.json();
     const uid = regBody.user?.id || regBody.id;
     const db = new Database(dbPath, { readonly: true });
-    assert.equal(db.prepare('SELECT dm_e2ee_min_version FROM users WHERE id = ?').get(uid).dm_e2ee_min_version, 2);
-    assert.equal(db.prepare('SELECT dm_e2ee_min_version FROM users WHERE id = ?').get(2).dm_e2ee_min_version, 1); // alice fixture
+    assert.ok(db.prepare('SELECT id FROM users WHERE id = ?').get(uid), 'the new account row exists');
+    assert.ok(db.prepare('SELECT id FROM users WHERE id = 2').get(), 'the alice fixture row exists');
     db.close();
 });
 
 // Scenario 4
-test('4. v2 send to a recipient still stored at min 1 accepted; v1 refused', async () => {
+test('4. v2 send accepted; v1 refused', async () => {
     let s = await restLogin('sender2', 'Passw0rd!x');
     if (!s.token) {
         await fetch(serverOrigin + '/api/auth/register', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: 'sender2', email: 's2@x.invalid', password: 'Passw0rd!x' }) });

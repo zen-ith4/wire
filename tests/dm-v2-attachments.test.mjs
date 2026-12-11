@@ -7,21 +7,17 @@
 // What is pinned here:
 //   - the seam: the REAL prepare function's output is accepted by the REAL
 //     server, and the REAL receive path opens what came back
-//   - no version selection any more: a peer still stored at min 1 and a peer
-//     stored at min 2 both get v2 for BOTH meta and caption
+//   - no version selection any more: every peer gets v2 for BOTH meta and caption
 //   - the peer-key gate runs BEFORE the file is read or encoded
 //   - a v2 caption over the server's 2000-char cap is refused client-side
 //   - a text envelope can never be opened as attachment meta, or the reverse
 //   - decryptDmTextV2 refuses a non-v2 payload before any key work
 //   - nothing imports the deleted encryptAttachmentForDm/decryptAttachmentForDm
 //
-// The registration default is pinned to 1 with an env var (not an app edit) so
-// bob is still stored at min 1; carol is raised to 2 with one UPDATE. The
-// stored value must not change the wire version any more.
+// There is no per-recipient version floor any more, so nothing can select
+// v1 for one peer and v2 for another.
 
 import './dm-attachments/_env.mjs';
-
-process.env.DM_E2EE_DEFAULT_MIN_VERSION = '1';
 
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -96,10 +92,9 @@ const stored = (id) => server.db.prepare(
 
 before(async () => {
     server = await startDmServer();
-    alice = await createUser(server, 'alice');   // min 1
-    bob = await createUser(server, 'bob');       // min 1
+    alice = await createUser(server, 'alice');
+    bob = await createUser(server, 'bob');
     carol = await createUser(server, 'carol');
-    server.db.prepare('UPDATE users SET dm_e2ee_min_version = 2 WHERE id = ?').run(carol.id);
 });
 
 after(async () => {
@@ -129,20 +124,20 @@ test('2A.4 seam: the real prepare output is accepted by the real server and the 
 
 // ---------------------------------------------------------------- no version choice: v2 for everyone
 
-test('2A.4: a peer still stored at min 1 gets v2 meta and v2 caption', async () => {
+test('2A.4: a peer gets v2 meta and v2 caption', async () => {
     const sent = await send(alice, bob, { bytes: bytesPattern(64, 9), name: 'legacy.bin', caption: 'legacy caption' });
     assert.equal(sent.status, 200, JSON.stringify(sent.body));
 
     const row = stored(sent.body.id);
     const meta = JSON.parse(row.attachment_meta);
-    assert.equal(meta.encryption.version, 2, 'a stored dm_e2ee_min_version of 1 must not select v1 any more');
+    assert.equal(meta.encryption.version, 2, 'the client must not select v1 any more');
     assert.equal(typeof meta.encryption.senderFp, 'string');
     assert.match(meta.encryption.msgId, /^[0-9a-f]{16}$/);
     assert.equal(JSON.parse(row.content).encryption.version, 2);
     assert.notEqual(meta.encryption.iv, JSON.parse(row.content).encryption.iv);
 });
 
-test('2A.4: a min-2 peer gets v2 meta and v2 caption', async () => {
+test('2A.4: another peer gets v2 meta and v2 caption', async () => {
     const sent = await send(alice, carol, { bytes: bytesPattern(64, 10), name: 'modern.bin', caption: 'modern caption' });
     assert.equal(sent.status, 200, JSON.stringify(sent.body));
 

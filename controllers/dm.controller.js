@@ -187,8 +187,8 @@ function isVoiceMessageFlag(rawValue, mime) {
 // The client encrypts the file (STREAM AES-256-GCM, see
 // public/js/crypto/messages/attachment-stream.js) BEFORE upload. The
 // per-file key, name, real mime, size, dimensions and voice flag travel
-// only inside `attachment_meta`, an opaque envelope encrypted under the
-// DM session key. The server therefore never inspects, sniffs, labels
+// only inside `attachment_meta`, an opaque v2 envelope encrypted under the
+// DM directional key. The server therefore never inspects, sniffs, labels
 // or renders the file: it stores bytes and serves bytes.
 //
 // What the server DOES check is the *shape* of the upload, so an honest

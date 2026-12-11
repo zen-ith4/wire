@@ -760,6 +760,15 @@ export function createMessageThread(config) {
 
         if (cache.atBottom || isOwn) {
             if (isOwn) {
+                // Pin synchronously AND re-measure on the second frame.
+                // The swap replaces a 5-line-clamped pending preview with
+                // the full confirmed bubble, which is usually taller:
+                // waiting two frames to pin left ~75px of the new message
+                // below the fold for a frame before snapping — an
+                // un-pinned intermediate frame on every optimistic swap.
+                // The second-frame pass still catches the composer's
+                // post-send shrink (see the note above pinToBottom).
+                pinToBottom();
                 requestAnimationFrame(() => {
                     requestAnimationFrame(pinToBottom);
                 });

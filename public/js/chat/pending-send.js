@@ -19,7 +19,7 @@
 // simply disappears with its container: the message itself still went
 // out and reopens in the conversation from the server's copy.
 
-import { escapeHtml, escapeHtmlAttr, formatBytes } from '../core/utils.js';
+import { escapeHtml, escapeHtmlAttr, formatBytes, linkifyHtml } from '../core/utils.js';
 import { formatTime, formatFullDateTime } from './dm-layout.js';
 import { ICONS } from '../icons.js';
 import { avatarHtml } from '../ui/avatar.js';
@@ -156,8 +156,16 @@ function previewContentHtml(preview) {
   const parts = [];
 
   if (text) {
+    // Same content pipeline as the confirmed bubble (linkifyHtml, the
+    // short-message branch of message-body.js) inside a dir=auto
+    // bubble, so the optimistic preview does not morph into a
+    // different-looking message when the server confirmation swaps the
+    // row: a URL is a link from the first paint, RTL text carries its
+    // direction immediately. Drafts over LONG_MESSAGE_THRESHOLD (600
+    // chars) stay a plain preview here and become a text card on
+    // confirmation, exactly like the composer's own preview does.
     parts.push(
-      `<div class="chat-bubble pending-send-preview">${escapeHtml(text)}</div>`
+      `<div class="chat-bubble pending-send-preview" dir="auto">${linkifyHtml(text)}</div>`
     );
   }
 

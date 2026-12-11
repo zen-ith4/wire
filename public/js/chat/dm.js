@@ -3241,32 +3241,37 @@ export async function addDmMessage(msg, opts = {}) {
     const wasAtBottom = dmEntry ? dmEntry.atBottom : true;
 
     if (isOwnMessage) {
-      // One's own message always lands at the bottom — but for
+      const pinDmToBottom = () => {
+        if (
+          dmEntry !== entry ||
+          !container.isConnected ||
+          !container.querySelector(
+            `.chat-msg[data-msg-id="${msg.id}"]`
+          )
+        ) {
+          return;
+        }
+
+        container.scrollTop = container.scrollHeight;
+        dmEntry.atBottom = true;
+        refreshJumpToLatestButton();
+      };
+
+      // One's own message always lands at the bottom — pin synchronously
+      // so the optimistic swap (a clamped pending preview replaced by the
+      // full-height confirmed bubble) never shows an un-pinned
+      // intermediate frame, then re-measure on the second frame: for
       // attachments and voice the composer clears its staged chips and
       // input AFTER onMessage() resolves (composer.js sendOnce), so the
       // composer shrinks and this container grows a beat after the
       // message is appended. A scroll measured in this frame is stale by
-      // exactly that much and the sent message ends up short of the fold.
-      // Re-measure on the second frame, once that settle has landed;
-      // by then the scroll handler has also settled the atBottom flag
-      // for any scrolling the user did meanwhile, and an own message is
-      // still scrolled to the bottom regardless (the user sent it).
+      // exactly that much; by the second frame that settle has landed,
+      // and the scroll handler has settled the atBottom flag for any
+      // scrolling the user did meanwhile. An own message is still
+      // scrolled to the bottom regardless (the user sent it).
+      pinDmToBottom();
       requestAnimationFrame(() => {
-        requestAnimationFrame(() => {
-          if (
-            dmEntry !== entry ||
-            !container.isConnected ||
-            !container.querySelector(
-              `.chat-msg[data-msg-id="${msg.id}"]`
-            )
-          ) {
-            return;
-          }
-
-          container.scrollTop = container.scrollHeight;
-          dmEntry.atBottom = true;
-          refreshJumpToLatestButton();
-        });
+        requestAnimationFrame(pinDmToBottom);
       });
     } else if (wasAtBottom) {
       container.scrollTop = container.scrollHeight;

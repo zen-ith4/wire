@@ -560,6 +560,7 @@ function paintGroupList() {
             ${emptyState(ICONS.empty, 'Couldn’t load groups', escapeHtml(groupsLoadError))}
             <div class="grp-empty-actions"><button type="button" class="btn btn-primary btn-sm" data-action="group-reload">Try again</button></div>
         `;
+        list._wireHtml = null;
         return;
     }
 
@@ -573,6 +574,7 @@ function paintGroupList() {
             )}
             <div class="grp-empty-actions"><button type="button" class="btn btn-primary btn-sm" data-action="group-new">New group</button></div>
         `;
+        list._wireHtml = null;
         return;
     }
 
@@ -582,11 +584,12 @@ function paintGroupList() {
     if (shown.length === 0) {
         setListbox(false);
         list.innerHTML = emptyState(ICONS.search, 'No matches', `No group found for “${escapeHtml(q)}”`);
+        list._wireHtml = null;
         return;
     }
 
     setListbox(true);
-    list.innerHTML = shown
+    const html = shown
         .map((g) => {
             const last = groupLastMessage(g.id);
             const preview = last
@@ -604,6 +607,14 @@ function paintGroupList() {
         `;
         })
         .join('');
+
+    // A refresh that produced identical rows must not touch the DOM
+    // (no flicker, no lost hover/scroll/focus state) — the list repaints
+    // on every confirmed send and every socket echo, so most of these
+    // calls change nothing. Same guard as dm.js's renderConvListRows.
+    if (list._wireHtml === html) return;
+    list._wireHtml = html;
+    list.innerHTML = html;
 
     list.querySelectorAll('.group-row').forEach((row) => {
         row.addEventListener('click', () => openGroup(Number(row.dataset.groupId)));
@@ -977,10 +988,20 @@ function renderActiveGroupShell(group) {
                     ? groupThreads.get(group.id)
                     : null;
             if (thread) {
-                thread.resolvePendingSend(pendingKey, message);
+                // The list preview must show the sender's own message the
+                // moment it lands, not only when the socket echo arrives
+                // later: resolvePendingSend puts the confirmed message in
+                // the thread cache, and paintGroupList reads that cache
+                // (groupLastMessage). Without this the sidebar can stay
+                // stale on the previous message for however long the echo
+                // takes.
+                void thread.resolvePendingSend(pendingKey, message).then(() => {
+                    if (document.getElementById('group-list')) paintGroupList();
+                });
             } else {
                 // No placeholder for this send (the thread was closed
-                // while it was in flight): the socket echo takes over.
+                // while it was in flight): the socket echo takes over
+                // (and refreshes the preview via addGroupMessage).
                 addGroupMessage(message);
             }
         },

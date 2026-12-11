@@ -68,6 +68,9 @@ captions, and the browser renders a stored v1 row only as the fixed
 - `tests/dm-v1-refusal.test.mjs` — test `send: a v1-shaped envelope is refused with 400 DM_V1_REJECTED and nothing is stored`
 - `tests/dm-v1-refusal.test.mjs` — test `edit: a v1-shaped envelope is refused with 400 DM_V1_REJECTED and the row is unchanged`
 - `tests/dm-v1-row-browser.test.mjs` — test `a v1 row inserted straight into the database renders only the fixed placeholder`
+- `database/migrations.js` — symbol `dropDmE2eeMinVersionColumn`
+- `database/backup.js` — symbol `backupBeforeDmMinVersionDrop`
+- `tests/database/dm-min-version-drop.test.mjs` — test `(c) previous-schema database: backup first, then column and triggers dropped, rows intact`
 
 ## Group messages: sender authentication and KDM binding
 

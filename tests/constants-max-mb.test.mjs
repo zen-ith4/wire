@@ -1,5 +1,5 @@
 // C5: config/constants.js validates every *_MAX_MB as a finite positive number,
-// else uses the default. Same style as getDmE2eeDefaultMinVersion.
+// else uses the default.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

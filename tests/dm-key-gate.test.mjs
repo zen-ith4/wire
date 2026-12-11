@@ -108,7 +108,7 @@ function answerIdentityKey(id) {
     const queue = server.scripted.get(id);
     const answer = queue?.length ? queue.shift() : server.keys.get(id);
     if (!answer) throw new Error('Identity key not found');
-    return { publicKey: answer, dmE2eeMinVersion: 2 };
+    return { publicKey: answer };
 }
 
 let currentUser = { id: ALICE };

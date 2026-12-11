@@ -9,7 +9,7 @@
 // is why these paths stayed open while their tests were green.
 //
 // Real: keys/peer-keys.js, keys/peer-key-gate.js, keys/peer-trust.js, keys/session.js,
-// messages/dm-v2.js, dm-v2-wire.js, message-crypto.js, encrypt.js, decrypt.js,
+// messages/dm-v2.js, dm-v2-wire.js, message-crypto.js,
 // media/attachment-e2ee.js, chat/dm-key-trust.js, and real WebCrypto. Only the app
 // singletons and HTTP are replaced, and HTTP is the hostile server double below.
 //
@@ -168,7 +168,6 @@ mock.module(js('core/api.js'), {
 const trust = await import(js('crypto/keys/peer-trust.js'));
 const gate = await import(js('crypto/keys/peer-key-gate.js'));
 const session = await import(js('crypto/keys/session.js'));
-const { deriveSessionKeyFromPeer } = await import(js('crypto/keys/key-derivation.js'));
 const v2 = await import(js('crypto/messages/dm-v2.js'));
 const wire = await import(js('crypto/messages/dm-v2-wire.js'));
 const messageCrypto = await import(js('crypto/messages/message-crypto.js'));
@@ -209,54 +208,17 @@ async function rowFrom(fromId, sender, plaintext) {
     return envelope;
 }
 
-const open = (envelope, peerId) => wire.openDmV2Envelope({
+const open = (envelope, peerId, rowId = nextRowId++) => wire.openDmV2Envelope({
     payload: envelope,
     peerId,
     ownUserId: ALICE,
-    rowId: nextRowId++,
+    rowId,
 });
 
 /** Can `recipient` open a v2 envelope Alice sent to `recipientId`? */
 async function peerOpens(envelope, recipientId, recipient) {
     const key = await v2.deriveDmV2Key(ALICE, recipientId, recipient.priv, alice.pub);
     return v2.decryptDmV2({ envelope, senderKeyFp: await fp(alice), key });
-}
-
-/** The v1 session key a person shares with Alice. */
-const v1KeyWithAlice = (keys) => deriveSessionKeyFromPeer(keys.priv, alice.pub);
-
-function ivBytes(payload) {
-    return Buffer.from(payload.iv ?? payload.encryption.iv, 'base64');
-}
-
-async function v1Open(payload, keys) {
-    const ciphertext = Buffer.from(payload.encryption.ciphertext, 'base64');
-    const plain = await crypto.subtle.decrypt(
-        { name: 'AES-GCM', iv: ivBytes(payload) },
-        await v1KeyWithAlice(keys),
-        ciphertext
-    );
-    return new TextDecoder().decode(plain);
-}
-
-/** A v1 row `sender` really sealed to Alice under `fromId`. */
-async function v1RowFrom(fromId, sender, plaintext) {
-    const iv = crypto.getRandomValues(new Uint8Array(12));
-    const ciphertext = await crypto.subtle.encrypt(
-        { name: 'AES-GCM', iv },
-        await v1KeyWithAlice(sender),
-        new TextEncoder().encode(plaintext)
-    );
-    return {
-        encryption: {
-            version: 1,
-            algorithm: 'AES-GCM',
-            iv: b64(iv),
-            ciphertext: b64(new Uint8Array(ciphertext)),
-        },
-        senderId: fromId,
-        recipientId: ALICE,
-    };
 }
 
 beforeEach(() => {
@@ -501,51 +463,33 @@ test('attachments: a key that changes after the early check is refused at the po
     server.scripted.delete(peer.id);
 });
 
-/* ---------------------------------------------------------------- v1 */
+/* ---------------------------------------------------------------- rotation after accept */
 
-test('v1: the session key comes from the pin, so a substituted key reaches neither side', async () => {
+test('v2: an old row still opens after a rotation is accepted, and later sends go to the new key', async () => {
     const peer = await pinnedPeer();
-
-    server.keys.set(peer.id, mallory.b64);
-    session.clearSessionKeys();
-
-    const sent = await messageCrypto.encryptOutgoingMessage('v1 secret', ALICE, peer.id);
-    assert.equal(await v1Open(sent, peer.keys), 'v1 secret');
-    await assert.rejects(() => v1Open(sent, mallory), 'the server must not be able to open it');
-
-    // Positive control, then the forgery. The row is sealed with Alice's real key on
-    // the far side, so only the choice of key could let it through.
-    const genuine = await v1RowFrom(peer.id, peer.keys, 'genuine v1');
-    assert.equal(await messageCrypto.decryptIncomingMessage(genuine, peer.id), 'genuine v1');
-
-    server.historyCurrent.set(peer.id, mallory.b64);
-    server.retired.set(peer.id, [mallory.b64]);
-    await assert.rejects(
-        async () => messageCrypto.decryptIncomingMessage(await v1RowFrom(peer.id, mallory, 'forged'), peer.id),
-        /Message authentication failed/
-    );
-});
-
-test('v1: reading an old row neither redirects later sends nor breaks new rows', async () => {
-    const peer = await pinnedPeer();
-    const oldRow = await v1RowFrom(peer.id, peer.keys, 'from the old key');
+    const oldRow = await rowFrom(peer.id, peer.keys, 'from the old key');
+    const oldRowId = nextRowId++;
 
     const rotated = await person();
     server.keys.set(peer.id, rotated.b64);
     server.retired.set(peer.id, [peer.keys.b64]);
     await trust.acceptPeerKey(peer.id, rotated.b64, CTX);
-    session.removeSessionKey(peer.id);
 
-    // Through the retired-key fallback, which used to replace the session key.
-    assert.equal(await messageCrypto.decryptIncomingMessage(oldRow, peer.id), 'from the old key');
+    // The pre-rotation row was sealed to the now-retired key; the pin still
+    // holds that key, so it opens after the new one is accepted.
+    assert.equal((await open(oldRow, peer.id, oldRowId)).plaintext, 'from the old key');
 
-    const sent = await messageCrypto.encryptOutgoingMessage('after reading history', ALICE, peer.id);
-    assert.equal(await v1Open(sent, rotated), 'after reading history', 'sends must go to the current key');
-    await assert.rejects(() => v1Open(sent, peer.keys), 'sends must not go to the retired key');
+    // Reading it does not redirect later sends: a new send is sealed to the
+    // accepted current key and to nobody else.
+    const sent = await messageCrypto.encryptDmTextV2('after reading history', ALICE, peer.id);
+    assert.equal(sent.version, 2);
+    const envelope = JSON.parse(sent.content);
+    assert.equal(await peerOpens(envelope, peer.id, rotated), 'after reading history', 'sends must go to the current key');
+    await assert.rejects(() => peerOpens(envelope, peer.id, peer.keys), 'sends must not go to the retired key');
 
-    const newRow = await v1RowFrom(peer.id, rotated, 'from the new key');
-    assert.equal(await messageCrypto.decryptIncomingMessage(newRow, peer.id), 'from the new key');
-    assert.equal(await messageCrypto.decryptIncomingMessage(oldRow, peer.id), 'from the old key');
+    const newRow = await rowFrom(peer.id, rotated, 'from the new key');
+    assert.equal((await open(newRow, peer.id)).plaintext, 'from the new key');
+    assert.equal((await open(oldRow, peer.id, oldRowId)).plaintext, 'from the old key');
 });
 
 /* ---------------------------------------------------------------- first contact */
@@ -573,17 +517,11 @@ test('first contact: verifying removes the planted key as a way to forge message
     assert.equal(beforeVerifying.plaintext, 'unverified contact');
 
     await trust.markPeerVerified(peer.id, CTX);
-    session.removeSessionKey(peer.id);
 
     await assert.rejects(
         async () => open(await rowFrom(peer.id, mallory, 'verified contact'), peer.id),
         (e) => e?.code === 'DM_V2_NO_SENDER_KEY'
     );
-    await assert.rejects(
-        async () => messageCrypto.decryptIncomingMessage(await v1RowFrom(peer.id, mallory, 'forged'), peer.id),
-        /Message authentication failed/
-    );
-
     // Positive control: the key the user actually verified still works.
     const genuine = await open(await rowFrom(peer.id, peer.keys, 'verified key'), peer.id);
     assert.equal(genuine.plaintext, 'verified key');
@@ -662,17 +600,21 @@ test('accepting with nothing pending changes nothing', async () => {
     assert.deepEqual(await trust.getPeerPin(peer.id, CTX), before);
 });
 
-test('accepting clears keys derived before the pin moved', async () => {
+test('accepting a key moves later sends to the accepted key', async () => {
     const peer = await pinnedPeer();
-    await messageCrypto.encryptOutgoingMessage('primes the session cache', ALICE, peer.id);
+    const before = await messageCrypto.encryptDmTextV2('before the pin moved', ALICE, peer.id);
+    assert.equal(await peerOpens(JSON.parse(before.content), peer.id, peer.keys), 'before the pin moved');
 
     const rotated = await person();
     server.keys.set(peer.id, rotated.b64);
     await keyTrust.resolveTrust(peer.id);
     await keyTrust.acceptNewKey(peer.id);
 
-    const sent = await messageCrypto.encryptOutgoingMessage('to the new key', ALICE, peer.id);
-    assert.equal(await v1Open(sent, rotated), 'to the new key');
+    const sent = await messageCrypto.encryptDmTextV2('to the new key', ALICE, peer.id);
+    assert.equal(sent.version, 2);
+    const envelope = JSON.parse(sent.content);
+    assert.equal(await peerOpens(envelope, peer.id, rotated), 'to the new key');
+    await assert.rejects(() => peerOpens(envelope, peer.id, peer.keys), 'the previous key must not keep receiving sends after accept');
 });
 
 /* ---------------------------------------------------------------- pins an older version saved */
@@ -723,8 +665,6 @@ test('old pin, really verified: a key the server listed at first contact opens n
     assert.equal(genuine.plaintext, 'real', 'control: the real key still opens');
 
     await assert.rejects(async () => open(await rowFrom(peer.id, planted, 'forged'), peer.id), noSenderKey);
-    await assert.rejects(async () => messageCrypto.decryptIncomingMessage(await v1RowFrom(peer.id, planted, 'forged'), peer.id));
-
     const retired = await trust.mayTryRetiredKey(peer.id, planted.b64, CTX);
     assert.equal(retired.allowed, false);
 });

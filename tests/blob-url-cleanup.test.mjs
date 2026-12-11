@@ -96,7 +96,6 @@ mock.module(jsPath('core/server.js'), {
 
 mock.module(jsPath('crypto/messages/attachment-crypto.js'), {
     namedExports: {
-        decryptAttachmentForDm: async (peerId, buf) => new Uint8Array(buf),
         computeImageDimensions: async () => null,
     },
 });

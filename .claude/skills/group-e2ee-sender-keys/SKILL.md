@@ -55,7 +55,7 @@ The server is assumed to be an **active adversary** against confidentiality and 
 
 **KDM wrapping and distribution**
 13. **KDM AAD**: `encodeFields("group-kdm-v2", groupId, fromUserId, toUserId, epoch, version)`. The senderKeyId is not in it (it is derived after unwrap; including it would be circular).
-14. **Domain separation everywhere.** DM v1 `Wire-E2EE-v1`; DM v2 directional `Wire-E2EE-DM-v2-a2b` / `-b2a`; group KDM wrap `Wire-E2EE-Group-KDM-v2`; local at-rest wrap `Wire-E2EE-Group-SenderKeyWrap-v1`. Never derive two purposes from the same (secret, salt, info). Group KDM keys must not equal DM keys.
+14. **Domain separation everywhere.** DM v2 directional `Wire-E2EE-DM-v2-a2b` / `-b2a` (the DM v1 envelope and its `Wire-E2EE-v1` session key are deleted); group KDM wrap `Wire-E2EE-Group-KDM-v2`; local at-rest wrap `Wire-E2EE-Group-SenderKeyWrap-v1`. Never derive two purposes from the same (secret, salt, info). Group KDM keys must not equal DM keys.
 15. **Self-KDM**: the sender is just another recipient. No special-casing in the fan-out, so a second tab or device can decrypt your own messages. For your own user id, use the *local* identity public key, never the server's.
 16. **Persist new keys only after the server confirmed the KDM batch (201)** (`deferPersist`, commit/discard). This replaces the old "delete the key if the POST fails": nothing is on disk until the POST succeeded, so a crash mid-POST leaves nothing half-distributed. If the process dies between 201 and persist, the next send mints another key (harmless: ids are per key).
 17. **Drop a superseded own private signing key only after** the new key is durably stored, the POST returned 201, under the sender-key lock. Old rows keep root and public key so history still verifies.

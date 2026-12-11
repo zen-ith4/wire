@@ -3,14 +3,14 @@
 // STEP 2A.3: real server, no browser. What the upload route now accepts and
 // refuses:
 //   - the v2 envelope shape for BOTH attachment_meta and the caption
-//   - the text rule (v2 to a recipient below dm_e2ee_min_version 2) applied to
-//     BOTH fields, with the same message as text
-//   - v1 still accepted for everyone
+//   - the floor is pinned at v2: the stored dm_e2ee_min_version no longer
+//     changes what the upload route accepts
+//   - a v1 envelope in EITHER field is refused with DM_V1_REJECTED
 //   - the server never alters a stored byte
 //
 // The env default is pinned to 1 here (env var, not an edit to the app) so that
-// a min-1 recipient exists to test the refusal against; carol is raised to 2
-// with one UPDATE, which the ratchet triggers allow (they only refuse lowering).
+// a recipient still stored at min 1 exists; carol is raised to 2 with one
+// UPDATE. Both must now behave identically for v2 (accepted) and v1 (refused).
 
 import './dm-attachments/_env.mjs';
 
@@ -144,33 +144,30 @@ test('2A.3: a v2 meta with NO caption is stored (the caption is optional)', asyn
 
 // ---------------------------------------------------------------- refused: the rule
 
-test('2A.3: a v2 meta for a min-1 recipient is refused, nothing stored, upload removed', async () => {
+test('2A.3: a v2 meta for a recipient still stored at min 1 is accepted and stored verbatim', async () => {
     const meta = v2Envelope(alice.id, bob.id);
     const before = rows();
-    const filesBefore = fileCount();
 
     const res = await upload(bob, { attachment_meta: meta });
-    assert.equal(res.status, 400);
-    assert.match(res.body.error, /not enabled for DM v2/i);
+    assert.equal(res.status, 200, JSON.stringify(res.body));
 
-    assert.equal(rows(), before, 'nothing may be stored');
-    // the server unlinks the refused upload just after answering: let it settle
-    const deadline = Date.now() + 3000;
-    while (fileCount() !== filesBefore && Date.now() < deadline) {
-        await new Promise((r) => setTimeout(r, 25));
-    }
-    assert.equal(fileCount(), filesBefore, 'the refused upload must leave no file behind');
+    assert.equal(rows(), before + 1);
+    assert.equal(rowOf(res.body.id).attachment_meta, meta, 'the server must not alter a stored meta byte');
 });
 
-test('2A.3: a v2 CAPTION only (v1 meta) for a min-1 recipient is refused too', async () => {
-    const meta = v1Envelope('{"name":"a.png"}');
+test('2A.3: a v2 caption for a recipient still stored at min 1 is accepted and stored verbatim', async () => {
+    const meta = v2Envelope(alice.id, bob.id, {}, 'aaaabbbbccccddd1');
     const caption = v2Envelope(alice.id, bob.id, {}, '1111222233334444');
     const before = rows();
 
     const res = await upload(bob, { attachment_meta: meta, content: caption });
-    assert.equal(res.status, 400);
-    assert.match(res.body.error, /not enabled for DM v2/i, 'the caption must carry the same rule as the meta');
-    assert.equal(rows(), before, 'nothing may be stored');
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+
+    assert.equal(rows(), before + 1);
+    const row = rowOf(res.body.id);
+    assert.equal(row.attachment_meta, meta);
+    assert.equal(row.content, caption, 'the server must not alter a stored caption byte');
+    assert.equal(JSON.parse(row.content).encryption.version, 2);
 });
 
 // ---------------------------------------------------------------- refused: the shape
@@ -193,7 +190,7 @@ test('2A.3: malformed v2 shapes are refused (bad iv, missing senderFp, missing m
     // Same for the caption slot: the v2 shape check applies to both fields.
     const capBefore = rows();
     const capRes = await upload(carol, {
-        attachment_meta: v1Envelope('{"name":"a.png"}'),
+        attachment_meta: v2Envelope(alice.id, carol.id, {}, '5555666677778880'),
         content: v2Envelope(alice.id, carol.id, { version: 3 }, '5555666677778888')
     });
     assert.equal(capRes.status, 400);
@@ -203,17 +200,32 @@ test('2A.3: malformed v2 shapes are refused (bad iv, missing senderFp, missing m
 
 // ---------------------------------------------------------------- unchanged
 
-test('2A.3: v1 meta + v1 caption are accepted for everyone (min 1 and min 2)', async () => {
+test('2A.3: v1 in either field is refused for everyone with DM_V1_REJECTED, nothing stored, upload removed', async () => {
+    const expected = {
+        error: 'This message uses the legacy DM encryption format (v1), which is no longer accepted',
+        code: 'DM_V1_REJECTED',
+    };
+    const cases = [
+        ['v1 meta + v1 caption', () => ({ attachment_meta: v1Envelope('{"name":"legacy.png"}'), content: v1Envelope('legacy caption') })],
+        ['v2 meta + v1 caption', (peer) => ({ attachment_meta: v2Envelope(alice.id, peer.id), content: v1Envelope('legacy caption') })],
+        ['v1 meta + v2 caption', (peer) => ({ attachment_meta: v1Envelope('{"name":"legacy.png"}'), content: v2Envelope(alice.id, peer.id, {}, '2222333344445555') })],
+    ];
+
     for (const peer of [bob, carol]) {
-        const meta = v1Envelope('{"name":"legacy.png"}');
-        const caption = v1Envelope('legacy caption');
-        const before = rows();
-        const res = await upload(peer, { attachment_meta: meta, content: caption });
-        assert.equal(res.status, 200, `${peer.name}: ${JSON.stringify(res.body)}`);
-        assert.equal(rows(), before + 1);
-        const row = rowOf(res.body.id);
-        assert.equal(row.attachment_meta, meta, `${peer.name}: the v1 meta byte must be unchanged`);
-        assert.equal(row.content, caption, `${peer.name}: the v1 caption byte must be unchanged`);
+        for (const [label, makeFields] of cases) {
+            const before = rows();
+            const filesBefore = fileCount();
+            const res = await upload(peer, makeFields(peer));
+            assert.equal(res.status, 400, `${peer.name} ${label}: ${JSON.stringify(res.body)}`);
+            assert.deepEqual(res.body, expected, `${peer.name} ${label}: wrong error body`);
+            assert.equal(rows(), before, `${peer.name} ${label}: nothing may be stored`);
+
+            const deadline = Date.now() + 3000;
+            while (fileCount() !== filesBefore && Date.now() < deadline) {
+                await new Promise((r) => setTimeout(r, 25));
+            }
+            assert.equal(fileCount(), filesBefore, `${peer.name} ${label}: the refused upload must leave no file behind`);
+        }
     }
 });
 
@@ -234,14 +246,11 @@ test('2A.3: the recipient can read the row back through the normal history route
 // ---------------------------------------------------------------- R2: content cap
 //
 // The cap rejects, it never truncates. Every 413 here uses the same shared
-// constant (config/dm-stream.js) and code. The v2-to-a-min-1-recipient case
-// proves the length check runs BEFORE dmV2RuleViolation: that rule would answer
-// 400, so a 413 can only mean the cap was checked first.
+// constant (config/dm-stream.js) and code.
 
-test('R2: an over-cap text DM is refused with 413 before the v2 rule, nothing stored', async () => {
+test('R2: an over-cap text DM is refused with 413, nothing stored', async () => {
     const before = rows();
-    // A well-formed v2 envelope, but addressed to bob (min 1): the v2 policy
-    // would refuse it with 400 if it ran first.
+    // A well-formed v2 envelope addressed to bob.
     const content = v2Envelope(alice.id, bob.id, {
         ciphertext: Buffer.alloc(1600, 9).toString('base64'),
     });
@@ -259,7 +268,7 @@ test('R2: an over-cap text DM is refused with 413 before the v2 rule, nothing st
 });
 
 test('R2: an over-cap edit is refused with 413 and leaves the stored row unchanged', async () => {
-    const original = v1Envelope('short v1 text');
+    const original = v2Envelope(alice.id, bob.id, {}, '3333444455556666');
     const sent = await dmJson(alice, 'POST', '/api/dm/messages', {
         recipient_id: bob.id,
         content: original,

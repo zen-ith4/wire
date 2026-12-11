@@ -109,7 +109,7 @@ test('identity-key response carries dmE2eeMinVersion', async () => {
     assert.equal(r.body.dmE2eeMinVersion, 1);
 });
 
-test('server rule: v2 for a min-1 recipient is rejected on send', async () => {
+test('server rule: v2 for a recipient still stored at min 1 is accepted and stored verbatim', async () => {
     const login = await srv.call('POST', '/api/auth/login', { body: { username: 'sender1', password: 'Passw0rd!x' } });
     let token = login.body?.token;
     if (!token) {
@@ -117,12 +117,13 @@ test('server rule: v2 for a min-1 recipient is rejected on send', async () => {
         const l2 = await srv.call('POST', '/api/auth/login', { body: { username: 'sender1', password: 'Passw0rd!x' } });
         token = l2.body.token;
     }
-    const r = await srv.call('POST', '/api/dm/messages', { token, body: { recipient_id: ALICE, content: v2Envelope(2, ALICE) } });
-    assert.equal(r.status, 400);
-    assert.match(r.body.error, /not enabled for DM v2/i);
+    const env = v2Envelope(2, ALICE);
+    const r = await srv.call('POST', '/api/dm/messages', { token, body: { recipient_id: ALICE, content: env } });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.content, env, 'the floor is pinned at v2: a stored 1 no longer changes what is accepted');
 });
 
-test('server rule: v2 for a min-1 recipient is rejected on edit', async () => {
+test('server rule: a v2 edit for a recipient still stored at min 1 is accepted', async () => {
     const login = await srv.call('POST', '/api/auth/login', { body: { username: 'sender1', password: 'Passw0rd!x' } });
     let token = login.body?.token;
     if (!token) {
@@ -130,33 +131,16 @@ test('server rule: v2 for a min-1 recipient is rejected on edit', async () => {
         const l2 = await srv.call('POST', '/api/auth/login', { body: { username: 'sender1', password: 'Passw0rd!x' } });
         token = l2.body.token;
     }
-    const sent = await srv.call('POST', '/api/dm/messages', { token, body: { recipient_id: ALICE, content: v1Envelope(2, ALICE) } });
-    assert.equal(sent.status, 200);
+    const sent = await srv.call('POST', '/api/dm/messages', { token, body: { recipient_id: ALICE, content: v2Envelope(2, ALICE) } });
+    assert.equal(sent.status, 200, JSON.stringify(sent.body));
     const id = sent.body.id;
-    const r = await srv.call('PATCH', `/api/dm/messages/${id}`, { token, body: { content: v2Envelope(2, ALICE) } });
-    assert.equal(r.status, 400);
-    assert.match(r.body.error, /not enabled for DM v2/i);
+    const next = v2Envelope(2, ALICE, 'fedcba9876543210');
+    const r = await srv.call('PATCH', `/api/dm/messages/${id}`, { token, body: { content: next } });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.content, next);
 });
 
-test('v1 for anyone is untouched', async () => {
-    const login = await srv.call('POST', '/api/auth/login', { body: { username: 'sender1', password: 'Passw0rd!x' } });
-    let token = login.body?.token;
-    if (!token) {
-        const reg = await srv.call('POST', '/api/auth/register', { body: { username: 'sender1', email: 's@x.invalid', password: 'Passw0rd!x' } });
-        const l2 = await srv.call('POST', '/api/auth/login', { body: { username: 'sender1', password: 'Passw0rd!x' } });
-        token = l2.body.token;
-    }
-    const env = v1Envelope(2, ALICE);
-    const sent = await srv.call('POST', '/api/dm/messages', { token, body: { recipient_id: ALICE, content: env } });
-    assert.equal(sent.status, 200);
-    assert.equal(sent.body.content, env);
-});
-
-test('a v1 envelope from a v1-only client to a min-2 recipient is accepted and stored verbatim', async () => {
-    // D13: pin what actually happens when an old (v1-only) client talks to an
-    // account that opted in to v2. The server does not reject v1 by recipient
-    // min-version; the min-2 account remains able to read v1, which is the
-    // compatibility behavior the APK hypothesis has to be evaluated against.
+test('v1 is refused for a min-1 recipient and for a min-2 recipient', async () => {
     const login = await srv.call('POST', '/api/auth/login', { body: { username: 'sender1', password: 'Passw0rd!x' } });
     let token = login.body?.token;
     if (!token) {
@@ -166,10 +150,16 @@ test('a v1 envelope from a v1-only client to a min-2 recipient is accepted and s
         assert.equal(l2.status, 200);
         token = l2.body.token;
     }
-    const env = v1Envelope(2, BOB);
-    const sent = await srv.call('POST', '/api/dm/messages', { token, body: { recipient_id: BOB, content: env } });
-    assert.equal(sent.status, 200);
-    assert.equal(sent.body.content, env, 'the server must not rewrite or wrap a v1 envelope');
+    const expected = {
+        error: 'This message uses the legacy DM encryption format (v1), which is no longer accepted',
+        code: 'DM_V1_REJECTED',
+    };
+    for (const recipient of [ALICE, BOB]) {
+        const env = v1Envelope(2, recipient);
+        const sent = await srv.call('POST', '/api/dm/messages', { token, body: { recipient_id: recipient, content: env } });
+        assert.equal(sent.status, 400, `recipient ${recipient}: ${JSON.stringify(sent.body)}`);
+        assert.deepEqual(sent.body, expected);
+    }
 });
 
 test('v2 for a min-2 recipient is stored verbatim', async () => {

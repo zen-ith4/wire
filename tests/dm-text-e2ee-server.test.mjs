@@ -56,9 +56,9 @@ const NOT_ENVELOPES = [
     ['a JSON array', '[1,2,3]'],
     ['encryption is not an object', '{"encryption":"yes"}'],
     ['a version that does not exist', JSON.stringify({ encryption: { version: 3, algorithm: 'AES-GCM', iv: 'AAAAAAAAAAAAAAAA', ciphertext: 'qrvM' } })],
-    ['the wrong algorithm', JSON.stringify({ encryption: { version: 1, algorithm: 'none', iv: 'AAAAAAAAAAAAAAAA', ciphertext: 'qrvM' } })],
-    ['no ciphertext', JSON.stringify({ encryption: { version: 1, algorithm: 'AES-GCM', iv: 'AAAAAAAAAAAAAAAA' } })],
-    ['an iv of the wrong size', JSON.stringify({ encryption: { version: 1, algorithm: 'AES-GCM', iv: 'AAAA', ciphertext: 'qrvM' } })],
+    ['the wrong algorithm', JSON.stringify({ encryption: { version: 2, algorithm: 'none', iv: 'AAAAAAAAAAAAAAAA', ciphertext: 'qrvM', senderFp: Buffer.alloc(32).toString('base64'), msgId: '0123456789abcdef' } })],
+    ['no ciphertext', JSON.stringify({ encryption: { version: 2, algorithm: 'AES-GCM', iv: 'AAAAAAAAAAAAAAAA', senderFp: Buffer.alloc(32).toString('base64'), msgId: '0123456789abcdef' } })],
+    ['an iv of the wrong size', JSON.stringify({ encryption: { version: 2, algorithm: 'AES-GCM', iv: 'AAAA', ciphertext: 'qrvM', senderFp: Buffer.alloc(32).toString('base64'), msgId: '0123456789abcdef' } })],
 ];
 
 async function registered(srv, username) {
@@ -121,12 +121,7 @@ const send = (srv, from, to, content) => srv.call('POST', '/api/dm/messages', {
     body: { recipient_id: to.id, content },
 });
 
-test('a real envelope is stored as it came, v1 and v2', async () => {
-    const v1 = v1Envelope(alice.id, bob.id);
-    const sentV1 = await send(main.srv, alice, bob, v1);
-    assert.equal(sentV1.status, 200, JSON.stringify(sentV1.body));
-    assert.equal(main.rowContent(sentV1.body.id), v1);
-
+test('a real v2 envelope is stored as it came', async () => {
     const v2 = v2Envelope(alice.id, bob.id);
     const sentV2 = await send(main.srv, alice, bob, v2);
     assert.equal(sentV2.status, 200, JSON.stringify(sentV2.body));
@@ -145,7 +140,7 @@ for (const [label, content] of NOT_ENVELOPES) {
     });
 
     test(`edit: ${label} is refused and the row is left as it was`, async () => {
-        const original = v1Envelope(alice.id, bob.id);
+        const original = v2Envelope(alice.id, bob.id);
         const sent = await send(main.srv, alice, bob, original);
         assert.equal(sent.status, 200, JSON.stringify(sent.body));
 
@@ -161,8 +156,9 @@ for (const [label, content] of NOT_ENVELOPES) {
 }
 
 test('an edit with a real envelope still works', async () => {
-    const sent = await send(main.srv, alice, bob, v1Envelope(alice.id, bob.id));
-    const next = JSON.stringify({ ...JSON.parse(v1Envelope(alice.id, bob.id)), edited: true });
+    const sent = await send(main.srv, alice, bob, v2Envelope(alice.id, bob.id));
+    assert.equal(sent.status, 200, JSON.stringify(sent.body));
+    const next = JSON.stringify({ ...JSON.parse(v2Envelope(alice.id, bob.id)), edited: true });
 
     const res = await main.srv.call('PATCH', `/api/dm/messages/${sent.body.id}`, {
         token: alice.token,
@@ -180,7 +176,7 @@ test('over the length cap is still the length error, not this one', async () => 
     assert.equal(res.body.code, 'DM_CONTENT_TOO_LONG');
 });
 
-test('DM_E2EE_TEXT_ENFORCED=false rolls the rule back, and only then', async () => {
+test('DM_E2EE_TEXT_ENFORCED=false is a plaintext rollback only, never a v1 rollback', async () => {
     const off = await serverOn('rollback', { DM_E2EE_TEXT_ENFORCED: 'false' });
 
     try {
@@ -197,6 +193,26 @@ test('DM_E2EE_TEXT_ENFORCED=false rolls the rule back, and only then', async () 
         });
         assert.equal(edited.status, 200, JSON.stringify(edited.body));
         assert.equal(off.rowContent(sent.body.id), 'hello again');
+
+        // The rollback is plaintext-only: a v1 envelope is still refused, on
+        // send and on edit, with the v1 body rather than the plaintext one.
+        const before = off.rowCount();
+        const v1 = v1Envelope(a.id, b.id);
+        const refusedSend = await send(off.srv, a, b, v1);
+        assert.equal(refusedSend.status, 400, JSON.stringify(refusedSend.body));
+        assert.deepEqual(refusedSend.body, {
+            error: 'This message uses the legacy DM encryption format (v1), which is no longer accepted',
+            code: 'DM_V1_REJECTED',
+        });
+        assert.equal(off.rowCount(), before, 'a refused v1 send must store nothing even in rollback mode');
+
+        const refusedEdit = await off.srv.call('PATCH', `/api/dm/messages/${sent.body.id}`, {
+            token: a.token,
+            body: { content: v1 },
+        });
+        assert.equal(refusedEdit.status, 400, JSON.stringify(refusedEdit.body));
+        assert.equal(refusedEdit.body.code, 'DM_V1_REJECTED');
+        assert.equal(off.rowContent(sent.body.id), 'hello again', 'a refused v1 edit must leave the row unchanged');
     } finally {
         await off.srv.stop();
     }

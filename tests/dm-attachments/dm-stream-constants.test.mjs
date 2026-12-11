@@ -68,9 +68,9 @@ test('the controller uses the shared content cap, rejects with 413, and never sl
   assert.doesNotMatch(controller, /\.slice\(\s*0\s*,\s*dmStream\.DM_MAX_CONTENT_CHARS\s*\)/, 'the server must reject, never truncate');
 });
 
-test('both the v1 and v2 send paths measure the serialised envelope', () => {
+test('the v2 send path measures the serialised envelope', () => {
   const root = new URL('../../', import.meta.url);
-  const source = fs.readFileSync(new URL('public/js/crypto/messages/message-crypto.js', root), 'utf8');
-  assert.match(source, /const content\s*=\s*JSON\.stringify\(payload\)/);
-  assert.match(source, /assertDmV2ContentFits\(\s*content\.length\s*\)/, 'v1 must check the exact stored value too');
+  const source = fs.readFileSync(new URL('public/js/crypto/messages/dm-v2-wire.js', root), 'utf8');
+  assert.match(source, /const content\s*=\s*JSON\.stringify\(envelope\)/);
+  assert.match(source, /assertDmV2ContentFits\(\s*content\.length\s*\)/, 'the builder must check the exact stored value');
 });

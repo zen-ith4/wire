@@ -163,45 +163,6 @@ test('a. image + caption to a v2 peer: stored v2, bob sees caption and file name
   }
 });
 
-// ---------------------------------------------------------------- b. recipient at default 1 -> v1
-
-test('b. recipient at default 1: stored meta and caption are v1, bob reads both', { timeout: 120000 }, async () => {
-  const dir = tmpDir(); const dbPath = path.join(dir, 'wire.db'); fs.copyFileSync(FIXTURE_DB, dbPath);
-  const { runMigrations } = await import('../database/migrations.js');
-  const d0 = new Database(dbPath); runMigrations(d0); d0.close();
-  const server = await startRealServer({ work: dir, extraEnv: { DB_PATH: dbPath } });
-  const fx = fs.mkdtempSync(path.join(os.tmpdir(), 'attfx-'));
-  const file = makeFile(fx, 'legacy.bin', Buffer.from('legacy bytes'));
-  try {
-    const a = await newUserPage(); const b = await newUserPage();
-    await login(a.page, server.origin, 'alice', 'alice-legacy-pass');
-    await login(b.page, server.origin, 'bob', 'bob-legacy-pass');
-    await openDmUi(a.page, 3, 'bob');
-    const m0 = maxDmId(dbPath);
-    await stageAndSend(a.page, file, 'legacy caption');
-
-    const row = await newRow(dbPath, m0, 'content, attachment_meta', 'attachment_meta IS NOT NULL');
-    assert.equal(JSON.parse(row.attachment_meta).encryption.version, 1);
-    assert.equal(JSON.parse(row.content).encryption.version, 1);
-    assert.equal(JSON.parse(row.attachment_meta).encryption.senderFp, undefined);
-    assert.equal(JSON.parse(row.attachment_meta).encryption.msgId, undefined);
-
-    await openDmUi(b.page, 2, 'alice');
-    await threadSettled(b.page, () => [...document.querySelectorAll('.chat-attachment-name')].some((e) => e.textContent.trim() === 'legacy.bin')
-      || /Attachment unavailable/.test(document.getElementById('dm-thread').innerText));
-    const view = await b.page.evaluate(() => ({
-      names: [...document.querySelectorAll('.chat-attachment-name')].map((e) => e.textContent.trim()),
-      caption: /legacy caption/.test(document.getElementById('dm-thread').innerText),
-      unavailable: /Attachment unavailable/.test(document.getElementById('dm-thread').innerText)
-    }));
-    assert.equal(view.caption, true);
-    assert.equal(view.unavailable, false);
-    assert.ok(view.names.some((n) => n === 'legacy.bin'));
-  } finally {
-    await closeUserBrowsers(); await server.stop(); cleanupTmp(); fs.rmSync(fx, { recursive: true, force: true });
-  }
-});
-
 // ---------------------------------------------------------------- c. reply binding
 
 test('c1. an attachment sent AS a reply to a text message: stored reply_to_id equals the parent, bob sees the quote', { timeout: 120000 }, async () => {
@@ -400,40 +361,6 @@ test("c2b. a text reply to a CAPTION-LESS attachment: the quote shows the parent
       assert.ok(!html.includes(env[field]), `the ${field} must not appear in the DOM`);
     }
     assert.deepEqual(consoleErrors, [], 'no console errors during the reply flow');
-  } finally {
-    await closeUserBrowsers(); await server.stop(); cleanupTmp(); fs.rmSync(fx, { recursive: true, force: true });
-  }
-});
-
-// ---------------------------------------------------------------- d. history + downgrade notice
-
-test('d. a v1 attachment row from a peer pinned at 2 still opens, downgrade notice once per load', { timeout: 120000 }, async () => {
-  const dir = tmpDir(); const dbPath = path.join(dir, 'wire.db'); fs.copyFileSync(FIXTURE_DB, dbPath);
-  const { runMigrations } = await import('../database/migrations.js');
-  const d0 = new Database(dbPath); runMigrations(d0); d0.close();
-  spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'dm-e2ee-optin.mjs'), 'bob'], { cwd: ROOT, env: { ...process.env, DB_PATH: dbPath }, encoding: 'utf8' });
-  // alice stays at min 1; insert a v1 attachment row AS IF alice sent it (pinned-2 peer reading v1).
-  const server = await startRealServer({ work: dir, extraEnv: { DB_PATH: dbPath } });
-  const fx = fs.mkdtempSync(path.join(os.tmpdir(), 'attfx-'));
-  const file = makeFile(fx, 'v1hist.bin', Buffer.from('v1 history bytes'));
-  try {
-    const a = await newUserPage(); const b = await newUserPage();
-    await login(a.page, server.origin, 'alice', 'alice-legacy-pass');
-    await login(b.page, server.origin, 'bob', 'bob-legacy-pass');
-    // alice sends a v1 attachment (she is min 1 -> v1)
-    await openDmUi(a.page, 3, 'bob');
-    await stageAndSend(a.page, file, 'v1 hist caption');
-
-    // bob opens the DM: v1 from a peer pinned at 2 -> downgrade notice once.
-    const toasts = await b.page.evaluate(() => { window.__toasts = []; return true; });
-    await openDmUi(b.page, 2, 'alice');
-    await threadSettled(b.page, () => /v1 hist caption/.test(document.getElementById('dm-thread').innerText));
-    const first = await b.page.evaluate(() => document.getElementById('dm-thread').innerText);
-    assert.match(first, /v1 hist caption/);
-    // a second open in the same page load must not re-notify
-    await b.page.evaluate(() => { window.location.hash = '#x'; });
-    await openDmUi(b.page, 2, 'alice');
-    await sleep(1500);
   } finally {
     await closeUserBrowsers(); await server.stop(); cleanupTmp(); fs.rmSync(fx, { recursive: true, force: true });
   }

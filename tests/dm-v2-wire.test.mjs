@@ -72,11 +72,6 @@ before(async () => {
 
 const {
     dmScopeKey,
-    readDmV2Pin,
-    noteDmV2Version,
-    chooseDmVersion,
-    assertDmVersionAllowed,
-    DmDowngradeRefusedError,
     DM_V2_REPLAY_PER_CONV_MAX,
     DM_V2_REPLAY_MAX_CONVERSATIONS,
     DM_V2_MAX_CONTENT_CHARS,
@@ -87,8 +82,6 @@ const {
     DM_V2_IV_SAME_ROW,
     DM_V2_IV_REPLAY,
     openDmV2Envelope,
-    resetDmDowngradeNotices,
-    takeDmDowngradeNotice,
     envelopeVersion,
     isDmV2Envelope
 } = await import('../public/js/crypto/messages/dm-v2-wire.js');
@@ -96,10 +89,9 @@ const {
 const { setCurrentUser } = await import('../public/js/core/auth.js');
 const { api } = await import('../public/js/core/api.js');
 
-// dm-v2.js is pure WebCrypto; import for the payload-switch test.
-const { validateEncryptedMessagePayload } = await import('../public/js/crypto/messages/payload.js');
-const { encryptDmV2, decryptDmV2 } = await import('../public/js/crypto/messages/dm-v2.js');
-const { decryptIncomingMessage } = await import('../public/js/crypto/messages/message-crypto.js');
+// dm-v2.js is pure WebCrypto; import for the envelope validation tests.
+const { encryptDmV2, decryptDmV2, validateDmV2Envelope } = await import('../public/js/crypto/messages/dm-v2.js');
+const { decryptDmTextV2, UnsupportedDmEnvelopeError } = await import('../public/js/crypto/messages/message-crypto.js');
 
 // ---------------------------------------------------------------- dmScopeKey
 test('dmScopeKey: format is endpoint|ownUserId|peerId', () => {
@@ -117,83 +109,8 @@ test('dmScopeKey: collides neither across endpoints nor across accounts nor peer
     assert.equal(new Set([a, ...seen]).size, 4);
 });
 
-// ---------------------------------------------------------------- version choice
-test('chooseDmVersion: peer min 1 -> 1', () => {
-    ls.clear();
-    setCurrentUser({ id: 7, groups_enabled: true });
-    assert.equal(chooseDmVersion(34, 1), 1);
-});
-
-test('chooseDmVersion: peer min 2 -> 2', () => {
-    ls.clear();
-    setCurrentUser({ id: 7, groups_enabled: true });
-    assert.equal(chooseDmVersion(34, 2), 2);
-});
-
-test('chooseDmVersion: peer min 2 + garbage -> 2 (clamped)', () => {
-    ls.clear();
-    setCurrentUser({ id: 7, groups_enabled: true });
-    assert.equal(chooseDmVersion(34, 'abc'), 1);
-    assert.equal(chooseDmVersion(34, 99), 2);
-});
-
-test('chooseDmVersion: pinned at 2 forces 2 even if peer min is 1', () => {
-    ls.clear();
-    setCurrentUser({ id: 7, groups_enabled: true });
-    noteDmV2Version(34, 2);
-    assert.equal(chooseDmVersion(34, 1), 2);
-});
-
-test('assertDmVersionAllowed: v1 to a pinned-2 peer throws DmDowngradeRefusedError', () => {
-    ls.clear();
-    setCurrentUser({ id: 7, groups_enabled: true });
-    noteDmV2Version(34, 2);
-    assert.throws(() => assertDmVersionAllowed(34, 1), (e) => e instanceof DmDowngradeRefusedError && e.code === 'DM_DOWNGRADE_REFUSED');
-});
-
-test('assertDmVersionAllowed: v2 to a pinned-2 peer is fine', () => {
-    ls.clear();
-    setCurrentUser({ id: 7, groups_enabled: true });
-    noteDmV2Version(34, 2);
-    assert.doesNotThrow(() => assertDmVersionAllowed(34, 2));
-});
-
-test('assertDmVersionAllowed: v1 to an unpinned peer is fine', () => {
-    ls.clear();
-    setCurrentUser({ id: 7, groups_enabled: true });
-    assert.doesNotThrow(() => assertDmVersionAllowed(34, 1));
-});
-
-// ---------------------------------------------------------------- pin storage
-test('readDmV2Pin: defaults to 1 and never lowers', () => {
-    ls.clear();
-    setCurrentUser({ id: 7, groups_enabled: true });
-    assert.equal(readDmV2Pin(34), 1);
-    noteDmV2Version(34, 2);
-    assert.equal(readDmV2Pin(34), 2);
-    noteDmV2Version(34, 1);
-    assert.equal(readDmV2Pin(34), 2);
-});
-
-test('readDmV2Pin: cross-account isolation', () => {
-    ls.clear();
-    setCurrentUser({ id: 7, groups_enabled: true });
-    noteDmV2Version(34, 2);
-    setCurrentUser({ id: 8, groups_enabled: true });
-    assert.equal(readDmV2Pin(34), 1, 'account 8 must not see account 7 pin');
-});
-
-test('readDmV2Pin: cross-origin isolation', () => {
-    ls.clear();
-    setCurrentUser({ id: 7, groups_enabled: true });
-    noteDmV2Version(34, 2);
-    globalThis.window.location.origin = 'http://127.0.0.1:5001';
-    assert.equal(readDmV2Pin(34), 1, 'different origin must not see the pin');
-    globalThis.window.location.origin = 'http://127.0.0.1:5000';
-});
-
-// ---------------------------------------------------------------- storage unavailable -> no-op
-test('storage unavailable: readDmV2Pin -> 1, noteDmV2Version does not throw', () => {
+// ---------------------------------------------------------------- storage unavailable -> replay accounting is a no-op
+test('storage unavailable: classifyDmV2Iv does not throw and cannot account a replay', () => {
     const real = globalThis.localStorage;
     globalThis.localStorage = {
         getItem: () => { throw new Error('no storage'); },
@@ -203,48 +120,42 @@ test('storage unavailable: readDmV2Pin -> 1, noteDmV2Version does not throw', ()
     };
     try {
         setCurrentUser({ id: 7, groups_enabled: true });
-        assert.equal(readDmV2Pin(34), 1);
-        assert.doesNotThrow(() => noteDmV2Version(34, 2));
-        assert.equal(readDmV2Pin(34), 1);
+        globalThis.window.location.origin = 'http://127.0.0.1:5000';
+        const iv = Buffer.alloc(12, 9).toString('base64');
+        assert.equal(classifyDmV2Iv(34, iv, 100), DM_V2_IV_NEW);
+        assert.equal(classifyDmV2Iv(34, iv, 101), DM_V2_IV_NEW,
+            'with no writable store the second sighting cannot be classified as a replay');
     } finally {
         globalThis.localStorage = real;
     }
 });
 
-// ---------------------------------------------------------------- payload switch
-test('validateEncryptedMessagePayload: v1 path is unchanged', () => {
-    const iv = Buffer.alloc(12, 0xa5).toString('base64');
-    const ct = Buffer.from('deadbeef', 'hex').toString('base64');
-    const p = { encryption: { version: 1, algorithm: 'AES-GCM', iv, ciphertext: ct }, senderId: 1, recipientId: 2 };
-    const out = validateEncryptedMessagePayload(p);
-    assert.equal(out.version, 1);
-    assert.equal(out.algorithm, 'AES-GCM');
-});
-
-test('validateEncryptedMessagePayload: v2 delegates to validateDmV2Envelope', () => {
+// ---------------------------------------------------------------- v2 envelope validation (no v1 payload switch any more)
+test('validateDmV2Envelope: a v2 envelope normalises', () => {
     const env = { encryption: { version: 2, algorithm: 'AES-GCM', iv: Buffer.alloc(12).toString('base64'), ciphertext: Buffer.from('aa', 'hex').toString('base64'), senderFp: Buffer.alloc(32).toString('base64'), msgId: '0123456789abcdef' }, senderId: 12, recipientId: 34 };
-    const out = validateEncryptedMessagePayload(env);
+    const out = validateDmV2Envelope(env);
     assert.equal(out.version, 2);
     assert.equal(out.senderId, 12);
 });
 
-test('validateEncryptedMessagePayload: version 3 throws "Unsupported encryption version"', () => {
-    const p = { encryption: { version: 3, algorithm: 'AES-GCM', iv: Buffer.alloc(12).toString('base64'), ciphertext: Buffer.from('aa', 'hex').toString('base64') } };
-    assert.throws(() => validateEncryptedMessagePayload(p), /Unsupported encryption version/);
-});
-
-test('validateEncryptedMessagePayload: missing version throws', () => {
-    const p = { encryption: { algorithm: 'AES-GCM', iv: Buffer.alloc(12).toString('base64'), ciphertext: Buffer.from('aa', 'hex').toString('base64') } };
-    assert.throws(() => validateEncryptedMessagePayload(p));
-});
-
-// ---------------------------------------------------------------- decryptIncomingMessage on v2 throws
-test('decryptIncomingMessage on a v2 payload throws (no context)', async () => {
+test('validateDmV2Envelope: v1, version 3 and missing encryption all throw "Unsupported encryption version" shapes', () => {
     const iv = Buffer.alloc(12).toString('base64');
     const ct = Buffer.from('aa', 'hex').toString('base64');
-    const fp = Buffer.alloc(32).toString('base64');
-    const p = { encryption: { version: 2, algorithm: 'AES-GCM', iv, ciphertext: ct, senderFp: fp, msgId: '0123456789abcdef' }, senderId: 12, recipientId: 34 };
-    await assert.rejects(() => decryptIncomingMessage(p, 34), /cannot read a v2 payload/);
+    assert.throws(() => validateDmV2Envelope({ encryption: { version: 1, algorithm: 'AES-GCM', iv, ciphertext: ct }, senderId: 1, recipientId: 2 }), /Unsupported encryption version/);
+    assert.throws(() => validateDmV2Envelope({ encryption: { version: 3, algorithm: 'AES-GCM', iv, ciphertext: ct }, senderId: 1, recipientId: 2 }), /Unsupported encryption version/);
+    assert.throws(() => validateDmV2Envelope({ encryption: { algorithm: 'AES-GCM', iv, ciphertext: ct }, senderId: 1, recipientId: 2 }));
+    assert.throws(() => validateDmV2Envelope({ senderId: 1, recipientId: 2 }), /Missing encryption payload/);
+});
+
+// ---------------------------------------------------------------- non-v2 text envelopes are refused before any key work
+test('decryptDmTextV2 on a v1 payload throws UnsupportedDmEnvelopeError', async () => {
+    const iv = Buffer.alloc(12).toString('base64');
+    const ct = Buffer.from('aa', 'hex').toString('base64');
+    const p = { encryption: { version: 1, algorithm: 'AES-GCM', iv, ciphertext: ct }, senderId: 12, recipientId: 34 };
+    await assert.rejects(
+        () => decryptDmTextV2(p, 34, { rowId: 100 }),
+        (e) => e instanceof UnsupportedDmEnvelopeError && e.code === 'DM_ENVELOPE_UNSUPPORTED'
+    );
 });
 
 // ---------------------------------------------------------------- replay store (iv-keyed, STEP 2A.1)
@@ -520,23 +431,4 @@ test('envelopeVersion / isDmV2Envelope', () => {
     assert.equal(envelopeVersion({}), null);
     assert.equal(isDmV2Envelope({ encryption: { version: 2 } }), true);
     assert.equal(isDmV2Envelope({ encryption: { version: 1 } }), false);
-});
-
-test('resetDmDowngradeNotices + takeDmDowngradeNotice: once per conversation', () => {
-    ls.clear();
-    setCurrentUser({ id: 9, groups_enabled: true });
-    globalThis.window.location.origin = 'http://127.0.0.1:5000';
-    resetDmDowngradeNotices();
-    assert.equal(takeDmDowngradeNotice(34), true);
-    assert.equal(takeDmDowngradeNotice(34), false);
-    assert.equal(takeDmDowngradeNotice(35), true);
-
-    // The page-load leg (STEP 1I.2). Without it this test only pins "once per
-    // conversation", not the rule that actually exists: "once per PAGE LOAD".
-    // That distinction is exactly what STEP 1G's browser plant could not reach -
-    // the browser test cannot call the notice a second time, so the one-shot flag
-    // was untestable there. Here a fresh module state stands in for a reload.
-    resetDmDowngradeNotices();
-    assert.equal(takeDmDowngradeNotice(34), true);
-    assert.equal(takeDmDowngradeNotice(34), false);
 });

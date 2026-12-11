@@ -31,7 +31,7 @@ with the same message. See `controllers/dm.controller.js` ~188-221. Its AAD bind
 `version, fromUserId, toUserId, senderKeyFp, direction, iv, replyToId` - the
 text AAD with only the label changed, which is what stops a file's metadata
 being replayed as a message. The design sketch's `attachmentId` field is NOT
-implemented (see `docs/e2ee-dm-hardening.md` 3.5): the per-file key inside the
+implemented (see `docs/archive/e2ee-dm-hardening.md` 3.5): the per-file key inside the
 meta already binds the blob, and an unauthenticated id would repeat the `msgId`
 problem. The caption is text, so it uses the unchanged v2 text path.
 
@@ -42,7 +42,7 @@ recipient below version 2, with the same message as text, and it never rewrites
 a stored byte.
 
 Replay detection keys on the AAD-bound `iv`, not on `msgId`
-(`docs/DM_V2_WIRE.md`). The trust model is still the text one: the long-term
+(the DM v2 operator guide, tag `docs-archive-2026-12`). The trust model is still the text one: the long-term
 identity key derives the meta key, so there is still no forward secrecy.
 
 ## Format (STREAM AES-256-GCM)
@@ -148,7 +148,7 @@ multi-device use.
 Also not tested in STEP 2A: the real-BROWSER attachment scenarios (upload
 through the composer, tamper, replay). `tests/dm-v2-attachments-browser.test.mjs`
 was NOT written - that sub-step is reported as not done in
-`docs/e2ee-dm-hardening.md` 3.5. What does cover the v2 meta and caption:
+`docs/archive/e2ee-dm-hardening.md` 3.5. What does cover the v2 meta and caption:
 `tests/dm-attachments/*` (seven files, unmodified and green), plus
 `tests/dm-v2-attachments.test.mjs` (client, real server, real modules) and
 `tests/dm-v2-attachments-server.test.mjs` (real server).

@@ -1,0 +1,101 @@
+# Protocol details (Wire group E2EE, protocol 2 + signatures)
+
+Verified against `zen-ith4/wire` main `998fa50`. File paths are relative to the repo root.
+
+## Field encoding (`public/js/crypto/groups/codec.js` `encodeFields`)
+Used for every AAD, every HMAC input and every signed byte string. Each field is:
+`1 type byte (0 = UTF-8 text, 1 = raw bytes) | 4-byte big-endian length | data`. Numbers are written as decimal text. No two different field lists can encode to the same bytes (unlike `a|b|c` joins).
+
+## Primitives and domain labels
+| Purpose | Construction | Label |
+|---|---|---|
+| Account login | `master = PBKDF2-SHA256(password, 16-byte salt, 600000)`; `authKey = HKDF(master, salt=32 zero bytes, info)` | `Wire-Auth-v1` |
+| Identity wrap | `wrapKey = HKDF(master, same salt, info)` wraps the X25519 private key (stored server-side) | `Wire-Identity-Wrap-v1` |
+| DM v1 session | X25519 ECDH -> HKDF-SHA256 (32 zero-byte salt) -> AES-256-GCM, non-extractable | `Wire-E2EE-v1` |
+| DM v2 directional | same, one key per direction (lower id -> higher id = a2b) | `Wire-E2EE-DM-v2-a2b` / `-b2a` |
+| Group KDM wrap | same ECDH, own key | `Wire-E2EE-Group-KDM-v2` |
+| Local at-rest wrap | ECDH(myPriv, myPub) -> HKDF | `Wire-E2EE-Group-SenderKeyWrap-v1` |
+| Sender Key enc | `HKDF(root, salt=32 zeros, info)` -> AES-256-GCM, non-extractable | `Wire-GroupKey-enc-v2` |
+| Sender Key id | `HKDF(root, salt=32 zeros, info)` -> HMAC-SHA256 key | `Wire-GroupKey-id-v2` |
+| Message signature | ECDSA P-256 / SHA-256, raw r\|\|s (64 B), public key raw uncompressed (65 B, `0x04\|\|X\|\|Y`) | `wire-group-msg-sig/v1` |
+
+All five HKDF infos for DM/group must stay pairwise distinct and none a prefix of another (a test asserts it). The server never sees the password: only `authKey` is sent (bcrypt-hashed server-side). The client pins "this account uses scheme 2" per server+username so a hostile server cannot downgrade it to a raw-password login. Client policy: minimum password length 12.
+
+Peer public keys come from the server but pass through the TOFU gate (see Trust). For the sender's own user id the local identity public key is used and the server is never asked.
+
+## senderKeyId
+`id = hex(HMAC-SHA256(idKey, encodeFields("group-sender-key-id-v2", groupId, ownerUserId, epoch, signPub)))`, where `idKey` is derived from the 32-byte root. It commits to the signing public key, so a second KDM carrying the same root with a different signing key yields a different id and can never alias or overwrite a stored key. Recipients compute it after unwrapping; nothing extra is transmitted. On load, the id is re-derived from the stored metadata; a row that no longer re-derives is kept decrypt/verify-incapable (`signKey: null`, permanently unverified), never used for sending. The legacy v1 id schemes (`SHA-256("group:owner:epoch")`, and the plain HMAC with `|`) are gone: pre-signing data is unusable and has no migration.
+
+## Envelopes
+
+**Group message** (`group_messages.content`, TEXT, CHECK length <= 90000, JSON):
+```
+{ "v":2, "alg":"AES-GCM", "senderKeyId":"<hex>", "counter":N,
+  "iv":"<b64, 12 B>", "ciphertext":"<b64>", "reply_to_id": null | positive int,
+  "sig":"<b64, 64 B>",
+  // only when a file is attached (all three or none):
+  "att_iv":"<b64, 12 B>", "att_ct_hash":"<b64, 32 B>", "att_len":"<decimal string>" }
+```
+- `iv = prefix(4 random bytes) || uint64_be(counter)`. Receiver requires `iv[4..12] == counter`, counter <= 2^53, and does not try to predict the prefix.
+- AES-GCM AAD = `encodeFields("group-msg-v2", groupId, senderKeyId, counter, iv)`. Attachments use label `"group-att-v2"` (a message can never pass as a file or vice versa).
+- Signed bytes = `encodeFields("wire-group-msg-sig/v1", groupId, senderKeyId, counter, iv, ciphertextBytes, replyToId-as-text-or-raw-empty, attachmentSlot)`. "No reply" is a raw empty field (type 1), a reply is decimal text (type 0), so they never collide. `ciphertextBytes` are the decoded bytes (never base64).
+- Attachment slot = `SHA-256(attIv || fileCiphertext) || plaintextLength (8-byte BE)`, exactly 40 bytes; empty (0 bytes) when no file. `fileCiphertext` length must equal `plaintextLength + 16`.
+- Envelope keys `att`, `attachment`, `attachments` are refused as `attachment-not-bound`.
+
+**KDM** (`group_key_distributions.wrapped_key`, opaque to the server):
+`{ "v":2, "alg":"AES-GCM", "iv":"<b64>", "ciphertext":"<b64>" }`
+Plaintext = `root(32) || signPub(65)` = 97 bytes, AAD = `encodeFields("group-kdm-v2", groupId, fromUserId, toUserId, epoch, 2)`. A 32-byte plaintext is the pre-signing format (`LegacyKdmError`): never stored, never acked. Wrong length, first point byte != 0x04, or a point not on P-256 -> `KdmFormatError`. The KDM is decrypted with the pairwise key of the row's `from_user_id`, so a KDM that was not wrapped by that user fails before anything is parsed.
+
+**Attachment file**: raw AES-GCM ciphertext bytes (not base64) under the Sender Key encKey with a counter-derived nonce stored as `attachment_iv`; message row has `attachment_path/name/size/mime/width/height/is_voice_message` but the real name/mime/voice flag travel only inside the encrypted/signed plaintext meta (the server stores neutral values and `is_voice_message = 0`). Sending is behind `GROUP_ATTACHMENTS_UI_ENABLED = false`.
+
+## Client storage
+IndexedDB `wire-group-crypto` (version 3): `sender-keys` (key `senderKeyId`; fields groupId, ownerUserId, epoch, isMine, `signPub` (b64), `wrappedKey{iv,ciphertext}`, `signKeyWrapped{iv,ciphertext}` only when `isMine=1`, createdAt; indexes `by_group`, `by_group_mine`), `sender-key-counters` (`{senderKeyId, counter}`, not secret), `meta` (device id), `seen-counters` (replay set, id = senderKeyId + full nonce hex, index `bySenderKey`, soft cap 100,000 per key, pruned 1 in 64 claims, oldest first). Peer pins live in a separate DB `wire-peer-trust` / store `peer-pins`. The signing private key is wrapped with AAD `encodeFields("group-sig-priv-v1", senderKeyId, ownerUserId)` and restored only if it matches the stored public key (sign-and-verify probe).
+
+## Server tables (SQLite)
+- `group_members(group_id, user_id, role owner|admin|member, joined_at, role_changed_at, key_epoch DEFAULT 0, PK(group_id,user_id))`
+- `group_key_distributions(id, group_id, from_user_id, to_user_id, wrapped_key, epoch, created_at)` + indexes `(to_user_id, group_id)` and `(group_id, epoch)`. (No `delivered_at` any more: delivery is per device.)
+- `group_kdm_receipts(kdm_id, device_id, delivered_at, PK(kdm_id, device_id))`, FK cascade.
+- `group_devices(user_id, device_id, created_at, last_seen_at, PK(user_id, device_id))` registry (cap default 20 ids/user, grace 5, 20 new/hour past grace, 90-day TTL; env `GROUP_DEVICE_CAP`, `_NEW_PER_HOUR`, `_GRACE`, `_TTL_DAYS`).
+- `group_messages(id, group_id, sender_id, content, created_at, attachment_*, attachment_iv, is_voice_message, reply_to_id)`; `reply_to_id` has no FK so "original deleted" can render.
+
+## REST (`routes/groups.routes.js`)
+Gated by `requireGroupProtocol` (`X-Wire-Group-Proto >= 2`, else `426 {code:"update_required", min_group_protocol}`): message list/send, `GET /limits`, group attachment upload/download, and all three KDM endpoints. Group management (create, members, rename, roles) is not gated.
+- `POST /api/groups/:id/kdms` body `{epoch, recipients:[{user_id, wrapped_key}]}`: non-empty, string `wrapped_key` per recipient; **inside one transaction** the sender must be a current member (403), `epoch` must equal the sender's current `key_epoch` (409 `Stale epoch` + `current_epoch`), and every recipient must be a current member (400); all-or-nothing; then keyless `group:kdm-delivered` to those users. 201 `{count}`.
+- `GET /api/groups/kdms?group_id=&device_id=`: undelivered rows for the caller, joined to *current* membership, per device via receipts. `device_id` is mandatory and must match `^[A-Za-z0-9_-]{8,64}$` (400 otherwise); a valid id is registered (429 + Retry-After when throttled).
+- `POST /api/groups/kdms/ack {ids, device_id}` scoped to `to_user_id = caller`.
+- Add member: owner/admin only; add at the group's current max epoch; if anyone was added -> `key_epoch + 1` for all; emit `group:membership-changed {type:'added', ...}`.
+- Remove/leave: owner can't be removed by an admin; last owner can't leave while others remain (succession exists); delete member, purge their KDMs (`purgeKdmsForUser`), evict their sockets from `group:<id>` (`socketsLeave`); if none remain delete group; else bump epoch and emit to remaining + removed user.
+
+## Sockets (content events go to `user:<id>` rooms)
+`group:new-message`, `group:message-deleted`, `group:reaction-update`, `group:membership-changed`, `group:kdm-delivered`, `group:updated`, plus ephemeral typing events in room `group:<id>`.
+
+## Trust (TOFU) for group wraps
+- `keys/peer-trust.js`: pins per peer in IndexedDB, safety numbers (`wire-safety-number-v1`), key-change detection, `markPeerVerified`.
+- `keys/peer-key-gate.js`: the single seam between "the server says this is Bob's key" and "use it". `resolveGroupPeerKey(peerId, ownUserId, ownPublicKey)` returns the exact evaluated bytes; `GroupPeerKeyChangedError` for a changed key; a per-session map of changed peers for the UI.
+- `keys/session.js` `getOrCreateGroupKdmKey` does **no cache lookup before the gate**; its cache is keyed by `(userId, publicKey)` so a rotation cannot be served a stale key.
+- Send side: `distributeSenderKey` returns `{recipients, skipped}`; a changed peer is skipped, not fatal. Receive side: a KDM from a changed peer is not unwrapped (left unacked).
+- UI `chat/group-key-trust.js`: banner with accept and safety-number buttons, `textContent` only. Accepting calls the same `acceptNewKey()` as DMs and triggers `ensureSenderKeyForGroup(..., {force:true})`.
+
+## Client state machine: ensureSenderKeyForGroup(groupId, memberIds, epoch, {force})
+```
+lock "wire-group-key-ensure:<userId>:<groupId>":
+  mine = getMySenderKey(group)   // isMine=1, usable signing key, highest epoch
+  if mine && mine.epoch == epoch && !force: return false
+  pending = rotateSenderKey(identity, group, epoch, memberIds, {deferPersist:true})  // memberIds MUST include me
+  try POST /kdms {epoch, recipients}  catch -> pending.discard(); throw
+  await pending.commit()   // persist new key, then drop superseded own signing keys
+  return true
+```
+Counter reservation: `navigator.locks.request("sender-key:<id>", async()=>{c=read(id); write(id,c+1); return c})`; the random nonce prefix is memory-only and redrawn after every identity lock/unlock.
+
+## Receive order (`decryptGroupMessageDetailed`)
+1. Parse; version 2, alg, `senderKeyId`, counter and nonce shape (malformed -> plain Error, dropped per message).
+2. Refuse unexpected attachment fields; need a 64-byte `sig`; `reply_to_id` null or positive int; `att_*` all-or-none.
+3. Load bundle: none -> `MissingSenderKeyError` (the only retried state); unusable row -> `UnverifiedMessageError('key-unusable')`.
+4. Verify signature (before decrypting, before claiming).
+5. Owner of the verified key == server `sender_id` (`sender-mismatch`); server `reply_to_id` agrees with the signed one (`reply-mismatch`).
+6. AES-GCM decrypt with AAD.
+7. Claim `(senderKeyId, nonce)` with `msg:<id>`: `new`, `same`, or `conflict` -> `ReplayedMessageError`.
+Reply quotes are built from the *signed* id, only from a server row that really is that message, and verified like any message.
+
+Unverified reasons are a fixed enum: `no-signature`, `bad-reply-id`, `attachment-not-bound`, `key-unusable`, `bad-signature`, `sender-mismatch`, `reply-mismatch`.

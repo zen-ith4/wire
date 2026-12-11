@@ -4,6 +4,10 @@ Generated from `main` at `9b8cd09fecaac0599877fb55df543d67f3bc0b6c` on branch `t
 
 ## Summary
 
+> Full-suite baseline for this tree (2026-12-07/08, Chromium 158):
+> [`TEST_BASELINE_2026-12.md`](TEST_BASELINE_2026-12.md). It records the five
+> failures and classifies them; the engine classification below is unchanged.
+
 - Browser-launching test files found: **35**
 - Agnostic (no Chromium-specific features): **30**
 - Chromium-only (CDP or Chromium-only launch args): **5**

@@ -1,11 +1,14 @@
 {
   "name": "wire",
   "version": "1.3.6",
+  "license": "AGPL-3.0-only",
   "description": "Private Drive with Chat, DM, and WireGuard",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
     "test": "node scripts/run-tests.mjs",
+    "test:docs": "node --test tests/docs-claims.test.mjs tests/docs-facts.test.mjs",
+    "test:blackout": "node scripts/run-blackout-tests.mjs",
     "test:groups": "node scripts/run-tests.mjs tests/groups",
     "test:crypto": "node scripts/run-tests.mjs tests/crypto",
     "test:excluded": "node scripts/run-tests.mjs --excluded",

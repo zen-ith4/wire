@@ -281,7 +281,7 @@ user the server names as its author.
    described the tree before STEP 3B and was stale - the attachment slot is no longer empty, and the file's iv, ciphertext hash
    and plaintext length are signed.) **C3-12** (`tests/groups/group-signing-messages.test.mjs`) now fails if any client module
    OTHER than the one send module calls `encryptAttachmentForGroup`. The binding design is specified in
-   `docs/GROUP_ATTACHMENTS_E2EE.md`. The binding is IMPLEMENTED (STEP 3B), the
+   `docs/archive/GROUP_ATTACHMENTS_E2EE.md`. The binding is IMPLEMENTED (STEP 3B), the
    composer/upload/render are implemented (STEP 3C) and hardened (STEP 3D) - but
    they sit behind `GROUP_ATTACHMENTS_UI_ENABLED`, which ships FALSE: group
    attachment SENDING is still unreachable from any UI path.
@@ -393,7 +393,7 @@ Proposed text changes (not applied; the skill is outside this repository). State
 +21. Unverified is a permanent state: static placeholder, no retry; only "key not arrived" is retried.
 +22. Fail closed on every structural problem (lengths, point prefix and curve check, reply id type, signature length).
 +23. Before group attachments are ever enabled, bind their bytes into the signature. The binding design is
-+   specified in `docs/GROUP_ATTACHMENTS_E2EE.md` (the binding is implemented in
++   specified in `docs/archive/GROUP_ATTACHMENTS_E2EE.md` (the binding is implemented in
 +   STEP 3B, the UI in STEP 3C, the hardening in STEP 3D - all behind a flag
 +   that ships FALSE).
 

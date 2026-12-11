@@ -18,7 +18,7 @@
 //
 // ATTACHMENTS ARE NOT HERE. Section 3.3 also specifies a `dmAttachmentAad` under
 // the label 'dm-att-v2'. It is deliberately NOT implemented: DM attachment
-// encryption is not wired in this project at all (docs/archive/PORT_NOTES.md), so an
+// encryption is not wired in this project at all (see tag docs-archive-2026-12: docs/archive/PORT_NOTES.md), so an
 // attachment AAD would be unreachable code asserting a guarantee nothing uses.
 // attachment-crypto.js keeps its own key and gains no AAD.
 

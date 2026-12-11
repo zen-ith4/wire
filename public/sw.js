@@ -12,10 +12,6 @@
  *       -> cache-first
  *   - Navigation to "/" or "/index.html"
  *       -> precached application shell
- *   - Google Fonts CSS
- *       -> stale-while-revalidate
- *   - Google Fonts files
- *       -> cache-first
  *   - The opt-in encrypted DM media stream route
  *     (/__wire_media_stream/<id>), only for video/* and audio/*, only for a
  *     stream this worker knows and only for the client that registered it.
@@ -122,16 +118,12 @@ if (!SHELL || !SHELL.version || !Array.isArray(SHELL.files)) {
 }
 
 const SHELL_CACHE = `wire-shell-${SHELL.version}`;
-const FONT_CACHE = 'wire-fonts-v1';
 
 const SHELL_URLS = new Set(
   SHELL.files.map(({ url }) => url)
 );
 
 const INDEX = '/index.html';
-
-const FONT_CSS_ORIGIN = 'https://fonts.googleapis.com';
-const FONT_FILE_ORIGIN = 'https://fonts.gstatic.com';
 
 
 // ================================================================= install ==
@@ -238,9 +230,10 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     (async () => {
+      // Any other wire-* cache (including the old wire-fonts-v1) is stale
+      // and is dropped here.
       const keep = new Set([
-        SHELL_CACHE,
-        FONT_CACHE
+        SHELL_CACHE
       ]);
 
       const cacheNames = await caches.keys();
@@ -281,78 +274,6 @@ async function fromShell(path, request) {
    * returning an empty response.
    */
   return fetch(request);
-}
-
-
-/**
- * Stale-while-revalidate.
- *
- * Existing cached content is returned immediately while a fresh copy is
- * fetched in the background.
- */
-async function staleWhileRevalidate(event, cacheName) {
-  const cache = await caches.open(cacheName);
-  const request = event.request;
-
-  const cached = await cache.match(request);
-
-  const refresh = fetch(request)
-    .then(async (response) => {
-      if (
-        response.ok ||
-        response.type === 'opaque'
-      ) {
-        await cache.put(
-          request,
-          response.clone()
-        );
-      }
-
-      return response;
-    })
-    .catch(() => null);
-
-  if (cached) {
-    event.waitUntil(refresh);
-    return cached;
-  }
-
-  const response = await refresh;
-
-  return response || Response.error();
-}
-
-
-/**
- * Cache-first.
- *
- * Used for immutable-ish assets such as font files.
- */
-async function cacheFirst(event, cacheName) {
-  const cache = await caches.open(cacheName);
-  const request = event.request;
-
-  const cached = await cache.match(request);
-
-  if (cached) {
-    return cached;
-  }
-
-  const response = await fetch(request);
-
-  if (
-    response.ok ||
-    response.type === 'opaque'
-  ) {
-    event.waitUntil(
-      cache.put(
-        request,
-        response.clone()
-      )
-    );
-  }
-
-  return response;
 }
 
 
@@ -850,32 +771,7 @@ self.addEventListener('fetch', (event) => {
   }
 
 
-  // ------------------------------------------------------ Google Fonts --
-
-  if (url.origin === FONT_CSS_ORIGIN) {
-    event.respondWith(
-      staleWhileRevalidate(
-        event,
-        FONT_CACHE
-      )
-    );
-
-    return;
-  }
-
-
-  if (url.origin === FONT_FILE_ORIGIN) {
-    event.respondWith(
-      cacheFirst(
-        event,
-        FONT_CACHE
-      )
-    );
-
-    return;
-  }
-
   /*
-   * All other cross-origin requests remain completely untouched.
+   * All cross-origin requests remain completely untouched.
    */
 });

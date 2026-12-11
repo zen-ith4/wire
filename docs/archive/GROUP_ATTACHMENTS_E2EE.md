@@ -36,13 +36,13 @@ STEP 3E bounded the receive path against a hostile server:
 What is NOT in place: the feature flag is FALSE, so the group page shows no
 attach button, no file input and no file paste/drop path. Flipping the flag to
 true is an owner step, and it happens only after the checklist in
-`docs/GROUP_ATTACHMENTS_FLAG_FLIP.md` is ticked. The browser tests
+the flip checklist in tag `docs-archive-2026-12` is ticked. The browser tests
 (tests/groups/group-attachment-browser.test.mjs) PASSED on **Windows with the
 system Chrome** - the project's own `@sparticuz/chromium` ships a Linux binary
 and cannot run there, so the Linux run is still open. On Linux the reviewer
 saw test 6 fail (rewritten in STEP 3F item 0), tests 2 and 3 fail in a full
 sequential run, and the DM test `c1` fail; STEP 3F had no Linux, so those
-items are BLOCKED (`docs/GROUP_ATTACHMENTS_FLAG_FLIP.md`, section 2.7).
+items are BLOCKED (tag `docs-archive-2026-12`, section 2.7).
 
 Base tree: `wire-final-33` (design), `wire-final-34` (STEP 3B implementation).
 Every claim about current behaviour carries a `file:line` citation, re-checked
@@ -57,7 +57,7 @@ opaque to the server) is:
 
 | Field | Value | Source |
 |---|---|---|
-| `v` | `2` | `docs/GROUP_E2EE_MULTIDEVICE_DESIGN.md:134-136` |
+| `v` | `2` | `docs/archive/GROUP_E2EE_MULTIDEVICE_DESIGN.md:134-136` |
 | `alg` | `"AES-GCM"` | ibid |
 | `senderKeyId` | 64 lowercase hex | ibid `:138` |
 | `counter` | non-negative integer; equals last 8 bytes of the nonce | ibid `:139` |
@@ -134,7 +134,7 @@ anything is decrypted (design doc `:167`; `public/js/crypto/groups/message-crypt
 
 Grep of the repo confirms: in `public/js`, `encryptAttachmentForGroup` is **defined only in**
 `public/js/crypto/messages/attachment-crypto.js:109`. No other `public/js` module imports or calls it. The only other references are in `tests/` (`tests/attachment-crypto.test.mjs:84,156,175,190`,
-`tests/groups/group-hardening-f4-replay.test.mjs:209`, `tests/groups/group-senderkeyid.test.mjs:17,124`) and `docs/PORT_NOTES.md:13` — tests and docs, not client send paths. `C3-12` currently passes (zero hits in `public/js`).
+`tests/groups/group-hardening-f4-replay.test.mjs:209`, `tests/groups/group-senderkeyid.test.mjs:17,124`) and the port notes in tag `docs-archive-2026-12` — tests and docs, not client send paths. `C3-12` currently passes (zero hits in `public/js`).
 
 ## 3.2 The threat, stated concretely
 
@@ -450,6 +450,6 @@ validation + old-receiver rejection + allowlist), `tests/groups/group-attachment
 ---
 ## Doc consistency
 
-- `docs/GROUP_E2EE_MULTIDEVICE_DESIGN.md`: section 6.7 item 5 and proposal 23 each gained one sentence pointing to `docs/GROUP_ATTACHMENTS_E2EE.md`; nothing else rewritten.
-- `docs/e2ee-dm-hardening.md` section 3.5: the "NOT done" line about group attachments now points to `docs/GROUP_ATTACHMENTS_E2EE.md` and says "design written, not implemented".
-- `docs/PORT_NOTES.md` and `docs/DM_V2_WIRE.md`: intentionally untouched (out of scope for this design step).
+- `docs/archive/GROUP_E2EE_MULTIDEVICE_DESIGN.md`: section 6.7 item 5 and proposal 23 each gained one sentence pointing to `docs/archive/GROUP_ATTACHMENTS_E2EE.md`; nothing else rewritten.
+- `docs/archive/e2ee-dm-hardening.md` section 3.5: the "NOT done" line about group attachments now points to `docs/archive/GROUP_ATTACHMENTS_E2EE.md` and says "design written, not implemented".
+- The port notes and DM v2 operator guide (tag `docs-archive-2026-12`): intentionally untouched (out of scope for this design step).

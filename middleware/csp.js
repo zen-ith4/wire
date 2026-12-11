@@ -2,12 +2,11 @@ const crypto = require('crypto');
 
 // Strict Content-Security-Policy.
 //
-// CSP_ENFORCE (env var, read per request): only the exact string 'true'
-// sends the policy as an enforced `Content-Security-Policy` header.
-// Anything else (default) sends the SAME policy as
-// `Content-Security-Policy-Report-Only`: the browser logs violations to
-// the console but blocks nothing. That is the safe default while parts of
-// the legacy UI still use inline handlers / style="" attributes (see
+// CSP_ENFORCE (env var, read per request): enforcement is the default.
+// The exact string 'false' is the explicit opt-out: it sends the SAME
+// policy as `Content-Security-Policy-Report-Only`, so the browser logs
+// violations to the console but blocks nothing. That mode exists only to
+// stage a rollout; the front-end is CSP-clean (see
 // docs/archive/CSP_TODO.md). The policy itself is never weakened -- no
 // 'unsafe-inline' / 'unsafe-eval' in either mode.
 //
@@ -18,13 +17,9 @@ const crypto = require('crypto');
 // and attached to every response in case a future template needs a
 // one-off inline <script>, but nothing in the current app consumes it.
 //
-// Note: index.html does NOT load Google Fonts -- all application fonts are
-// served from /fonts/ (self-hosted). The policy still whitelists
-// https://fonts.googleapis.com in style-src and
-// https://fonts.gstatic.com in font-src, so a page that links a Google
-// Fonts stylesheet or a self-hosted font that happens to come from those
-// hosts would still be allowed. That is the real policy as shipped; the
-// whitelist is looser than what index.html currently uses.
+// Note: the app does NOT load Google Fonts -- all application fonts are
+// served from /fonts/ (self-hosted), so style-src and font-src need only
+// 'self'. No external origin appears in any directive.
 //
 // connect-src 'self' covers same-origin fetch() and the same-origin
 // socket.io WebSocket upgrade (public/js/core/socket.js connects to
@@ -34,15 +29,15 @@ const crypto = require('crypto');
 // that webview loads its bundled assets from a capacitor:// origin, not
 // from this server, so this header never reaches it either way.
 function csp(req, res, next) {
-  const enforce = process.env.CSP_ENFORCE === 'true';
+  const enforce = process.env.CSP_ENFORCE !== 'false';
   const nonce = crypto.randomBytes(16).toString('base64');
   res.locals.cspNonce = nonce;
 
   const directives = [
     `default-src 'self'`,
     `script-src 'self'`,
-    `style-src 'self' https://fonts.googleapis.com`,
-    `font-src 'self' https://fonts.gstatic.com`,
+    `style-src 'self'`,
+    `font-src 'self'`,
     `img-src 'self' data: blob:`,
     `media-src 'self' blob:`,
     `connect-src 'self'`,

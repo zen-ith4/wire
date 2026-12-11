@@ -1,100 +1,133 @@
 # Wire Security Claims
 
-Additional security claims beyond the archive security document
-(`docs/archive/SECURITY_CLAIMS.md`). Every sentence cites file:line or a test,
-and each citation below was re-verified with `sed -n` against the current tree
-(2026-12-03).
+These are the live, checkable security claims for this tree. The historical
+document at `docs/archive/SECURITY_CLAIMS.md` is not maintained; if the two
+disagree, the code and the named tests win.
 
-## Public domain mode: ipRestrict cannot protect the server
+Every citation is one line: a backticked file, an em dash, then either `symbol`
+or `test` and the exact name in backticks. `tests/docs-claims.test.mjs` fails
+when a cited file, symbol or test title no longer exists. There are no
+line-range citations.
 
-In production, `ALLOWED_SUBNET === '0.0.0.0/0'` (or `'::/0'`) is a fatal
-startup error (`config/constants.js:277-282`: `if (wildcardSubnet) { … process.exit(1) }`).
-A public-facing server therefore cannot use ipRestrict as an allow-all subnet
-gate: the production check refuses it. The effective gate for a publicly
-reachable server is **session-token** authentication — `verifySessionToken()`
-on every authenticated request (`middleware/authenticate.js:36`, with the
-`token_version` comparison at `middleware/authenticate.js:62`) — plus rate
-limiting (`middleware/rateLimiter.js`). `ipRestrict` still applies to clients
-whose address falls outside `ALLOWED_SUBNET`, but it cannot be the *sole* gate
-for a public domain mode deployment.
+## DM text and attachments: relabelling and reply re-pointing
 
-## Socket.IO CORS allows the bundled origin in addition to CLIENT_URL (CORS, not authentication)
+The server cannot relabel `senderId` / `recipientId` or re-point `reply_to_id`
+without detection: both are bound into the v2 AAD.
 
-Socket.IO CORS is `origin: allowedSocketOrigins(process.env.CLIENT_URL)`
-(`config/socket.js:46`). `allowedSocketOrigins()` (`config/socket.js:32`) always
-includes the exact bundled origin `wire-bundled://app` (`BUNDLED_APP_ORIGIN`,
-`config/socket.js:19`) and adds `CLIENT_URL` only when it is a non-empty string
-that is not already the bundled origin. This is a **CORS** allowance, **not an
-authentication** bypass: the socket handshake still requires a valid session
-token (`config/socket.js`, `io.use` → `verifySessionToken`). It is deliberately
-**not** `origin: true` (which would reflect any origin): hostile origins get no
-`Access-Control-Allow-Origin`. **Tests (named):** `tests/socket-cors-bundled.test.mjs`
-T1 (CLIENT_URL unset → bundled origin gets ACAO), T2 (CLIENT_URL set → both
-allowed), T3 (hostile origins → no ACAO), T4 (authenticated polling-only connects
-with a valid session token; a bad token is refused), T5 (a `.env` `CLIENT_URL`
-does not leak through `CLIENT_URL=''`), T6 (explicit `CLIENT_URL` wins over
-`.env`); plus the bundled E2E `bundled-unset:*` checks in
-`electron-client/e2e/run-e2e-test.js`.
+- `public/js/crypto/messages/dm-v2.js` — symbol `dmMessageAad`
+- `public/js/crypto/messages/dm-v2.js` — symbol `dmAttachmentAad`
+- `tests/dm-v2.test.mjs` — test `bound field: replyToId is bound, so a server cannot re-point a reply`
+- `tests/dm-v2-wire-browser-paths.test.mjs` — test `e3. a stored row with recipientId rewritten is not readable`
+- `tests/dm-v2-wire-browser-paths.test.mjs` — test `e4. changing the row reply_to_id breaks the AAD binding, so the row is not readable`
+- `tests/dm-v2-attachments-browser.test.mjs` — test `e3. tamper: meta recipientId rewritten -> "Attachment unavailable" only`
+- `tests/dm-v2-attachments-browser.test.mjs` — test `e4. tamper: row reply_to_id changed -> the WHOLE row renders "Unable to decrypt" (reply_to_id is in BOTH the meta and the caption AAD)`
+
+## Group messages: sender authentication and KDM binding
+
+A group message is signed over the group, sender key id, counter, IV,
+ciphertext, reply target and attachment slot. A KDM is AAD-bound to the group,
+sender, recipient, epoch and version.
+
+- `public/js/crypto/groups/signing.js` — symbol `signMessage`
+- `public/js/crypto/groups/signing.js` — symbol `verifyMessage`
+- `public/js/crypto/groups/kdm.js` — symbol `kdmAad`
+- `tests/groups/group-signing-adversarial.test.mjs` — test `C4-1: a forged, relabelled, re-pointed or re-posted message never burns a nonce: claims happen only after verification AND the server's claims`
+- `tests/groups/group-signing-adversarial.test.mjs` — test `C4-3: the server swaps, reorders, duplicates or relabels KDM rows: ownership follows the pairwise unwrap, never the row's claims`
+- `tests/groups/group-signing-adversarial.test.mjs` — test `C4-8: a valid signed envelope replayed into another group the same sender belongs to, or into one he does not belong to, fails (groupId and senderKeyId are signed) and claims nothing`
+
+## Group KDM key continuity (TOFU)
+
+A group member's identity key substituted after first contact is detected: the
+KDM is neither wrapped to nor unwrapped under the new key until the user
+accepts it. Group and DM paths share one pin store.
+
+- `public/js/crypto/keys/peer-key-gate.js` — symbol `resolveDmPeerKey`
+- `public/js/crypto/groups/kdm.js` — symbol `unwrapKdm`
+- `tests/groups/group-kdm-key-pinning.test.mjs` — test `a changed key is refused and recorded; the derived-key cache cannot hide it`
+- `tests/groups/group-kdm-key-pinning.test.mjs` — test `receive holds a KDM from a changed peer before unwrapping or storing anything`
+
+## Unencrypted rows on a conversation that has been encrypted
+
+A plaintext row, or a file with no sealed metadata, is hidden in the thread, the
+conversation list and reply quotes when it cannot be history from before
+encryption. Where it is still shown it is marked "Not encrypted".
+
+- `public/js/chat/dm-unencrypted.js` — symbol `isUnencryptedDmRow`
+- `public/js/chat/dm-unencrypted.js` — symbol `mayShowUnencryptedRow`
+- `tests/dm-unencrypted-browser.test.mjs` — test `a. a forged row on a contact with encrypted history: hidden in the thread and the list`
+- `tests/dm-unencrypted-browser.test.mjs` — test `i. history from before encryption stays readable, marked, even on a joined row`
+
+## Sessions after a password change
+
+A password change bumps `users.token_version`; tokens from the old version are
+rejected on HTTP and on the socket handshake.
+
+- `middleware/authenticate.js` — symbol `authenticate`
+- `middleware/authenticate.js` — symbol `verifySessionToken`
+- `services/user.service.js` — symbol `changeCredentialsV2`
+- `tests/token-version.test.mjs` — test `after a bump, tokens from the old version are rejected on all three paths`
+
+## Socket.IO CORS: the bundled origin is an origin allowance, not authentication
+
+`allowedSocketOrigins()` always includes `wire-bundled://app` and adds
+`CLIENT_URL` when set. This is CORS, not an authentication bypass: the
+handshake still requires a valid session token.
+
+- `config/socket.js` — symbol `BUNDLED_APP_ORIGIN`
+- `config/socket.js` — symbol `allowedSocketOrigins`
+- `config/socket.js` — symbol `verifySessionToken`
+- `tests/socket-cors-bundled.test.mjs` — test `T1: CLIENT_URL unset — polling GET with Origin wire-bundled://app gets ACAO`
+- `tests/socket-cors-bundled.test.mjs` — test `T3: hostile origins get no Access-Control-Allow-Origin`
+- `tests/socket-cors-bundled.test.mjs` — test `T4: authenticated polling-only connects with a valid session token`
+
+## Public domain mode: ipRestrict cannot be the only gate
+
+In production, `ALLOWED_SUBNET === '0.0.0.0/0'` or `'::/0'` is a fatal startup
+error. A public-facing server therefore cannot use ipRestrict as an allow-all
+subnet gate; the effective gate is session-token authentication plus rate
+limiting.
+
+- `config/constants.js` — symbol `wildcardSubnet`
+- `middleware/authenticate.js` — symbol `authenticate`
+
+No named test currently asserts the production wildcard-subnet refusal; it is
+listed in the pull request under "claims without a named test".
 
 ## credentialMigration does not bump token_version
 
-`credentialMigration` (legacy auth key → scheme 2 migration,
-`services/credentialMigration.service.js`) never touches `users.token_version`
-(`grep -n token_version services/credentialMigration.service.js` → no match).
-The token version is bumped only by `changeCredentialsV2`
-(`services/user.service.js:723`, `token_version = token_version + 1`) and by
-`updatePassword` (`services/user.service.js:654`, same statement; see the dead-code
-note below). A credential migration therefore does not revoke existing sessions;
-the migrated account's existing session JWTs remain valid until a password change
-or other token_version bump occurs.
+The legacy-to-scheme-2 credential migration never touches `users.token_version`.
+The reachable bump is `changeCredentialsV2`; `updatePassword` is exported but
+unused.
 
-### updatePassword is exported but never called (dead code, alias resolved)
+- `services/credentialMigration.service.js` — symbol `migrateCredentials`
+- `services/user.service.js` — symbol `changeCredentialsV2`
+- `services/user.service.js` — symbol `updatePassword`
+- `controllers/me.controller.js` — symbol `updateUserPassword`
 
-`updatePassword` is **exported** from `services/user.service.js`
-(`module.exports`, `services/user.service.js:1078`) and **imported through an
-alias** `updatePassword: updateUserPassword` in `controllers/me.controller.js:18`.
-The function starts at `services/user.service.js:646` and its `token_version`
-bump is at `services/user.service.js:654`. It is **never called**: the alias
-`updateUserPassword` is not used in `controllers/me.controller.js`, is not
-re-exported by that controller, and no route in `routes/me.routes.js` imports
-`updatePassword`. So in practice the only reachable token_version bump is
-`changeCredentialsV2`; the `updatePassword` half of the claim above is recorded
-for completeness, not as a live revocation path.
+No named test currently asserts that a migration leaves `token_version` alone;
+it is listed in the pull request under "claims without a named test".
 
-## Claims A and B (two servers, one install) — with their limits
+## Electron: two servers, one install
 
-**Claim A (isolation).** Two servers A and B loaded in the bundled client use
-different session partitions (`persist:wire-server:<sha256(origin)>`,
-`electron-client/server-session.js:22-25`; the window's `webPreferences.partition`
-is set from it at `electron-client/main.js:402-406`). Per partition: the protocol
-handler is registered once (`electron-client/server-session.js:56`,
-`ses.protocol.handle('wire-bundled', …)`); the permission handlers are per
-partition (`electron-client/server-session.js:59` request, `:65` check); and the
-CSP is per partition (`electron-client/server-session.js:51-52` buildCsp/cspFn,
-delivered in the protocol handler's response headers at `:56`). So localStorage
-and IndexedDB are isolated: after logging in on A and switching to B, B sees none
-of A's `token::` records or IndexedDB, and returning to A shows A's data
-unchanged. **Tests (named, `electron-client/e2e/run-e2e-test.js` session F):**
-`partitionF:A-token-exists`, `partitionF:A-indexedDB-exists`,
-`partitionF:A-marker-value`, `partitionF:B-no-A-token`,
-`partitionF:B-no-A-indexedDB`, `partitionF:B-own-token-present`,
-`partitionF:B-own-marker-present`, `partitionF:return-to-A`,
-`partitionF:A-token-still-there`, `partitionF:A-marker-still-there`,
-`partitionF:A-indexedDB-still-there`, `partitionF:A-no-B-token`,
-`partitionF:A-no-B-marker`, plus the per-partition CSP fetch checks
-`partitionF:A-csp-own-origin-loads`, `partitionF:A-csp-fetch-B-blocked`,
-`partitionF:B-csp-own-origin-loads`, `partitionF:B-csp-fetch-A-blocked`.
-The per-partition permission handlers (`electron-client/server-session.js:59` request,
-`:65` check) are covered by `partitionF:A-mic-allowed`, `partitionF:A-camera-denied`,
-`partitionF:B-mic-allowed` and `partitionF:B-camera-denied`
-(`electron-client/e2e/run-e2e-test.js:1305-1306` and `:1338-1339`): in each partition
-the microphone is granted and the camera is denied.
-**Limit:** this claim covers localStorage and IndexedDB only. **Cookies were
-not investigated** and are not part of this claim.
+Two bundled servers use different persistent session partitions, so localStorage
+and IndexedDB are isolated. `server:forget` removes only the server config; it is
+not a wipe of either partition.
 
-**Claim B (forget is not a wipe).** `server:forget` only calls `clearConfig()`
-(`electron-client/main.js:114-116`), which removes `server-config.json`. It
-does **not** clear the per-server partitions (`persist:wire-server:*`) or
-`identity-unlock-keys.json`; A's storage survives a forget and is still there
-if A's address is retyped. **Limit:** this is a deliberate design gap (needs
-owner approval), not a claim that forget erases data.
+- `electron-client/server-session.js` — symbol `partitionNameForServer`
+- `electron-client/server-session.js` — symbol `configureServerSession`
+- `electron-client/main.js` — symbol `clearConfig`
+- `electron-client/e2e/run-e2e-test.js` — test `partitionF:A-token-exists`
+- `electron-client/e2e/run-e2e-test.js` — test `partitionF:B-no-A-token`
+- `electron-client/e2e/run-e2e-test.js` — test `partitionF:return-to-A`
+- `electron-client/e2e/run-e2e-test.js` — test `partitionF:A-token-still-there`
+
+Limits: this covers localStorage and IndexedDB only; cookies were not
+investigated. Forget-is-not-a-wipe is a deliberate design gap, not a claim that
+forget erases data.
+
+## What is not protected
+
+Metadata, a compromised endpoint, a server that serves modified client
+JavaScript, TOFU first contact, deletion/omission/reordering, post-compromise
+security and per-message forward secrecy are out of scope. The historical
+document records the longer argument; the current limits are unchanged.

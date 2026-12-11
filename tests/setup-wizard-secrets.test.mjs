@@ -168,3 +168,20 @@ test('duplicate secret lines collapse to one, keeping the first valid value', ()
     }
   );
 });
+
+test('the wizard writes CSP_ENFORCE=true, replacing a report-only opt-out', () => {
+  const saved = process.env.CSP_ENFORCE;
+  try {
+    withTempEnv('SETUP_COMPLETED=false\nCSP_ENFORCE=false\n', ({ envFile, wizard }) => {
+      wizard.updateEnvFile(CONFIG, envFile);
+
+      const written = fs.readFileSync(envFile, 'utf8');
+      assert.match(written, /^CSP_ENFORCE=true$/m);
+      assert.equal(countLines(written, 'CSP_ENFORCE'), 1);
+      assert.equal(process.env.CSP_ENFORCE, 'true', 'the running process gets the same value');
+    });
+  } finally {
+    if (saved === undefined) delete process.env.CSP_ENFORCE;
+    else process.env.CSP_ENFORCE = saved;
+  }
+});

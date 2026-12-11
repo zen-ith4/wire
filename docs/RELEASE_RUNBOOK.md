@@ -59,7 +59,7 @@ Key changes (from the diff):
 - `APK_PATH` default updated from `./apk-debug.apk` to `./app-debug.apk`
   (falls back to the legacy name if the new one is absent).
 - Comment clarifies the fail-closed update behaviour.
-- `CSP_ENFORCE` doc path updated: `docs/CSP_TODO.md` → `docs/archive/CSP_TODO.md`.
+- `CSP_ENFORCE` doc path moved to `docs/archive/CSP_TODO.md`.
 
 No **new required** variables — all are optional with documented defaults.
 

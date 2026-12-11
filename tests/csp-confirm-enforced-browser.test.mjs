@@ -37,15 +37,12 @@
 //   Remove member       [data-remove-user]                                   public/js/chat/group.js:784 (listener :808)
 //   Confirm OK          #confirm-modal-ok                                    public/index.html (confirm-modal)
 //   Group send          [data-action="group-send"]                          public/js/chat/group.js:498 (handler :739)
-//   DM delete button    #dm-thread .chat-msg-delete                          public/js/chat/dm.js:2095
-//   (DM send button is also an inline onclick, dm.js:1503, same gap)
+//   DM delete button    #dm-thread .chat-msg-delete   data-action="dm-delete" (delegated in dm.js)
 //
-// KNOWN GAP (documented expected failure, not ours to fix here): the DM delete
-// BUTTON itself is rendered with an inline onclick="window.deleteDmMessage(..)"
-// (dm.js:2095, agent B's file). Under enforcement the click on that button is
-// blocked before showConfirm() is ever reached. This file therefore proves the
-// DM delete CONFIRM path by calling window.deleteDmMessage(id) (what the button
-// would have called) and asserts the button path as a `todo` test.
+// The DM delete button is a delegated data-action control, so it opens the
+// confirm under enforcement. It is asserted normally below; the fallback that
+// calls window.deleteDmMessage(id) stays only for the hover/pointer-events
+// layout case described in the flow.
 
 import './groups/_env.mjs';
 import { sessionFromPage, groupProtocolHeaders, newUserPage, closeUserBrowsers } from './_acceptance-harness.mjs';
@@ -357,8 +354,9 @@ test('CSP_ENFORCE=true: real response carries the ENFORCED header, and confirm f
     await t.test('DM delete: confirm OK completes, message deleted on the server', () => {
         assert.equal(r.dmDeleted, true, `DM message still on the server after clicking OK; confirm stuck open: ${r.confirmStuckOpen.some((x) => x.startsWith('dm delete'))}`);
     });
-    // KNOWN GAP, expected failure until dm.js:2095 drops its inline onclick (agent B).
-    await t.test('DM delete BUTTON opens the confirm under enforcement', { todo: 'dm.js:2095 inline onclick="window.deleteDmMessage()" is blocked by CSP (agent B)' }, () => {
+    // The button is data-action="dm-delete" with a delegated handler, so CSP
+    // cannot block it. This must now pass, not be a todo.
+    await t.test('DM delete BUTTON opens the confirm under enforcement', () => {
         assert.equal(r.dmButtonOpensConfirm, true);
     });
 });

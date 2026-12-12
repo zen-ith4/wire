@@ -236,6 +236,28 @@ test('register: auth_key path creates a scheme-2 account (server never sees the 
     assert.equal(row("SELECT auth_scheme AS s FROM users WHERE username = 'olduser'").s, 1);
 });
 
+test('migration leaves token_version unchanged and the pre-migration session token still valid', async () => {
+    // frank is still scheme 1 here (only logged in, never migrated, above).
+    const before = row('SELECT token_version, auth_scheme FROM users WHERE id = ?', META.ids.frank);
+    assert.equal(before.auth_scheme, 1, 'frank must still be a legacy account for this test');
+
+    const login = await legacyLogin('frank');
+    assert.equal(login.status, 200);
+    const token = login.body.token;
+    assert.ok(token, 'legacy login hands out a session token');
+
+    const m = migrationBody('frank', login.body.credential_migration.ticket);
+    const r = await srv.call('POST', '/api/auth/migrate-credentials', { token, body: m.body });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+
+    const after = row('SELECT token_version, auth_scheme FROM users WHERE id = ?', META.ids.frank);
+    assert.equal(after.auth_scheme, 2, 'the migration really happened');
+    assert.equal(after.token_version, before.token_version, 'migrateCredentials must not bump token_version');
+
+    const me = await srv.call('GET', '/api/me', { token });
+    assert.equal(me.status, 200, `the pre-migration session token must stay valid: ${me.status} ${JSON.stringify(me.body)}`);
+});
+
 test('a scheme-1 account whose raw password looks like an authKey still cannot log in via auth_key', async () => {
     const lookalike = 'A'.repeat(43);
     const reg = await srv.call('POST', '/api/auth/register', { body: { username: 'lookalike', email: 'l@x.invalid', password: lookalike } });

@@ -53,6 +53,8 @@ recorded in `docs/PROD_CHECKS.md` §8.
 - `config/database.js` — symbol `initDatabase`
 - `tests/database/secure-delete-wal.test.mjs` — test `config: config/database.js opens connections with secure_delete = ON`
 - `tests/database/secure-delete-wal.test.mjs` — test `secure_delete ON scrubs the deleted row after checkpoint; the OFF control still finds it`
+- `tests/database/backup-permissions.test.mjs` — test `pre-dm-min-version-drop backup is 0600 and is created only once per database state`
+- `tests/database/backup-permissions.test.mjs` — test `F12 pre-migration backup is created with mode 0600`
 
 ## Legacy DM envelope v1: refused end to end
 
@@ -139,9 +141,9 @@ limiting.
 
 - `config/constants.js` — symbol `wildcardSubnet`
 - `middleware/authenticate.js` — symbol `authenticate`
-
-No named test currently asserts the production wildcard-subnet refusal; it is
-listed in the pull request under "claims without a named test".
+- `tests/constants-production-guards.test.mjs` — test `production refuses ALLOWED_SUBNET=0.0.0.0/0 at startup`
+- `tests/constants-production-guards.test.mjs` — test `production refuses ALLOWED_SUBNET=::/0 at startup`
+- `tests/constants-production-guards.test.mjs` — test `production starts with a restricted ALLOWED_SUBNET`
 
 ## credentialMigration does not bump token_version
 
@@ -153,9 +155,7 @@ unused.
 - `services/user.service.js` — symbol `changeCredentialsV2`
 - `services/user.service.js` — symbol `updatePassword`
 - `controllers/me.controller.js` — symbol `updateUserPassword`
-
-No named test currently asserts that a migration leaves `token_version` alone;
-it is listed in the pull request under "claims without a named test".
+- `tests/credentials/f12-server-legacy.test.mjs` — test `migration leaves token_version unchanged and the pre-migration session token still valid`
 
 ## Electron: two servers, one install
 

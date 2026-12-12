@@ -175,3 +175,76 @@ Not verified:
   recorded control); only Chromium 158.0.8127.0 was available here;
 - the exact cause of the one `l. sealed rows` failure, which did not reproduce;
 - a clean-machine run of the harness beyond this host.
+
+## Update 2026-12-12 — `cleanup/baseline-red-tests` (after PRs #8/#9/#10)
+
+Full run on that branch (same host, Node v22.23.2, harness `CHROMIUM_DIR=/home/arman/.local/share/opencode/browser-check-roadmap`):
+
+```text
+# tests 1511
+# pass 1491
+# fail 2
+# cancelled 0
+# skipped 4
+# todo 14
+# duration_ms 1934814.940003   (2026-12-12T03:26:34+03:30 -> 03:58:49+03:30)
+EXIT 1
+```
+
+The only failures by name are the two audio AAC tests (item 7 below,
+unchanged by decision). Everything else passes, including the CSP handler
+tests, K4(ii), group lifecycle, and dm-verify-ui-browser in this run.
+
+Failures by name: only the two audio AAC tests remain from the old list.
+
+- **CSP handlers (was failing on main, 0/2 solo): root-caused and fixed.**
+  Probe (`elementFromPoint` at the click point + screenshot) showed the
+  `profile` settings row button at computed `pointer-events:none`, covered
+  by `DIV.settings-row` in the detail pane. Cause: settings list/detail
+  panes share one grid cell; opening a category (`.category-open`,
+  `settings.css`) makes the list pane `opacity:0; pointer-events:none`. The
+  sweep clicked a second row in the hidden list — unreachable for a real
+  user, who presses `#settings-category-back` first. Test now goes back
+  between categories. Solo after fix: **2/2 pass ×5 runs**. The PR #6
+  profile-card fix was real but addressed a different click (earlier in the
+  scenario); this sweep click was a second instance of the same class.
+- **K4(ii) registration limit: fixed by test isolation.** File made 6
+  registrations on one shared server (3 per variant) against
+  `registerRateLimiter`'s 5/15 min per IP; `LOADTEST_DISABLE_RATE_LIMITS`
+  does not exempt that limiter. Each variant now boots its own server (3
+  registrations). Limiter unchanged. Before: 1/2 (`429` at `k4ii-dave`),
+  twice solo. After: **2/2 pass ×5 runs**.
+- **`group lifecycle in real Chromium`: not reproduced.** 10/10 solo passes
+  (15–18 s each) plus 3/3 when run immediately after the CSP file in the
+  same invocation. The earlier full-run hang (`Runtime.callFunctionOn
+  timed out` on `page.click('#group-input')` in Alice's first tab after a
+  send from her second tab) did not occur; no change made (no guess-fix).
+  Keep classified intermittent/hang until it reproduces with diagnostics.
+- **`dm-verify-ui-browser`: 10/10 solo passes** (2 tests each). Not
+  reproduced; no change.
+- **New named tests** for two previously test-less claims:
+  `tests/constants-production-guards.test.mjs` (production refuses
+  `ALLOWED_SUBNET=0.0.0.0/0` and `::/0`, starts on a restricted subnet) and
+  `migration leaves token_version unchanged and the pre-migration session
+  token still valid` in `tests/credentials/f12-server-legacy.test.mjs`.
+  Citations added to `docs/SECURITY_CLAIMS.md`; `test:docs` green.
+- **Backup permissions:** `database/backup.js` backups (F12 and
+  pre-dm-min-version-drop) are now chmodded `0600` after creation (POSIX,
+  best effort), still unencrypted; the pre-drop backup is now taken only
+  once per database state instead of on every boot while the drop is
+  skipped (column still referenced). Pinned by
+  `tests/database/backup-permissions.test.mjs`.
+- **Audio AAC (unchanged, report only):** both tests in
+  `tests/dm-audio-attachment-browser.test.mjs` still fail at fixture
+  creation — `MediaRecorder` with `audio/mp4;codecs=mp4a.40.2` throws
+  `NotSupportedError` — so on this host they never reach any product
+  playback/download assertion (wav/mp3/webm-opus coverage included).
+  Probed 2026-12-12: neither `@sparticuz/chromium` 158.0.1 (harness) nor
+  system Google Chrome 158.0.8127.107 at `/opt/google/chrome/chrome` on
+  this Linux host supports that MIME type (`isTypeSupported` false in
+  shell and new headless; plain `audio/mp4` is true, `webm;opus` true).
+  Options recorded in the PR: leave failing; capability-gate (recommended
+  form: skip only the m4a fixture when unsupported, print a loud
+  `SKIPPED: AAC unsupported` line, keep wav/mp3/webm assertions running,
+  record in `docs/TEST_ENGINE_INVENTORY.md`); or run on a platform whose
+  Chrome supports AAC MediaRecorder. Owner decision pending.

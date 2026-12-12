@@ -191,7 +191,7 @@ async function run() {
     await page.waitForSelector('#dm-attach-staging .attach-chip', { timeout: 10000 });
     await page.evaluate(() => window.sendDm());
     out.controls.attachmentSent = await waitFor(async () => (await page.$$eval('#dm-thread .chat-msg', (e) => e.length)) > before, 25000, 250);
-    // second filename: before the fix escapeAttr() (public/js/core/utils.js) escaped \\ ' " and newlines but NOT '&', and the
+    // second filename: before the fix the attribute escaper (then escapeAttr() in public/js/core/utils.js) escaped \\ ' " and newlines but NOT '&', and the
     // result sits inside a single-quoted JS string in an inline onclick="...". The HTML parser decodes
     // &#39; BEFORE the JS parser runs, so this name would close the string if '&' is left alone.
     const breakName = `x&#39;);__pwned=1;(&#39;~fname2.txt`; // a filename cannot contain '/', so close the call and reopen a parenthesis instead of using //
@@ -346,9 +346,9 @@ test('B username (rendering): a user whose username is markup renders as inert t
     assert.ok(bobView.includes('~hdm'), 'bob rendered the hostile-username user\'s DM');
 });
 
-test('I filename: a hostile filename reaches the DOM only via data-filename="${escapeHtmlAttr(name)}", read back through dataset, and cannot execute JS (real click)',
-    // Was a confirmed stored XSS (escapeAttr did not escape '&'); fixed in public/js/core/utils.js. Unit-level
-    // coverage of the same contract lives in tests/escape-attr-js-string.test.mjs.
+test('I filename: a hostile filename reaches the DOM only via data-filename="${escapeHtml(name)}", read back through dataset, and cannot execute JS (real click)',
+    // Was a confirmed stored XSS (the attribute escaper then did not escape '&'); fixed in public/js/core/utils.js
+    // and since unified into escapeHtml(). Unit-level coverage lives in tests/escape-html.test.mjs.
     async (t) => {
         const s = await scenario(); if (blocked(t, s)) return;
         assert.ok(s.controls.attachment2Sent, 'control: the breakout-filename attachment was sent');

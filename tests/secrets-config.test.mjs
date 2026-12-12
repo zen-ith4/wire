@@ -17,9 +17,10 @@ const OLD_JWT_EXAMPLE = 'a7f3c9e2d1b80456fe2a8c91d4b673e5f01a9c8d7e3b2456a0c7d8e
 const OLD_EMAIL_EXAMPLE = 'z6cfcf37ecf2f3956197d01ef9cb1138f020af4b8760f959ddd310df5d0529be7';
 const GOOD_JWT = 'j'.repeat(40);
 const GOOD_EMAIL = 'e'.repeat(40);
+const GOOD_KDF = 'k'.repeat(40);
 
 function load(env) {
-  const clean = { PATH: process.env.PATH || '', SystemRoot: process.env.SystemRoot || '' };
+  const clean = { PATH: process.env.PATH || '', SystemRoot: process.env.SystemRoot || '', KDF_FAKE_SALT_SECRET: GOOD_KDF };
   return spawnSync(process.execPath, ['-e', `require(${JSON.stringify(CONSTANTS)})`], {
     env: { ...clean, ...env },
     encoding: 'utf8',

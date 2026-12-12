@@ -77,6 +77,41 @@ function checkEmailVerificationSecret() {
 
 checkEmailVerificationSecret();
 
+// KDF_FAKE_SALT_SECRET keys the fake salts served for unknown/inactive
+// usernames (utils/credentials.js fakeKdfSalt). Unlike JWT_SECRET it has NO
+// fallback and NO development random value, in either mode: a missing,
+// placeholder, example or too-short value is fatal, and so is a value equal
+// to JWT_SECRET (the two secrets must be independent — see
+// docs/FAKE_SALT_SECRET_DESIGN.md). The minimum is the shared
+// MIN_SECRET_LENGTH (32 chars, secretProblem in utils/envSecrets.js), the
+// same floor as the other application secrets; generated values are 64 hex
+// chars. The only allowance is the first-run window
+// (isFirstRunSetupInProgress), where the pre-flight generates the value into
+// process.env/.env before this module loads in the normal server flow;
+// anywhere else, fatal is the point — a random per-process value would make
+// fake salts change on every restart, recreating the rotation oracle.
+// This secret must not be rotated.
+function getKdfFakeSaltSecret() {
+  const secret = process.env.KDF_FAKE_SALT_SECRET;
+
+  if (isFirstRunSetupInProgress()) {
+    return secret || '';
+  }
+
+  const problem = secretProblem(secret);
+  if (problem) {
+    fatal(`KDF_FAKE_SALT_SECRET is unsafe: ${problem}.`);
+  }
+
+  if (secret === process.env.JWT_SECRET && process.env.JWT_SECRET) {
+    fatal('KDF_FAKE_SALT_SECRET must be independent of JWT_SECRET (they must not be equal).');
+  }
+
+  return secret;
+}
+
+checkEmailVerificationSecret();
+
 // Validate that the value is a finite positive number; otherwise use the default.
 function parseMaxMB(envName, def) {
   const n = Number(process.env[envName]);
@@ -109,6 +144,8 @@ const constants = {
     process.env.ALLOWED_SUBNET || '10.10.0.0/24',
 
   JWT_SECRET: getJwtSecret(),
+
+  KDF_FAKE_SALT_SECRET: getKdfFakeSaltSecret(),
 
   // ======================================================
   // WireGuard

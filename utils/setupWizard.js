@@ -5,6 +5,7 @@ const { Writable } = require('stream');
 
 const { hashPassword } = require('./password');
 const {
+  SECRET_KEYS,
   ensureSecretEnvLines,
   isUsableSecret
 } = require('./envSecrets');
@@ -108,15 +109,18 @@ class SetupWizard {
             }
         }
 
-        // Generate random secrets for any JWT_SECRET / EMAIL_VERIFICATION_SECRET
-        // that is missing, empty, quoted-empty, CHANGE_ME, too short or an
-        // example value. A usable existing value is kept as written, and the
-        // key is never duplicated. A usable value already in process.env (for
-        // example one loaded before the file was edited) is reused so the file
-        // and the running process cannot end up with different secrets.
+        // Generate random secrets for any key in SECRET_KEYS (JWT_SECRET,
+        // EMAIL_VERIFICATION_SECRET, KDF_FAKE_SALT_SECRET) that is missing,
+        // empty, quoted-empty, CHANGE_ME, too short or an example value. The
+        // list comes from envSecrets.js so the wizard can never forget a
+        // secret the pre-flight generates. A usable existing value is kept
+        // as written, and the key is never duplicated. A usable value
+        // already in process.env (for example one loaded before the file was
+        // edited) is reused so the file and the running process cannot end
+        // up with different secrets.
         const fallbacks = {};
 
-        for (const secretKey of ['JWT_SECRET', 'EMAIL_VERIFICATION_SECRET']) {
+        for (const secretKey of SECRET_KEYS) {
             if (isUsableSecret(process.env[secretKey])) {
                 fallbacks[secretKey] = process.env[secretKey];
             }
@@ -139,7 +143,7 @@ class SetupWizard {
         process.env.DOMAIN = updates.DOMAIN;
         process.env.TLS_CERT_FINGERPRINT = updates.TLS_CERT_FINGERPRINT;
         process.env.CSP_ENFORCE = updates.CSP_ENFORCE;
-        for (const secretKey of ['JWT_SECRET', 'EMAIL_VERIFICATION_SECRET']) {
+        for (const secretKey of SECRET_KEYS) {
             if (isUsableSecret(process.env[secretKey])) {
                 continue;
             }

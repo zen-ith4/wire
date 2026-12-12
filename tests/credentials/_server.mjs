@@ -9,9 +9,10 @@ import { createRequire } from 'node:module';
 import { ROOT } from './_fixture.mjs';
 import { makeServerDirs, serverEnv } from '../_acceptance-harness.mjs';
 
-// Same secret in this process and in the spawned server, so the fake-salt HMAC matches.
+// Same secrets in this process and in the spawned server, so the fake-salt HMAC matches.
 const JWT_SECRET = 'x'.repeat(48);
 process.env.JWT_SECRET = JWT_SECRET;
+process.env.KDF_FAKE_SALT_SECRET = 'k'.repeat(48);
 const require = createRequire(import.meta.url);
 export const cred = require(path.join(ROOT, 'utils', 'credentials.js'));
 

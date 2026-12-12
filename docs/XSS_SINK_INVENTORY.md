@@ -29,6 +29,25 @@ Classification vocabulary:
 
 Summary counts (post-fix): blob/media URL: 28, constant: 42, constant (at callers): 1, constant (bundled data): 3, constant (test-only): 4, escaped: 66, escaped (at producers): 1, escaped (blob URL): 7, escaped (via builder): 25.
 
+Trusted-parameter re-audit (follow-up, 2026-12-12): the first classification
+pass missed sinks where a *data* value flows into a parameter a builder
+interpolates raw. Re-audited: `emptyState`'s `icon` slot (all callers
+`ICONS.*` or the passthrough `icon` from constant configs — except the
+settings.js catch block corrected above, now pinned by a static test);
+`sliderRow`/`switchButton` `attrs` (raw by design, internal literal callers
+only; `id`/`unit`/`min`/`max`/`value` now escaped);
+`settings-message-sounds` builders (`preset.name` now escaped; `kind`/
+`choice`/`preset.id` attributes now escaped; presets are internal
+constants regardless); `emojiButtonHtml` (`id`/`name`/char now escaped;
+bundled data before); `progressBarHtml(id)` (literal callers; `id` now
+escaped); `placeholderEl(html)` (constant producers only, unchanged);
+`createModal(title/description/confirmText)` (literal call sites only,
+unchanged); `navBadgeHtml(item.badge)` (internal key, unchanged);
+`fileIcon`/`tileKind`/`previewKind` (enum by extension, name never
+interpolated). No other sink was found misclassified: the settings.js
+`icon`-slot case was the only one where an attacker-influenced value
+actually reached a raw-HTML slot.
+
 The one unified escaper is `escapeHtml` in `public/js/core/utils.js`
 (escapes &, <, >, double-quote, single-quote and backtick; backtick included so the escaper stays safe even
 in unquoted/backtick attribute contexts — the entity decodes back to a
@@ -330,7 +349,7 @@ a byte-identical copy (classic script, no module loader), pinned by
 |---|---|---|---|
 | data | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
 | data | .innerHTML = | escaped (via builder) | RHS is a builder result; builder audited (see builder sinks in same file) |
-| bindCategory | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
+| bindCategory | .innerHTML = | escaped (post-fix) | CORRECTED (follow-up): originally classed "escaped" in error — `e.message` occupied `emptyState`'s raw `icon` slot. Now `emptyState(ICONS.empty, 'Failed to load settings', e.message)` (subtitle is escaped by `emptyState`). Pinned by `tests/xss-sink-guard.test.mjs` — test `xss sink guard: emptyState icon slot only ever receives ICONS.* or the passthrough icon` |
 ## public/js/ui/avatar.js
 
 | Enclosing function | Sink | Class | Evidence |

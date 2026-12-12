@@ -208,6 +208,7 @@ server's own code; see the threat-model boundary above.)
 - `tests/escape-html.test.mjs` — test `escapeHtml: hostile corpus round-trips in a double-quoted attribute with no extra attributes`
 - `tests/escape-html.test.mjs` — test `escapeHtml: hostile corpus round-trips in text context and creates no elements/handlers`
 - `tests/xss-sink-guard.test.mjs` — test `xss sink guard: every HTML sink is allowlisted by file + function + kind + count`
+- `tests/xss-sink-guard.test.mjs` — test `xss sink guard: emptyState icon slot only ever receives ICONS.* or the passthrough icon`
 - `tests/acceptance-xss-sweep-browser.test.mjs` — test `control: the signal can fire here — Report-Only headers observed and a planted unescaped payload executes`
 - `tests/acceptance-xss-sweep-browser.test.mjs` — test `xss sweep: nothing executes and nothing is injected in any view of any page`
 

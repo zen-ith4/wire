@@ -36,7 +36,7 @@ for (const k of ['MutationObserver', 'CustomEvent', 'getComputedStyle', 'request
 window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
 window.__pwned = false;
 
-const { escapeHtml } = await import(jsPath('core/utils.js'));
+const { escapeHtml, emptyState } = await import(jsPath('core/utils.js'));
 
 const HOSTILE = [
     '"><img src=x onerror=__pwned=1>',
@@ -85,6 +85,16 @@ test('escapeHtml: hostile corpus round-trips in a double-quoted attribute with n
             `no injected attributes for ${JSON.stringify(v)}`);
         assert.equal(host.querySelectorAll('img,script,svg').length, 0, `no injected elements for ${JSON.stringify(v)}`);
     }
+    assert.equal(window.__pwned, false);
+});
+
+test('emptyState: a hostile message in title/subtitle renders as inert text', () => {
+    const hostile = '<img src=x onerror=__pwned=1>';
+    const host = document.createElement('div');
+    host.innerHTML = emptyState('<span class="ic"></span>', hostile, hostile);
+    assert.equal(host.querySelectorAll('img').length, 0, 'no element may be injected');
+    assert.equal(host.querySelectorAll('[onerror]').length, 0, 'no handler may be injected');
+    assert.ok(host.textContent.includes(hostile), 'the hostile text is shown as text');
     assert.equal(window.__pwned, false);
 });
 

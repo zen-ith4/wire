@@ -933,6 +933,92 @@ test('xss sink guard: every HTML sink is allowlisted by file + function + kind +
     assert.deepEqual([...unapproved, ...stale], [], 'unapproved or stale HTML sinks (see docs/XSS_SINK_INVENTORY.md)');
 });
 
+// emptyState(icon, title, sub) inserts `icon` RAW (it is trusted inline SVG
+// from ICONS) while title/sub are escaped text. A caller that accidentally
+// passes data (e.g. an error message) in the icon slot therefore injects
+// markup even though every other interpolation is escaped. Pin the slot:
+// its first argument must be an ICONS.* member (or the passthrough
+// identifier `icon` in thread.js's renderEmptyState / emptyState's own
+// definition), never a value.
+function stripComments(source) {
+    let out = '';
+    let state = null; // "'", '"', '`', 'line', 'block'
+    let escaped = false;
+    const tplDepths = [];
+    for (let i = 0; i < source.length; i++) {
+        const c = source[i];
+        const n = source[i + 1] || '';
+        if (state === 'line') {
+            if (c === '\n') { state = null; out += c; } else out += ' ';
+            continue;
+        }
+        if (state === 'block') {
+            if (c === '*' && n === '/') { out += '  '; state = null; i++; } else out += c === '\n' ? '\n' : ' ';
+            continue;
+        }
+        if (state === "'" || state === '"') {
+            out += c;
+            if (escaped) escaped = false;
+            else if (c === '\\') escaped = true;
+            else if (c === state) state = null;
+            continue;
+        }
+        if (state === '`') {
+            out += c;
+            if (escaped) { escaped = false; continue; }
+            if (c === '\\') { escaped = true; continue; }
+            if (c === '`') { state = null; continue; }
+            if (c === '$' && n === '{') { tplDepths.push(0); state = null; out += n; i++; continue; }
+            continue;
+        }
+        if (c === '/' && n === '/') { state = 'line'; out += '  '; i++; continue; }
+        if (c === '/' && n === '*') { state = 'block'; out += '  '; i++; continue; }
+        if (c === "'" || c === '"' || c === '`') { state = c; out += c; continue; }
+        if (c === '}' && tplDepths.length) { tplDepths.pop(); state = '`'; out += c; continue; }
+        out += c;
+    }
+    return out;
+}
+
+function firstArgument(source, openParenIdx) {
+    let depth = 0;
+    let state = null;
+    let escaped = false;
+    for (let i = openParenIdx + 1; i < source.length; i++) {
+        const c = source[i];
+        if (state === "'" || state === '"' || state === '`') {
+            if (escaped) escaped = false;
+            else if (c === '\\') escaped = true;
+            else if (c === state) state = null;
+            continue;
+        }
+        if (c === "'" || c === '"' || c === '`') { state = c; continue; }
+        if (c === '(' || c === '[' || c === '{') depth++;
+        else if (c === ')' && depth === 0) return source.slice(openParenIdx + 1, i);
+        else if (c === ')' || c === ']' || c === '}') depth--;
+        else if (c === ',' && depth === 0) return source.slice(openParenIdx + 1, i);
+    }
+    return source.slice(openParenIdx + 1);
+}
+
+test('xss sink guard: emptyState icon slot only ever receives ICONS.* or the passthrough icon', () => {
+    const offenders = [];
+    for (const abs of scanRoots()) {
+        if (!path.dirname(abs).includes(`${path.sep}public${path.sep}js`)) continue;
+        const rel = path.relative(ROOT, abs).split(path.sep).join('/');
+        const source = stripComments(fs.readFileSync(abs, 'utf8'));
+        const re = /\bemptyState\s*\(/g;
+        let m;
+        while ((m = re.exec(source)) !== null) {
+            const first = firstArgument(source, m.index + m[0].length - 1).trim().replace(/\s+/g, ' ');
+            if (!/^icon$/.test(first) && !/^ICONS\.[A-Za-z_$][\w$]*(\s*\|\|\s*ICONS\.[A-Za-z_$][\w$]*)*$/.test(first)) {
+                offenders.push(`${rel}: emptyState(${first.slice(0, 60)})`);
+            }
+        }
+    }
+    assert.deepEqual(offenders, [], 'emptyState(icon, …) first argument must be ICONS.* (or passthrough `icon`)');
+});
+
 test('xss sink guard: no code-execution sinks anywhere in scope', () => {
     const found = scanSinks();
     const bad = [...found.keys()].filter((k) => k.endsWith('|dangerous-other'));

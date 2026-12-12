@@ -255,5 +255,3 @@ export function showToast(msg, type = 'info') {
   host.appendChild(div);
   setTimeout(() => div.remove(), 3000);
 }
-
-{}

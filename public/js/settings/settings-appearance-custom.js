@@ -132,12 +132,12 @@ export function sliderRow({
         <input
           type="range"
           class="sound-slider"
-          id="${id}"
-          min="${min}"
-          max="${max}"
+          id="${escapeHtml(id)}"
+          min="${escapeHtml(min)}"
+          max="${escapeHtml(max)}"
           step="1"
-          value="${value}"
-          data-unit="${unit}"
+          value="${escapeHtml(value)}"
+          data-unit="${escapeHtml(unit)}"
           data-sound-volume="${fillPercent(value, min, max)}"
           aria-label="${escapeHtml(label)}"
           ${attrs}
@@ -145,7 +145,7 @@ export function sliderRow({
 
         <output
           class="sound-volume-value"
-          for="${id}">${formatValue(unit, value)}</output>
+          for="${escapeHtml(id)}">${formatValue(unit, value)}</output>
       </div>
 
     </div>
@@ -157,7 +157,7 @@ export function switchButton({ id, on, label, attrs = '', disabled = false }) {
     <button
       type="button"
       class="switch${on ? ' on' : ''}"
-      id="${id}"
+      id="${escapeHtml(id)}"
       role="switch"
       aria-checked="${on}"
       aria-label="${escapeHtml(label)}"

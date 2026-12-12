@@ -1,4 +1,5 @@
 import { applyDynamicVars } from './dynamic-vars.js';
+import { escapeHtml } from '../core/utils.js';
 // ============================================================
 // Emoji picker
 // ------------------------------------------------------------
@@ -700,10 +701,10 @@ function emojiButtonHtml(item) {
     <button
       type="button"
       class="emoji-picker-emoji"
-      data-id="${item.id}"
-      title="${item.name}"
+      data-id="${escapeHtml(item.id)}"
+      title="${escapeHtml(item.name)}"
     >
-      ${emojiChar(item, currentSkin)}
+      ${escapeHtml(emojiChar(item, currentSkin))}
     </button>
   `;
 }

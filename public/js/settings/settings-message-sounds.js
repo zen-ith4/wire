@@ -80,9 +80,9 @@ function playButton(kind, choice, label, dis) {
       type="button"
       class="sound-play"
       data-action="preview"
-      data-kind="${kind}"
-      ${choice ? `data-choice="${choice}"` : ''}
-      data-fid="play-${kind}-${choice || 'current'}"
+      data-kind="${escapeHtml(kind)}"
+      ${choice ? `data-choice="${escapeHtml(choice)}"` : ''}
+      data-fid="play-${escapeHtml(kind)}-${escapeHtml(choice || 'current')}"
       aria-label="${escapeHtml(label)}"
       title="${escapeHtml(label)}"${dis}>
       ${ICONS.play || ''}
@@ -101,15 +101,15 @@ function presetOption(kind, preset, selection, dis) {
         type="button"
         class="sound-option-select"
         data-action="select"
-        data-kind="${kind}"
-        data-choice="${preset.id}"
-        data-fid="select-${kind}-${preset.id}"
+        data-kind="${escapeHtml(kind)}"
+        data-choice="${escapeHtml(preset.id)}"
+        data-fid="select-${escapeHtml(kind)}-${escapeHtml(preset.id)}"
         aria-pressed="${selected}"${dis}>
 
         <span class="sound-option-dot" aria-hidden="true"></span>
 
         <span class="sound-option-text">
-          <span class="sound-option-name">${preset.name}</span>
+          <span class="sound-option-name">${escapeHtml(preset.name)}</span>
         </span>
 
       </button>
@@ -139,9 +139,9 @@ function customOption(kind, selection, dis) {
         type="button"
         class="sound-option-select"
         data-action="select"
-        data-kind="${kind}"
+        data-kind="${escapeHtml(kind)}"
         data-choice="custom"
-        data-fid="select-${kind}-custom"
+        data-fid="select-${escapeHtml(kind)}-custom"
         aria-pressed="${selected}"${dis}>
 
         <span class="sound-option-dot" aria-hidden="true"></span>
@@ -167,8 +167,8 @@ function customOption(kind, selection, dis) {
         type="button"
         class="btn btn-sm"
         data-action="upload"
-        data-kind="${kind}"
-        data-fid="upload-${kind}"${busy ? ' disabled' : dis}>
+        data-kind="${escapeHtml(kind)}"
+        data-fid="upload-${escapeHtml(kind)}"${busy ? ' disabled' : dis}>
         ${ICONS.upload || ''}
         ${
           busy
@@ -186,8 +186,8 @@ function customOption(kind, selection, dis) {
           type="button"
           class="btn btn-sm btn-ghost"
           data-action="remove"
-          data-kind="${kind}"
-          data-fid="remove-${kind}"${dis}>
+          data-kind="${escapeHtml(kind)}"
+          data-fid="remove-${escapeHtml(kind)}"${dis}>
           ${ICONS.trash || ''}
           Remove
         </button>`
@@ -204,7 +204,7 @@ function kindCard(kind, settings, dis) {
   const error = ui.errors[kind];
 
   return `
-    <div class="sound-card" data-kind="${kind}">
+    <div class="sound-card" data-kind="${escapeHtml(kind)}">
 
       <div class="sound-card-head">
 

@@ -18,7 +18,7 @@ import { applyDynamicVars } from '../ui/dynamic-vars.js';
 // ============================================================
 
 import { ICONS } from '../icons.js';
-import { escapeHtml, escapeAttr, showToast } from '../core/utils.js';
+import { escapeHtml, showToast } from '../core/utils.js';
 import { showConfirm } from '../ui/confirm.js';
 import {
   messageSoundManager,
@@ -83,8 +83,8 @@ function playButton(kind, choice, label, dis) {
       data-kind="${kind}"
       ${choice ? `data-choice="${choice}"` : ''}
       data-fid="play-${kind}-${choice || 'current'}"
-      aria-label="${escapeAttr(label)}"
-      title="${escapeAttr(label)}"${dis}>
+      aria-label="${escapeHtml(label)}"
+      title="${escapeHtml(label)}"${dis}>
       ${ICONS.play || ''}
     </button>
   `;
@@ -226,7 +226,7 @@ function kindCard(kind, settings, dis) {
       <div
         class="sound-options"
         role="group"
-        aria-label="${escapeAttr(labels.title)} sound">
+        aria-label="${escapeHtml(labels.title)} sound">
 
         ${SOUND_PRESETS.map((preset) =>
           presetOption(kind, preset, selection, dis)
@@ -351,7 +351,7 @@ export function renderMessageSounds() {
       <input
         type="file"
         id="message-sound-file"
-        accept="${escapeAttr(CUSTOM_SOUND_ACCEPT)}"
+        accept="${escapeHtml(CUSTOM_SOUND_ACCEPT)}"
         hidden>
 
     </div>

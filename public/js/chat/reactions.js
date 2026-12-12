@@ -9,7 +9,7 @@
 // ============================================================
 
 import { api } from '../core/api.js';
-import { escapeHtml, escapeHtmlAttr, showToast } from '../core/utils.js';
+import { escapeHtml, showToast } from '../core/utils.js';
 import { getCurrentUser } from '../core/auth.js';
 import { openEmojiPicker } from '../ui/emoji-picker.js';
 import { ICONS } from '../icons.js';
@@ -54,7 +54,7 @@ export function reactionEndpoint(scope, messageId) {
  */
 export function reactButtonHtml(msg, scope) {
   return `<button type="button" class="chat-msg-react" title="React" aria-label="Add reaction"
-    data-action="open-reaction-picker" data-scope="${escapeHtmlAttr(scope)}" data-msg-id="${msg.id}">${ICONS.emoji}</button>`;
+    data-action="open-reaction-picker" data-scope="${escapeHtml(scope)}" data-msg-id="${msg.id}">${ICONS.emoji}</button>`;
 }
 
 /**
@@ -79,13 +79,13 @@ export function renderReactionsRow(msg, scope) {
   // a stored-XSS hole that ran in every participant's chat/DM view.
   const pillsHtml = reactions.map(group => {
     const isOwn = currentUserId && group.user_ids.includes(currentUserId);
-    const title = escapeHtmlAttr(group.usernames.join(', '));
+    const title = escapeHtml(group.usernames.join(', '));
     const emoji = escapeHtml(group.emoji);
-    const emojiAttr = escapeHtmlAttr(group.emoji);
+    const emojiAttr = escapeHtml(group.emoji);
     return `
       <button type="button" class="reaction-pill${isOwn ? ' own' : ''}"
         title="${title}"
-        data-action="toggle-reaction" data-scope="${escapeHtmlAttr(scope)}" data-msg-id="${Number(msg.id)}" data-emoji="${emojiAttr}">
+        data-action="toggle-reaction" data-scope="${escapeHtml(scope)}" data-msg-id="${Number(msg.id)}" data-emoji="${emojiAttr}">
         <span class="reaction-emoji">${emoji}</span><span class="reaction-count">${Number(group.count) || 0}</span>
       </button>
     `;
@@ -100,7 +100,7 @@ export function renderReactionsRow(msg, scope) {
 
   const addBtn = isGroup
     ? `<button type="button" class="reaction-add-btn" title="Add reaction"
-        data-action="open-reaction-picker" data-scope="${escapeHtmlAttr(scope)}" data-msg-id="${Number(msg.id)}">
+        data-action="open-reaction-picker" data-scope="${escapeHtml(scope)}" data-msg-id="${Number(msg.id)}">
         ${ICONS.emoji}
       </button>`
     : '';

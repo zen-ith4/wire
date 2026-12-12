@@ -1,0 +1,940 @@
+// tests/xss-sink-guard.test.mjs
+//
+// Fast, browserless guard (roadmap 09): scans the same trees inventoried in
+// docs/XSS_SINK_INVENTORY.md for HTML sinks and fails when a sink appears
+// that is not in the approved allowlist below (keyed by file + enclosing
+// function + sink kind, with an expected count and a one-line reason per
+// entry). Adding a sink to an existing function changes its count and also
+// fails. To approve a new sink deliberately: classify it in
+// docs/XSS_SINK_INVENTORY.md, add/adjust the entry here with its reason.
+//
+// Scope: public/js (excluding vendor/), public/sw.js,
+// public/sw-media-bundle.js, electron-client/ (excluding node_modules).
+// Vendor bundles are summarised in the inventory and excluded here.
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+const SINK_RE = /(\.innerHTML\s*(?:\+=|=)|\.outerHTML\s*=|insertAdjacentHTML\s*\(|document\.write(?:ln)?\s*\(|DOMParser\s*\(|createContextualFragment\s*\(|\beval\s*\(|new\s+Function\s*\(|setTimeout\s*\(\s*['"]|setInterval\s*\(\s*['"]|\.href\s*=|\.src\s*=|setAttribute\s*\(\s*['"](?:on\w+|href|src|srcdoc)['"])/g;
+const FUNC_RE = /(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(|(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:function|\()|^\s*(?:async\s+)?([A-Za-z_$][\w$]*)\s*\([^)]*\)\s*\{/gm;
+const KEYWORDS = new Set(['if', 'for', 'while', 'switch', 'catch', 'return', 'else', 'do']);
+
+function kindOf(raw) {
+    if (raw.includes('innerHTML')) return 'innerHTML';
+    if (raw.includes('outerHTML')) return 'outerHTML';
+    if (raw.includes('insertAdjacentHTML')) return 'insertAdjacentHTML';
+    if (raw.includes('.href')) return 'href';
+    if (raw.includes('.src')) return 'src';
+    return 'dangerous-other';
+}
+
+function enclosingFunction(source, pos) {
+    let best = '(top-level)';
+    FUNC_RE.lastIndex = 0;
+    let m;
+    const head = source.slice(0, pos);
+    while ((m = FUNC_RE.exec(head)) !== null) {
+        const name = m[1] || m[2] || m[3];
+        if (name && !KEYWORDS.has(name)) best = name;
+    }
+    return best;
+}
+
+function scanRoots() {
+    const out = [];
+    const walk = (abs) => {
+        for (const ent of fs.readdirSync(abs, { withFileTypes: true })) {
+            const p = path.join(abs, ent.name);
+            if (ent.isDirectory()) {
+                if (ent.name === 'node_modules' || ent.name === 'vendor') continue;
+                walk(p);
+            } else if (ent.name.endsWith('.js')) {
+                out.push(p);
+            }
+        }
+    };
+    walk(path.join(ROOT, 'public/js'));
+    walk(path.join(ROOT, 'electron-client'));
+    for (const f of ['public/sw.js', 'public/sw-media-bundle.js']) out.push(path.join(ROOT, f));
+    return out.sort();
+}
+
+function scanSinks() {
+    const groups = new Map();
+    for (const abs of scanRoots()) {
+        const rel = path.relative(ROOT, abs).split(path.sep).join('/');
+        const source = fs.readFileSync(abs, 'utf8');
+        SINK_RE.lastIndex = 0;
+        let m;
+        while ((m = SINK_RE.exec(source)) !== null) {
+            const key = `${rel}|${enclosingFunction(source, m.index)}|${kindOf(m[1])}`;
+            groups.set(key, (groups.get(key) || 0) + 1);
+        }
+    }
+    return groups;
+}
+
+// Approved sinks. Regenerate deliberately when a sink is added on purpose:
+// classify it in docs/XSS_SINK_INVENTORY.md first, then update count/reason.
+const ALLOWLIST = [
+  {
+    "file": "electron-client/e2e/run-e2e-test.js",
+    "fn": "backend",
+    "kind": "href",
+    "count": 2,
+    "reason": "constant (test-only): e2e harness URL literals / test server URLs"
+  },
+  {
+    "file": "electron-client/e2e/run-e2e-test.js",
+    "fn": "installMonitors",
+    "kind": "href",
+    "count": 1,
+    "reason": "constant (test-only): e2e harness URL literals / test server URLs"
+  },
+  {
+    "file": "electron-client/e2e/run-e2e-test.js",
+    "fn": "setV",
+    "kind": "src",
+    "count": 1,
+    "reason": "constant (test-only): e2e harness URL literals / test server URLs"
+  },
+  {
+    "file": "electron-client/renderer/connect.js",
+    "fn": "renderStatus",
+    "kind": "innerHTML",
+    "count": 2,
+    "reason": "escaped: message via the pinned unified escaper copy; kind allowlisted info/ok/error"
+  },
+  {
+    "file": "public/js/chat/composer.js",
+    "fn": "renderEditPreview",
+    "kind": "innerHTML",
+    "count": 2,
+    "reason": "escaped: constant template; stagingId internal literal"
+  },
+  {
+    "file": "public/js/chat/composer.js",
+    "fn": "renderReplyPreview",
+    "kind": "innerHTML",
+    "count": 2,
+    "reason": "escaped: replyPreviewText() escapes content; username via escapeHtml; stagingId internal literal"
+  },
+  {
+    "file": "public/js/chat/composer.js",
+    "fn": "renderStaging",
+    "kind": "innerHTML",
+    "count": 2,
+    "reason": "escaped: filename via escapeHtml; item.key is a numeric counter; stagingId is an internal literal config"
+  },
+  {
+    "file": "public/js/chat/dm.js",
+    "fn": "addDmMessage",
+    "kind": "innerHTML",
+    "count": 3,
+    "reason": "constant: literal/empty/icon-only RHS, no interpolation"
+  },
+  {
+    "file": "public/js/chat/dm.js",
+    "fn": "buildDmMessageEl",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: sender/preview via escapeHtml/linkifyHtml + builders; ids numeric"
+  },
+  {
+    "file": "public/js/chat/dm.js",
+    "fn": "cancel",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: peer name escaped in template; peerId numeric id"
+  },
+  {
+    "file": "public/js/chat/dm.js",
+    "fn": "copyDmMessageText",
+    "kind": "innerHTML",
+    "count": 2,
+    "reason": "constant: literal/empty/icon-only RHS, no interpolation"
+  },
+  {
+    "file": "public/js/chat/dm.js",
+    "fn": "handleDmPickerListKeydown",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: literal/empty/icon-only RHS, no interpolation"
+  },
+  {
+    "file": "public/js/chat/dm.js",
+    "fn": "loadDmConversations",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: literal/empty/icon-only RHS, no interpolation"
+  },
+  {
+    "file": "public/js/chat/dm.js",
+    "fn": "loadRecentDm",
+    "kind": "innerHTML",
+    "count": 3,
+    "reason": "escaped: subtitle goes through emptyState(), which escapes title/subtitle"
+  },
+  {
+    "file": "public/js/chat/dm.js",
+    "fn": "markDmMessagesSeen",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: literal/empty/icon-only RHS, no interpolation"
+  },
+  {
+    "file": "public/js/chat/dm.js",
+    "fn": "paintConvRows",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped (via builder): RHS is a builder result; builder audited (see builder sinks in same file)"
+  },
+  {
+    "file": "public/js/chat/dm.js",
+    "fn": "refreshUnreadBadge",
+    "kind": "innerHTML",
+    "count": 4,
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence)"
+  },
+  {
+    "file": "public/js/chat/dm.js",
+    "fn": "siblingRow",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: username is in an emptyState() subtitle, escaped by emptyState"
+  },
+  {
+    "file": "public/js/chat/dm.js",
+    "fn": "renderDm",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence)"
+  },
+  {
+    "file": "public/js/chat/dm.js",
+    "fn": "renderDmMessagesFromCache",
+    "kind": "innerHTML",
+    "count": 2,
+    "reason": "escaped: subtitle goes through emptyState(), which escapes title/subtitle"
+  },
+  {
+    "file": "public/js/chat/dm.js",
+    "fn": "renderDmPickerRows",
+    "kind": "innerHTML",
+    "count": 2,
+    "reason": "escaped: username via escapeHtml; ids numeric"
+  },
+  {
+    "file": "public/js/chat/dm.js",
+    "fn": "updateDmMessage",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped (via builder): RHS is a builder result; builder audited (see builder sinks in same file)"
+  },
+  {
+    "file": "public/js/chat/group-attachments.js",
+    "fn": "container",
+    "kind": "innerHTML",
+    "count": 3,
+    "reason": "escaped (via builder): RHS is a builder result; builder audited (see builder sinks in same file)"
+  },
+  {
+    "file": "public/js/chat/group-attachments.js",
+    "fn": "renderGroupVoice",
+    "kind": "innerHTML",
+    "count": 3,
+    "reason": "escaped (via builder): RHS is a builder result; builder audited (see builder sinks in same file)"
+  },
+  {
+    "file": "public/js/chat/group.js",
+    "fn": "paintGroupList",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: literal/empty/icon-only RHS, no interpolation"
+  },
+  {
+    "file": "public/js/chat/group.js",
+    "fn": "paintPeople",
+    "kind": "innerHTML",
+    "count": 2,
+    "reason": "constant: literal/empty/icon-only RHS, no interpolation"
+  },
+  {
+    "file": "public/js/chat/group.js",
+    "fn": "q",
+    "kind": "innerHTML",
+    "count": 2,
+    "reason": "escaped: group name via escapeHtml; role is a literal ternary; id Number()"
+  },
+  {
+    "file": "public/js/chat/group.js",
+    "fn": "renderActiveGroupShell",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence)"
+  },
+  {
+    "file": "public/js/chat/group.js",
+    "fn": "renderPanel",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence)"
+  },
+  {
+    "file": "public/js/chat/group.js",
+    "fn": "showGroups",
+    "kind": "innerHTML",
+    "count": 2,
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence)"
+  },
+  {
+    "file": "public/js/chat/group.js",
+    "fn": "toggleRow",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: literal/empty/icon-only RHS, no interpolation"
+  },
+  {
+    "file": "public/js/chat/reactions.js",
+    "fn": "updateMessageReactions",
+    "kind": "insertAdjacentHTML",
+    "count": 1,
+    "reason": "escaped (via builder): RHS is a builder result; builder audited (see builder sinks in same file)"
+  },
+  {
+    "file": "public/js/chat/reactions.js",
+    "fn": "updateMessageReactions",
+    "kind": "outerHTML",
+    "count": 1,
+    "reason": "escaped (via builder): RHS is a builder result; builder audited (see builder sinks in same file)"
+  },
+  {
+    "file": "public/js/chat/swipe-reply.js",
+    "fn": "buildIndicator",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: literal/empty/icon-only RHS, no interpolation"
+  },
+  {
+    "file": "public/js/chat/thread.js",
+    "fn": "addLiveMessageInner",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: literal/empty/icon-only RHS, no interpolation"
+  },
+  {
+    "file": "public/js/chat/thread.js",
+    "fn": "buildMessageEl",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: sender via escapeHtml; bubble via linkifyHtml; quote/reactions builders escape"
+  },
+  {
+    "file": "public/js/chat/thread.js",
+    "fn": "loadRecent",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: literal/empty/icon-only RHS, no interpolation"
+  },
+  {
+    "file": "public/js/chat/thread.js",
+    "fn": "paintFromCache",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: literal/empty/icon-only RHS, no interpolation"
+  },
+  {
+    "file": "public/js/chat/thread.js",
+    "fn": "placeholderEl",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped (at producers): html is a constant placeholder (UNVERIFIED_HTML) from onDecorateError sites"
+  },
+  {
+    "file": "public/js/chat/thread.js",
+    "fn": "renderEmptyState",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: literal/empty/icon-only RHS, no interpolation"
+  },
+  {
+    "file": "public/js/core/app.js",
+    "fn": "buildNav",
+    "kind": "innerHTML",
+    "count": 2,
+    "reason": "constant: nav item label/icon are internal NAV_ITEMS literals"
+  },
+  {
+    "file": "public/js/core/app.js",
+    "fn": "hideApp",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: literal/empty/icon-only RHS, no interpolation"
+  },
+  {
+    "file": "public/js/core/app.js",
+    "fn": "showRemoteModeErrorScreen",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence)"
+  },
+  {
+    "file": "public/js/core/auth.js",
+    "fn": "renderAuthCard",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: ternary branches are literal markup; dynamic fields escaped"
+  },
+  {
+    "file": "public/js/core/auth.js",
+    "fn": "renderForcedPasswordChange",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: MIN_PASSWORD_LENGTH is an imported numeric constant; username escaped"
+  },
+  {
+    "file": "public/js/core/auth.js",
+    "fn": "renderTwoFactor",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence)"
+  },
+  {
+    "file": "public/js/core/auth.js",
+    "fn": "renderUnlock",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: ternary branches are literal markup; username escaped"
+  },
+  {
+    "file": "public/js/core/auth.js",
+    "fn": "renderVerification",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence)"
+  },
+  {
+    "file": "public/js/core/view-session.js",
+    "fn": "(top-level)",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: literal/empty/icon-only RHS, no interpolation"
+  },
+  {
+    "file": "public/js/crypto/identity-passphrase.js",
+    "fn": "createModal",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant (at callers): title/description/confirmText are string literals at both call sites"
+  },
+  {
+    "file": "public/js/crypto/messages/attachment-crypto.js",
+    "fn": "computeImageDimensions",
+    "kind": "src",
+    "count": 1,
+    "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text"
+  },
+  {
+    "file": "public/js/files/audio-ui.js",
+    "fn": "buildAudioPlayer",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: SEEK_STEPS is a module numeric constant"
+  },
+  {
+    "file": "public/js/files/download.js",
+    "fn": "downloadWeb",
+    "kind": "href",
+    "count": 1,
+    "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text"
+  },
+  {
+    "file": "public/js/files/files.js",
+    "fn": "group",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: literal/empty/icon-only RHS, no interpolation"
+  },
+  {
+    "file": "public/js/files/files.js",
+    "fn": "mountShell",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence)"
+  },
+  {
+    "file": "public/js/files/files.js",
+    "fn": "paintHeader",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence)"
+  },
+  {
+    "file": "public/js/files/files.js",
+    "fn": "paintList",
+    "kind": "innerHTML",
+    "count": 5,
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence)"
+  },
+  {
+    "file": "public/js/files/files.js",
+    "fn": "paintSidebar",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence)"
+  },
+  {
+    "file": "public/js/files/files.js",
+    "fn": "renderFiles",
+    "kind": "innerHTML",
+    "count": 2,
+    "reason": "constant: literal/empty/icon-only RHS, no interpolation"
+  },
+  {
+    "file": "public/js/files/links.js",
+    "fn": "openLinkDialog",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: file via escapeHtml; kind is the tileKind() enum"
+  },
+  {
+    "file": "public/js/files/links.js",
+    "fn": "renderLinks",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence)"
+  },
+  {
+    "file": "public/js/files/share-view.js",
+    "fn": "goToFiles",
+    "kind": "innerHTML",
+    "count": 4,
+    "reason": "constant: literal/empty/icon-only RHS, no interpolation"
+  },
+  {
+    "file": "public/js/files/share.js",
+    "fn": "load",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence)"
+  },
+  {
+    "file": "public/js/files/share.js",
+    "fn": "openShareDialog",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence)"
+  },
+  {
+    "file": "public/js/files/share.js",
+    "fn": "render",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped (via builder): rows built by the share-row builder, which escapes usernames"
+  },
+  {
+    "file": "public/js/files/viewer.js",
+    "fn": "buildAudio",
+    "kind": "src",
+    "count": 1,
+    "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text"
+  },
+  {
+    "file": "public/js/files/viewer.js",
+    "fn": "buildImage",
+    "kind": "src",
+    "count": 1,
+    "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text"
+  },
+  {
+    "file": "public/js/files/viewer.js",
+    "fn": "buildVideo",
+    "kind": "src",
+    "count": 1,
+    "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text"
+  },
+  {
+    "file": "public/js/files/viewer.js",
+    "fn": "openViewer",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence)"
+  },
+  {
+    "file": "public/js/files/viewer.js",
+    "fn": "recover",
+    "kind": "src",
+    "count": 1,
+    "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text"
+  },
+  {
+    "file": "public/js/files/viewer.js",
+    "fn": "showError",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence)"
+  },
+  {
+    "file": "public/js/files/viewer.js",
+    "fn": "showLoading",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: literal/empty/icon-only RHS, no interpolation"
+  },
+  {
+    "file": "public/js/media/attachments.js",
+    "fn": "downloadAttachmentWeb",
+    "kind": "href",
+    "count": 2,
+    "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text"
+  },
+  {
+    "file": "public/js/media/attachments.js",
+    "fn": "downloadEncryptedAttachment",
+    "kind": "href",
+    "count": 1,
+    "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text"
+  },
+  {
+    "file": "public/js/media/attachments.js",
+    "fn": "loadChatImage",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped (blob URL): cachedUrl is a URL.createObjectURL blob URL; id numeric"
+  },
+  {
+    "file": "public/js/media/attachments.js",
+    "fn": "loadPromise",
+    "kind": "innerHTML",
+    "count": 3,
+    "reason": "constant: literal/empty/icon-only RHS, no interpolation"
+  },
+  {
+    "file": "public/js/media/attachments.js",
+    "fn": "loadPromise",
+    "kind": "src",
+    "count": 1,
+    "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text"
+  },
+  {
+    "file": "public/js/media/audio-player.js",
+    "fn": "onRetryMetadata",
+    "kind": "src",
+    "count": 1,
+    "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text"
+  },
+  {
+    "file": "public/js/media/audio-player.js",
+    "fn": "renderAudio",
+    "kind": "insertAdjacentHTML",
+    "count": 1,
+    "reason": "escaped (via builder): RHS is a builder result; builder audited (see builder sinks in same file)"
+  },
+  {
+    "file": "public/js/media/image-viewer.js",
+    "fn": "openImageViewer",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped (via builder): RHS is a builder result; builder audited (see builder sinks in same file)"
+  },
+  {
+    "file": "public/js/media/image-viewer.js",
+    "fn": "openImageViewer",
+    "kind": "src",
+    "count": 1,
+    "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text"
+  },
+  {
+    "file": "public/js/media/lazy-e2ee-media.js",
+    "fn": "applyBlobSource",
+    "kind": "src",
+    "count": 1,
+    "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text"
+  },
+  {
+    "file": "public/js/media/lazy-e2ee-media.js",
+    "fn": "onMediaError",
+    "kind": "src",
+    "count": 1,
+    "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text"
+  },
+  {
+    "file": "public/js/media/lazy-e2ee-media.js",
+    "fn": "restore",
+    "kind": "src",
+    "count": 1,
+    "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text"
+  },
+  {
+    "file": "public/js/media/preview.js",
+    "fn": "closePreview",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: literal/empty/icon-only RHS, no interpolation"
+  },
+  {
+    "file": "public/js/media/preview.js",
+    "fn": "createVideoPoster",
+    "kind": "src",
+    "count": 1,
+    "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text"
+  },
+  {
+    "file": "public/js/media/preview.js",
+    "fn": "openPreview",
+    "kind": "innerHTML",
+    "count": 6,
+    "reason": "escaped (blob URL): objectURL is a created blob URL; file via escapeHtml"
+  },
+  {
+    "file": "public/js/media/sw-stream-client.js",
+    "fn": "purge",
+    "kind": "src",
+    "count": 1,
+    "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text"
+  },
+  {
+    "file": "public/js/media/video-player.js",
+    "fn": "renderVideo",
+    "kind": "insertAdjacentHTML",
+    "count": 1,
+    "reason": "escaped (via builder): RHS is a builder result; builder audited (see builder sinks in same file)"
+  },
+  {
+    "file": "public/js/media/voice-message.js",
+    "fn": "diagnoseAndShowError",
+    "kind": "src",
+    "count": 1,
+    "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text"
+  },
+  {
+    "file": "public/js/media/voice-message.js",
+    "fn": "renderVoiceMessage",
+    "kind": "insertAdjacentHTML",
+    "count": 1,
+    "reason": "escaped (via builder): RHS is a builder result; builder audited (see builder sinks in same file)"
+  },
+  {
+    "file": "public/js/media/voice-message.js",
+    "fn": "startAnalysis",
+    "kind": "src",
+    "count": 1,
+    "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text"
+  },
+  {
+    "file": "public/js/settings/admin.js",
+    "fn": "renderAdminAudit",
+    "kind": "innerHTML",
+    "count": 3,
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence)"
+  },
+  {
+    "file": "public/js/settings/admin.js",
+    "fn": "renderAdminFolders",
+    "kind": "innerHTML",
+    "count": 3,
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence)"
+  },
+  {
+    "file": "public/js/settings/admin.js",
+    "fn": "renderAdminPermissions",
+    "kind": "innerHTML",
+    "count": 4,
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence)"
+  },
+  {
+    "file": "public/js/settings/admin.js",
+    "fn": "renderAdminUsers",
+    "kind": "innerHTML",
+    "count": 3,
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence)"
+  },
+  {
+    "file": "public/js/settings/custom-background.js",
+    "fn": "activate",
+    "kind": "src",
+    "count": 2,
+    "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text"
+  },
+  {
+    "file": "public/js/settings/custom-background.js",
+    "fn": "attachVideo",
+    "kind": "src",
+    "count": 1,
+    "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text"
+  },
+  {
+    "file": "public/js/settings/custom-background.js",
+    "fn": "close",
+    "kind": "src",
+    "count": 1,
+    "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text"
+  },
+  {
+    "file": "public/js/settings/custom-background.js",
+    "fn": "naturalSize",
+    "kind": "src",
+    "count": 1,
+    "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text"
+  },
+  {
+    "file": "public/js/settings/custom-background.js",
+    "fn": "syncVars",
+    "kind": "src",
+    "count": 1,
+    "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text"
+  },
+  {
+    "file": "public/js/settings/settings-appearance-custom.js",
+    "fn": "buildPreview",
+    "kind": "insertAdjacentHTML",
+    "count": 1,
+    "reason": "constant: literal/empty/icon-only RHS, no interpolation"
+  },
+  {
+    "file": "public/js/settings/settings-appearance-custom.js",
+    "fn": "buildPreview",
+    "kind": "src",
+    "count": 1,
+    "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text"
+  },
+  {
+    "file": "public/js/settings/settings-appearance-custom.js",
+    "fn": "start",
+    "kind": "src",
+    "count": 1,
+    "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text"
+  },
+  {
+    "file": "public/js/settings/settings-bubble-gradient.js",
+    "fn": "syncStops",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped (via builder): RHS is a builder result; builder audited (see builder sinks in same file)"
+  },
+  {
+    "file": "public/js/settings/settings-message-sounds.js",
+    "fn": "repaint",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped (via builder): RHS is a builder result; builder audited (see builder sinks in same file)"
+  },
+  {
+    "file": "public/js/settings/settings-nav.js",
+    "fn": "openSettingsCategory",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped (via builder): RHS is a builder result; builder audited (see builder sinks in same file)"
+  },
+  {
+    "file": "public/js/settings/settings-shortcuts.js",
+    "fn": "repaint",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped (via builder): RHS is a builder result; builder audited (see builder sinks in same file)"
+  },
+  {
+    "file": "public/js/settings/settings.js",
+    "fn": "bindCategory",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence)"
+  },
+  {
+    "file": "public/js/settings/settings.js",
+    "fn": "data",
+    "kind": "innerHTML",
+    "count": 2,
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence)"
+  },
+  {
+    "file": "public/js/ui/avatar.js",
+    "fn": "validateImageBlob",
+    "kind": "src",
+    "count": 1,
+    "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text"
+  },
+  {
+    "file": "public/js/ui/emoji-picker.js",
+    "fn": "buildPicker",
+    "kind": "innerHTML",
+    "count": 3,
+    "reason": "constant (bundled data): category/skin data is bundled emoji-mart data, not user input"
+  },
+  {
+    "file": "public/js/ui/emoji-picker.js",
+    "fn": "renderBody",
+    "kind": "innerHTML",
+    "count": 2,
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence)"
+  },
+  {
+    "file": "public/js/ui/emoji-picker.js",
+    "fn": "renderLazySection",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped (via builder): RHS is a builder result; builder audited (see builder sinks in same file)"
+  },
+  {
+    "file": "public/js/ui/mobile-shell.js",
+    "fn": "renderMobileNav",
+    "kind": "innerHTML",
+    "count": 2,
+    "reason": "constant: tab label/icon are internal literals"
+  },
+  {
+    "file": "public/js/ui/mobile-shell.js",
+    "fn": "renderMoreMenu",
+    "kind": "innerHTML",
+    "count": 2,
+    "reason": "constant: literal/empty/icon-only RHS, no interpolation"
+  },
+  {
+    "file": "public/js/ui/profile-card.js",
+    "fn": "openProfileCard",
+    "kind": "innerHTML",
+    "count": 2,
+    "reason": "constant: literal/empty/icon-only RHS, no interpolation"
+  },
+  {
+    "file": "public/js/ui/profile-card.js",
+    "fn": "renderProfileCard",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence)"
+  },
+  {
+    "file": "public/js/wireguard/wireguard.js",
+    "fn": "renderWireguard",
+    "kind": "innerHTML",
+    "count": 3,
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence)"
+  }
+];
+
+test('xss sink guard: every HTML sink is allowlisted by file + function + kind + count', () => {
+    const found = scanSinks();
+    const approved = new Map(ALLOWLIST.map((e) => [`${e.file}|${e.fn}|${e.kind}`, e.count]));
+
+    const unapproved = [];
+    for (const [key, count] of found) {
+        if (!approved.has(key)) unapproved.push(`NEW SINK ${key} x${count}`);
+        else if (approved.get(key) !== count) unapproved.push(`COUNT CHANGED ${key}: allowlisted ${approved.get(key)}, found ${count}`);
+    }
+    const stale = [];
+    for (const key of approved.keys()) {
+        if (!found.has(key)) stale.push(`STALE ALLOWLIST ENTRY (sink gone?) ${key}`);
+    }
+    assert.deepEqual([...unapproved, ...stale], [], 'unapproved or stale HTML sinks (see docs/XSS_SINK_INVENTORY.md)');
+});
+
+test('xss sink guard: no code-execution sinks anywhere in scope', () => {
+    const found = scanSinks();
+    const bad = [...found.keys()].filter((k) => k.endsWith('|dangerous-other'));
+    assert.deepEqual(bad, [], 'document.write / DOMParser / createContextualFragment / eval / new Function / string timers / dangerous setAttribute must not appear');
+});

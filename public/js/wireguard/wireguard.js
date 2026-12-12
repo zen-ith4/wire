@@ -39,7 +39,7 @@ export async function renderWireguard() {
     </div>`;
   } catch (e) {
     if (!isCurrent()) return;
-    main.innerHTML = `<div class="card">${emptyState(ICONS.empty, 'Failed to load', escapeHtml(e.message))}</div>`;
+    main.innerHTML = `<div class="card">${emptyState(ICONS.empty, 'Failed to load', e.message)}</div>`;
   }
 }
 

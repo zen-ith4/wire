@@ -22,12 +22,7 @@
 
 import { ICONS } from '../icons.js';
 
-import {
-  escapeHtml,
-  escapeHtmlAttr,
-  formatBytes,
-  showToast
-} from '../core/utils.js';
+import { escapeHtml, formatBytes, showToast } from '../core/utils.js';
 
 import { xhrUpload } from '../files/upload.js';
 
@@ -651,7 +646,7 @@ export function createComposer(
         <div class="attach-chip-info">
           <span
             class="attach-chip-name"
-            title="${escapeHtmlAttr(item.file.name)}"
+            title="${escapeHtml(item.file.name)}"
           >
             ${escapeHtml(item.file.name)}
           </span>

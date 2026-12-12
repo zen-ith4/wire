@@ -30,7 +30,7 @@
 // ============================================================
 
 import { ICONS } from '../icons.js';
-import { escapeHtmlAttr } from '../core/utils.js';
+import { escapeHtml } from '../core/utils.js';
 import { getMediaSrcUrl, refreshMediaSrcUrl, resolveMediaSrc } from './mediaToken.js';
 import { fetchDecryptedAttachment } from './attachment-e2ee.js';
 import { resolveServerUrl } from '../core/server.js';
@@ -830,13 +830,13 @@ export async function renderVoiceMessage(
       <button
         type="button"
         class="voice-message-download"
-        title="Download ${escapeHtmlAttr(filename)}"
+        title="Download ${escapeHtml(filename)}"
         aria-label="Download voice message"
         data-action="audio-player-download"
         data-msg-id="${Number(msg.id)}"
-        data-filename="${escapeHtmlAttr(filename)}"
-        data-scope="${escapeHtmlAttr(scope)}"
-        data-mime="${escapeHtmlAttr(msg.attachment_mime || '')}"
+        data-filename="${escapeHtml(filename)}"
+        data-scope="${escapeHtml(scope)}"
+        data-mime="${escapeHtml(msg.attachment_mime || '')}"
       >${ICONS.download}</button>
 
       <div

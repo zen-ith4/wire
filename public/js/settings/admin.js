@@ -175,7 +175,7 @@ export async function renderAdminUsers() {
       ${emptyState(
         ICONS.empty,
         'Failed to load',
-        escapeHtml(e.message)
+        e.message
       )}
     </div>`;
   }
@@ -542,7 +542,7 @@ export async function renderAdminFolders() {
       ${emptyState(
         ICONS.empty,
         'Failed to load',
-        escapeHtml(e.message)
+        e.message
       )}
     </div>`;
   }
@@ -748,7 +748,7 @@ export async function renderAdminPermissions() {
       ${emptyState(
         ICONS.empty,
         'Failed to load',
-        escapeHtml(e.message)
+        e.message
       )}
     </div>`;
   }
@@ -890,7 +890,7 @@ export async function renderAdminAudit() {
     if (!isCurrent()) return;
 
     main.innerHTML = `<div class="card">
-      ${emptyState(ICONS.empty, 'Failed to load', escapeHtml(e.message))}
+      ${emptyState(ICONS.empty, 'Failed to load', e.message)}
     </div>`;
   }
 }

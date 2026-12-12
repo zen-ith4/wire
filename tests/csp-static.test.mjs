@@ -209,26 +209,28 @@ test('no setAttribute("style"|"on*") and no .cssText writes ', () => {
 });
 
 // ---------------------------------------------------------------------
-// XSS context guard. utils.escapeHtml() is the textContent->innerHTML
-// trick: it escapes & < > but NOT quotes, so it is only valid in TEXT
-// context. Inside a quoted attribute value it lets a `"` (e.g. in a
-// group name -- the server allows free text up to 100 chars) break out
-// and inject attributes. Attribute values must use escapeHtmlAttr()
-// (or files/html.js esc(), or auth.js's local quote-escaping helper).
+// Unified escaper guard (roadmap 09). There is exactly ONE HTML escaper
+// in the web client: escapeHtml() in public/js/core/utils.js, which
+// escapes & < > " ' and backtick and is safe in text and in quoted
+// attributes. The former escapeHtmlAttr(), escapeAttr(), files/html.js
+// esc() and the local copies in auth.js / group-attachments.js are gone;
+// the Electron connect renderer (a classic script) carries a pinned
+// byte-identical copy. Nothing may (re)introduce a second escaper or
+// call a removed name.
 // ---------------------------------------------------------------------
 
-test('escapeHtml() is not used inside a quoted HTML attribute value ', () => {
-    const re = /=\s*"[^"\n]*\$\{\s*escapeHtml\(/;
-    // auth.js defines its OWN escapeHtml that does escape quotes.
-    const scoped = files.filter((f) => f.rel !== 'js/core/auth.js');
+test('no removed escaper names remain in app code (unified escapeHtml only) ', () => {
+    const scoped = files.filter((f) => !/electron-client/.test(f.rel));
+    const re = /\bescapeHtmlAttr\b|\bescapeAttr\b/;
     assert.deepEqual(overCap(scoped, re), []);
 });
 
-test('every file that calls escapeHtmlAttr() imports or defines it', () => {
+test('every file that calls escapeHtml() imports or defines it', () => {
     const offenders = files
-        .filter((f) => /\bescapeHtmlAttr\s*\(/.test(f.src))
-        .filter((f) => !/\bimport\s*\{[^}]*\bescapeHtmlAttr\b[^}]*\}/.test(f.src)
-                    && !/\bfunction\s+escapeHtmlAttr\b/.test(f.src))
+        .filter((f) => /\bescapeHtml\s*\(/.test(f.src))
+        .filter((f) => !/\bimport\s*\{[^}]*\bescapeHtml\b[^}]*\}/.test(f.src)
+                    && !/\bfunction\s+escapeHtml\b/.test(f.src)
+                    && !/\bescapeHtml\s*=/.test(f.src))
         .map((f) => f.rel);
     assert.deepEqual(offenders, []);
 });

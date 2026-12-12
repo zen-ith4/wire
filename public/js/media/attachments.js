@@ -13,13 +13,7 @@ import {
   isAttachmentUnreadable,
   fetchDecryptedAttachment
 } from './attachment-e2ee.js';
-import {
-  showToast,
-  escapeAttr,
-  escapeHtml,
-  escapeHtmlAttr,
-  formatBytes
-} from '../core/utils.js';
+import { showToast, escapeHtml, formatBytes } from '../core/utils.js';
 
 import { isAudio, renderAudio } from './audio-player.js';
 import { registerActions } from '../ui/actions.js';
@@ -817,16 +811,16 @@ export function imageDownloadButtonHtml(
     <button
       type="button"
       class="chat-msg-download"
-      title="Download ${escapeAttr(
+      title="Download ${escapeHtml(
         msg.attachment_name
       )}"
       data-action="attachment-download"
       data-msg-id="${msg.id}"
-      data-filename="${escapeHtmlAttr(
+      data-filename="${escapeHtml(
         msg.attachment_name
       )}"
-      data-scope="${escapeHtmlAttr(scope)}"
-      data-mime="${escapeHtmlAttr(msg.attachment_mime || '')}"
+      data-scope="${escapeHtml(scope)}"
+      data-mime="${escapeHtml(msg.attachment_mime || '')}"
     >${ICONS.download}</button>`;
 }
 
@@ -886,12 +880,12 @@ export function renderAttachment(
       cachedUrl
         ? `
         <img
-          src="${escapeAttr(
+          src="${escapeHtml(
             cachedUrl
           )}"
           alt="attachment"
           class="loaded"
-          data-blob-url="${escapeAttr(
+          data-blob-url="${escapeHtml(
             cachedUrl
           )}"
         >
@@ -909,18 +903,18 @@ export function renderAttachment(
         id="${key}"
         data-aspect="${ratio}"
         data-scope="${scope}"
-        data-filename="${escapeAttr(
+        data-filename="${escapeHtml(
           msg.attachment_name
         )}"
-        data-username="${escapeAttr(
+        data-username="${escapeHtml(
           username
         )}"
-        data-user-id="${escapeAttr(
+        data-user-id="${escapeHtml(
           userId
         )}"
         ${
           cachedUrl
-            ? `data-blob-url="${escapeAttr(
+            ? `data-blob-url="${escapeHtml(
                 cachedUrl
               )}"`
             : ''
@@ -935,11 +929,11 @@ export function renderAttachment(
     class="chat-attachment"
     data-action="attachment-download"
     data-msg-id="${msg.id}"
-    data-filename="${escapeHtmlAttr(
+    data-filename="${escapeHtml(
       msg.attachment_name
     )}"
-    data-scope="${escapeHtmlAttr(scope)}"
-    data-mime="${escapeHtmlAttr(msg.attachment_mime || '')}"
+    data-scope="${escapeHtml(scope)}"
+    data-mime="${escapeHtml(msg.attachment_mime || '')}"
   >
     ${ICONS.file}
 

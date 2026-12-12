@@ -18,9 +18,8 @@
 
 import { api } from '../core/api.js';
 import { getServerEndpoint, isNativeApp, isRemoteServerMode } from '../core/server.js';
-import { esc } from './html.js';
 import { ICONS, fileIcon } from '../icons.js';
-import { showToast, formatDate } from '../core/utils.js';
+import { escapeHtml, showToast, formatDate } from '../core/utils.js';
 import { openDialog } from './dialog.js';
 import { tileKind } from './kinds.js';
 
@@ -118,7 +117,7 @@ export function openLinkDialog({ folderId, subpath, file }) {
       <div class="files-tile files-tile--${kind}" aria-hidden="true">${fileIcon(file, 'file')}</div>
       <div class="fd-titles">
         <h2 class="fd-title" id="fl-title">Share link</h2>
-        <p class="fd-sub" title="${esc(file)}">${esc(file)}</p>
+        <p class="fd-sub" title="${escapeHtml(file)}">${escapeHtml(file)}</p>
       </div>
       <button type="button" class="fd-close" aria-label="Close" data-act="close" autofocus>${ICONS.close}</button>
     </div>
@@ -214,10 +213,10 @@ export function openLinkDialog({ folderId, subpath, file }) {
         <li class="fl-item${confirming ? ' is-confirming' : ''}" data-id="${link.id}">
           <div class="fl-item-main">
             <div class="fl-item-title">
-              Created ${esc(formatDate(link.created_at))}
+              Created ${escapeHtml(formatDate(link.created_at))}
               ${isNew ? '<span class="fl-badge">New</span>' : ''}
             </div>
-            <div class="fl-item-sub">${esc(expiryText(link.expires_at))}</div>
+            <div class="fl-item-sub">${escapeHtml(expiryText(link.expires_at))}</div>
           </div>
           ${confirming ? `
             <div class="fl-confirm" role="group" aria-label="Confirm revoke">
@@ -227,7 +226,7 @@ export function openLinkDialog({ folderId, subpath, file }) {
             </div>
           ` : `
             <button type="button" class="btn btn-danger-ghost fd-btn" data-act="revoke" data-id="${link.id}"
-              aria-label="Revoke link created ${esc(formatDate(link.created_at))}">
+              aria-label="Revoke link created ${escapeHtml(formatDate(link.created_at))}">
               ${ICONS.trash}<span>Revoke</span>
             </button>
           `}

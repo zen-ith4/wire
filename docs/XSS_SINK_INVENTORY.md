@@ -1,0 +1,407 @@
+# XSS sink inventory (roadmap 09a)
+
+Every HTML sink in the web client, service workers, Electron client and
+Capacitor-bundled sources, classified as `constant`, `escaped`, or
+`needs fix`. Keyed by file + enclosing function (no line numbers).
+
+Method: mechanical extraction of every `.innerHTML` / `.outerHTML` assignment,
+`insertAdjacentHTML`, direct `.href`/`.src` assignment, and the rarer sinks
+(`document.write`, `DOMParser`, `createContextualFragment`, `eval`,
+`new Function`, string timers, `setAttribute` with an `on*`/`href`/`src`/
+`srcdoc` name), followed by a manual review of every template interpolation
+that was not an obvious escaper call, numeric coercion, enum or internal
+constant. `public/js/vendor/` (bundled third-party libraries) is summarised
+separately at the end; `public/sw.js`, `public/sw-media-bundle.js` and
+`public/sw-manifest.js` contain no HTML sinks.
+
+Classification vocabulary:
+
+- `escaped` — every dynamic interpolation is escaped (named escaper in the
+  evidence), a numeric coercion, an internal enum, or the output of a
+  builder that itself escapes (builder sinks are listed in their own right).
+- `escaped (via builder)` / `escaped (at producers)` — the sink receives a
+  builder result / producer-supplied HTML; the builder/producers are listed
+  in their own rows and were audited there.
+- `constant` — literal markup, internal constants (ICONS, bundled data,
+  internal nav definitions), or literal-only call-site arguments.
+- `blob/media URL` — `.href`/`.src` assigned only a `URL.createObjectURL`
+  blob URL or a same-origin media-token URL, never user text.
+
+Summary counts (post-fix): blob/media URL: 28, constant: 42, constant (at callers): 1, constant (bundled data): 3, constant (test-only): 4, escaped: 66, escaped (at producers): 1, escaped (blob URL): 7, escaped (via builder): 25.
+
+The one unified escaper is `escapeHtml` in `public/js/core/utils.js`
+(escapes &, <, >, double-quote, single-quote and backtick; backtick included so the escaper stays safe even
+in unquoted/backtick attribute contexts — the entity decodes back to a
+literal backtick in text/attributes). The Electron connect renderer carries
+a byte-identical copy (classic script, no module loader), pinned by
+`tests/escape-html.test.mjs`.
+
+
+## public/js/chat/composer.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| renderStaging | .innerHTML = | escaped | filename via escapeHtml; item.key is a numeric counter; stagingId is an internal literal config |
+| renderStaging | .innerHTML = | escaped | filename via escapeHtml; item.key is a numeric counter; stagingId is an internal literal config |
+| renderReplyPreview | .innerHTML = | escaped | replyPreviewText() escapes content; username via escapeHtml; stagingId internal literal |
+| renderReplyPreview | .innerHTML = | escaped | replyPreviewText() escapes content; username via escapeHtml; stagingId internal literal |
+| renderEditPreview | .innerHTML = | escaped | constant template; stagingId internal literal |
+| renderEditPreview | .innerHTML = | escaped | constant template; stagingId internal literal |
+## public/js/chat/dm.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| renderDm | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
+| paintConvRows | .innerHTML = | escaped (via builder) | RHS is a builder result; builder audited (see builder sinks in same file) |
+| loadDmConversations | .innerHTML = | constant | literal/empty/icon-only RHS, no interpolation |
+| refreshUnreadBadge | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
+| refreshUnreadBadge | .innerHTML = | constant | literal/empty/icon-only RHS, no interpolation |
+| refreshUnreadBadge | .innerHTML = | constant | literal/empty/icon-only RHS, no interpolation |
+| refreshUnreadBadge | .innerHTML = | constant | literal/empty/icon-only RHS, no interpolation |
+| renderDmPickerRows | .innerHTML = | escaped | username via escapeHtml; ids numeric |
+| renderDmPickerRows | .innerHTML = | escaped | username via escapeHtml; ids numeric |
+| handleDmPickerListKeydown | .innerHTML = | constant | literal/empty/icon-only RHS, no interpolation |
+| cancel | .innerHTML = | escaped | peer name escaped in template; peerId numeric id |
+| renderDmMessagesFromCache | .innerHTML = | escaped | subtitle goes through emptyState(), which escapes title/subtitle |
+| renderDmMessagesFromCache | .innerHTML = | escaped | subtitle goes through emptyState(), which escapes title/subtitle |
+| loadRecentDm | .innerHTML = | escaped | subtitle goes through emptyState(), which escapes title/subtitle |
+| loadRecentDm | .innerHTML = | escaped | subtitle goes through emptyState(), which escapes title/subtitle |
+| loadRecentDm | .innerHTML = | escaped | subtitle goes through emptyState(), which escapes title/subtitle |
+| buildDmMessageEl | .innerHTML = | escaped | sender/preview via escapeHtml/linkifyHtml + builders; ids numeric |
+| copyDmMessageText | .innerHTML = | constant | literal/empty/icon-only RHS, no interpolation |
+| copyDmMessageText | .innerHTML = | constant | literal/empty/icon-only RHS, no interpolation |
+| addDmMessage | .innerHTML = | constant | literal/empty/icon-only RHS, no interpolation |
+| addDmMessage | .innerHTML = | constant | literal/empty/icon-only RHS, no interpolation |
+| addDmMessage | .innerHTML = | constant | literal/empty/icon-only RHS, no interpolation |
+| markDmMessagesSeen | .innerHTML = | constant | literal/empty/icon-only RHS, no interpolation |
+| updateDmMessage | .innerHTML = | escaped (via builder) | RHS is a builder result; builder audited (see builder sinks in same file) |
+| siblingRow | .innerHTML = | escaped | username is in an emptyState() subtitle in outer removeDmMessage, escaped by emptyState |
+## public/js/chat/group-attachments.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| renderGroupVoice | .innerHTML = | escaped (via builder) | RHS is a builder result; builder audited (see builder sinks in same file) |
+| renderGroupVoice | .innerHTML = | constant | literal/empty/icon-only RHS, no interpolation |
+| renderGroupVoice | .innerHTML = | escaped (via builder) | RHS is a builder result; builder audited (see builder sinks in same file) |
+| container | .innerHTML = | escaped (via builder) | RHS is a builder result; builder audited (see builder sinks in same file) |
+| container | .innerHTML = | escaped (via builder) | RHS is a builder result; builder audited (see builder sinks in same file) |
+| container | .innerHTML = | escaped (via builder) | RHS is a builder result; builder audited (see builder sinks in same file) |
+## public/js/chat/group.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| paintGroupList | .innerHTML = | constant | literal/empty/icon-only RHS, no interpolation |
+| q | .innerHTML = | escaped | group name via escapeHtml; role is a literal ternary; id Number() |
+| q | .innerHTML = | escaped | group name via escapeHtml; role is a literal ternary; id Number() |
+| renderActiveGroupShell | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
+| showGroups | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
+| showGroups | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
+| paintPeople | .innerHTML = | constant | literal/empty/icon-only RHS, no interpolation |
+| paintPeople | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
+| toggleRow | .innerHTML = | constant | literal/empty/icon-only RHS, no interpolation |
+| renderPanel | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
+## public/js/chat/reactions.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| updateMessageReactions | .outerHTML = | escaped (via builder) | RHS is a builder result; builder audited (see builder sinks in same file) |
+| updateMessageReactions | insertAdjacentHTML( | escaped (via builder) | RHS is a builder result; builder audited (see builder sinks in same file) |
+## public/js/chat/swipe-reply.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| buildIndicator | .innerHTML = | constant | literal/empty/icon-only RHS, no interpolation |
+## public/js/chat/thread.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| buildMessageEl | .innerHTML = | escaped | sender via escapeHtml; bubble via linkifyHtml; quote/reactions builders escape |
+| renderEmptyState | .innerHTML = | constant | literal/empty/icon-only RHS, no interpolation |
+| paintFromCache | .innerHTML = | constant | literal/empty/icon-only RHS, no interpolation |
+| loadRecent | .innerHTML = | constant | literal/empty/icon-only RHS, no interpolation |
+| placeholderEl | .innerHTML = | escaped (at producers) | html is a constant placeholder (UNVERIFIED_HTML) from onDecorateError sites |
+| addLiveMessageInner | .innerHTML = | constant | literal/empty/icon-only RHS, no interpolation |
+## public/js/core/app.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| buildNav | .innerHTML = | constant | nav item label/icon are internal NAV_ITEMS literals |
+| buildNav | .innerHTML = | constant | nav item label/icon are internal NAV_ITEMS literals |
+| hideApp | .innerHTML = | constant | literal/empty/icon-only RHS, no interpolation |
+| showRemoteModeErrorScreen | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
+## public/js/core/auth.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| renderVerification | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
+| renderForcedPasswordChange | .innerHTML = | constant | MIN_PASSWORD_LENGTH is an imported numeric constant; username escaped |
+| renderTwoFactor | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
+| renderAuthCard | .innerHTML = | constant | ternary branches are literal markup; dynamic fields escaped |
+| renderUnlock | .innerHTML = | constant | ternary branches are literal markup; username escaped |
+## public/js/core/view-session.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| (top-level) | .innerHTML = | constant | literal/empty/icon-only RHS, no interpolation |
+## public/js/crypto/identity-passphrase.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| createModal | .innerHTML = | constant (at callers) | title/description/confirmText are string literals at both call sites |
+## public/js/crypto/messages/attachment-crypto.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| computeImageDimensions | .src = | blob/media URL | assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text |
+## public/js/files/audio-ui.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| buildAudioPlayer | .innerHTML = | constant | SEEK_STEPS is a module numeric constant |
+## public/js/files/download.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| downloadWeb | .href = | blob/media URL | assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text |
+## public/js/files/files.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| mountShell | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
+| paintSidebar | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
+| group | .innerHTML = | constant | literal/empty/icon-only RHS, no interpolation |
+| paintHeader | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
+| paintList | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
+| paintList | .innerHTML = | escaped (via builder) | RHS is a builder result; builder audited (see builder sinks in same file) |
+| paintList | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
+| paintList | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
+| paintList | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
+| renderFiles | .innerHTML = | constant | literal/empty/icon-only RHS, no interpolation |
+| renderFiles | .innerHTML = | escaped (via builder) | RHS is a builder result; builder audited (see builder sinks in same file) |
+## public/js/files/links.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| openLinkDialog | .innerHTML = | escaped | file via escapeHtml; kind is the tileKind() enum |
+| renderLinks | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
+## public/js/files/share-view.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| goToFiles | .innerHTML = | constant | literal/empty/icon-only RHS, no interpolation |
+| goToFiles | .innerHTML = | escaped (via builder) | RHS is a builder result; builder audited (see builder sinks in same file) |
+| goToFiles | .innerHTML = | escaped (via builder) | RHS is a builder result; builder audited (see builder sinks in same file) |
+| goToFiles | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
+## public/js/files/share.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| openShareDialog | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
+| render | .innerHTML = | escaped (via builder) | rows built by the share-row builder, which escapes usernames |
+| load | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
+## public/js/files/viewer.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| openViewer | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
+| showLoading | .innerHTML = | constant | literal/empty/icon-only RHS, no interpolation |
+| showError | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
+| buildImage | .src = | blob/media URL | assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text |
+| buildVideo | .src = | blob/media URL | assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text |
+| buildAudio | .src = | blob/media URL | assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text |
+| recover | .src = | blob/media URL | assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text |
+## public/js/media/attachments.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| loadChatImage | .innerHTML = | escaped (blob URL) | cachedUrl is a URL.createObjectURL blob URL; id numeric |
+| loadPromise | .innerHTML = | constant | literal/empty/icon-only RHS, no interpolation |
+| loadPromise | .src = | blob/media URL | assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text |
+| loadPromise | .innerHTML = | constant | literal/empty/icon-only RHS, no interpolation |
+| loadPromise | .innerHTML = | constant | literal/empty/icon-only RHS, no interpolation |
+| downloadAttachmentWeb | .href = | blob/media URL | assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text |
+| downloadAttachmentWeb | .href = | blob/media URL | assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text |
+| downloadEncryptedAttachment | .href = | blob/media URL | assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text |
+## public/js/media/audio-player.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| renderAudio | insertAdjacentHTML( | escaped (via builder) | RHS is a builder result; builder audited (see builder sinks in same file) |
+| onRetryMetadata | .src = | blob/media URL | assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text |
+## public/js/media/image-viewer.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| openImageViewer | .src = | blob/media URL | assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text |
+| openImageViewer | .innerHTML = | escaped (via builder) | RHS is a builder result; builder audited (see builder sinks in same file) |
+## public/js/media/lazy-e2ee-media.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| applyBlobSource | .src = | blob/media URL | assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text |
+| restore | .src = | blob/media URL | assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text |
+| onMediaError | .src = | blob/media URL | assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text |
+## public/js/media/preview.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| createVideoPoster | .src = | blob/media URL | assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text |
+| openPreview | .innerHTML = | escaped (blob URL) | objectURL is a created blob URL; file via escapeHtml |
+| openPreview | .innerHTML = | escaped (blob URL) | objectURL is a created blob URL; file via escapeHtml |
+| openPreview | .innerHTML = | escaped (blob URL) | objectURL is a created blob URL; file via escapeHtml |
+| openPreview | .innerHTML = | escaped (blob URL) | objectURL is a created blob URL; file via escapeHtml |
+| openPreview | .innerHTML = | escaped (blob URL) | objectURL is a created blob URL; file via escapeHtml |
+| openPreview | .innerHTML = | escaped (blob URL) | objectURL is a created blob URL; file via escapeHtml |
+| closePreview | .innerHTML = | constant | literal/empty/icon-only RHS, no interpolation |
+## public/js/media/sw-stream-client.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| purge | .src = | blob/media URL | assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text |
+## public/js/media/video-player.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| renderVideo | insertAdjacentHTML( | escaped (via builder) | RHS is a builder result; builder audited (see builder sinks in same file) |
+## public/js/media/voice-message.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| renderVoiceMessage | insertAdjacentHTML( | escaped (via builder) | RHS is a builder result; builder audited (see builder sinks in same file) |
+| diagnoseAndShowError | .src = | blob/media URL | assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text |
+| startAnalysis | .src = | blob/media URL | assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text |
+## public/js/settings/admin.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| renderAdminUsers | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
+| renderAdminUsers | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
+| renderAdminUsers | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
+| renderAdminFolders | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
+| renderAdminFolders | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
+| renderAdminFolders | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
+| renderAdminPermissions | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
+| renderAdminPermissions | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
+| renderAdminPermissions | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
+| renderAdminPermissions | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
+| renderAdminAudit | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
+| renderAdminAudit | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
+| renderAdminAudit | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
+## public/js/settings/custom-background.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| naturalSize | .src = | blob/media URL | assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text |
+| close | .src = | blob/media URL | assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text |
+| attachVideo | .src = | blob/media URL | assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text |
+| syncVars | .src = | blob/media URL | assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text |
+| activate | .src = | blob/media URL | assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text |
+| activate | .src = | blob/media URL | assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text |
+## public/js/settings/settings-appearance-custom.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| start | .src = | blob/media URL | assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text |
+| buildPreview | .src = | blob/media URL | assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text |
+| buildPreview | insertAdjacentHTML( | constant | literal/empty/icon-only RHS, no interpolation |
+## public/js/settings/settings-bubble-gradient.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| syncStops | .innerHTML = | escaped (via builder) | RHS is a builder result; builder audited (see builder sinks in same file) |
+## public/js/settings/settings-message-sounds.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| repaint | .innerHTML = | escaped (via builder) | RHS is a builder result; builder audited (see builder sinks in same file) |
+## public/js/settings/settings-nav.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| openSettingsCategory | .innerHTML = | escaped (via builder) | RHS is a builder result; builder audited (see builder sinks in same file) |
+## public/js/settings/settings-shortcuts.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| repaint | .innerHTML = | escaped (via builder) | RHS is a builder result; builder audited (see builder sinks in same file) |
+## public/js/settings/settings.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| data | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
+| data | .innerHTML = | escaped (via builder) | RHS is a builder result; builder audited (see builder sinks in same file) |
+| bindCategory | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
+## public/js/ui/avatar.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| validateImageBlob | .src = | blob/media URL | assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text |
+## public/js/ui/emoji-picker.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| renderLazySection | .innerHTML = | escaped (via builder) | RHS is a builder result; builder audited (see builder sinks in same file) |
+| buildPicker | .innerHTML = | constant (bundled data) | category/skin data is bundled emoji-mart data, not user input |
+| buildPicker | .innerHTML = | constant (bundled data) | category/skin data is bundled emoji-mart data, not user input |
+| buildPicker | .innerHTML = | constant (bundled data) | category/skin data is bundled emoji-mart data, not user input |
+| renderBody | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
+| renderBody | .innerHTML = | escaped (via builder) | RHS is a builder result; builder audited (see builder sinks in same file) |
+## public/js/ui/mobile-shell.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| renderMoreMenu | .innerHTML = | constant | literal/empty/icon-only RHS, no interpolation |
+| renderMoreMenu | .innerHTML = | constant | literal/empty/icon-only RHS, no interpolation |
+| renderMobileNav | .innerHTML = | constant | tab label/icon are internal literals |
+| renderMobileNav | .innerHTML = | constant | tab label/icon are internal literals |
+## public/js/ui/profile-card.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| openProfileCard | .innerHTML = | constant | literal/empty/icon-only RHS, no interpolation |
+| openProfileCard | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
+| renderProfileCard | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
+## public/js/wireguard/wireguard.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| renderWireguard | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
+| renderWireguard | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
+| renderWireguard | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
+## electron-client/e2e/run-e2e-test.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| backend | .href = | constant (test-only) | e2e harness URL literals / test server URLs |
+| backend | .href = | constant (test-only) | e2e harness URL literals / test server URLs |
+| installMonitors | .href = | constant (test-only) | e2e harness URL literals / test server URLs |
+| setV | .src = | constant (test-only) | e2e harness URL literals / test server URLs |
+## electron-client/renderer/connect.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| renderStatus | .innerHTML = | escaped | message via the pinned unified escaper copy; kind allowlisted info/ok/error |
+| renderStatus | .innerHTML = | escaped | message via the pinned unified escaper copy; kind allowlisted info/ok/error |
+## Third-party vendor bundles (public/js/vendor/)
+
+Bundled libraries, not edited by this roadmap and excluded from the guard
+test's scan (see `tests/xss-sink-guard.test.mjs`). Mechanical count:
+
+- `capacitor.js`: 1 `.href =` (library-internal navigation), no HTML sinks.
+- `socket.io-client.js`: 1 `.href =` (library-internal URL handling), no HTML sinks.
+- `bidi-js.js`, `capacitor-app.js`, `capacitor.entry.js`, `emoji-data.js`,
+  `emoji-mart-data.js`: no sinks of any inventoried kind.
+
+## Service workers
+
+`public/sw.js`, `public/sw-media-bundle.js`, `public/sw-manifest.js`: no
+`innerHTML`/`outerHTML`/`insertAdjacentHTML`/`document.write`/`DOMParser`/
+`createContextualFragment`/`eval`/`new Function`/`.href=`/`.src=` sinks.
+
+## Code execution sinks (all scanned trees)
+
+`document.write`, `DOMParser`, `createContextualFragment`, `eval`,
+`new Function`, string-form `setTimeout`/`setInterval`, jQuery-style `.html(`:
+**none present** in `public/js` (excluding vendor), `public/sw*.js`,
+`electron-client`, or the Capacitor-bundled sources. `setAttribute` is never
+called with an `on*`, `href`, `src` or `srcdoc` name.

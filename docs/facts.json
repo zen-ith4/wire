@@ -42,6 +42,18 @@
         "docs/CRYPTO_CONSTANTS.md",
         ".claude/skills/group-e2ee-sender-keys/SKILL.md"
       ]
+    },
+    {
+      "fact": "FAKE_KDF_SALT_LABEL",
+      "code": "utils/credentials.js",
+      "regex": "FAKE_KDF_SALT_LABEL = '([^']+)';",
+      "docs": ["docs/FAKE_SALT_SECRET_DESIGN.md"]
+    },
+    {
+      "fact": "MIN_SECRET_LENGTH",
+      "code": "utils/envSecrets.js",
+      "regex": "MIN_SECRET_LENGTH = (\\d+);",
+      "docs": ["docs/FAKE_SALT_SECRET_DESIGN.md"]
     }
   ]
 }

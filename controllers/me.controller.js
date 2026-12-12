@@ -3,6 +3,7 @@ const path = require('path');
 
 const constants = require('../config/constants');
 const { getDb } = require('../config/database');
+const { effectiveSqlTimestamp } = require('../utils/clock');
 const {
   getIdentityKeyHistory: readIdentityKeyHistory,
   canViewIdentityKeyHistory
@@ -878,7 +879,7 @@ async function rotateIdentityKey(req, res) {
         salt = ?,
         iv = ?,
         version = ?,
-        updated_at = CURRENT_TIMESTAMP
+        updated_at = ?
       WHERE user_id = ?
         AND public_key = ?
         AND updated_at = ?
@@ -890,6 +891,7 @@ async function rotateIdentityKey(req, res) {
       check.value.salt,
       check.value.iv,
       check.value.version,
+      effectiveSqlTimestamp(),
       req.user.id,
       expected_public_key,
       expected_updated_at

@@ -1,4 +1,5 @@
 const { getDb } = require('../config/database');
+const { effectiveSqlTimestamp } = require('../utils/clock');
 
 const {
   hashPassword,
@@ -177,8 +178,8 @@ async function authenticateUser(username, credentials) {
 
   if (isLegacy) {
     db.prepare(
-      'UPDATE users SET legacy_last_login_at = CURRENT_TIMESTAMP WHERE id = ?'
-    ).run(user.id);
+      'UPDATE users SET legacy_last_login_at = ? WHERE id = ?'
+    ).run(effectiveSqlTimestamp(), user.id);
   }
 
   /*

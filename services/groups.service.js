@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const { getDb } = require('../config/database');
 const constants = require('../config/constants');
+const { effectiveSqlTimestamp } = require('../utils/clock');
 
 // همهٔ کوئری‌های خام گروه‌ها اینجاست — کنترلر هیچ SQL ننویسد.
 // (See dm.service.js / chat.service.js for the same split.)
@@ -155,7 +156,7 @@ function bumpEpochForRemainingMembers(groupId) {
 // The one real owner of a group is the group_members row with
 // role = 'owner' (a unique index guarantees at most one per group).
 // groups.created_by is informational only and is never consulted for
-// permissions. role_changed_at uses CURRENT_TIMESTAMP so it compares
+// permissions. role_changed_at uses the effective SQL timestamp so it compares
 // correctly against joined_at (same text format).
 
 function unlinkQuietly(filePath) {
@@ -211,15 +212,15 @@ function transferOwnership(groupId, fromUserId, toUserId) {
 
     db.prepare(`
       UPDATE group_members
-      SET role = 'admin', role_changed_at = CURRENT_TIMESTAMP
+      SET role = 'admin', role_changed_at = ?
       WHERE group_id = ? AND user_id = ?
-    `).run(groupId, fromUserId);
+    `).run(effectiveSqlTimestamp(), groupId, fromUserId);
 
     db.prepare(`
       UPDATE group_members
-      SET role = 'owner', role_changed_at = CURRENT_TIMESTAMP
+      SET role = 'owner', role_changed_at = ?
       WHERE group_id = ? AND user_id = ?
-    `).run(groupId, toUserId);
+    `).run(effectiveSqlTimestamp(), groupId, toUserId);
 
     return { ok: true };
   })();
@@ -230,18 +231,18 @@ function transferOwnership(groupId, fromUserId, toUserId) {
 function promoteToAdmin(groupId, userId) {
   return getDb().prepare(`
     UPDATE group_members
-    SET role = 'admin', role_changed_at = CURRENT_TIMESTAMP
+    SET role = 'admin', role_changed_at = ?
     WHERE group_id = ? AND user_id = ? AND role = 'member'
-  `).run(groupId, userId);
+  `).run(effectiveSqlTimestamp(), groupId, userId);
 }
 
 // admin -> member. Only changes a row that is currently 'admin'.
 function demoteAdmin(groupId, userId) {
   return getDb().prepare(`
     UPDATE group_members
-    SET role = 'member', role_changed_at = CURRENT_TIMESTAMP
+    SET role = 'member', role_changed_at = ?
     WHERE group_id = ? AND user_id = ? AND role = 'admin'
-  `).run(groupId, userId);
+  `).run(effectiveSqlTimestamp(), groupId, userId);
 }
 
 // Deletes a group and everything that hangs off it, in one transaction.
@@ -312,9 +313,9 @@ function removeMemberWithSuccession(groupId, userId) {
       successorId = pickSuccessor(groupId);
       db.prepare(`
         UPDATE group_members
-        SET role = 'owner', role_changed_at = CURRENT_TIMESTAMP
+        SET role = 'owner', role_changed_at = ?
         WHERE group_id = ? AND user_id = ?
-      `).run(groupId, successorId);
+      `).run(effectiveSqlTimestamp(), groupId, successorId);
     }
 
     return { groupDeleted: false, successorId, files: [] };

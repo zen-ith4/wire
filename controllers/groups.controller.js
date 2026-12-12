@@ -1,6 +1,7 @@
 const path = require('path');
 const fs = require('fs');
 const constants = require('../config/constants');
+const { effectiveIso } = require('../utils/clock');
 const { signMediaToken, MEDIA_TOKEN_TTL_SECONDS } = require('../utils/jwt');
 const { clampLimit, withAttachmentFlag, withReactions } = require('../utils/helpers');
 
@@ -597,7 +598,7 @@ function sendMessageHandler(req, res) {
   }
 
   const replyToId = normalizeGroupReplyToId(req.body?.reply_to_id, groupId);
-  const timestamp = new Date().toISOString();
+  const timestamp = effectiveIso();
 
   const info = insertGroupMessage(groupId, req.user.id, content.trim(), timestamp, replyToId);
   const fullMsg = findGroupMessageWithUser(info.lastInsertRowid);
@@ -888,7 +889,7 @@ async function sendMessageWithAttachmentHandler(req, res) {
   // client sent (which is nothing - the composer never sends is_voice_message
   // for groups). Same posture as the DM E2EE path.
   const isVoiceMessage = false;
-  const timestamp = new Date().toISOString();
+  const timestamp = effectiveIso();
 
   const info = insertGroupMessageWithAttachment(
     groupId,

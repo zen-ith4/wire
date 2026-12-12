@@ -1,4 +1,5 @@
 const { getDb } = require('../config/database');
+const { effectiveNowMs, effectiveIso } = require('../utils/clock');
 
 // One row = one Sender Key, pairwise-wrapped for exactly one
 // recipient (which may be the sender themself — see plan_prompt.md
@@ -148,7 +149,7 @@ function deleteReceiptsForDevice(db, deviceId) {
 // per hour (429 + Retry-After); and at most `cap` in
 // total (the least recently seen one is evicted together with its receipts, so
 // a legitimate user who keeps clearing browser data never gets locked out).
-function touchDevice(userId, deviceId, { cap = DEVICE_CAP, newPerHour = DEVICE_NEW_PER_HOUR, grace = DEVICE_GRACE, now = Date.now() } = {}) {
+function touchDevice(userId, deviceId, { cap = DEVICE_CAP, newPerHour = DEVICE_NEW_PER_HOUR, grace = DEVICE_GRACE, now = effectiveNowMs() } = {}) {
   const db = getDb();
 
   return db.transaction(() => {
@@ -199,7 +200,7 @@ function touchDevice(userId, deviceId, { cap = DEVICE_CAP, newPerHour = DEVICE_N
 // their receipts, and receipts of ids nobody registered (orphans) are dropped.
 // A pruned device that comes back simply re-registers and re-drains; consuming
 // a KDM it already stored is idempotent on the client.
-function pruneStaleDevices({ maxAgeMs = DEVICE_TTL_MS, now = Date.now() } = {}) {
+function pruneStaleDevices({ maxAgeMs = DEVICE_TTL_MS, now = effectiveNowMs() } = {}) {
   const db = getDb();
 
   return db.transaction(() => {
@@ -244,7 +245,7 @@ function markDelivered(ids, userId, deviceId) {
     INSERT OR IGNORE INTO group_kdm_receipts (kdm_id, device_id, delivered_at)
     SELECT id, ?, ? FROM group_key_distributions
     WHERE to_user_id = ? AND id IN (${placeholders})
-  `).run(deviceId, new Date().toISOString(), userId, ...ids);
+  `).run(deviceId, effectiveIso(), userId, ...ids);
 }
 
 // Drops every KDM addressed to a user for one group (called when they are

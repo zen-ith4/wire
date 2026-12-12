@@ -1,4 +1,5 @@
 const { verifySessionToken } = require('../utils/jwt');
+const { effectiveNowMs } = require('../utils/clock');
 
 const loginAttempts = new Map();
 
@@ -24,7 +25,7 @@ const MAX_ATTEMPTS = 20;
 const SWEEP_INTERVAL_MS = 30 * 60 * 1000;
 
 function sweepExpiredAttempts() {
-  const now = Date.now();
+  const now = effectiveNowMs();
 
   for (const [key, entry] of loginAttempts) {
     if (now > entry.resetAt) {
@@ -60,7 +61,7 @@ function registerRateLimiter(req, res, next) {
     `register:${ip}`;
 
   const now =
-    Date.now();
+    effectiveNowMs();
 
   const entry =
     registerAttempts.get(key);
@@ -114,7 +115,7 @@ const registerSweepTimer =
   setInterval(() => {
 
     const now =
-      Date.now();
+      effectiveNowMs();
 
     for (
       const [key, entry]
@@ -152,7 +153,7 @@ function loginRateLimiter(
     `${ip}:${username}`;
 
   const now =
-    Date.now();
+    effectiveNowMs();
 
   const entry =
     loginAttempts.get(key);
@@ -240,7 +241,7 @@ function createRateLimiter({
   const sweep = () => {
 
     const now =
-      Date.now();
+      effectiveNowMs();
 
     for (
       const [key, entry]
@@ -278,7 +279,7 @@ function createRateLimiter({
       keyFn(req);
 
     const now =
-      Date.now();
+      effectiveNowMs();
 
     const entry =
       hits.get(key);

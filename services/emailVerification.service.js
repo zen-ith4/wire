@@ -2,6 +2,7 @@ const crypto = require('crypto');
 
 const { getDb } = require('../config/database');
 const { sendEmail } = require('./email.service');
+const { effectiveNowMs } = require('../utils/clock');
 
 const CODE_EXPIRY_MS = 10 * 60 * 1000;      // 10 minutes
 const RESEND_COOLDOWN_MS = 60 * 1000;       // 1 minute
@@ -48,7 +49,7 @@ async function createAndSendVerificationCode(user) {
   }
 
   const db = getDb();
-  const now = Date.now();
+  const now = effectiveNowMs();
 
   /*
    * Prevent repeated email sends within the cooldown period.
@@ -215,7 +216,7 @@ async function verifyEmailCode(userId, code) {
   /*
    * Expired codes are removed immediately.
    */
-  if (Date.now() > record.expires_at) {
+  if (effectiveNowMs() > record.expires_at) {
     db.prepare(`
       DELETE FROM email_verification_codes
       WHERE id = ?

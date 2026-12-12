@@ -3,6 +3,7 @@ const fs = require('fs');
 const constants = require('../config/constants');
 const { CHAT_MIME_MAP } = require('../config/multer');
 const dmStream = require('../config/dm-stream');
+const { effectiveIso } = require('../utils/clock');
 const { readImageDimensions } = require('../utils/imageDimensions');
 const { detectMimeFromBytes } = require('../utils/detectFileType');
 const { normalizeSniffedMime, resolveVoiceMime } = require('../utils/voiceMime');
@@ -325,7 +326,7 @@ async function sendEncryptedAttachment(req, res, recipientId, cleanup) {
 
   const caption = typeof req.body.content === 'string' ? req.body.content.trim() : '';
   const replyToId = normalizeDmReplyToId(req.body?.reply_to_id, req.user.id, Number(recipientId));
-  const timestamp = new Date().toISOString();
+  const timestamp = effectiveIso();
 
   const info = insertDmMessageWithEncryptedAttachment(
     req.user.id,
@@ -440,7 +441,7 @@ function getRecentMessagesHandler(req, res) {
 
 function getMessagesBeforeHandler(req, res) {
   const peerId = parseInt(req.params.peerId);
-  const before = typeof req.query.before === 'string' ? req.query.before : new Date().toISOString();
+  const before = typeof req.query.before === 'string' ? req.query.before : effectiveIso();
   const limit = clampLimit(req.query.limit);
   const messages = getDmMessagesBefore(req.user.id, peerId, before, limit);
   const reactions = getReactionsForMessages('dm', messages.map(m => m.id));
@@ -490,7 +491,7 @@ function sendMessage(req, res) {
     return dmTextNotEncrypted(res);
   }
   const replyToId = normalizeDmReplyToId(req.body?.reply_to_id, req.user.id, Number(recipient_id));
-  const timestamp = new Date().toISOString();
+  const timestamp = effectiveIso();
   const info = insertDmMessage(req.user.id, recipient_id, trimmed, timestamp, replyToId);
 
   const fullMsg = findDmMessageWithUser(info.lastInsertRowid);
@@ -589,7 +590,7 @@ async function sendMessageWithAttachment(req, res) {
   // Same reasoning as chat.controller.js's sendMessageWithAttachment:
   // reserve layout space for image attachments up front.
   const dims = mime.startsWith('image/') ? readImageDimensions(req.file.path, mime) : null;
-  const timestamp = new Date().toISOString();
+  const timestamp = effectiveIso();
 
   const info = insertDmMessageWithAttachment(
     req.user.id,
@@ -977,7 +978,7 @@ function editMessage(req, res) {
   if (e2eeTextEnforced() && !isDmV2EnvelopeShape(trimmed)) {
     return dmTextNotEncrypted(res);
   }
-  const editedAt = new Date().toISOString();
+  const editedAt = effectiveIso();
 
   updateDmMessageContent(id, trimmed, editedAt);
 

@@ -55,6 +55,12 @@ function initDatabase() {
 
   ensureSchema(db);
 
+  // Roadmap 07.1: anchor the effective clock from persisted last_seen
+  // (docs/CLOCK_MODEL.md). After ensureSchema so server_clock exists;
+  // before any request can be served. Never refuses to boot.
+  const { initClock } = require('../utils/clock');
+  initClock(db);
+
   seedDatabase(db);
 
   // require بعد از آماده شدن db

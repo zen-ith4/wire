@@ -1,7 +1,10 @@
 // tests/acceptance-xss-sweep-browser.test.mjs
 //
-// REAL Chromium against the REAL server (node server.js), Report-Only CSP (the default), so an
-// injected inline handler WOULD execute: that is the strongest signal. Hostile strings go in only
+// REAL Chromium against the REAL server (node server.js), started below with CSP_ENFORCE=false
+// EXPLICITLY (startRealServer({ csp: 'false' }) sets CSP_ENFORCE on the child env, overriding
+// tests/test.env's CSP_ENFORCE=true), so the policy arrives as
+// Content-Security-Policy-Report-Only and an injected inline handler WOULD execute: that is the
+// strongest signal. The 'control' test proves the signal can fire in this mode. Hostile strings go in only
 // through official routes or the real composer, then are rendered by both the sender (alice) and
 // the receiver (bob). The page flag window.__pwned is defined false on every document; each
 // payload tries to set it.
@@ -276,6 +279,38 @@ test('xss sweep: nothing executes and nothing is injected in any view of any pag
         assert.equal(v.pwned, false, `${v.label}: a payload executed (window.__pwned)`);
         assert.deepEqual(v.bad, [], `${v.label}: injected markup`);
     }
+});
+
+test('control: the signal can fire here — Report-Only headers observed and a planted unescaped payload executes', async (t) => {
+    const s = await scenario(); if (blocked(t, s)) return;
+
+    const headers = await s.page.evaluate(async () => {
+        const res = await fetch(`${location.origin}/?xss-control=1`, { cache: 'no-store' });
+        return {
+            enforced: res.headers.get('content-security-policy'),
+            reportOnly: res.headers.get('content-security-policy-report-only'),
+        };
+    });
+    assert.equal(headers.enforced, null, 'this sweep server must NOT send an enforced CSP header');
+    assert.ok(headers.reportOnly && headers.reportOnly.includes("script-src 'self'"), `expected a Report-Only policy, got: ${headers.reportOnly}`);
+
+    const fired = await s.page.evaluate(async () => {
+        window.__pwned = false;
+        const host = document.createElement('div');
+        host.id = 'xss-control-host';
+        host.innerHTML = '<img src=x onerror="window.__pwned=1"><svg onload="window.__pwned=1"></svg>';
+        document.body.appendChild(host);
+        let result = false;
+        for (let i = 0; i < 30 && !result; i++) {
+            await new Promise((r) => setTimeout(r, 100));
+            result = window.__pwned == 1; // payloads assign the number 1
+        }
+        host.remove();
+        return result;
+    });
+    assert.equal(fired, true, 'a deliberately unescaped payload must execute in Report-Only mode (proves the sweep signal can fire)');
+    assert.equal(await s.page.evaluate(() => window.__pwned == 1), true, 'the control payload flipped __pwned before cleanup');
+    await s.page.evaluate(() => { window.__pwned = false; });
 });
 
 test('control: each render path was really exercised (payload text visible, inert, in a rendered view)', async (t) => {

@@ -37,34 +37,51 @@ test('F12 pre-migration backup is created with mode 0600', (t) => {
     }
 });
 
-test('pre-dm-min-version-drop backup is 0600 and is created only once per database state', (t) => {
+function prevDb(dir) {
+    const dbPath = path.join(dir, 'prev.db');
+    const db = new Database(dbPath, { readonly: false });
+    db.exec(`
+        CREATE TABLE users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT NOT NULL UNIQUE,
+            password_hash TEXT NOT NULL,
+            dm_e2ee_min_version INTEGER NOT NULL DEFAULT 1
+        );
+        INSERT INTO users (username, password_hash, dm_e2ee_min_version) VALUES ('keeper', 'hash', 2);
+    `);
+    return { db, dbPath };
+}
+
+test('pre-dm-min-version-drop backup is 0600', (t) => {
     if (process.platform === 'win32') return t.skip('POSIX-only permission bits');
     const dir = tmpScratch();
     try {
-        const dbPath = path.join(dir, 'prev.db');
-        const db = new Database(dbPath, { readonly: false });
-        db.exec(`
-            CREATE TABLE users (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                username TEXT NOT NULL UNIQUE,
-                password_hash TEXT NOT NULL,
-                dm_e2ee_min_version INTEGER NOT NULL DEFAULT 1
-            );
-            INSERT INTO users (username, password_hash, dm_e2ee_min_version) VALUES ('keeper', 'hash', 2);
-        `);
-
-        const first = backupBeforeDmMinVersionDrop(db, dbPath);
-        assert.ok(first && fs.existsSync(first), 'first boot takes the pre-drop backup');
-        assert.equal(modeOf(first), 0o600, `backup mode must be 0600, got 0o${modeOf(first).toString(8)}`);
-
-        // Still the same state (column not yet dropped): a second call —
-        // e.g. the next boot after a skipped drop — must NOT mint another
-        // copy next to the database.
-        assert.equal(backupBeforeDmMinVersionDrop(db, dbPath), null, 'second call in the same state backs up nothing');
-        const copies = fs.readdirSync(dir).filter((n) => n.startsWith('prev.db.pre-dm-min-version-drop.'));
-        assert.deepEqual(copies, [path.basename(first)], 'exactly one pre-drop backup exists');
+        const { db, dbPath } = prevDb(dir);
+        const target = backupBeforeDmMinVersionDrop(db, dbPath);
         db.close();
+        assert.ok(target && fs.existsSync(target), 'pre-drop backup was written');
+        assert.equal(modeOf(target), 0o600, `backup mode must be 0600, got 0o${modeOf(target).toString(8)}`);
     } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('backup file is never wider than 0600, even with the chmod fallback disabled', (t) => {
+    if (process.platform === 'win32') return t.skip('POSIX-only permission bits');
+    const dir = tmpScratch();
+    const realChmodSync = fs.chmodSync;
+    try {
+        // Disable the after-the-fact chmod: the 0600 must then come from
+        // the temporary umask(077) around VACUUM INTO alone, i.e. the
+        // file never exists with a wider mode.
+        fs.chmodSync = () => {};
+        const { db, dbPath } = prevDb(dir);
+        const target = backupBeforeDmMinVersionDrop(db, dbPath);
+        db.close();
+        assert.ok(target && fs.existsSync(target), 'backup was written');
+        assert.equal(modeOf(target), 0o600, `with chmod stubbed the mode must still be 0600, got 0o${modeOf(target).toString(8)}`);
+    } finally {
+        fs.chmodSync = realChmodSync;
         fs.rmSync(dir, { recursive: true, force: true });
     }
 });

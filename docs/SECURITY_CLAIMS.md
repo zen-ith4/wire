@@ -53,7 +53,8 @@ recorded in `docs/PROD_CHECKS.md` §8.
 - `config/database.js` — symbol `initDatabase`
 - `tests/database/secure-delete-wal.test.mjs` — test `config: config/database.js opens connections with secure_delete = ON`
 - `tests/database/secure-delete-wal.test.mjs` — test `secure_delete ON scrubs the deleted row after checkpoint; the OFF control still finds it`
-- `tests/database/backup-permissions.test.mjs` — test `pre-dm-min-version-drop backup is 0600 and is created only once per database state`
+- `tests/database/backup-permissions.test.mjs` — test `pre-dm-min-version-drop backup is 0600`
+- `tests/database/backup-permissions.test.mjs` — test `backup file is never wider than 0600, even with the chmod fallback disabled`
 - `tests/database/backup-permissions.test.mjs` — test `F12 pre-migration backup is created with mode 0600`
 
 ## Legacy DM envelope v1: refused end to end
@@ -73,6 +74,7 @@ captions, and the browser renders a stored v1 row only as the fixed
 - `database/migrations.js` — symbol `dropDmE2eeMinVersionColumn`
 - `database/backup.js` — symbol `backupBeforeDmMinVersionDrop`
 - `tests/database/dm-min-version-drop.test.mjs` — test `(c) previous-schema database: backup first, then column and triggers dropped, rows intact`
+- `tests/database/dm-min-version-drop.test.mjs` — test `(g) backup only when the drop will run: skipped boots create none, the drop boot creates one fresh backup`
 
 ## Group messages: sender authentication and KDM binding
 

@@ -182,15 +182,17 @@ covered by that pragma:
   dropped (`backupBeforeDmMinVersionDrop`). Each contains whatever the live
   database holds, including legacy plaintext message rows, password hashes and
   metadata. Immediately after creation the code restricts each backup to mode
-  `0600` on POSIX (`fs.chmodSync(target, 0o600)`, best effort, skipped on
-  Windows) — pinned by
-  `tests/database/backup-permissions.test.mjs` — test `pre-dm-min-version-drop backup is 0600 and is created only once per database state`.
+  `0600` on POSIX: the `VACUUM INTO` runs under a temporary
+  `process.umask(0o077)` (restored in a finally block) so the file is created
+  owner-only, with an `fs.chmodSync(target, 0o600)` afterwards as a fallback
+  (best effort, skipped on Windows) — pinned by
+  `tests/database/backup-permissions.test.mjs` — test `backup file is never wider than 0600, even with the chmod fallback disabled`.
   `0600` limits who can read the copy; the file is still **not encrypted**, so
   anyone who can read it as the owner (or root) has the whole database. The
-  pre-dm-min-version-drop backup is taken once per database state: if the
-  column drop is skipped because another object references the column, later
-  boots do not mint a fresh copy every time while an earlier one still exists
-  next to the database.
+  pre-dm-min-version-drop backup is taken only in a boot where the column
+  drop will actually run (column present and unreferenced, the same scan the
+  migration uses): a boot where the drop is skipped because another object
+  references the column takes no backup at all.
 - **Snapshots / volume copies**: filesystem or hypervisor snapshots taken before
   the delete keep the old file bytes.
 - **Filesystem journal** and **SSD wear leveling**: the filesystem may retain old

@@ -7,8 +7,11 @@
 // snapshot is taken before roadmap 05 drops users.dm_e2ee_min_version: note
 // the F12 trigger above does NOT cover that drop, because every database that
 // already went through F12 has `auth_scheme` and asks for no F12 backup. The
-// drop gets its own decision (`needsDmMinVersionDrop`) and its own target
-// name (`data.db.pre-dm-min-version-drop.<UTC timestamp>`).
+// drop gets its own decision — the column exists AND no other object
+// references it, i.e. the drop will actually run in this boot (the shared
+// scan in database/dmMinVersion.js, the same one migrations.js uses) — and
+// its own target name (`data.db.pre-dm-min-version-drop.<UTC timestamp>`).
+// When the drop will be skipped, no backup is taken at all.
 //
 //   data.db  ->  data.db.pre-f12.<UTC timestamp>
 //
@@ -19,16 +22,32 @@
 // old code, so restore the backup rather than the live file).
 
 const fs = require('fs');
-const path = require('path');
+const { dmMinVersionDropWillRun } = require('./dmMinVersion');
 
 /*
  * Backups are unencrypted VACUUM INTO copies of the whole database —
  * password hashes and all row content included. VACUUM INTO creates them
- * with the process umask (typically 0644, world-readable). Restrict each
- * one to owner-only (0600) immediately after creation. Best effort and
- * POSIX-only: on Windows there is no mode-bit equivalent to set here, and
- * a chmod failure must never block the migration the backup protects.
+ * with the process umask (typically 0644, world-readable), so a chmod
+ * after the fact leaves a window where the file exists world-readable.
+ * Close that window: run the VACUUM under a temporary umask of 077 so the
+ * file is created 0600 in the first place (POSIX only; the previous umask
+ * is restored in a finally block), and keep the chmod afterwards as a
+ * fallback. Best effort: a chmod failure must never block the migration
+ * the backup protects, and on Windows there is no mode-bit equivalent.
  */
+function vacuumIntoRestricted(db, target) {
+  if (process.platform === 'win32') {
+    db.prepare('VACUUM INTO ?').run(target);
+    return;
+  }
+  const previousUmask = process.umask(0o077);
+  try {
+    db.prepare('VACUUM INTO ?').run(target);
+  } finally {
+    process.umask(previousUmask);
+  }
+}
+
 function restrictBackupPermissions(target) {
   if (process.platform === 'win32') return;
   try {
@@ -70,7 +89,7 @@ function backupBeforeCredentialMigration(db, dbPath, now = new Date()) {
   }
 
   // VACUUM INTO cannot run inside a transaction; callers invoke this before ensureSchema().
-  db.prepare('VACUUM INTO ?').run(target);
+  vacuumIntoRestricted(db, target);
   restrictBackupPermissions(target);
 
   const rows = db.prepare('SELECT COUNT(*) AS n FROM users').get().n;
@@ -80,15 +99,11 @@ function backupBeforeCredentialMigration(db, dbPath, now = new Date()) {
 }
 
 function needsDmMinVersionDrop(db) {
-  const hasUsers = db.prepare(
-    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'users'"
-  ).get();
-
-  if (!hasUsers) return false; // fresh database: the column never exists
-
-  const cols = db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
-
-  return cols.includes('dm_e2ee_min_version');
+  // True only when this boot will actually drop the column: it exists and
+  // no other trigger/view/index references it (shared scan with
+  // migrations.js). A skipped drop takes no backup — and therefore cannot
+  // accumulate one per boot.
+  return dmMinVersionDropWillRun(db);
 }
 
 /**
@@ -105,24 +120,13 @@ function backupBeforeDmMinVersionDrop(db, dbPath, now = new Date()) {
   if (!dbPath || dbPath === ':memory:' || dbPath.startsWith('file::memory:')) return null;
   if (!needsDmMinVersionDrop(db)) return null;
 
-  // Once per database state: if the drop was skipped on an earlier boot
-  // (some other object still references the column, see migrations.js),
-  // the column is still here on the next boot — but a pre-drop backup
-  // from that same state already exists next to the database, so do not
-  // mint a fresh copy on every boot. Deleting the old backups manually
-  // re-arms exactly one new backup on the next boot.
-  const prefix = `${path.basename(dbPath)}.pre-dm-min-version-drop.`;
-  const alreadyBackedUp = fs.readdirSync(path.dirname(dbPath) || '.')
-    .some((name) => name.startsWith(prefix));
-  if (alreadyBackedUp) return null;
-
   const target = `${dbPath}.pre-dm-min-version-drop.${timestamp(now)}`;
 
   if (fs.existsSync(target)) {
     throw new Error(`[db] backup target already exists, refusing to migrate: ${target}`);
   }
 
-  db.prepare('VACUUM INTO ?').run(target);
+  vacuumIntoRestricted(db, target);
   restrictBackupPermissions(target);
 
   const rows = db.prepare('SELECT COUNT(*) AS n FROM users').get().n;

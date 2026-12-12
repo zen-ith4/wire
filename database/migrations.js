@@ -1,5 +1,10 @@
 const { ensureCredentialSchema } = require('./credentialSchema');
 const groupsTableSql = require('./tables/groups.tabels');
+const {
+  DM_MIN_VERSION_DROP_TRIGGERS,
+  hasDmMinVersionColumn,
+  dmMinVersionReferences,
+} = require('./dmMinVersion');
 
 const VALID_COLUMNS = {
   users: {
@@ -166,28 +171,6 @@ function runMigrations(db) {
 }
 
 /*
- * Everything in sqlite_master whose SQL mentions the dropped column, other
- * than the users table's own definition and the two ratchet triggers this
- * migration removes itself. Any such object (another trigger, a view, an
- * index, a CHECK/generated expression on some other table) means the drop
- * is not safe to attempt blind, so the caller skips it instead.
- */
-const DM_MIN_VERSION_DROP_TRIGGERS = [
-  'trg_users_dm_e2ee_min_version_upd',
-  'trg_users_dm_e2ee_min_version_ins',
-];
-
-function dmMinVersionReferences(db) {
-  return db.prepare(`
-    SELECT type, name, tbl_name FROM sqlite_master
-    WHERE sql IS NOT NULL AND instr(sql, 'dm_e2ee_min_version') > 0
-  `).all().filter((row) =>
-    !(row.type === 'table' && row.name === 'users') &&
-    !(row.type === 'trigger' && DM_MIN_VERSION_DROP_TRIGGERS.includes(row.name))
-  );
-}
-
-/*
  * One-time, idempotent removal of users.dm_e2ee_min_version and its two
  * triggers. Order matters: SQLite refuses to drop a column that a trigger
  * references, so the triggers go first, all in ONE transaction — if any
@@ -201,8 +184,7 @@ function dmMinVersionReferences(db) {
  * the drop was skipped.
  */
 function dropDmE2eeMinVersionColumn(db) {
-  const cols = db.prepare("PRAGMA table_info(users)").all().map((c) => c.name);
-  if (!cols.includes('dm_e2ee_min_version')) return false;
+  if (!hasDmMinVersionColumn(db)) return false;
 
   const refs = dmMinVersionReferences(db);
   if (refs.length > 0) {
@@ -215,8 +197,9 @@ function dropDmE2eeMinVersionColumn(db) {
   }
 
   db.transaction(() => {
-    db.exec('DROP TRIGGER IF EXISTS trg_users_dm_e2ee_min_version_upd');
-    db.exec('DROP TRIGGER IF EXISTS trg_users_dm_e2ee_min_version_ins');
+    for (const trigger of DM_MIN_VERSION_DROP_TRIGGERS) {
+      db.exec(`DROP TRIGGER IF EXISTS ${trigger}`);
+    }
     db.exec('ALTER TABLE users DROP COLUMN dm_e2ee_min_version');
   })();
 

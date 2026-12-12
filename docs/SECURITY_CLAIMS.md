@@ -212,6 +212,28 @@ server's own code; see the threat-model boundary above.)
 - `tests/acceptance-xss-sweep-browser.test.mjs` — test `control: the signal can fire here — Report-Only headers observed and a planted unescaped payload executes`
 - `tests/acceptance-xss-sweep-browser.test.mjs` — test `xss sweep: nothing executes and nothing is injected in any view of any page`
 
+## Server clock: expiries survive a dead RTC / no NTP
+
+Every server-side expiry (JWTs, email/2FA codes, migration tickets, share
+links, rate-limit windows, device pruning, the legacy-login SQL cutoff) runs
+on the effective clock in `utils/clock.js`:
+`max(raw, last_seen anchor + monotonic elapsed)`, persisted throttled to the
+`server_clock` table and never moved backwards except by the audited admin
+CLI reset. A backwards wall-clock jump therefore cannot revive anything
+expired, a forwards jump only expires things sooner, and a boot at 1970
+resumes from `last_seen` and keeps advancing. Raw-clock reads outside
+`utils/clock.js` are pinned to an allowlist by the guard test.
+
+- `utils/clock.js` — symbol `effectiveNowMs`
+- `utils/clock.js` — symbol `initClock`
+- `utils/jwt.js` — symbol `signWithTtl`
+- `tests/clock.test.mjs` — test `clock jumps back 1 year while running: effective time never decreases (nothing revives)`
+- `tests/clock.test.mjs` — test `an expired JWT is not revived by a backwards clock jump`
+- `tests/clock.test.mjs` — test `restart with raw clock at 1970: effective resumes from last_seen and advances monotonically`
+- `tests/clock.test.mjs` — test `integration (child): share link + challenge code expire on effective time; SQL cutoff uses bound effective timestamp`
+- `tests/clock-guard.test.mjs` — test `clock guard: raw-clock reads only at allowlisted sites`
+- `tests/clock-admin.test.mjs` — test `admin CLI: reset-last-seen requires --yes, moves last_seen backwards only then, and is audit-logged`
+
 ## Electron: two servers, one install
 
 Two bundled servers use different persistent session partitions, so localStorage

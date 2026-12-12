@@ -247,6 +247,41 @@ test('(f) a forced failure inside the drop rolls the transaction back', () => {
     db.close();
 });
 
+test('(g) backup only when the drop will run: skipped boots create none, the drop boot creates one fresh backup', () => {
+    const { db, dbPath, dir } = prevSchemaDb();
+    const backupsInDir = () => fs.readdirSync(dir).filter((n) => n.includes('.pre-dm-min-version-drop.'));
+    db.exec('CREATE VIEW v_dm_floor AS SELECT id, dm_e2ee_min_version FROM users');
+
+    // Boot 1: the drop will be skipped (view references the column), so no
+    // backup is taken — and running the boot sequence again still takes
+    // none (no accumulation across boots).
+    assert.equal(backupBeforeDmMinVersionDrop(db, dbPath), null, 'skipped drop: no backup');
+    ensureSchema(db);
+    assert.ok(columnsOf(db).includes('dm_e2ee_min_version'), 'column survived the skipped boot');
+    assert.deepEqual(backupsInDir(), [], 'no backup file after the skipped boot');
+    assert.equal(backupBeforeDmMinVersionDrop(db, dbPath), null, 'second skipped boot: still no backup');
+    assert.deepEqual(backupsInDir(), [], 'still no backup files (nothing accumulated)');
+
+    // Rows change after the skipped boot; then the reference goes away.
+    db.prepare("INSERT INTO users (username, password_hash, dm_e2ee_min_version) VALUES ('latecomer', 'hash-d', 2)").run();
+    db.exec('DROP VIEW v_dm_floor');
+
+    // Boot 2 (the drop boot): exactly one backup, taken now — it contains
+    // the column and the row added after the skipped boot (fresh, not stale).
+    const backupPath = backupBeforeDmMinVersionDrop(db, dbPath);
+    assert.ok(backupPath && fs.existsSync(backupPath), 'drop boot takes its backup');
+    const backup = new Database(backupPath, { readonly: true });
+    assert.ok(columnsOf(backup).includes('dm_e2ee_min_version'), 'backup predates the drop');
+    assert.ok(backup.prepare("SELECT id FROM users WHERE username = 'latecomer'").get(), 'backup contains the row added after the skipped boot');
+    backup.close();
+
+    ensureSchema(db);
+    assert.ok(!columnsOf(db).includes('dm_e2ee_min_version'), 'column dropped on the drop boot');
+    assert.deepEqual(backupsInDir(), [path.basename(backupPath)], 'exactly one pre-drop backup exists');
+    assertHealthy(db);
+    db.close();
+});
+
 test('obsolete DM_E2EE_DEFAULT_MIN_VERSION no longer refuses startup', () => {
     const run = spawnSync(process.execPath, ['-e', "require('./config/constants.js'); console.log('constants-loaded')"], {
         cwd: ROOT,

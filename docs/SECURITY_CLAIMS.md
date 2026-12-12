@@ -9,6 +9,17 @@ or `test` and the exact name in backticks. `tests/docs-claims.test.mjs` fails
 when a cited file, symbol or test title no longer exists. There are no
 line-range citations.
 
+## Threat-model boundary: a malicious server supplies the web client
+
+The web client (HTML, JavaScript and CSS) is served by the server it talks to.
+A malicious server can therefore supply different client code — including code
+that exfiltrates keys it should never have — and **this roadmap does not
+prevent that**. The XSS work here removes injection through other users'
+content (names, messages, filenames) when the served code runs as written;
+it is not a defence against the server's own code. Only a client whose code
+arrives out-of-band (the bundled Electron client, and a future separated
+build) can make that stronger claim.
+
 ## DM text and attachments: relabelling and reply re-pointing
 
 The server cannot relabel `senderId` / `recipientId` or re-point `reply_to_id`
@@ -121,6 +132,8 @@ rejected on HTTP and on the socket handshake.
 - `services/user.service.js` — symbol `changeCredentialsV2`
 - `tests/token-version.test.mjs` — test `after a bump, tokens from the old version are rejected on all three paths`
 
+Decision (2026-12-12): **Option B — token stays in localStorage for now; revisit after Trusted Types (09.4).** No cookie migration in roadmap 09.
+
 ## Socket.IO CORS: the bundled origin is an origin allowance, not authentication
 
 `allowedSocketOrigins()` always includes `wire-bundled://app` and adds
@@ -176,6 +189,28 @@ salts are untouched by all of this.
 - `tests/fake-salt-secret.test.mjs` — test `fake salt: stable for a fixed KDF_FAKE_SALT_SECRET, independent of JWT_SECRET`
 - `tests/fake-salt-secret.test.mjs` — test `fakeKdfSalt never reads JWT_SECRET (static guard)`
 - `tests/fake-salt-secret.test.mjs` — test `pre-flight on a completed setup without the key: generates once, persists, logs once, mode not widened`
+
+## XSS: one escaper, inventoried sinks, a sweep whose signal is proven
+
+Every user-controlled string that reaches `innerHTML` goes through the one
+escaper (`escapeHtml` in `public/js/core/utils.js`: `& < > " ' \``), in text
+and in quoted attributes alike; there is no second escaper in the web client
+(the Electron connect renderer carries a byte-identical copy, pinned by
+test). Every HTML sink in `public/js`, the service workers and
+`electron-client` is inventoried in `docs/XSS_SINK_INVENTORY.md` and guarded
+by `tests/xss-sink-guard.test.mjs`. The browser sweep runs its server in
+explicit Report-Only mode and includes a control proving a planted
+unescaped payload really executes there — so a clean sweep is signal, not
+CSP silently hiding an escaping bug. (This says nothing about a malicious
+server's own code; see the threat-model boundary above.)
+
+- `public/js/core/utils.js` — symbol `escapeHtml`
+- `tests/escape-html.test.mjs` — test `escapeHtml: hostile corpus round-trips in a double-quoted attribute with no extra attributes`
+- `tests/escape-html.test.mjs` — test `escapeHtml: hostile corpus round-trips in text context and creates no elements/handlers`
+- `tests/xss-sink-guard.test.mjs` — test `xss sink guard: every HTML sink is allowlisted by file + function + kind + count`
+- `tests/xss-sink-guard.test.mjs` — test `xss sink guard: emptyState icon slot only ever receives ICONS.* or the passthrough icon`
+- `tests/acceptance-xss-sweep-browser.test.mjs` — test `control: the signal can fire here — Report-Only headers observed and a planted unescaped payload executes`
+- `tests/acceptance-xss-sweep-browser.test.mjs` — test `xss sweep: nothing executes and nothing is injected in any view of any page`
 
 ## Electron: two servers, one install
 

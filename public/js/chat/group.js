@@ -25,13 +25,7 @@
 
 import { api } from '../core/api.js';
 import { getCurrentUser } from '../core/auth.js';
-import {
-    escapeHtml,
-    escapeHtmlAttr,
-    emptyState,
-    loadingState,
-    showToast,
-} from '../core/utils.js';
+import { escapeHtml, emptyState, loadingState, showToast } from '../core/utils.js';
 import { ICONS } from '../icons.js';
 import { avatarHtml } from '../ui/avatar.js';
 import { showConfirm } from '../ui/confirm.js';
@@ -206,7 +200,7 @@ function groupAvatarHtml(group, className = 'conv-avatar') {
     const name = group?.name || 'Group';
     const initial = name.charAt(0).toUpperCase();
     return `
-        <div class="${className} group-avatar-badge" title="${escapeHtmlAttr(name)}">
+        <div class="${escapeHtml(className)} group-avatar-badge" title="${escapeHtml(name)}">
             <span class="avatar-initials">${escapeHtml(initial)}</span>
         </div>
     `;
@@ -513,7 +507,7 @@ function paintGroupList() {
     const shown = q ? groupsList.filter((g) => String(g.name || '').toLowerCase().includes(q)) : groupsList;
 
     if (shown.length === 0) {
-        list.innerHTML = emptyState(ICONS.search, 'No matches', `No group found for “${escapeHtml(q)}”`);
+        list.innerHTML = emptyState(ICONS.search, 'No matches', `No group found for “${q}”`);
         return;
     }
 
@@ -786,7 +780,7 @@ function renderActiveGroupShell(group) {
                 ${groupAttachmentsEnabled ? `<input type="file" id="group-file-input" class="hidden" multiple>
                 <button class="btn btn-ghost btn-icon" title="Attach" data-action="group-attach">${ICONS.paperclip}</button>` : ''}
                 <button class="btn btn-ghost btn-icon emoji-trigger" title="Emoji" data-action="group-emoji">${ICONS.emoji}</button>
-                <textarea id="group-input" rows="1" placeholder="Message ${escapeHtmlAttr(group?.name || 'group')}…"></textarea>
+                <textarea id="group-input" rows="1" placeholder="Message ${escapeHtml(group?.name || 'group')}…"></textarea>
                 ${groupAttachmentsEnabled ? `<button class="composer-mic-btn" id="group-mic-btn" aria-label="Record a voice message">${ICONS.mic}</button>` : ''}
                 <button type="button" data-action="group-send" class="btn-send" title="Send message (Enter) — Shift+Enter for a new line">${ICONS.send}</button>
             </div>
@@ -1070,7 +1064,7 @@ window.openCreateGroupDialog = async function () {
         const all = await api('/api/share/users');
         users = all.filter((u) => Number(u.id) !== meId);
     } catch (e) {
-        listEl.innerHTML = emptyState(ICONS.empty, 'Couldn’t load people', escapeHtml(e.message));
+        listEl.innerHTML = emptyState(ICONS.empty, 'Couldn’t load people', e.message);
         createBtn.disabled = false;
         return;
     }

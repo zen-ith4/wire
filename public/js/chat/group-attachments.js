@@ -20,6 +20,7 @@
 import { getToken } from '../core/auth.js';
 import { api } from '../core/api.js';
 import { resolveServerUrl } from '../core/server.js';
+import { escapeHtml } from '../core/utils.js';
 import {
     encryptAttachmentForGroup,
     decryptAttachmentForGroup,
@@ -872,14 +873,6 @@ let observer = null;
  *  revoke the previous one (and so a removed row can revoke its own). */
 const blobUrls = new Map();
 
-function escapeHtml(value) {
-    return String(value == null ? '' : value)
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
-}
 
 /** "5 MB", "1.2 MB", "512 KB", "80 B" - a hint for the user. */
 export function formatGroupAttachmentSize(bytes) {

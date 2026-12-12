@@ -23,13 +23,25 @@ function renderStatus(message, kind) {
   }
 
   const spinner = kind === 'info' ? '<span class="spin"></span>' : '';
-  statusArea.innerHTML = `<div class="status-line ${kind}">${spinner}<span>${escapeHtml(message)}</span></div>`;
+  const safeKind = ['info', 'ok', 'error'].includes(kind) ? kind : 'info';
+  statusArea.innerHTML = `<div class="status-line ${safeKind}">${spinner}<span>${escapeHtml(message)}</span></div>`;
 }
 
+// Byte-identical copy of the unified escaper in public/js/core/utils.js
+// (same six-character map, incl. backtick). This renderer is a classic
+// script with no module loader, so it cannot import the web client's
+// copy; tests/escape-html.test.mjs pins the two implementations together.
+const HTML_ESCAPES = {
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+  "'": '&#39;',
+  '`': '&#96;',
+};
+
 function escapeHtml(str) {
-  const div = document.createElement('div');
-  div.textContent = str;
-  return div.innerHTML;
+  return String(str ?? '').replace(/[&<>"'`]/g, (c) => HTML_ESCAPES[c]);
 }
 
 function setBusy(isBusy, label) {

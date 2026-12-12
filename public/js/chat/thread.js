@@ -24,15 +24,7 @@
 //   as chat.js has today.
 
 import { getCurrentUser } from '../core/auth.js';
-import {
-    escapeHtml,
-    escapeHtmlAttr,
-    linkifyHtml,
-    emptyState,
-    showToast,
-    animateRemoval,
-    formatDate,
-} from '../core/utils.js';
+import { escapeHtml, linkifyHtml, emptyState, showToast, animateRemoval, formatDate } from '../core/utils.js';
 import { ICONS } from '../icons.js';
 import { avatarHtml } from '../ui/avatar.js';
 import { showConfirm } from '../ui/confirm.js';
@@ -238,8 +230,8 @@ export function createMessageThread(config) {
                 <div class="chat-meta">
                     <span class="chat-sender">${escapeHtml(senderName || '')}</span>
                     <span class="chat-time">${formatDate(msg.timestamp)}</span>
-                    ${getComposer() ? `<button type="button" class="chat-msg-reply" title="Reply" data-action="thread-reply" data-scope="${escapeHtmlAttr(scope)}" data-msg-id="${Number(msg.id)}">${ICONS.reply}</button>` : ''}
-                    ${allowDelete ? `<button type="button" class="chat-msg-delete" title="Delete message" data-action="thread-delete" data-scope="${escapeHtmlAttr(scope)}" data-msg-id="${Number(msg.id)}">${ICONS.trash}</button>` : ''}
+                    ${getComposer() ? `<button type="button" class="chat-msg-reply" title="Reply" data-action="thread-reply" data-scope="${escapeHtml(scope)}" data-msg-id="${Number(msg.id)}">${ICONS.reply}</button>` : ''}
+                    ${allowDelete ? `<button type="button" class="chat-msg-delete" title="Delete message" data-action="thread-delete" data-scope="${escapeHtml(scope)}" data-msg-id="${Number(msg.id)}">${ICONS.trash}</button>` : ''}
                 </div>
                 ${buildReplyQuoteHtml(msg, scope)}
                 ${messageText ? `<div class="chat-bubble">${linkifyHtml(messageText)}</div>` : ''}
@@ -370,7 +362,7 @@ export function createMessageThread(config) {
             // flight were parked (see addLiveMessage); replay them now.
             for (const m of earlyLive.splice(0)) await addLiveMessage(m);
         } catch (e) {
-            if (el && isMounted()) el.innerHTML = emptyState(ICONS.empty, 'Failed to load', escapeHtml(e.message));
+            if (el && isMounted()) el.innerHTML = emptyState(ICONS.empty, 'Failed to load', e.message);
         }
     }
 

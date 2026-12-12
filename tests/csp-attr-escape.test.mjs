@@ -1,9 +1,9 @@
 // tests/csp-attr-escape.test.mjs
 //
-// escapeHtml() (textContent -> innerHTML) does NOT escape quotes, so it is
-// only safe in text nodes. Inside a quoted attribute value it lets a payload
-// containing " or ' close the attribute and inject new attributes (onfocus=,
-// autofocus, ...) or elements. Those sites must use escapeHtmlAttr().
+// escapeHtml() is the unified escaper (roadmap 09): it escapes &, <, >, ",
+// ' and backtick, so it is safe in text nodes AND quoted attribute values.
+// (Before unification it was a textContent->innerHTML round-trip that did
+// not escape quotes; attribute sites needed a separate escaper.)
 //
 // Every test here drives the REAL render function of one site type, with a
 // hostile string in the value that reaches the attribute, and inspects the

@@ -1,6 +1,6 @@
 import { ICONS } from '../icons.js';
 
-import { escapeHtml, escapeHtmlAttr } from '../core/utils.js';
+import { escapeHtml } from '../core/utils.js';
 
 import { bannerHtml } from '../ui/avatar.js';
 
@@ -122,14 +122,14 @@ function renderBackgroundPreset(
     <button
       type="button"
       class="bg-swatch${selected ? ' selected' : ''}"
-      data-id="${escapeHtmlAttr(preset.id)}"
-      title="${escapeHtmlAttr(preset.name)}"
+      data-id="${escapeHtml(preset.id)}"
+      title="${escapeHtml(preset.name)}"
       aria-pressed="${selected}"
-      aria-label="Use ${escapeHtmlAttr(preset.name)} background">
+      aria-label="Use ${escapeHtml(preset.name)} background">
 
       <span
         class="bg-swatch-preview"
-        data-bg-preview="${escapeHtmlAttr(previewCss)}">
+        data-bg-preview="${escapeHtml(previewCss)}">
 
         <span class="bg-swatch-check">
           ${ICONS.check || ''}
@@ -172,10 +172,10 @@ function renderAppearance({
               ? ' selected'
               : ''
           }"
-          data-name="${escapeHtmlAttr(p.name)}"
-          title="${escapeHtmlAttr(p.name)}"
-          data-swatch-color="${escapeHtmlAttr(p.hex)}"
-          aria-label="Select ${escapeHtmlAttr(p.name)} accent color">
+          data-name="${escapeHtml(p.name)}"
+          title="${escapeHtml(p.name)}"
+          data-swatch-color="${escapeHtml(p.hex)}"
+          aria-label="Select ${escapeHtml(p.name)} accent color">
         </button>
       `)
       .join('');
@@ -498,7 +498,7 @@ function renderAppearance({
             <input
               type="color"
               id="custom-accent-color"
-              value="${escapeHtmlAttr(currentAccentHex)}"
+              value="${escapeHtml(currentAccentHex)}"
               title="Choose custom accent color"
             />
 
@@ -508,7 +508,7 @@ function renderAppearance({
             type="text"
             id="custom-accent-hex"
             class="custom-accent-hex-input"
-            value="${escapeHtmlAttr(currentAccentHex)}"
+            value="${escapeHtml(currentAccentHex)}"
             maxlength="7"
             placeholder="#5F84AD"
             spellcheck="false"
@@ -1718,10 +1718,10 @@ function renderCategoryListHtml() {
         <button
           type="button"
           class="settings-category-row"
-          id="settings-category-row-${escapeHtmlAttr(cat.id)}"
-          data-category="${escapeHtmlAttr(cat.id)}"
+          id="settings-category-row-${escapeHtml(cat.id)}"
+          data-category="${escapeHtml(cat.id)}"
           role="listitem"
-          aria-label="${escapeHtmlAttr(cat.label)}: ${escapeHtmlAttr(cat.sublabel)}">
+          aria-label="${escapeHtml(cat.label)}: ${escapeHtml(cat.sublabel)}">
 
           <span
             class="settings-category-row-icon"

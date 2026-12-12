@@ -1,4 +1,5 @@
 import { api } from '../core/api.js';
+import { ICONS } from '../icons.js';
 import {
   emptyState,
   loadingState
@@ -415,8 +416,9 @@ export async function renderSettings(opts) {
     main.innerHTML = `
       <div class="card">
         ${emptyState(
-          e.message ||
-          'Failed to load settings'
+          ICONS.empty,
+          'Failed to load settings',
+          e.message
         )}
       </div>
     `;

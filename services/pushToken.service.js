@@ -1,4 +1,5 @@
 const { getDb } = require('../config/database');
+const { effectiveIso } = require('../utils/clock');
 
 // A token belongs to exactly one device installation, so it's the
 // natural unique key — see database/tables/pushTokens.tabels.js. A
@@ -8,7 +9,7 @@ const { getDb } = require('../config/database');
 // one row per token, re-owned by whichever user just registered it.
 // One user can still have many rows, one per device.
 function upsertPushToken(userId, token, platform) {
-  const now = new Date().toISOString();
+  const now = effectiveIso();
 
   getDb()
     .prepare(

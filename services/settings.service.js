@@ -1,4 +1,5 @@
 const { getDb } = require('../config/database');
+const { effectiveSqlTimestamp } = require('../utils/clock');
 const { comparePassword } = require('../utils/password');
 const {
   createAndSendTwoFactorCode,
@@ -166,11 +167,11 @@ async function confirmEnableEmail2FA(
         db.prepare(`
           UPDATE users
           SET email_2fa_enabled = 1,
-              updated_at = CURRENT_TIMESTAMP
+              updated_at = ?
           WHERE id = ?
             AND email_verified = 1
             AND email_2fa_enabled = 0
-        `).run(userId);
+        `).run(effectiveSqlTimestamp(), userId);
 
       if (update.changes !== 1) {
         throw new Error(
@@ -240,9 +241,9 @@ async function disableEmail2FA(
         db.prepare(`
           UPDATE users
           SET email_2fa_enabled = 0,
-              updated_at = CURRENT_TIMESTAMP
+              updated_at = ?
           WHERE id = ?
-        `).run(userId);
+        `).run(effectiveSqlTimestamp(), userId);
 
       if (update.changes !== 1) {
         throw new Error(

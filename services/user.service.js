@@ -3,6 +3,7 @@ const path = require('path');
 
 const { getDb } = require('../config/database');
 const { hashPassword } = require('../utils/password');
+const { effectiveIso, effectiveSqlTimestamp } = require('../utils/clock');
 const {
   isValidPassword,
 } = require('../utils/validator');
@@ -552,7 +553,7 @@ function filterVisiblePresenceIds(userIds) {
 // by refusing to store it, so re-enabling the setting later shows an
 // accurate value immediately instead of "never".
 function recordLastSeen(userId) {
-  const now = new Date().toISOString();
+  const now = effectiveIso();
 
   getDb()
     .prepare('UPDATE users SET last_seen_at = ? WHERE id = ?')
@@ -752,7 +753,7 @@ async function changeCredentialsV2(
             salt = ?,
             iv = ?,
             version = ?,
-            updated_at = CURRENT_TIMESTAMP
+            updated_at = ?
           WHERE user_id = ?
         `).run(
           identity.encryptedPrivateKey,
@@ -763,6 +764,7 @@ async function changeCredentialsV2(
           identity.salt,
           identity.iv,
           identity.version,
+          effectiveSqlTimestamp(),
           userId
         );
 

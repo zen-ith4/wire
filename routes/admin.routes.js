@@ -16,6 +16,7 @@ const {
   usernameAudit,
   auditLog,
   credentialStatus,
+  clockStatus,
   previewInactiveLegacy,
   closeInactiveLegacy,
   setLegacyLogin,
@@ -74,6 +75,12 @@ router.get(
 router.get(
   '/credentials/status',
   credentialStatus
+);
+
+// Roadmap 07.1: read-only raw/effective clock status.
+router.get(
+  '/clock',
+  clockStatus
 );
 
 router.get(

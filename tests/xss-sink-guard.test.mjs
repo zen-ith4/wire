@@ -751,8 +751,15 @@ const ALLOWLIST = [
     "file": "public/js/settings/admin.js",
     "fn": "renderAdminUsers",
     "kind": "innerHTML",
-    "count": 3,
+    "count": 2,
     "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence)"
+  },
+  {
+    "file": "public/js/settings/admin.js",
+    "fn": "setText",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped (via emptyState): heuristic attribution — this is renderAdminUsers catch-block error card after the clock setText helper; e.message goes through emptyState subtitle escaping"
   },
   {
     "file": "public/js/settings/custom-background.js",

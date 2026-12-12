@@ -54,6 +54,24 @@
       "code": "utils/envSecrets.js",
       "regex": "MIN_SECRET_LENGTH = (\\d+);",
       "docs": ["docs/FAKE_SALT_SECRET_DESIGN.md"]
+    },
+    {
+      "fact": "CLOCK_FLUSH_INTERVAL_MS",
+      "code": "utils/clock.js",
+      "regex": "CLOCK_FLUSH_INTERVAL_MS = (\\d+);",
+      "docs": ["docs/CLOCK_MODEL.md"]
+    },
+    {
+      "fact": "CLOCK_BEHIND_TOLERANCE_MS",
+      "code": "utils/clock.js",
+      "regex": "CLOCK_BEHIND_TOLERANCE_MS = (\\d+);",
+      "docs": ["docs/CLOCK_MODEL.md"]
+    },
+    {
+      "fact": "CLOCK_AHEAD_WARN_MS",
+      "code": "utils/clock.js",
+      "regex": "CLOCK_AHEAD_WARN_MS = (\\d+);",
+      "docs": ["docs/CLOCK_MODEL.md"]
     }
   ]
 }

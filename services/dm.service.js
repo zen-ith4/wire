@@ -1,4 +1,5 @@
 const { getDb } = require('../config/database');
+const { effectiveIso } = require('../utils/clock');
 
 // نکته: ستون واقعی در جدول direct_messages، created_at است نه timestamp.
 // برای اینکه فرانت‌اند (که msg.timestamp را می‌خواند) دست‌نخورده بماند،
@@ -197,7 +198,7 @@ function markRead(peerId, myId) {
   ).get(myId);
   const receiptsEnabled = !receiptsRow || receiptsRow.send_read_receipts !== 0;
 
-  const now = new Date().toISOString();
+  const now = effectiveIso();
   const placeholders = unreadIds.map(() => '?').join(',');
 
   const setReadAt = db.prepare(`

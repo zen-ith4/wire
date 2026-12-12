@@ -1,5 +1,6 @@
 const crypto = require('crypto');
 const { getDb } = require('../config/database');
+const { effectiveNowMs, isoFromMs } = require('../utils/clock');
 
 // ---------------------------------------------------------------
 // Share links
@@ -50,7 +51,7 @@ function isWellFormedToken(token) {
   return typeof token === 'string' && TOKEN_PATTERN.test(token);
 }
 
-function isExpired(row, now = Date.now()) {
+function isExpired(row, now = effectiveNowMs()) {
   if (!row.expires_at) return false;
 
   const at = Date.parse(row.expires_at);
@@ -69,14 +70,14 @@ function publicView(row) {
 
 // Expired links are dead weight and can never be used again, so they
 // are deleted rather than accumulated.
-function purgeExpiredLinks(now = Date.now()) {
+function purgeExpiredLinks(now = effectiveNowMs()) {
   return getDb()
     .prepare(`
       DELETE FROM share_links
       WHERE expires_at IS NOT NULL
       AND expires_at <= ?
     `)
-    .run(new Date(now).toISOString());
+    .run(isoFromMs(now));
 }
 
 function countActive(whereSql, ...params) {
@@ -96,7 +97,7 @@ function createLink({
     throw new RangeError('Unsupported expiry');
   }
 
-  const now = Date.now();
+  const now = effectiveNowMs();
 
   purgeExpiredLinks(now);
 
@@ -117,10 +118,10 @@ function createLink({
 
   const token = generateToken();
 
-  const createdAt = new Date(now).toISOString();
+  const createdAt = isoFromMs(now);
   const expiresAt =
     expiresInSeconds > 0
-      ? new Date(now + expiresInSeconds * 1000).toISOString()
+      ? isoFromMs(now + expiresInSeconds * 1000)
       : null;
 
   const info = getDb()

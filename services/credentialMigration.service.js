@@ -10,6 +10,7 @@
 const crypto = require('crypto');
 const { getDb } = require('../config/database');
 const { hashPassword } = require('../utils/password');
+const { effectiveNowMs, effectiveSqlTimestamp } = require('../utils/clock');
 const {
   isValidAuthKey,
   isValidKdfSalt,
@@ -25,7 +26,7 @@ function sha256Hex(s) {
 
 function issueTicket(userId) {
   const ticket = crypto.randomBytes(32).toString('base64url');
-  const now = Date.now();
+  const now = effectiveNowMs();
   getDb().prepare(`
     INSERT INTO auth_migration_tickets (user_id, ticket_hash, expires_at, created_at)
     VALUES (?, ?, ?, ?)
@@ -93,7 +94,7 @@ async function migrateCredentials(userId, body) {
     if (!row) return fail(401, 'Migration ticket invalid or expired', 'ticket_invalid');
     const a = Buffer.from(row.ticket_hash, 'hex');
     const b = Buffer.from(sha256Hex(ticket), 'hex');
-    if (a.length !== b.length || !crypto.timingSafeEqual(a, b) || row.expires_at < Date.now()) {
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b) || row.expires_at < effectiveNowMs()) {
       return fail(401, 'Migration ticket invalid or expired', 'ticket_invalid');
     }
     db.prepare('DELETE FROM auth_migration_tickets WHERE user_id = ?').run(userId);
@@ -105,10 +106,10 @@ async function migrateCredentials(userId, body) {
       if (existing) {
         const r = db.prepare(`
           UPDATE identity_keys SET encrypted_private_key = ?, kdf = ?, kdf_params = ?, salt = ?, iv = ?,
-            version = ?, updated_at = CURRENT_TIMESTAMP
+            version = ?, updated_at = ?
           WHERE user_id = ? AND public_key = ? AND version = 1
         `).run(idv.encryptedPrivateKey, idv.kdf, JSON.stringify(idv.kdfParams), idv.salt, idv.iv,
-          idv.version, userId, existing.public_key);
+          idv.version, effectiveSqlTimestamp(), userId, existing.public_key);
         if (r.changes !== 1) return fail(409, 'Identity changed concurrently', 'identity_conflict');
       } else {
         db.prepare(`
@@ -122,9 +123,9 @@ async function migrateCredentials(userId, body) {
     db.prepare(`
       UPDATE users SET
         password_hash = ?, auth_scheme = 2, kdf_salt = ?, kdf_iterations = ?,
-        scheme_migrated_at = CURRENT_TIMESTAMP
+        scheme_migrated_at = ?
       WHERE id = ? AND auth_scheme = 1
-    `).run(hash, kdf_salt, kdf_iterations, userId);
+    `).run(hash, kdf_salt, kdf_iterations, effectiveSqlTimestamp(), userId);
     return { ok: true };
   });
 

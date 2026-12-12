@@ -248,3 +248,46 @@ Failures by name: only the two audio AAC tests remain from the old list.
   `SKIPPED: AAC unsupported` line, keep wav/mp3/webm assertions running,
   record in `docs/TEST_ENGINE_INVENTORY.md`); or run on a platform whose
   Chrome supports AAC MediaRecorder. Owner decision pending.
+
+## Update 2026-12-12 (2) — `cleanup/aac-gate-and-backup-policy`
+
+Full run on that branch (same host and harness):
+
+```text
+# tests 1517
+# pass 1498
+# fail 1
+# cancelled 0
+# skipped 4
+# todo 14
+# duration_ms 1956539.755373   (2026-12-12T05:13:10+03:30 -> 05:45:47+03:30)
+EXIT 1
+```
+
+- **AAC gate (owner decision, PR #11 item 7 option b):** both audio tests
+  now pass on hosts without AAC. They probe
+  `MediaRecorder.isTypeSupported('audio/mp4;codecs=mp4a.40.2')` once in the
+  page; when unsupported they print
+  `SKIPPED: AAC unsupported in this Chromium (m4a fixture)` and skip only
+  the m4a fixture — wav/mp3/webm assertions run for real (here: 3 formats +
+  broken-file path in the playback test, 3 fixtures + voice download in the
+  download test). The baseline therefore has **zero deterministic failures
+  on hosts without AAC**, and m4a coverage exists only where AAC exists.
+  Gate logic is unit-tested with a stubbed probe in
+  `tests/aac-gate.test.mjs`.
+- **One intermittent failure observed:** `row: the voice blob URL is
+  revoked when the player render throws, and the download content is shown`
+  (`tests/groups/group-attachment-hostile.test.mjs`) failed once in this
+  full run (`created.length` 1 !== 2 at its assertion) and passed 5/5 solo
+  reruns immediately after (15/15 each run); it also passed in the three
+  preceding full runs. Suspected test-synchronisation race: `settle()`
+  polls row state, while the fallback blob mint after the player throw is a
+  separate async step — under full-suite load the assertion can run before
+  that mint lands. Not reproduced solo; recorded here with counts
+  (1 full-run failure, 5/5 solo passes) rather than fixed sight-unseen.
+- **Backup policy:** the pre-dm-min-version-drop backup is now taken only
+  when the drop will run in that boot (shared scan in
+  `database/dmMinVersion.js`); skipped-drop boots create no backup and
+  accumulate none; the drop boot creates exactly one fresh backup. Both
+  backups' `VACUUM INTO` runs under a temporary `umask(077)` (chmod kept as
+  fallback), pinned by `tests/database/backup-permissions.test.mjs`.

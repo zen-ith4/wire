@@ -42,10 +42,18 @@ function isValidIterations(n) {
 }
 
 // Served before login for names that do not exist, so "unknown user" looks like
-// "known user": a deterministic salt only the server can compute.
+// "known user": a deterministic salt only the server can compute. Keyed ONLY
+// by the independent KDF_FAKE_SALT_SECRET (never JWT_SECRET — rotating the
+// JWT secret must not change fake salts, or the change itself becomes a
+// real-vs-fake oracle). HMAC-SHA256 under that secret with a fixed domain
+// label; first KDF_SALT_BYTES bytes, standard base64 — same output shape as
+// a real salt. See docs/FAKE_SALT_SECRET_DESIGN.md.
+const FAKE_KDF_SALT_LABEL = 'wire-fake-kdf-salt-v1|';
+
 function fakeKdfSalt(username) {
-  const key = crypto.createHash('sha256').update(`wire-fake-kdf-salt|${constants.JWT_SECRET}`).digest();
-  const mac = crypto.createHmac('sha256', key).update(String(username).toLowerCase()).digest();
+  const mac = crypto.createHmac('sha256', constants.KDF_FAKE_SALT_SECRET)
+    .update(FAKE_KDF_SALT_LABEL + String(username).toLowerCase())
+    .digest();
   return mac.subarray(0, KDF_SALT_BYTES).toString('base64');
 }
 
@@ -113,6 +121,7 @@ module.exports = {
   isValidKdfSalt,
   isValidIterations,
   fakeKdfSalt,
+  FAKE_KDF_SALT_LABEL,
   newKdfSalt,
   validateIdentityV2,
   deriveCredentialsNode,

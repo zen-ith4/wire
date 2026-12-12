@@ -140,6 +140,7 @@ test('config: config/database.js opens connections with secure_delete = ON', () 
         PATH: process.env.PATH,
         NODE_ENV: 'test',
         JWT_SECRET: 'secure-delete-test-secret-not-for-prod',
+        KDF_FAKE_SALT_SECRET: 'secure-delete-test-fake-salt-secret',
         DB_PATH: dbPath,
         USER_DATA_ROOT: dir,
         GROUPS_ENABLED: 'false'

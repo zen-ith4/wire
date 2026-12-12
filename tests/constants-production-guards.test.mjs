@@ -31,6 +31,7 @@ function loadConstantsInProduction(extraEnv) {
                 // (checked while the constants object is built, before the
                 // wildcard-subnet guard at the bottom of the module).
                 EMAIL_VERIFICATION_SECRET: crypto.randomBytes(32).toString('hex'),
+                KDF_FAKE_SALT_SECRET: 'k'.repeat(48),
                 SETUP_COMPLETED: 'true',
                 ...extraEnv,
             },

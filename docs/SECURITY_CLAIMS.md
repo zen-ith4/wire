@@ -159,6 +159,24 @@ unused.
 - `controllers/me.controller.js` — symbol `updateUserPassword`
 - `tests/credentials/f12-server-legacy.test.mjs` — test `migration leaves token_version unchanged and the pre-migration session token still valid`
 
+## Fake salts: independent secret, never the JWT secret
+
+Fake salts for unknown/inactive usernames are HMAC-SHA256 under the independent
+`KDF_FAKE_SALT_SECRET` with the `wire-fake-kdf-salt-v1|` domain label — never
+derived from `JWT_SECRET`, so rotating `JWT_SECRET` cannot change a fake salt
+and thereby distinguish real accounts from fake ones. The secret is fatal at
+startup in every mode when missing, a placeholder/example, shorter than the
+shared minimum, or equal to `JWT_SECRET`; it must not be rotated. Real stored
+salts are untouched by all of this.
+
+- `utils/credentials.js` — symbol `fakeKdfSalt`
+- `utils/envSecrets.js` — symbol `SECRET_KEYS`
+- `utils/envSecrets.js` — symbol `prepareFirstRunSecrets`
+- `config/constants.js` — symbol `getKdfFakeSaltSecret`
+- `tests/fake-salt-secret.test.mjs` — test `fake salt: stable for a fixed KDF_FAKE_SALT_SECRET, independent of JWT_SECRET`
+- `tests/fake-salt-secret.test.mjs` — test `fakeKdfSalt never reads JWT_SECRET (static guard)`
+- `tests/fake-salt-secret.test.mjs` — test `pre-flight on a completed setup without the key: generates once, persists, logs once, mode not widened`
+
 ## Electron: two servers, one install
 
 Two bundled servers use different persistent session partitions, so localStorage

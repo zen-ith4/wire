@@ -170,6 +170,7 @@ function findDuplicateUserError(db, username, email) {
   }
 
   if (
+    email &&
     db.prepare(`
       SELECT id
       FROM users
@@ -242,14 +243,22 @@ async function createUser(username, email, creds, isAdmin) {
     .trim()
     .toLowerCase();
 
-  if (!email) {
-    throw createUserError(
-      'INVALID_EMAIL',
-      'Email is required'
-    );
-  }
+  /*
+   * Roadmap 07.3: email is only required while the email feature is ON.
+   * With email OFF an admin may create an account without an address;
+   * users.email is nullable UNIQUE, so it is stored as NULL (never '',
+   * which would collide with other empty strings).
+   */
+  const emailEnabled = isEmailEnabled();
 
-  if (!EMAIL_PATTERN.test(email)) {
+  if (!email) {
+    if (emailEnabled) {
+      throw createUserError(
+        'INVALID_EMAIL',
+        'Email is required'
+      );
+    }
+  } else if (!EMAIL_PATTERN.test(email)) {
     throw createUserError(
       'INVALID_EMAIL',
       'Invalid email address'
@@ -291,7 +300,10 @@ async function createUser(username, email, creds, isAdmin) {
   // nothing could ever verify the address, so the account counts as
   // verified; otherwise the user verifies at first login.
   const emailVerified =
-    isEmailEnabled() ? 0 : 1;
+    emailEnabled ? 0 : 1;
+
+  // NULL when the admin created an email-less account (email OFF only).
+  const emailValue = email || null;
 
   let userId;
 
@@ -312,7 +324,7 @@ async function createUser(username, email, creds, isAdmin) {
       VALUES (?, ?, ?, ?, ?, 2, ?, ?, 1)
     `).run(
       username,
-      email,
+      emailValue,
       passwordHash,
       emailVerified,
       0,

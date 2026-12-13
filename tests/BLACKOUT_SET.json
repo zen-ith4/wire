@@ -17,6 +17,10 @@
     {
       "file": "tests/_blackout-electron-connect.mjs",
       "why": "The Electron client's connect screen is the page that used to link Google Fonts; it now uses the platform UI font stack. It stays blackout-only (not picked up by npm test) so the offline run covers the file:// page too."
+    },
+    {
+      "file": "tests/invites-ui-browser.test.mjs",
+      "why": "Roadmap 07.3 UI: the admin Registration panel (mode select, invite create with the one-time code + locally generated QR, revoke) and the invite-link register card that creates an email-less account. The file asserts that no request leaves the origin, so it also covers 'no external font/CDN/QR service' for the new screens."
     }
   ]
 }

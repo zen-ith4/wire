@@ -14,25 +14,33 @@
       "fact": "GROUP_PROTOCOL_MIN",
       "code": "middleware/groupProtocol.js",
       "regex": "GROUP_PROTOCOL_MIN = (\\d+);",
-      "docs": ["docs/CRYPTO_CONSTANTS.md"]
+      "docs": [
+        "docs/CRYPTO_CONSTANTS.md"
+      ]
     },
     {
       "fact": "DM_V2_VERSION",
       "code": "public/js/crypto/messages/dm-v2.js",
       "regex": "DM_V2_VERSION = (\\d+);",
-      "docs": ["docs/CRYPTO_CONSTANTS.md"]
+      "docs": [
+        "docs/CRYPTO_CONSTANTS.md"
+      ]
     },
     {
       "fact": "sender-key IndexedDB DB_VERSION",
       "code": "public/js/crypto/groups/sender-key-store.js",
       "regex": "DB_VERSION = (\\d+);",
-      "docs": ["docs/CRYPTO_CONSTANTS.md"]
+      "docs": [
+        "docs/CRYPTO_CONSTANTS.md"
+      ]
     },
     {
       "fact": "SEEN_CAP_PER_KEY",
       "code": "public/js/crypto/groups/sender-key-store.js",
       "regex": "SEEN_CAP_PER_KEY = (\\d+);",
-      "docs": ["docs/CRYPTO_CONSTANTS.md"]
+      "docs": [
+        "docs/CRYPTO_CONSTANTS.md"
+      ]
     },
     {
       "fact": "DM v2 a2b HKDF label",
@@ -47,73 +55,129 @@
       "fact": "FAKE_KDF_SALT_LABEL",
       "code": "utils/credentials.js",
       "regex": "FAKE_KDF_SALT_LABEL = '([^']+)';",
-      "docs": ["docs/FAKE_SALT_SECRET_DESIGN.md"]
+      "docs": [
+        "docs/FAKE_SALT_SECRET_DESIGN.md"
+      ]
     },
     {
       "fact": "MIN_SECRET_LENGTH",
       "code": "utils/envSecrets.js",
       "regex": "MIN_SECRET_LENGTH = (\\d+);",
-      "docs": ["docs/FAKE_SALT_SECRET_DESIGN.md"]
+      "docs": [
+        "docs/FAKE_SALT_SECRET_DESIGN.md"
+      ]
     },
     {
       "fact": "CLOCK_FLUSH_INTERVAL_MS",
       "code": "utils/clock.js",
       "regex": "CLOCK_FLUSH_INTERVAL_MS = (\\d+);",
-      "docs": ["docs/CLOCK_MODEL.md"]
+      "docs": [
+        "docs/CLOCK_MODEL.md"
+      ]
     },
     {
       "fact": "CLOCK_BEHIND_TOLERANCE_MS",
       "code": "utils/clock.js",
       "regex": "CLOCK_BEHIND_TOLERANCE_MS = (\\d+);",
-      "docs": ["docs/CLOCK_MODEL.md"]
+      "docs": [
+        "docs/CLOCK_MODEL.md"
+      ]
     },
     {
       "fact": "CLOCK_AHEAD_WARN_MS",
       "code": "utils/clock.js",
       "regex": "CLOCK_AHEAD_WARN_MS = (\\d+);",
-      "docs": ["docs/CLOCK_MODEL.md"]
+      "docs": [
+        "docs/CLOCK_MODEL.md"
+      ]
     },
     {
       "fact": "TOTP_STEP_SECONDS",
       "code": "services/totp.service.js",
       "regex": "TOTP_STEP_SECONDS = (\\d+);",
-      "docs": ["docs/TOTP_DESIGN.md"]
+      "docs": [
+        "docs/TOTP_DESIGN.md"
+      ]
     },
     {
       "fact": "TOTP_DIGITS",
       "code": "services/totp.service.js",
       "regex": "TOTP_DIGITS = (\\d+);",
-      "docs": ["docs/TOTP_DESIGN.md"]
+      "docs": [
+        "docs/TOTP_DESIGN.md"
+      ]
     },
     {
       "fact": "TOTP_WINDOW_STEPS",
       "code": "services/totp.service.js",
       "regex": "TOTP_WINDOW_STEPS = (\\d+);",
-      "docs": ["docs/TOTP_DESIGN.md"]
+      "docs": [
+        "docs/TOTP_DESIGN.md"
+      ]
     },
     {
       "fact": "TOTP_CHALLENGE_TOKEN_BYTES",
       "code": "services/totp.service.js",
       "regex": "TOTP_CHALLENGE_TOKEN_BYTES = (\\d+);",
-      "docs": ["docs/TOTP_DESIGN.md"]
+      "docs": [
+        "docs/TOTP_DESIGN.md"
+      ]
     },
     {
       "fact": "RECOVERY_CODE_COUNT",
       "code": "services/totp.service.js",
       "regex": "RECOVERY_CODE_COUNT = (\\d+);",
-      "docs": ["docs/TOTP_DESIGN.md"]
+      "docs": [
+        "docs/TOTP_DESIGN.md"
+      ]
     },
     {
       "fact": "RECOVERY_CODE_BYTES",
       "code": "services/totp.service.js",
       "regex": "RECOVERY_CODE_BYTES = (\\d+);",
-      "docs": ["docs/TOTP_DESIGN.md"]
+      "docs": [
+        "docs/TOTP_DESIGN.md"
+      ]
     },
     {
       "fact": "TOTP_MAX_ATTEMPTS",
       "code": "services/totp.service.js",
       "regex": "TOTP_MAX_ATTEMPTS = (\\d+);",
-      "docs": ["docs/TOTP_DESIGN.md"]
+      "docs": [
+        "docs/TOTP_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "INVITE_CODE_BYTES",
+      "code": "services/invite.service.js",
+      "regex": "INVITE_CODE_BYTES = (\\d+);",
+      "docs": [
+        "docs/INVITES_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "INVITE_LABEL_MAX",
+      "code": "services/invite.service.js",
+      "regex": "INVITE_LABEL_MAX = (\\d+);",
+      "docs": [
+        "docs/INVITES_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "INVITE_MAX_USES_LIMIT",
+      "code": "services/invite.service.js",
+      "regex": "INVITE_MAX_USES_LIMIT = (\\d+);",
+      "docs": [
+        "docs/INVITES_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "REGISTER_MAX_ATTEMPTS",
+      "code": "middleware/rateLimiter.js",
+      "regex": "REGISTER_MAX_ATTEMPTS = (\\d+);",
+      "docs": [
+        "docs/INVITES_DESIGN.md"
+      ]
     }
   ]
 }

@@ -29,6 +29,11 @@ const {
   listPermissions,
   grantPermission,
   revokePermission,
+  listInvites,
+  createInvite,
+  revokeInvite,
+  getRegistration,
+  setRegistration,
 } = require('../controllers/admin.controller');
 
 
@@ -135,6 +140,34 @@ router.post(
 router.delete(
   '/permissions',
   revokePermission
+);
+
+
+// Roadmap 07.3: registration invites + registration mode.
+router.get(
+  '/invites',
+  listInvites
+);
+
+// The response carries the plaintext code exactly once; it is never stored.
+router.post(
+  '/invites',
+  createInvite
+);
+
+router.post(
+  '/invites/:id/revoke',
+  revokeInvite
+);
+
+router.get(
+  '/registration',
+  getRegistration
+);
+
+router.put(
+  '/registration',
+  setRegistration
 );
 
 

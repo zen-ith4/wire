@@ -333,3 +333,10 @@
 .remote-error-card p.hint{
   color:var(--muted);
 }
+
+/* ---------- Invite link / email-optional (roadmap 07.3) ---------- */
+.auth-email-hint{
+  margin:-4px 0 4px;
+  font-size:.85em;
+  line-height:1.45;
+}

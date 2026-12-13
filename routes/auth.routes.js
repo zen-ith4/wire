@@ -9,6 +9,7 @@ const {
   resendVerification,
   verifyTwoFactor,
   getKdfParams,
+  getAuthConfig,
   migrateCredentials
 } = require('../controllers/auth.controller');
 
@@ -19,6 +20,7 @@ const {
   resendVerificationRateLimiter,
   verifyTwoFactorRateLimiter,
   kdfParamsRateLimiter,
+  authConfigRateLimiter,
   migrateCredentialsRateLimiter
 } = require('../middleware/rateLimiter');
 
@@ -35,6 +37,14 @@ router.get(
   '/kdf-params',
   kdfParamsRateLimiter,
   getKdfParams
+);
+
+
+// Roadmap 07.3: public registration-mode / email-feature config.
+router.get(
+  '/config',
+  authConfigRateLimiter,
+  getAuthConfig
 );
 
 

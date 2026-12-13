@@ -616,6 +616,17 @@ const kdfParamsRateLimiter =
     message: 'Too many requests, please try again later'
   });
 
+// Public auth config (registration mode + email feature state). The auth card
+// reads it before rendering, so it is unauthenticated; it leaks nothing beyond
+// what the register endpoint already answers and is bounded like kdf-params.
+const authConfigRateLimiter =
+  createRateLimiter({
+    windowMs: 60 * 1000,
+    max: 60,
+    keyFn: req => `auth-config:${req.ip}`,
+    message: 'Too many requests, please try again later'
+  });
+
 // One bcrypt + one transaction per call; a ticket is single-use anyway.
 const migrateCredentialsRateLimiter =
   createRateLimiter({
@@ -667,6 +678,7 @@ module.exports = {
   identityRotateRateLimiter,
   identityHistoryRateLimiter,
   kdfParamsRateLimiter,
+  authConfigRateLimiter,
   migrateCredentialsRateLimiter,
   totpSettingsRateLimiter,
   loginRateLimiter,

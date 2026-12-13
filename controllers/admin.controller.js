@@ -37,6 +37,10 @@ const { auditUsernames } = require('../services/usernameAudit.service');
 const { getDb } = require('../config/database');
 const { clockStatus } = require('../utils/clock');
 
+// Roadmap 07.3: registration invites + registration mode.
+const registrationAdmin = require('../services/registrationAdmin.service');
+const { REGISTRATION_MODES } = require('../services/serverSettings.service');
+
 // GET /api/admin/usernames/audit  (read-only)
 function usernameAudit(req, res) {
   return res.json(auditUsernames(getDb()));
@@ -621,6 +625,197 @@ function revokePermissionHandler(req, res) {
 
 }
 
+/* =========================================================
+ * Roadmap 07.3: registration invites + registration mode
+ * ========================================================= */
+
+function parseInviteExpiry(raw) {
+  // Accepts epoch milliseconds or an ISO-8601 string. Returns null when the
+  // caller did not set an expiry.
+  if (raw === undefined || raw === null || raw === '') return null;
+
+  const value =
+    typeof raw === 'number'
+      ? raw
+      : typeof raw === 'string' && /^\d+$/.test(raw.trim())
+        ? Number(raw.trim())
+        : Date.parse(String(raw));
+
+  if (!Number.isFinite(value) || value <= 0) {
+    const error = new Error('Invalid invite expiry');
+    error.code = 'INVALID_EXPIRY';
+    throw error;
+  }
+
+  return Math.floor(value);
+}
+
+// GET /api/admin/invites — never includes a code (only hashes are stored).
+function listInvitesHandler(req, res) {
+  return res.json({
+    invites: registrationAdmin.listInvitesForAdmin(),
+  });
+}
+
+// POST /api/admin/invites  { label?, max_uses?, expires_at?, link_base? }
+// The response is the only place the invite code ever appears.
+//
+// `link_base` is the admin's own origin (e.g. "https://chat.example"). It is
+// only used to build the shareable link — `${base}/#invite=<code>` — and its
+// QR image. The code lives in the URL FRAGMENT, so it never reaches the
+// server in a request path or a Referer header. QR generation reuses the
+// pinned `qrcode` dependency exactly like TOTP enrollment does: the SVG is
+// returned as a data: URL, so nothing is fetched from a third party.
+function parseLinkBase(raw) {
+  if (typeof raw !== 'string' || !raw) return null;
+
+  const trimmed = raw.trim().replace(/\/+$/, '');
+
+  if (
+    trimmed.length > 200 ||
+    !/^https?:\/\/[A-Za-z0-9._~:\/\[\]-]+$/.test(trimmed)
+  ) {
+    return null;
+  }
+
+  return trimmed;
+}
+
+async function createInviteHandler(req, res) {
+  const body = req.body || {};
+
+  try {
+    const invite = registrationAdmin.createInviteAsAdmin({
+      adminId: req.user.id,
+      createdBy: req.user.id,
+      label:
+        typeof body.label === 'string' && body.label.trim()
+          ? body.label.trim()
+          : null,
+      maxUses:
+        body.max_uses === undefined || body.max_uses === null
+          ? 1
+          : Number(body.max_uses),
+      expiresAtMs: parseInviteExpiry(body.expires_at),
+    });
+
+    const linkBase = parseLinkBase(body.link_base);
+    const inviteLink = `${linkBase || ''}/#invite=${invite.code}`;
+
+    let qrDataUrl = null;
+
+    try {
+      const QRCode = require('qrcode');
+      const svg = await QRCode.toString(inviteLink, {
+        type: 'svg',
+        margin: 1,
+        width: 240,
+      });
+      qrDataUrl = `data:image/svg+xml;base64,${Buffer.from(svg, 'utf8').toString('base64')}`;
+    } catch {
+      // The link and code are still shown; the QR is a convenience only.
+      qrDataUrl = null;
+    }
+
+    return res.status(201).json({
+      id: invite.id,
+      label: invite.label,
+      max_uses: invite.max_uses,
+      expires_at: invite.expires_at,
+      // Shown once, never retrievable again.
+      code: invite.code,
+      invite_link: inviteLink,
+      qr_data_url: qrDataUrl,
+    });
+  } catch (err) {
+    if (
+      err.code === 'INVALID_LABEL' ||
+      err.code === 'INVALID_MAX_USES' ||
+      err.code === 'INVALID_EXPIRY'
+    ) {
+      return res.status(400).json({ error: err.message });
+    }
+
+    console.error(err);
+
+    return res.status(500).json({ error: 'Failed to create invite' });
+  }
+}
+
+// POST /api/admin/invites/:id/revoke
+function revokeInviteHandler(req, res) {
+  const rawId = req.params.id;
+
+  if (typeof rawId !== 'string' || !/^[1-9]\d*$/.test(rawId)) {
+    return res.status(400).json({ error: 'Invalid invite id' });
+  }
+
+  try {
+    const invite = registrationAdmin.revokeInviteAsAdmin({
+      adminId: req.user.id,
+      id: Number(rawId),
+    });
+
+    return res.json({
+      id: invite.id,
+      label: invite.label,
+      max_uses: invite.max_uses,
+      uses: invite.uses,
+      revoked_at: invite.revoked_at,
+    });
+  } catch (err) {
+    if (err.code === 'INVITE_NOT_FOUND') {
+      return res.status(404).json({ error: 'Invite not found' });
+    }
+
+    if (err.code === 'INVITE_ALREADY_REVOKED') {
+      return res.status(409).json({ error: 'Invite already revoked' });
+    }
+
+    if (err.code === 'INVALID_INVITE_ID') {
+      return res.status(400).json({ error: 'Invalid invite id' });
+    }
+
+    console.error(err);
+
+    return res.status(500).json({ error: 'Failed to revoke invite' });
+  }
+}
+
+// GET /api/admin/registration — current mode (+ the allowed values).
+function getRegistrationHandler(req, res) {
+  return res.json(registrationAdmin.getRegistrationStatus());
+}
+
+// PUT /api/admin/registration  { mode }
+function setRegistrationHandler(req, res) {
+  const mode = req.body?.mode;
+
+  try {
+    const result = registrationAdmin.setRegistrationModeAsAdmin({
+      adminId: req.user.id,
+      mode,
+    });
+
+    return res.json({
+      registration_mode: result.to,
+      previous_mode: result.from,
+      registration_modes: REGISTRATION_MODES.slice(),
+    });
+  } catch (err) {
+    if (err.code === 'INVALID_REGISTRATION_MODE') {
+      return res.status(400).json({
+        error: 'Invalid registration mode',
+        code: 'INVALID_REGISTRATION_MODE',
+      });
+    }
+
+    console.error(err);
+
+    return res.status(500).json({ error: 'Failed to set registration mode' });
+  }
+}
+
 module.exports = {
   listUsers: listUsersHandler,
   transferAdmin: asyncHandler(transferAdminHandler),
@@ -639,4 +834,9 @@ module.exports = {
   listPermissions,
   grantPermission: grantPermissionHandler,
   revokePermission: revokePermissionHandler,
+  listInvites: listInvitesHandler,
+  createInvite: asyncHandler(createInviteHandler),
+  revokeInvite: revokeInviteHandler,
+  getRegistration: getRegistrationHandler,
+  setRegistration: setRegistrationHandler,
 };

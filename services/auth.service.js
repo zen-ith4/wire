@@ -69,6 +69,13 @@ const totpService = require('./totp.service');
 const { isValidAuthKey, isValidKdfSalt, isValidIterations } = require('../utils/credentials');
 const { issueTicket } = require('./credentialMigration.service');
 
+// Roadmap 07.3: registration invites + the server-wide registration mode.
+const {
+  consumeInviteForRegistration
+} = require('./invite.service');
+const { getRegistrationMode } = require('./serverSettings.service');
+const { recordAdminAction } = require('./adminAudit.service');
+
 
 // F12: `credentials` is either
 //   { password }  - legacy raw-password login (scheme 1 accounts only), or
@@ -333,7 +340,7 @@ async function authenticateUser(username, credentials) {
 // scheme 1 and migrates at its first login) or
 // { authKey, kdfSalt, kdfIterations } (scheme 2, the server never sees the
 // password).
-async function registerUser(username, email, password) {
+async function registerUser(username, email, password, options = {}) {
   const db = getDb();
 
   const v2 =
@@ -361,10 +368,57 @@ async function registerUser(username, email, password) {
 
   username = usernameCheck.username;
 
-  if (
-    !email ||
-    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
-  ) {
+  /*
+   * Roadmap 07.3: registration mode gating.
+   *   open   – no invite needed; any invite code sent along is ignored
+   *            (not consumed, so open-mode links stay inert).
+   *   invite – a valid invite code is required.
+   *   closed – registration is refused; the error does not reveal that
+   *            invites exist, so 'closed' never leaks that the invite
+   *            machinery is running.
+   */
+  const registrationMode = getRegistrationMode();
+
+  if (registrationMode === 'closed') {
+    const error = new Error(
+      'Registration is closed'
+    );
+
+    error.code = 'REGISTRATION_CLOSED';
+
+    throw error;
+  }
+
+  const inviteRequired =
+    registrationMode === 'invite';
+
+  const inviteCode =
+    options && typeof options.inviteCode === 'string'
+      ? options.inviteCode
+      : '';
+
+  /*
+   * Email is account metadata. When the email feature is OFF an account
+   * may be created without an email (stored as NULL — users.email is
+   * nullable and UNIQUE, and '' would collide with other empty strings,
+   * so never store one). When email is ON it stays required, exactly as
+   * before.
+   */
+  const emailEnabled = isEmailEnabled();
+
+  if (email) {
+    if (
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+    ) {
+      const error = new Error(
+        'Invalid email address'
+      );
+
+      error.code = 'INVALID_EMAIL';
+
+      throw error;
+    }
+  } else if (emailEnabled) {
     const error = new Error(
       'Invalid email address'
     );
@@ -398,42 +452,6 @@ async function registerUser(username, email, password) {
   }
 
 
-  const existingUsername = db.prepare(`
-    SELECT id
-    FROM users
-    WHERE username = ? COLLATE NOCASE
-    LIMIT 1
-  `).get(username);
-
-  if (existingUsername) {
-    const error = new Error(
-      'Username already exists'
-    );
-
-    error.code = 'USERNAME_EXISTS';
-
-    throw error;
-  }
-
-
-  const existingEmail = db.prepare(`
-    SELECT id
-    FROM users
-    WHERE email = ?
-    LIMIT 1
-  `).get(email);
-
-  if (existingEmail) {
-    const error = new Error(
-      'Email already exists'
-    );
-
-    error.code = 'EMAIL_EXISTS';
-
-    throw error;
-  }
-
-
   const passwordHash =
     await hashPassword(v2 ? v2.authKey : password);
 
@@ -443,90 +461,184 @@ async function registerUser(username, email, password) {
    * immediately. The email address may still be stored as
    * account metadata, but no email-dependent flow is triggered.
    */
-  const emailEnabled = isEmailEnabled();
   const initialEmailVerified = emailEnabled ? 0 : 1;
 
+  /*
+   * Roadmap 07.3: username/email checks, invite consumption and the
+   * users INSERT all run in ONE better-sqlite3 transaction. If anything
+   * later fails — including a duplicate username — the transaction
+   * rolls back, so a rejected registration never consumes an invite
+   * slot. The invite-consume UPDATE is guarded by uses < max_uses,
+   * revoked_at IS NULL and the effective-clock expiry check, and
+   * `changes === 1` proves exactly one slot was taken.
+   */
+  const registrationResult = db.transaction(() => {
 
-  let userId;
+    let consumedInvite = null;
 
-  try {
-    const result = db.prepare(`
-      INSERT INTO users (
-        username,
-        email,
-        password_hash,
-        email_verified,
-        auth_scheme,
-        kdf_salt,
-        kdf_iterations
-      )
-      VALUES (?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      username,
-      email,
-      passwordHash,
-      initialEmailVerified,
-      v2 ? 2 : 1,
-      v2 ? v2.kdfSalt : null,
-      v2 ? v2.kdfIterations : null
-    );
-
-    userId =
-      Number(result.lastInsertRowid);
-
-  } catch (error) {
-
-    if (
-      error.code ===
-        'SQLITE_CONSTRAINT_UNIQUE' ||
-      error.code ===
-        'SQLITE_CONSTRAINT'
-    ) {
-
-      const duplicateUsername =
-        db.prepare(`
-          SELECT id
-          FROM users
-          WHERE username = ? COLLATE NOCASE
-          LIMIT 1
-        `).get(username);
-
-      if (duplicateUsername) {
-        const duplicateError =
-          new Error(
-            'Username already exists'
-          );
-
-        duplicateError.code =
-          'USERNAME_EXISTS';
-
-        throw duplicateError;
-      }
+    if (inviteRequired) {
+      /*
+       * Consume first, so a caller without a valid invite learns nothing
+       * about which usernames exist: every invalid-invite state
+       * (unknown, used-up, revoked, expired, missing) throws the
+       * identical INVITE_NOT_VALID error after the same hash + lookup
+       * work. The surrounding transaction rolls the consumption back if
+       * a later step (duplicate username, duplicate email) fails.
+       */
+      consumedInvite = consumeInviteForRegistration(
+        db,
+        inviteCode
+      );
+    }
 
 
-      const duplicateEmail =
-        db.prepare(`
-          SELECT id
-          FROM users
-          WHERE email = ?
-          LIMIT 1
-        `).get(email);
+    const existingUsername = db.prepare(`
+      SELECT id
+      FROM users
+      WHERE username = ? COLLATE NOCASE
+      LIMIT 1
+    `).get(username);
 
-      if (duplicateEmail) {
-        const duplicateError =
-          new Error(
-            'Email already exists'
-          );
+    if (existingUsername) {
+      const error = new Error(
+        'Username already exists'
+      );
 
-        duplicateError.code =
-          'EMAIL_EXISTS';
+      error.code = 'USERNAME_EXISTS';
 
-        throw duplicateError;
+      throw error;
+    }
+
+
+    if (email) {
+      const existingEmail = db.prepare(`
+        SELECT id
+        FROM users
+        WHERE email = ?
+        LIMIT 1
+      `).get(email);
+
+      if (existingEmail) {
+        const error = new Error(
+          'Email already exists'
+        );
+
+        error.code = 'EMAIL_EXISTS';
+
+        throw error;
       }
     }
 
-    throw error;
-  }
+
+    // NULL when email-less (email feature OFF), never an empty string.
+    const emailValue = email || null;
+
+    let userId;
+
+    try {
+      const result = db.prepare(`
+        INSERT INTO users (
+          username,
+          email,
+          password_hash,
+          email_verified,
+          auth_scheme,
+          kdf_salt,
+          kdf_iterations
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        username,
+        emailValue,
+        passwordHash,
+        initialEmailVerified,
+        v2 ? 2 : 1,
+        v2 ? v2.kdfSalt : null,
+        v2 ? v2.kdfIterations : null
+      );
+
+      userId =
+        Number(result.lastInsertRowid);
+
+    } catch (error) {
+
+      if (
+        error.code ===
+          'SQLITE_CONSTRAINT_UNIQUE' ||
+        error.code ===
+          'SQLITE_CONSTRAINT'
+      ) {
+
+        const duplicateUsername =
+          db.prepare(`
+            SELECT id
+            FROM users
+            WHERE username = ? COLLATE NOCASE
+            LIMIT 1
+          `).get(username);
+
+        if (duplicateUsername) {
+          const duplicateError =
+            new Error(
+              'Username already exists'
+            );
+
+          duplicateError.code =
+            'USERNAME_EXISTS';
+
+          throw duplicateError;
+        }
+
+
+        if (emailValue) {
+          const duplicateEmail =
+            db.prepare(`
+              SELECT id
+              FROM users
+              WHERE email = ?
+              LIMIT 1
+            `).get(emailValue);
+
+          if (duplicateEmail) {
+            const duplicateError =
+              new Error(
+                'Email already exists'
+              );
+
+            duplicateError.code =
+              'EMAIL_EXISTS';
+
+            throw duplicateError;
+          }
+        }
+      }
+
+      throw error;
+    }
+
+
+    if (consumedInvite) {
+      /*
+       * Audit the successful invite registration in the same
+       * transaction: invite id only, never the code. admin_id is NULL
+       * because this is an anonymous registration, not an admin action
+       * (the same NULL convention the CLI uses).
+       */
+      recordAdminAction({
+        adminId: null,
+        action: 'invite_register',
+        targetType: 'invite',
+        targetId: consumedInvite.id,
+        details: { username }
+      });
+    }
+
+
+    return { userId };
+
+  })();
+
+  const userId = registrationResult.userId;
 
 
   const user =

@@ -22,6 +22,7 @@ import {
   renderAdminFolders,
   renderAdminPermissions,
   renderAdminAudit,
+  renderAdminRegistration,
 } from '../settings/admin.js';
 
 import { renderWireguard } from '../wireguard/wireguard.js';
@@ -90,6 +91,11 @@ const routes = {
   'admin-audit': {
     title: 'Audit log',
     render: renderAdminAudit,
+  },
+
+  'admin-registration': {
+    title: 'Registration',
+    render: renderAdminRegistration,
   },
 
   'admin-wireguard': {

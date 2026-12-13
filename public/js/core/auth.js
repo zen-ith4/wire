@@ -793,6 +793,9 @@ export async function login(
     email_2fa_enabled: Boolean(
       data.email_2fa_enabled
     ),
+    totp_enabled: Boolean(
+      data.totp_enabled
+    ),
     accent_color: data.accent_color ?? null
   });
 
@@ -874,6 +877,9 @@ export async function verifyTwoFactor(
     ),
     email_2fa_enabled: Boolean(
       data.email_2fa_enabled
+    ),
+    totp_enabled: Boolean(
+      data.totp_enabled
     ),
     accent_color: data.accent_color ?? null
   });
@@ -988,6 +994,9 @@ export async function register(
     email_2fa_enabled: Boolean(
       data.email_2fa_enabled
     ),
+    totp_enabled: Boolean(
+      data.totp_enabled
+    ),
     accent_color: data.accent_color ?? null
   });
 
@@ -1042,6 +1051,9 @@ export async function verifyEmail(
     ),
     email_2fa_enabled: Boolean(
       data.email_2fa_enabled
+    ),
+    totp_enabled: Boolean(
+      data.totp_enabled
     ),
     accent_color: data.accent_color ?? null
   });
@@ -1206,10 +1218,15 @@ function renderVerification(
       const code =
         codeInput?.value.trim() || '';
 
-      if (!/^\d{6}$/.test(code)) {
+      const isTotp = twoFactor.twoFactorMethod === 'totp';
+      const codeOk = isTotp
+        ? (/^\d{6}$/.test(code) || /^[A-Za-z2-7]{4}(-[A-Za-z2-7]{4}){3}$/.test(code))
+        : /^\d{6}$/.test(code);
+      if (!codeOk) {
         if (errorEl) {
-          errorEl.textContent =
-            'Enter the 6-digit verification code';
+          errorEl.textContent = isTotp
+            ? 'Enter the 6-digit code or a recovery code'
+            : 'Enter the 6-digit verification code';
         }
 
         codeInput?.focus();
@@ -1368,6 +1385,16 @@ function renderVerification(
       pendingVerification = null;
       renderLogin(onSuccess);
     };
+  }
+
+  const clockDiffEl = document.getElementById('two-factor-clock-diff');
+  if (clockDiffEl && twoFactor.serverRawMs) {
+    const diffSec = Math.round((Number(twoFactor.serverRawMs) - Date.now()) / 1000);
+    clockDiffEl.textContent = Math.abs(diffSec) < 2
+      ? 'Server clock matches your device clock.'
+      : diffSec > 0
+        ? `Server clock is about ${diffSec}s ahead of your device clock.`
+        : `Server clock is about ${-diffSec}s behind your device clock.`;
   }
 
   codeInput?.focus();
@@ -1600,19 +1627,24 @@ function renderTwoFactor(
   </h1>
 
   <p class="hint">
-    We sent a 6-digit verification code to
-    <strong>${escapeHtml(twoFactor.email || 'your email')}</strong>
+    ${
+      twoFactor.twoFactorMethod === 'totp'
+        ? 'Enter the 6-digit code from your authenticator app, or a recovery code.'
+        : `We sent a 6-digit verification code to
+    <strong>${escapeHtml(twoFactor.email || 'your email')}</strong>`
+    }
   </p>
+
+  <p class="hint" id="two-factor-clock-diff"></p>
 
   <form id="two-factor-form">
 
     <input
       type="text"
       id="two-factor-code"
-      inputmode="numeric"
+      inputmode="text"
       autocomplete="one-time-code"
-      maxlength="6"
-      pattern="[0-9]{6}"
+      maxlength="19"
       placeholder="Verification code"
       required
     >
@@ -1671,10 +1703,15 @@ function renderTwoFactor(
       const code =
         codeInput?.value.trim() || '';
 
-      if (!/^\d{6}$/.test(code)) {
+      const isTotp = twoFactor.twoFactorMethod === 'totp';
+      const codeOk = isTotp
+        ? (/^\d{6}$/.test(code) || /^[A-Za-z2-7]{4}(-[A-Za-z2-7]{4}){3}$/.test(code))
+        : /^\d{6}$/.test(code);
+      if (!codeOk) {
         if (errorEl) {
-          errorEl.textContent =
-            'Enter the 6-digit verification code';
+          errorEl.textContent = isTotp
+            ? 'Enter the 6-digit code or a recovery code'
+            : 'Enter the 6-digit verification code';
         }
 
         codeInput?.focus();
@@ -1702,6 +1739,13 @@ function renderTwoFactor(
             twoFactor.challengeId,
             code
           );
+
+        if (verified.recoveryCodeUsed) {
+          try {
+            const { showToast } = await import('./utils.js');
+            showToast(`Recovery code used. ${verified.recoveryCodesRemaining ?? 0} recovery codes remaining.`, 'success');
+          } catch { /* toast is cosmetic */ }
+        }
 
         if (verified.requiresPasswordChange === true) {
           renderForcedPasswordChange(
@@ -1755,6 +1799,16 @@ function renderTwoFactor(
       pendingVerification = null;
       renderLogin(onSuccess);
     };
+  }
+
+  const clockDiffEl = document.getElementById('two-factor-clock-diff');
+  if (clockDiffEl && twoFactor.serverRawMs) {
+    const diffSec = Math.round((Number(twoFactor.serverRawMs) - Date.now()) / 1000);
+    clockDiffEl.textContent = Math.abs(diffSec) < 2
+      ? 'Server clock matches your device clock.'
+      : diffSec > 0
+        ? `Server clock is about ${diffSec}s ahead of your device clock.`
+        : `Server clock is about ${-diffSec}s behind your device clock.`;
   }
 
   codeInput?.focus();

@@ -64,6 +64,8 @@ const {
   isEmailEnabled
 } = require('./email.service');
 
+const totpService = require('./totp.service');
+
 const { isValidAuthKey, isValidKdfSalt, isValidIterations } = require('../utils/credentials');
 const { issueTicket } = require('./credentialMigration.service');
 
@@ -121,6 +123,7 @@ async function authenticateUser(username, credentials) {
       email,
       email_verified,
       email_2fa_enabled,
+      totp_enabled,
       password_hash,
       is_admin,
       is_active,
@@ -183,11 +186,73 @@ async function authenticateUser(username, credentials) {
   }
 
   /*
+   * Fail-closed 2FA (roadmap 07.2 Commit 1): an account with Email 2FA
+   * enabled must NEVER receive a session when its method cannot be
+   * performed. With email off there is no delivery path for the code, so
+   * login is refused with recovery guidance instead of silently skipping
+   * the second factor. (Accounts WITHOUT 2FA are unaffected: email-off
+   * deliberately has no dependency on email state — unverified emails do
+   * not block them, per the block below.)
+   */
+  // Fail-closed method resolution (roadmap 07.2): at most one active
+  // method — TOTP when enrolled (it needs no email at all), else Email 2FA.
+  const hasTotp = user.totp_enabled === 1;
+  const hasEmail2fa = user.email_2fa_enabled === 1;
+
+  if (!hasTotp && !isEmailEnabled() && hasEmail2fa) {
+    return {
+      id: user.id,
+      username: user.username,
+      email: user.email,
+      email_verified: Boolean(user.email_verified),
+      is_admin: Boolean(user.is_admin),
+      accent_color: user.accent_color || null,
+      token: null,
+      twoFactorUnavailable: true,
+      error: 'Two-factor authentication is enabled for this account, but email delivery is disabled on this server, so the verification code cannot be sent. Sign-in is refused. Use your recovery codes, or ask an administrator to reset two-factor authentication (admin CLI: totp reset).'
+    };
+  }
+
+  if (hasTotp) {
+    let challenge;
+    try {
+      challenge = totpService.createTotpChallenge(user.id);
+    } catch (err) {
+      console.error('[auth] TOTP challenge creation failed:', err);
+      return {
+        id: user.id,
+        username: user.username,
+        email: user.email,
+        email_verified: Boolean(user.email_verified),
+        is_admin: Boolean(user.is_admin),
+        accent_color: user.accent_color || null,
+        token: null,
+        twoFactorUnavailable: true,
+        error: 'Two-factor authentication is unavailable for this account. Sign-in is refused. Ask an administrator to reset two-factor authentication (admin CLI: totp reset).'
+      };
+    }
+    return {
+      id: user.id,
+      username: user.username,
+      email: user.email,
+      email_verified: Boolean(user.email_verified),
+      is_admin: Boolean(user.is_admin),
+      accent_color: user.accent_color || null,
+      requiresTwoFactor: true,
+      twoFactorMethod: 'totp',
+      totp_enabled: true,
+      challengeId: challenge.challengeId,
+      serverRawMs: challenge.serverRawMs,
+      token: null
+    };
+  }
+
+  /*
    * When the email subsystem is disabled, authentication must
    * have no dependency on email state at all. A stale
-   * "email_verified = 0" or "email_2fa_enabled = 1" left over
-   * from when email was enabled must never block or challenge
-   * login — the user goes straight to a normal JWT below.
+   * "email_verified = 0" left over from when email was enabled must never
+   * block login — accounts without 2FA go straight to a normal JWT below.
+   * (An enabled email_2fa_enabled is handled fail-closed above.)
    */
   if (isEmailEnabled()) {
 

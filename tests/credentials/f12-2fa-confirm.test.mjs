@@ -13,7 +13,13 @@ before(async () => { const c = copyLegacyFixture(); dbPath = c.dbPath; srv = awa
 after(async () => { await srv?.stop(); cleanupTmp(); assertFixtureUntouched(); });
 
 test('disable email 2FA: needs the right authKey; raw password refused; legacy account must migrate first', async () => {
+    // Dave has Email 2FA on in the fixture; with email off in this harness
+    // the fail-closed login (07.2 Commit 1) rightly refuses him. Clear the
+    // flag on the copy to migrate, then restore it: the disable endpoint
+    // under test operates on the migrated session either way.
+    new Database(dbPath, { readonly: false }).prepare("UPDATE users SET email_2fa_enabled = 0 WHERE username = 'dave'").run();
     const s = await migrateLegacyUser(srv, META, 'dave'); // dave has email 2FA enabled in the fixture
+    new Database(dbPath, { readonly: false }).prepare("UPDATE users SET email_2fa_enabled = 1 WHERE username = 'dave'").run();
     assert.equal(row('SELECT email_2fa_enabled AS e FROM users WHERE id = ?', META.ids.dave).e, 1);
     const url = '/api/settings/2fa/email/disable';
 

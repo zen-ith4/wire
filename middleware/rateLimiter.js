@@ -625,6 +625,19 @@ const migrateCredentialsRateLimiter =
     message: 'Too many requests, please try again later'
   });
 
+// TOTP settings endpoints (enable/confirm/disable/regenerate). They sit behind
+// `authenticate` and (for enable/disable/regenerate) a password check, so this
+// is not an unauthenticated surface — it bounds per-user password/code
+// guessing and accidental hammering. Code-failure lockout is separate: it is
+// the shared account guard in services/totp.service.js.
+const totpSettingsRateLimiter =
+  createRateLimiter({
+    windowMs: 10 * 60 * 1000,
+    max: 10,
+    keyFn: req => `totp-settings:${userOrIpKey(req)}`,
+    message: 'Too many two-factor authentication attempts, please try again later'
+  });
+
 // Replacing an identity key pair is rare and security-critical.
 const identityRotateRateLimiter =
   createRateLimiter({
@@ -655,6 +668,7 @@ module.exports = {
   identityHistoryRateLimiter,
   kdfParamsRateLimiter,
   migrateCredentialsRateLimiter,
+  totpSettingsRateLimiter,
   loginRateLimiter,
   registerRateLimiter,
   verifyEmailRateLimiter,

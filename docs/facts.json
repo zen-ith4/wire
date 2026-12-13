@@ -72,6 +72,48 @@
       "code": "utils/clock.js",
       "regex": "CLOCK_AHEAD_WARN_MS = (\\d+);",
       "docs": ["docs/CLOCK_MODEL.md"]
+    },
+    {
+      "fact": "TOTP_STEP_SECONDS",
+      "code": "services/totp.service.js",
+      "regex": "TOTP_STEP_SECONDS = (\\d+);",
+      "docs": ["docs/TOTP_DESIGN.md"]
+    },
+    {
+      "fact": "TOTP_DIGITS",
+      "code": "services/totp.service.js",
+      "regex": "TOTP_DIGITS = (\\d+);",
+      "docs": ["docs/TOTP_DESIGN.md"]
+    },
+    {
+      "fact": "TOTP_WINDOW_STEPS",
+      "code": "services/totp.service.js",
+      "regex": "TOTP_WINDOW_STEPS = (\\d+);",
+      "docs": ["docs/TOTP_DESIGN.md"]
+    },
+    {
+      "fact": "TOTP_CHALLENGE_TOKEN_BYTES",
+      "code": "services/totp.service.js",
+      "regex": "TOTP_CHALLENGE_TOKEN_BYTES = (\\d+);",
+      "docs": ["docs/TOTP_DESIGN.md"]
+    },
+    {
+      "fact": "RECOVERY_CODE_COUNT",
+      "code": "services/totp.service.js",
+      "regex": "RECOVERY_CODE_COUNT = (\\d+);",
+      "docs": ["docs/TOTP_DESIGN.md"]
+    },
+    {
+      "fact": "RECOVERY_CODE_BYTES",
+      "code": "services/totp.service.js",
+      "regex": "RECOVERY_CODE_BYTES = (\\d+);",
+      "docs": ["docs/TOTP_DESIGN.md"]
+    },
+    {
+      "fact": "TOTP_MAX_ATTEMPTS",
+      "code": "services/totp.service.js",
+      "regex": "TOTP_MAX_ATTEMPTS = (\\d+);",
+      "docs": ["docs/TOTP_DESIGN.md"]
     }
   ]
 }

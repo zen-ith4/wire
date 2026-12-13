@@ -921,6 +921,20 @@ const ALLOWLIST = [
     "kind": "innerHTML",
     "count": 3,
     "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence)"
+  },
+  {
+    "file": "public/js/settings/settings-security.js",
+    "fn": "showRecoveryCodes",
+    "kind": "src",
+    "count": 1,
+    "reason": "blob/media URL: QR <img> src is the server-generated SVG data URL from the totp enrollment response (heuristically attributed to showRecoveryCodes, the preceding function)"
+  },
+  {
+    "file": "public/js/settings/settings-security.js",
+    "fn": "manageAction",
+    "kind": "href",
+    "count": 1,
+    "reason": "blob/media URL: recovery-codes download anchor href is a locally created object URL (heuristically attributed to manageAction, the preceding function)"
   }
 ];
 

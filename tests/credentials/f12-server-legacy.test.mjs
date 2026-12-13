@@ -16,6 +16,11 @@ const row = (sql, ...a) => { const d = raw(); try { return d.prepare(sql).get(..
 before(async () => {
     ({ dir, dbPath } = copyLegacyFixture());
     srv = await bootServer(dbPath, dir);
+    // Dave carries Email 2FA in the fixture; the harness server runs with
+    // email off, where fail-closed login (07.2) refuses him outright. The
+    // migration tests below never exercise his 2FA gate, so clear the flag
+    // on this copy (other tests in this file do not depend on it).
+    rawW().prepare("UPDATE users SET email_2fa_enabled = 0 WHERE username = 'dave'").run();
 });
 after(async () => { await srv?.stop(); cleanupTmp(); assertFixtureUntouched(); });
 

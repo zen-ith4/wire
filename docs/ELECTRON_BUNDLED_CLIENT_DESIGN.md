@@ -912,13 +912,13 @@ version → verify the app starts and shows the connect screen (or migrates per 
 ## 13. Self-signed and private-CA servers — open question
 
 `utils/tlsSetup.js` offers a "wireguard" mode that generates a **self-signed** certificate
-for a private IP (`utils/tlsSetup.js:9-20,38-50`). Its comment says the Electron client
-"pins the certificate's fingerprint on first connect (see main.js)"
-(`utils/tlsSetup.js:17-18`).
+for a private IP. Its old header comment claimed the Electron client pins the certificate
+fingerprint in `main.js`; that claim was false and was corrected in roadmap 10.1 (the
+comment now says pinning is planned, not built).
 
-**Verified false today:** `electron-client/main.js` contains no `certificate-error` handler,
-no `setCertificateVerifyProc`, and no fingerprint storage. Pinning exists only in the spike
-(`electron-client/spike/test-q2-options.js:329-351`). A packaged client pointed at a
+**Verified false today (10.1):** `electron-client/main.js` contains no `certificate-error`
+handler and no `setCertificateVerifyProc`, and no fingerprint storage. Pinning exists only
+in the spike (`electron-client/spike/test-q2-options.js`). A packaged client pointed at a
 self-signed/private-CA server would therefore fail the TLS connection with a certificate
 error; there is no user path today.
 
@@ -928,16 +928,19 @@ Options for the owner (none implemented):
    are out of scope for the packaged client.
 2. **Operator installs a private CA** into the OS trust store. The client keeps normal
    certificate validation; no bypass code. LAN operators can do this with their own CA.
-3. **Exact-certificate pinning at first connect.** Store the SHA-256 fingerprint per
-   server; on mismatch, hard-fail; check hostname and validity dates too. This replaces CA
-   chain validation with exact-certificate equality for that host. It is a deliberate,
-   reviewed exception — not "disable certificate validation" — and needs explicit owner
-   approval plus its own tests.
+3. **SPKI pinning at first connect (chosen direction, roadmap 10.2).** Store the SHA-256
+   of the DER SubjectPublicKeyInfo per server; on mismatch, hard-fail; check hostname and
+   validity dates too. This replaces CA chain validation with an exact-key equality for
+   that host, and unlike a whole-certificate pin it survives certificate renewal (10.1
+   keeps the key stable; see `docs/TLS_PINNING_DESIGN.md`). It is a deliberate, reviewed
+   exception — not "disable certificate validation" — and needs its own tests (10.2).
 4. **Unpackaged dev only:** loopback HTTP (section 6). This does not solve self-signed LAN
    production servers.
 
 Recommendation: option 1, with option 2 for operators who control their own CA. Option 3
-only if the owner accepts the trade-off. The client must never ship an accept-all
+(SPKI pinning) is the direction chosen for roadmap 10.2 for self-signed operators; the
+decision and threat model live in `docs/TLS_PINNING_DESIGN.md`. The client must never ship
+an accept-all
 certificate handler.
 
 ---

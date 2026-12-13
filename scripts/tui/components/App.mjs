@@ -1,0 +1,197 @@
+// scripts/tui/components/App.mjs
+//
+// The shell every screen lives in: header (brand + server state pill), tab
+// bar, screen body, footer key hints — plus the two global overlays (help and
+// the destructive-action confirm dialog). One key map for everything:
+//
+//   1..9        jump to a tab
+//   Tab / → ←   cycle tabs
+//   ?           help overlay
+//   q           quit (confirm when the server is running)
+//   y / Enter   confirm    n / Esc   cancel
+//
+// Screens are injected by main.mjs so each one stays a small unit; the shell
+// knows nothing about their contents.
+
+import React, { useEffect, useState } from 'react';
+import { Box, Text, useInput, useStdout } from 'ink';
+import { html } from '../lib/html.mjs';
+import StatusPill from './StatusPill.mjs';
+import Confirm from './Confirm.mjs';
+import { palette } from '../lib/theme.mjs';
+import {
+  effectiveSize,
+  tooSmall,
+  minSizeMessage,
+} from '../lib/measure.mjs';
+
+export const TABS = [
+  { key: 'overview', label: 'Overview' },
+  { key: 'logs', label: 'Logs' },
+  { key: 'setup', label: 'Setup' },
+  { key: 'users', label: 'Users' },
+  { key: 'folders', label: 'Folders' },
+  { key: 'clock', label: 'Clock' },
+  { key: 'config', label: 'Config' },
+  { key: 'audit', label: 'Audit' },
+  { key: 'checks', label: 'Checks' },
+  { key: 'tests', label: 'Tests' },
+];
+
+const STATUS_KIND = {
+  running: 'ok',
+  started: 'ok',
+  stopped: 'dim',
+  crashed: 'error',
+  'setup-pending': 'warn',
+  starting: 'info',
+};
+
+export default function App({
+  supervisor = null,
+  setupPending = false,
+  screens = [],
+  terminal = null,
+  onQuit = null,
+}) {
+  const p = palette();
+  const dims = useStdout()?.dimensions;
+  const size = effectiveSize({
+    columns: dims?.columns,
+    rows: dims?.rows,
+    fallback: terminal,
+  });
+
+  const [tab, setTab] = useState(0);
+  const [help, setHelp] = useState(false);
+  const [confirm, setConfirm] = useState(null);
+  const [version, setVersion] = useState(0);
+
+  useEffect(() => {
+    if (typeof supervisor?.on !== 'function') return;
+    const bump = () => setVersion((v) => v + 1);
+    supervisor.on('state', bump);
+    supervisor.on('exit', bump);
+    return () => {
+      supervisor.off?.('state', bump);
+      supervisor.off?.('exit', bump);
+    };
+  }, [supervisor]);
+
+  void version; // re-render on supervisor state changes
+
+  const status = setupPending ? 'setup-pending' : (supervisor?.status ?? 'stopped');
+  const statusKind = STATUS_KIND[status] ?? 'dim';
+
+  useInput((input, key) => {
+    if (confirm) {
+      if (input === 'y' || input === 'Y' || key.return) {
+        const pending = confirm;
+        setConfirm(null);
+        pending.onConfirm?.();
+      } else if (input === 'n' || input === 'N' || key.escape) {
+        setConfirm(null);
+      }
+      return;
+    }
+
+    if (help) {
+      setHelp(false);
+      return;
+    }
+
+    if (input === 'q') {
+      if (supervisor?.running) {
+        setConfirm({
+          title: 'Stop server and quit?',
+          body: 'The Wire server is running. Quitting stops the child process.',
+          onConfirm: () => onQuit?.(),
+        });
+      } else {
+        onQuit?.();
+      }
+      return;
+    }
+
+    if (input === '?') {
+      setHelp((h) => !h);
+      return;
+    }
+
+    const digit = Number(input);
+    if (Number.isInteger(digit) && digit >= 1 && digit <= screens.length) {
+      setTab(digit - 1);
+      return;
+    }
+
+    if (key.tab || key.rightArrow) setTab((t) => (t + 1) % screens.length);
+    if (key.leftArrow) setTab((t) => (t - 1 + screens.length) % screens.length);
+  });
+
+  if (tooSmall(size)) {
+    return html`<Box padding=${1}>
+      <Text color=${p.warn || undefined}>${minSizeMessage(size)}</Text>
+    </Box>`;
+  }
+
+  const active = screens[tab] ?? screens[0] ?? { label: '—', render: () => null };
+
+  return html`<Box flexDirection="column" height=${size.rows} width=${size.columns}>
+    <Box justifyContent="space-between" paddingX=${1}>
+      <Box gap=${1}>
+        <Text bold=${true} color=${p.accent || undefined}>Wire</Text>
+        <Text dimColor=${Boolean(p.dim)}>/ TUI</Text>
+      </Box>
+      <Box gap=${1} alignItems="center">
+        ${setupPending
+          ? html`<${StatusPill} label="setup required" kind="warn" />`
+          : html`<${StatusPill} label=${status} kind=${statusKind} />`}
+        ${!setupPending
+          ? html`<Text dimColor=${Boolean(p.dim)}>${supervisor?.host ?? ''}:${supervisor?.port ?? ''}</Text>`
+          : null}
+      </Box>
+    </Box>
+
+    <Box borderStyle="single" borderBottom=${true} borderBottomColor=${p.border || undefined} paddingX=${1} gap=${1}>
+      ${screens.map((screen, index) => html`<Box key=${screen.label}>
+        <Text
+          bold=${index === tab}
+          color=${index === tab ? (p.accent || undefined) : undefined}
+          dimColor=${index !== tab && Boolean(p.dim)}
+        >
+          ${index + 1} ${screen.label}
+        </Text>
+      </Box>`)}
+    </Box>
+
+    <Box flexGrow=${1} flexDirection="column" padding=${1}>
+      ${active.render?.() ?? html`<Text dimColor=${Boolean(p.dim)}>[${active.label}]</Text>`}
+    </Box>
+
+    <Box borderStyle="single" borderTop=${true} borderTopColor=${p.border || undefined} paddingX=${1} justifyContent="space-between">
+      <Text dimColor=${Boolean(p.dim)}>${active.hints ?? ''}</Text>
+      <Text dimColor=${Boolean(p.dim)}>? help · q quit</Text>
+    </Box>
+
+    ${help
+      ? html`<Box position="absolute" width=${size.columns} height=${size.rows} justifyContent="center" alignItems="center">
+          <Box borderStyle="round" borderColor=${p.accent || undefined} flexDirection="column" paddingX=${2} paddingY=${1}>
+            <Text bold=${true} color=${p.accent || undefined}>Help</Text>
+            <Text dimColor=${Boolean(p.dim)}>1-9 tabs · Tab/arrows cycle · ? this panel · q quit</Text>
+            <Text dimColor=${Boolean(p.dim)}>Logs: / search · f filter · p pause · j k PgUp PgDn g G · e export</Text>
+            <Text dimColor=${Boolean(p.dim)}>Setup: Enter next step · y/n confirms</Text>
+          </Box>
+        </Box>`
+      : null}
+
+    ${confirm
+      ? html`<Box position="absolute" width=${size.columns} height=${size.rows} justifyContent="center" alignItems="center">
+          <${Confirm}
+            title=${confirm.title}
+            body=${confirm.body}
+            onConfirm=${confirm.onConfirm}
+          />
+        </Box>`
+      : null}
+  </Box>`;
+}

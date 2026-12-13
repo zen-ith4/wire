@@ -13,6 +13,7 @@
     "test:crypto": "node scripts/run-tests.mjs tests/crypto",
     "test:excluded": "node scripts/run-tests.mjs --excluded",
     "admin": "node scripts/admin-cli.mjs",
+    "tui": "node scripts/tui/main.mjs",
     "dev": "nodemon server.js",
     "dev:watch": "nodemon"
   },
@@ -27,14 +28,18 @@
     "express": "^4.18.2",
     "file-type": "^22.3.0",
     "firebase-admin": "^14.4.0",
+    "htm": "^3.1.1",
+    "ink": "^5.2.1",
     "ipaddr.js": "^2.0.1",
     "jsonwebtoken": "^9.0.0",
     "mime-types": "^3.0.2",
     "multer": "^2.5.0",
     "nodemailer": "^10.0.2",
+    "react": "^18.3.1",
     "selfsigned": "^5.5.0",
     "socket.io": "^4.5.4",
-    "socket.io-client": "^4.8.3"
+    "socket.io-client": "^4.8.3",
+    "string-width": "^9.0.0"
   },
   "devDependencies": {
     "@capacitor/android": "^8.5.2",
@@ -48,6 +53,7 @@
     "@capacitor/push-notifications": "^8.1.2",
     "esbuild": "^0.28.2",
     "fake-indexeddb": "^6.2.5",
+    "ink-testing-library": "^4.0.0",
     "jsdom": "^30.0.1",
     "nodemon": "^3.1.14"
   },

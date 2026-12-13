@@ -13,6 +13,18 @@
 // real multi-core deployment without over-subscribing a small host.
 process.env.UV_THREADPOOL_SIZE = process.env.UV_THREADPOOL_SIZE || '8';
 
+// The TUI is a separate entry point: `node server.js --tui` renders the
+// terminal UI (which itself supervises this file as a child process) instead
+// of booting the server. The ink import is dynamic and only on this branch,
+// so a plain `node server.js` — systemd, tests — never loads the TUI.
+if (process.argv.includes('--tui')) {
+  import('./scripts/tui/main.mjs').then(() => {}, (error) => {
+    console.error('Failed to start the TUI:', error);
+    process.exit(1);
+  });
+  return;
+}
+
 require('dotenv').config();
 
 // First-run pre-flight: a copied .env.example (or empty/quoted/placeholder

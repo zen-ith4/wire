@@ -1,0 +1,175 @@
+// tests/tui/shell-render.test.mjs
+//
+// Render tests for the App shell with ink-testing-library: header/tabs/footer
+// frame, tab switching by number key and arrows, the help overlay, the quit
+// confirm dialog (only when a server is running), and the small-terminal
+// fallback. Screens are stubs — the shell is what is under test here.
+
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import React from 'react';
+import { Text } from 'ink';
+import { render, cleanup } from 'ink-testing-library';
+import App from '../../scripts/tui/components/App.mjs';
+
+after(() => cleanup());
+
+const flush = () => new Promise((resolve) => setTimeout(resolve, 60));
+
+function fakeSupervisor(status = 'running') {
+  return {
+    status,
+    running: status === 'running',
+    host: '127.0.0.1',
+    port: '3000',
+    uptimeMs: () => 1234,
+    start: () => true,
+    stop: () => Promise.resolve(true),
+    restart: () => Promise.resolve(true),
+    on: () => {},
+    off: () => {},
+  };
+}
+
+function stubScreens() {
+  const labels = ['Overview', 'Logs', 'Setup', 'Users', 'Folders', 'Clock', 'Config', 'Audit', 'Checks', 'Tests'];
+  return labels.map((label) => ({
+    key: label.toLowerCase(),
+    label,
+    hints: `${label} hints`,
+    render: () => React.createElement(Text, null, `${label} body`),
+  }));
+}
+
+test('the shell renders header, tab bar and footer', async () => {
+  const instance = render(
+    React.createElement(App, { supervisor: fakeSupervisor('running'), screens: stubScreens() })
+  );
+  await flush();
+  const frame = instance.lastFrame() ?? '';
+  for (const label of ['Overview', 'Logs', 'Setup', 'Users', 'Folders', 'Clock', 'Config', 'Audit', 'Checks', 'Tests']) {
+    assert.ok(frame.includes(label), `tab ${label} missing`);
+  }
+  assert.ok(frame.includes('running'), 'status pill shows running');
+  assert.ok(frame.includes('127.0.0.1:3000'), 'host:port shown');
+  assert.ok(frame.includes('? help · q quit'), 'footer hints present');
+  instance.unmount();
+});
+
+test('a number key jumps straight to that tab', async () => {
+  const instance = render(
+    React.createElement(App, { supervisor: fakeSupervisor('running'), screens: stubScreens() })
+  );
+  await flush();
+  instance.stdin.write('4');
+  await flush();
+  assert.ok((instance.lastFrame() ?? '').includes('Users body'));
+  instance.unmount();
+});
+
+test('Tab and arrow keys cycle tabs', async () => {
+  const instance = render(
+    React.createElement(App, { supervisor: fakeSupervisor('running'), screens: stubScreens() })
+  );
+  await flush();
+  instance.stdin.write('\t');
+  await flush();
+  assert.ok((instance.lastFrame() ?? '').includes('Logs body'));
+  instance.stdin.write('\x1b[C'); // right arrow
+  await flush();
+  assert.ok((instance.lastFrame() ?? '').includes('Setup body'));
+  instance.stdin.write('\x1b[D'); // left arrow
+  await flush();
+  assert.ok((instance.lastFrame() ?? '').includes('Logs body'));
+  instance.unmount();
+});
+
+test('q with a running server asks for confirmation first', async () => {
+  let quitCount = 0;
+  const instance = render(
+    React.createElement(App, {
+      supervisor: fakeSupervisor('running'),
+      screens: stubScreens(),
+      onQuit: () => { quitCount += 1; },
+    })
+  );
+  await flush();
+  instance.stdin.write('q');
+  await flush();
+  const frame = instance.lastFrame() ?? '';
+  assert.ok(frame.includes('Stop server and quit?'), 'confirm dialog appears');
+  assert.equal(quitCount, 0, 'quitting is not confirmed yet');
+
+  instance.stdin.write('n');
+  await flush();
+  assert.ok(!(instance.lastFrame() ?? '').includes('Stop server and quit?'));
+  assert.equal(quitCount, 0, 'cancel does not quit');
+
+  instance.stdin.write('q');
+  await flush();
+  instance.stdin.write('y');
+  await flush();
+  assert.equal(quitCount, 1, 'confirm quits');
+  instance.unmount();
+});
+
+test('q with no server running quits immediately', async () => {
+  let quitCount = 0;
+  const instance = render(
+    React.createElement(App, {
+      supervisor: fakeSupervisor('stopped'),
+      screens: stubScreens(),
+      onQuit: () => { quitCount += 1; },
+    })
+  );
+  await flush();
+  instance.stdin.write('q');
+  await flush();
+  assert.equal(quitCount, 1);
+  assert.ok(!(instance.lastFrame() ?? '').includes('Stop server and quit?'));
+  instance.unmount();
+});
+
+test('the help overlay toggles with ?', async () => {
+  const instance = render(
+    React.createElement(App, { supervisor: fakeSupervisor('running'), screens: stubScreens() })
+  );
+  await flush();
+  instance.stdin.write('?');
+  await flush();
+  assert.ok((instance.lastFrame() ?? '').includes('Help'));
+  instance.stdin.write('?');
+  await flush();
+  assert.ok(!(instance.lastFrame() ?? '').includes('Help'));
+  instance.unmount();
+});
+
+test('a terminal below the minimum shows the resize message instead of the shell', async () => {
+  const instance = render(
+    React.createElement(App, {
+      supervisor: fakeSupervisor('running'),
+      screens: stubScreens(),
+      terminal: { columns: 50, rows: 12 },
+    })
+  );
+  await flush();
+  const frame = instance.lastFrame() ?? '';
+  assert.ok(frame.includes('Terminal too small'));
+  assert.ok(!frame.includes('Overview body'));
+  instance.unmount();
+});
+
+test('a first-run supervisor shows the setup-required pill and does not claim a host', async () => {
+  const instance = render(
+    React.createElement(App, {
+      supervisor: fakeSupervisor('stopped'),
+      setupPending: true,
+      screens: stubScreens(),
+    })
+  );
+  await flush();
+  const frame = instance.lastFrame() ?? '';
+  assert.ok(frame.includes('setup required'));
+  assert.ok(!frame.includes('127.0.0.1:3000'));
+  instance.unmount();
+});

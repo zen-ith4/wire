@@ -245,6 +245,17 @@ recovery codes are stored only as SHA-256 hashes. Login is fail-closed:
 an account whose enabled method cannot be performed (Email 2FA with email
 off, undecryptable TOTP secret) gets no session.
 
+Login challenge ids are **opaque 256-bit random tokens**, stored only as
+SHA-256 hashes, so a sequential/guessed id can never address a challenge.
+Account failure counting requires a real, unexpired challenge — i.e. proof
+of the password — so unauthenticated junk requests naming a victim's user id
+cannot lock the victim out; the per-IP verify limiter is the control for that
+path. Real failures are counted in a 15-minute window; five lock the account
+(effective clock) and one failure after an expired window restarts the count
+instead of re-locking. The password-checked disable/regenerate path counts
+against the same guard and returns `LOCKED`, and the settings TOTP endpoints
+carry a per-user rate limiter.
+
 Honest limits: TOTP is a server-side login gate only. It does **not**
 protect E2EE keys (the identity key is released by the password-derived
 key) and does **not** defend against a malicious server, which supplies the
@@ -254,11 +265,22 @@ rotating `TOTP_ENC_KEY` breaks every enrollment (fail-closed) until
 recovery/admin reset.
 
 - `services/totp.service.js` — symbol `verifyTotpLogin`
+- `services/totp.service.js` — symbol `isTotpChallengeToken`
+- `services/totp.service.js` — symbol `hashChallengeToken`
+- `services/totp.service.js` — symbol `recordLoginFailure`
 - `services/totp.service.js` — symbol `encryptSecret`
 - `services/auth.service.js` — symbol `authenticateUser`
+- `controllers/auth.controller.js` — symbol `verifyTwoFactor`
 - `tests/totp.test.mjs` — test `RFC 6238 SHA-1 vectors adapted to 6 digits (last 6 of the 8-digit value)`
 - `tests/totp.test.mjs` — test `login challenge: correct code accepted once; replay and older-in-window rejected`
 - `tests/totp.test.mjs` — test `secret at rest: AES-GCM round-trip, wrong-user AAD and tamper fail`
+- `tests/totp-hardening.test.mjs` — test `lockout DoS: 12 junk challenge ids for a victim do not lock the account; the real login still succeeds`
+- `tests/totp-hardening.test.mjs` — test `real-challenge failures still lock after N on the effective clock, and the window resets afterwards`
+- `tests/totp-hardening.test.mjs` — test `challenge ids are opaque 256-bit base64url tokens, stored only as SHA-256 hashes`
+- `tests/totp-hardening.test.mjs` — test `disable/regenerate verification counts failures on the account guard and returns LOCKED`
+- `tests/totp-hardening.test.mjs` — test `settings disable endpoint: wrong codes lock (429), correct code refused until the window passes`
+- `tests/totp-hardening.test.mjs` — test `settings TOTP endpoints are behind a per-user rate limiter`
+- `tests/database/totp-challenge-migration.test.mjs` — test `pre-review totp_challenges is rebuilt and the guard gains window_started_ms`
 - `tests/fail-closed-2fa.test.mjs` — test `fail-closed: email-2FA account with email OFF gets no session token`
 - `tests/totp-ui-browser.test.mjs` — test `TOTP UI: enroll in settings, login with code, login with recovery code, no external requests`
 

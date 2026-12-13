@@ -16,10 +16,39 @@ covers TOTP only.
   for the client clock-difference display). The same
   `POST /api/auth/verify-2fa` endpoint accepts a 6-digit TOTP code or a
   recovery code for TOTP accounts; email accounts keep their existing path.
+  The `challengeId` is an opaque random token, not a database id (see
+  "Challenge identifiers").
 - **Fail-closed:** if an account has a method enabled but it cannot be
   performed (Email 2FA with email off; TOTP secret undecryptable), login is
   refused with recovery/admin guidance and no token. It is never silently
   skipped (07.2 Commit 1).
+
+## Challenge identifiers
+
+The `challengeId` returned by login (and echoed by the client to
+`POST /api/auth/verify-2fa`) is an **opaque random token**, never a database
+id: 32 bytes from `crypto.randomBytes`, base64url-encoded — 43 characters,
+`TOTP_CHALLENGE_TOKEN_BYTES` = 32 (256 bits). The server stores only its
+SHA-256 hash (`totp_challenges.token_hash`), the same principle as recovery
+codes, so reading the database cannot mint a usable challenge. The row's
+internal numeric id never leaves the server, and `UNIQUE(user_id)` keeps the
+one-live-challenge-per-user rule.
+
+`POST /api/auth/verify-2fa` shape-checks the token before the TOTP service
+touches the challenge/guard tables: non-strings and wrong-length strings are
+400 `Invalid verification code` (the only DB read that can precede the check
+is the single users row that decides TOTP vs. Email 2FA, whose challenge ids
+are numbers). The service re-checks the shape before its own DB work. A
+guessed sequential integer therefore never matches, and an unknown token is
+just an error — it does not increment the account failure counter.
+
+Email 2FA challenges are unchanged and still use the sequential
+`email_2fa_codes.id` (out of scope for this PR). Exposure: someone who knows
+a victim's user id can address an email-challenge id, but cannot pass it
+without the emailed 6-digit code; the per-IP verify limiter plus the
+5-attempt per-challenge cap bound guessing, and email challenges do not touch
+the TOTP account guard. A follow-up should make email challenge ids opaque
+for the same defence-in-depth reason.
 
 ## Algorithm (RFC 4226 / RFC 6238)
 
@@ -30,11 +59,11 @@ covers TOTP only.
   taking the low 6 digits of the published 8-digit values.
 - Candidate comparison is constant-time (`crypto.timingSafeEqual`).
 - **The verifier uses the RAW clock** (`utils/clock.js` `rawNowMs()`),
-  because the phone computes codes from its own wall clock. This is the one
-  sanctioned raw-clock use outside `utils/clock.js` itself, allowlisted in
-  `tests/clock-guard.test.mjs` under "external-device clock". Everything
-  else in TOTP — challenge expiry, pending-enrollment expiry, lockouts,
-  recovery timestamps — uses the **effective** clock.
+  because the phone computes codes from its own wall clock. `rawNowMs()` is
+  itself an export of `utils/clock.js` (the only module allowed raw reads by
+  `tests/clock-guard.test.mjs`), so using it here needs no allowlist entry.
+  Everything else in TOTP — challenge expiry, pending-enrollment expiry,
+  lockouts, recovery timestamps — uses the **effective** clock.
 
 ## Clock-wrong behaviour
 
@@ -102,20 +131,42 @@ valid TOTP or recovery code, and invalidates the previous set.
 
 ## Brute-force resistance
 
-- Per-challenge attempts and a per-account failure counter/lockout
-  (`TOTP_MAX_ATTEMPTS` = 5 failures → 15-minute lockout on the effective
-  clock), on top of the existing per-IP verify rate limiter. Recovery
-  codes share the same login guard.
-- Wrong code, expired challenge and already-used challenge return the same
-  generic error text (plus the clock hint described above, which depends
-  only on server clock state).
+The failure guard is **per account** (`totp_login_guard`) and is shared by
+the login-challenge path and the authenticated disable/regenerate path.
+
+- **Only password-proven failures count.** A failure increments the account
+  guard only when the submitted challenge exists, belongs to that user and is
+  unexpired — i.e. the caller already proved the password by obtaining it.
+  Missing, foreign, malformed, guessed-token and expired challenges never
+  touch the guard (the per-IP verify rate limiter, 10 / 10 min per
+  ip+user, is the control for that unauthenticated junk). This closes the
+  account-lockout DoS: junk requests naming a victim's sequential user id
+  cannot lock the victim out.
+- **Windowed counting.** `fails` counts failures inside a window that starts
+  at the first failure and lasts `TOTP_LOCKOUT_MS` (15 minutes). At
+  `TOTP_MAX_ATTEMPTS` = 5 failures the account is locked until
+  `now + TOTP_LOCKOUT_MS` (effective clock). When the window or a lockout
+  has passed, the next failure starts a fresh count, so one failure after
+  expiry does not instantly re-lock. A successful code (TOTP or recovery,
+  login or authenticated path) clears the guard.
+- **Authenticated path counts too.** Disable / regenerate-recovery-codes are
+  password-checked and then verify a code through the same guard; failures
+  return `LOCKED` (HTTP 429) and the correct code is refused until the window
+  passes. The four settings TOTP endpoints additionally sit behind a per-user
+  rate limiter (`totpSettingsRateLimiter`: 10 requests / 10 min per user+IP)
+  that bounds password attempts as well.
+- Per-challenge `attempts` (5) is a second, smaller cap on a single login
+  challenge; wrong code, expired challenge and already-used challenge return
+  the same generic error text (plus the clock hint described above, which
+  depends only on server clock state).
 
 ## Disable and admin reset
 
 - Disable requires the password plus a valid TOTP or recovery code; it
   deletes the secret, recovery codes, challenges and guard rows, and bumps
   `token_version` (revoking all sessions, including the current one — the
-  single-version mechanism cannot spare it). Enable deliberately does
+  single-version mechanism cannot spare it). Wrong codes on this path count
+  toward the shared account lockout (see above). Enable deliberately does
   **not** bump: it happens inside an authenticated session the user just
   proved, and bumping would log them back out mid-flow.
 - Admin break-glass: `npm run admin -- totp reset <username> --yes`
@@ -152,6 +203,7 @@ valid TOTP or recovery code, and invalidates the previous set.
 | `TOTP_STEP_SECONDS` | 30 | RFC 6238 time step |
 | `TOTP_DIGITS` | 6 | code length |
 | `TOTP_WINDOW_STEPS` | 1 | accepted steps either side of now |
+| `TOTP_CHALLENGE_TOKEN_BYTES` | 32 | random bytes in a login challenge id (256 bits, SHA-256-hashed at rest) |
 | `RECOVERY_CODE_COUNT` | 10 | codes issued per enrollment |
 | `RECOVERY_CODE_BYTES` | 10 | random bytes per recovery code (80 bits) |
 | `TOTP_MAX_ATTEMPTS` | 5 | failures before challenge/account lockout |

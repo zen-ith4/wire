@@ -92,6 +92,12 @@
       "docs": ["docs/TOTP_DESIGN.md"]
     },
     {
+      "fact": "TOTP_CHALLENGE_TOKEN_BYTES",
+      "code": "services/totp.service.js",
+      "regex": "TOTP_CHALLENGE_TOKEN_BYTES = (\\d+);",
+      "docs": ["docs/TOTP_DESIGN.md"]
+    },
+    {
       "fact": "RECOVERY_CODE_COUNT",
       "code": "services/totp.service.js",
       "regex": "RECOVERY_CODE_COUNT = (\\d+);",

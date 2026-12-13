@@ -16,6 +16,7 @@
 import React, { useEffect, useState } from 'react';
 import { Box, Text, useInput, useStdout } from 'ink';
 import { html } from '../lib/html.mjs';
+import { KeyCaptureContext } from '../lib/keyboard.mjs';
 import StatusPill from './StatusPill.mjs';
 import Confirm from './Confirm.mjs';
 import { palette } from '../lib/theme.mjs';
@@ -66,6 +67,7 @@ export default function App({
   const [help, setHelp] = useState(false);
   const [confirm, setConfirm] = useState(null);
   const [version, setVersion] = useState(0);
+  const [capture, setCapture] = useState(false);
 
   useEffect(() => {
     if (typeof supervisor?.on !== 'function') return;
@@ -99,6 +101,10 @@ export default function App({
       setHelp(false);
       return;
     }
+
+    // A screen owns the keyboard (search box, wizard field): do not let
+    // digits or Tab change tabs underneath it.
+    if (capture) return;
 
     if (input === 'q') {
       if (supervisor?.running) {
@@ -135,8 +141,9 @@ export default function App({
   }
 
   const active = screens[tab] ?? screens[0] ?? { label: '—', render: () => null };
+  const captureValue = { capture, setCapture };
 
-  return html`<Box flexDirection="column" height=${size.rows} width=${size.columns}>
+  return html`<${KeyCaptureContext.Provider} value=${captureValue}><Box flexDirection="column" height=${size.rows} width=${size.columns}>
     <Box justifyContent="space-between" paddingX=${1}>
       <Box gap=${1}>
         <Text bold=${true} color=${p.accent || undefined}>Wire</Text>
@@ -193,5 +200,5 @@ export default function App({
           />
         </Box>`
       : null}
-  </Box>`;
+  </Box></${KeyCaptureContext.Provider}>`;
 }

@@ -23,6 +23,9 @@ import App from './components/App.mjs';
 import { html } from './lib/html.mjs';
 import { ServerSupervisor } from './lib/supervisor.mjs';
 import { LogStream, DEFAULT_RING_CAPACITY, DEFAULT_MAX_FILE_BYTES } from './lib/logstream.mjs';
+import { createOverviewProvider } from './lib/overview.mjs';
+import OverviewScreen from './screens/Overview.mjs';
+import LogsScreen from './screens/Logs.mjs';
 
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -43,6 +46,39 @@ const logStream = new LogStream({
 const supervisor = new ServerSupervisor({ cwd: ROOT });
 supervisor.on('data', ({ text }) => logStream.pushChunk(text));
 
+// The Overview reads counts and the clock model straight from the same
+// service functions the CLI uses. Opening the database here is what
+// scripts/admin-cli.mjs does as well; when the file cannot be opened the
+// counts simply render as "unavailable".
+const LOGS_DIR = path.join(ROOT, 'logs');
+
+const { initDatabase } = require(path.join(ROOT, 'config', 'database.js'));
+const constants = require(path.join(ROOT, 'config', 'constants.js'));
+const { clockStatus } = require(path.join(ROOT, 'utils', 'clock.js'));
+
+let services = {};
+try {
+  initDatabase();
+  services = {
+    userService: require(path.join(ROOT, 'services', 'user.service.js')),
+    fileService: require(path.join(ROOT, 'services', 'file.service.js')),
+  };
+} catch {
+  services = {};
+}
+
+const dbPath = path.isAbsolute(constants.DB_PATH)
+  ? constants.DB_PATH
+  : path.join(ROOT, constants.DB_PATH);
+
+const overviewProvider = createOverviewProvider({
+  supervisor,
+  logStream,
+  dbPath,
+  services,
+  clockStatus,
+});
+
 if (!setupPending) supervisor.start();
 
 const screens = [
@@ -50,13 +86,13 @@ const screens = [
     key: 'overview',
     label: 'Overview',
     hints: 'live server state · clock · counts',
-    render: () => html`<Text dimColor>Overview arrives in phase 2.</Text>`,
+    render: () => html`<${OverviewScreen} provider=${overviewProvider} />`,
   },
   {
     key: 'logs',
     label: 'Logs',
-    hints: '/ search · f filter · p pause · e export',
-    render: () => html`<Text dimColor>Logs arrive in phase 2.</Text>`,
+    hints: '/ search · f filter · p pause · j k PgUp PgDn g G · e export',
+    render: () => html`<${LogsScreen} logStream=${logStream} exportDir=${LOGS_DIR} />`,
   },
   {
     key: 'setup',

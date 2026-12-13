@@ -234,6 +234,34 @@ resumes from `last_seen` and keeps advancing. Raw-clock reads outside
 - `tests/clock-guard.test.mjs` — test `clock guard: raw-clock reads only at allowlisted sites`
 - `tests/clock-admin.test.mjs` — test `admin CLI: reset-last-seen requires --yes, moves last_seen backwards only then, and is audit-logged`
 
+## TOTP: raw-clock verification, replay-proof, encrypted at rest
+
+TOTP codes are verified against the **raw** clock (the phone's clock is the
+reference) with RFC 6238 SHA-1, 6 digits, ±1 step, and accepted only at a
+step strictly greater than the last accepted step — replay and
+older-in-window codes fail. Enrollment secrets are AES-256-GCM-encrypted at
+rest under the independent `TOTP_ENC_KEY` with the user id as AAD, and
+recovery codes are stored only as SHA-256 hashes. Login is fail-closed:
+an account whose enabled method cannot be performed (Email 2FA with email
+off, undecryptable TOTP secret) gets no session.
+
+Honest limits: TOTP is a server-side login gate only. It does **not**
+protect E2EE keys (the identity key is released by the password-derived
+key) and does **not** defend against a malicious server, which supplies the
+web client code. It depends on the raw clock, so a wrong server clock
+breaks it (recovery codes + admin clock fix are the way out). Losing or
+rotating `TOTP_ENC_KEY` breaks every enrollment (fail-closed) until
+recovery/admin reset.
+
+- `services/totp.service.js` — symbol `verifyTotpLogin`
+- `services/totp.service.js` — symbol `encryptSecret`
+- `services/auth.service.js` — symbol `authenticateUser`
+- `tests/totp.test.mjs` — test `RFC 6238 SHA-1 vectors adapted to 6 digits (last 6 of the 8-digit value)`
+- `tests/totp.test.mjs` — test `login challenge: correct code accepted once; replay and older-in-window rejected`
+- `tests/totp.test.mjs` — test `secret at rest: AES-GCM round-trip, wrong-user AAD and tamper fail`
+- `tests/fail-closed-2fa.test.mjs` — test `fail-closed: email-2FA account with email OFF gets no session token`
+- `tests/totp-ui-browser.test.mjs` — test `TOTP UI: enroll in settings, login with code, login with recovery code, no external requests`
+
 ## Electron: two servers, one install
 
 Two bundled servers use different persistent session partitions, so localStorage

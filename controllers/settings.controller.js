@@ -297,6 +297,8 @@ function totpError(res, error) {
       return res.status(400).json({ error: 'TOTP is not enabled' });
     case 'SECRET_UNREADABLE':
       return res.status(503).json({ error: 'Two-factor authentication is unavailable. Ask an administrator to reset it (admin CLI: totp reset).' });
+    case 'LOCKED':
+      return res.status(429).json({ error: 'Too many verification attempts' });
     case 'INVALID_CODE':
     default:
       return res.status(400).json({ error: 'Invalid verification code' });

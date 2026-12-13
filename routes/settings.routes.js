@@ -23,6 +23,10 @@ const {
   updatePrivacy
 } = require('../controllers/settings.controller');
 
+const {
+  totpSettingsRateLimiter
+} = require('../middleware/rateLimiter');
+
 
 router.get(
   '/security',
@@ -68,24 +72,28 @@ router.post(
 router.post(
   '/2fa/totp/enable',
   authenticate,
+  totpSettingsRateLimiter,
   asyncHandler(enableTotp)
 );
 
 router.post(
   '/2fa/totp/confirm',
   authenticate,
+  totpSettingsRateLimiter,
   asyncHandler(confirmTotp)
 );
 
 router.post(
   '/2fa/totp/disable',
   authenticate,
+  totpSettingsRateLimiter,
   asyncHandler(disableTotp)
 );
 
 router.post(
   '/2fa/totp/recovery-codes/regenerate',
   authenticate,
+  totpSettingsRateLimiter,
   asyncHandler(regenerateTotpRecoveryCodes)
 );
 

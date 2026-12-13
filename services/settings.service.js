@@ -328,7 +328,9 @@ async function disableTotp(userId, currentAuthKey, code) {
   const verified = totpService.verifyTotpOrRecovery(userId, code);
   if (!verified.success) {
     const error = new Error('Invalid verification code');
-    error.code = verified.reason === 'SECRET_UNREADABLE' ? 'SECRET_UNREADABLE' : 'INVALID_CODE';
+    error.code = verified.reason === 'SECRET_UNREADABLE'
+      ? 'SECRET_UNREADABLE'
+      : verified.reason === 'LOCKED' ? 'LOCKED' : 'INVALID_CODE';
     throw error;
   }
   totpService.disableTotp(userId);
@@ -345,7 +347,9 @@ async function regenerateTotpRecoveryCodes(userId, currentAuthKey, code) {
   const verified = totpService.verifyTotpOrRecovery(userId, code);
   if (!verified.success) {
     const error = new Error('Invalid verification code');
-    error.code = verified.reason === 'SECRET_UNREADABLE' ? 'SECRET_UNREADABLE' : 'INVALID_CODE';
+    error.code = verified.reason === 'SECRET_UNREADABLE'
+      ? 'SECRET_UNREADABLE'
+      : verified.reason === 'LOCKED' ? 'LOCKED' : 'INVALID_CODE';
     throw error;
   }
   return totpService.regenerateRecoveryCodes(userId);

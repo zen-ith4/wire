@@ -75,7 +75,19 @@ export async function renderAdminUsers() {
     `;
     }).join('');
 
-    main.innerHTML = `<div class="card">
+    main.innerHTML = `
+      <div class="card" id="admin-clock-card">
+        <div class="card-head"><div class="card-title">${ICONS.key} Server clock</div></div>
+        <table class="file-table">
+          <tbody>
+            <tr><td class="text-muted">Raw time</td><td id="clock-raw">…</td></tr>
+            <tr><td class="text-muted">Effective time</td><td id="clock-effective">…</td></tr>
+            <tr><td class="text-muted">Persisted last seen</td><td id="clock-last-seen">…</td></tr>
+            <tr><td class="text-muted">Status</td><td id="clock-status">…</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="card">
       <div class="card-head"><div class="card-title">${ICONS.users} Users</div></div>
 
       <div class="toolbar">
@@ -168,6 +180,27 @@ export async function renderAdminUsers() {
         deleteUserFlow(Number(btn.dataset.deleteUser), usernameById.get(Number(btn.dataset.deleteUser)))
       );
     });
+
+    // Server clock block (roadmap 07.1): read-only, filled via textContent.
+    try {
+      const clock = await api('/api/admin/clock');
+      if (!isCurrent()) return;
+      const setText = (id, value) => {
+        const el = main.querySelector(`#${id}`);
+        if (el) el.textContent = value;
+      };
+      setText('clock-raw', clock.raw_iso || String(clock.raw_ms));
+      setText('clock-effective', clock.effective_iso || String(clock.effective_ms));
+      setText('clock-last-seen', clock.last_seen_iso || '(none)');
+      setText('clock-status',
+        clock.behind_ms > 0
+          ? `Raw clock behind last seen by ${clock.behind_ms} ms`
+          : clock.ahead_ms > 0
+            ? `Raw clock ahead of last seen by ${clock.ahead_ms} ms`
+            : 'In sync');
+    } catch {
+      // The clock card is informational; never block the users view on it.
+    }
   } catch (e) {
     if (!isCurrent()) return;
 
@@ -175,7 +208,7 @@ export async function renderAdminUsers() {
       ${emptyState(
         ICONS.empty,
         'Failed to load',
-        escapeHtml(e.message)
+        e.message
       )}
     </div>`;
   }
@@ -542,7 +575,7 @@ export async function renderAdminFolders() {
       ${emptyState(
         ICONS.empty,
         'Failed to load',
-        escapeHtml(e.message)
+        e.message
       )}
     </div>`;
   }
@@ -748,7 +781,7 @@ export async function renderAdminPermissions() {
       ${emptyState(
         ICONS.empty,
         'Failed to load',
-        escapeHtml(e.message)
+        e.message
       )}
     </div>`;
   }
@@ -890,7 +923,7 @@ export async function renderAdminAudit() {
     if (!isCurrent()) return;
 
     main.innerHTML = `<div class="card">
-      ${emptyState(ICONS.empty, 'Failed to load', escapeHtml(e.message))}
+      ${emptyState(ICONS.empty, 'Failed to load', e.message)}
     </div>`;
   }
 }

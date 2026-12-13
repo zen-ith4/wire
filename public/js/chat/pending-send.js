@@ -19,7 +19,7 @@
 // simply disappears with its container: the message itself still went
 // out and reopens in the conversation from the server's copy.
 
-import { escapeHtml, escapeHtmlAttr, formatBytes, linkifyHtml } from '../core/utils.js';
+import { escapeHtml, formatBytes, linkifyHtml } from '../core/utils.js';
 import { formatTime, formatFullDateTime } from './dm-layout.js';
 import { ICONS } from '../icons.js';
 import { avatarHtml } from '../ui/avatar.js';
@@ -62,7 +62,7 @@ export function buildPendingSendRow({ key, preview, scope = '', currentUser }) {
     <div class="chat-msg-content">
       <div class="chat-meta">
         <span class="chat-sender">${escapeHtml(username)}</span>
-        <time class="chat-time" datetime="${escapeHtmlAttr(iso)}" title="${escapeHtmlAttr(fullName)}">${escapeHtml(time)}</time>
+        <time class="chat-time" datetime="${escapeHtml(iso)}" title="${escapeHtml(fullName)}">${escapeHtml(time)}</time>
         <span class="chat-pending-state" data-pending-state="sending">
           <span class="pending-spin" aria-hidden="true"></span>
           <span class="pending-send-label">Sending…</span>
@@ -71,7 +71,7 @@ export function buildPendingSendRow({ key, preview, scope = '', currentUser }) {
       ${pendingReplyQuoteHtml(preview, scope)}
       ${previewContentHtml(preview)}
     </div>
-    <time class="chat-time chat-time-side" datetime="${escapeHtmlAttr(iso)}" title="${escapeHtmlAttr(fullName)}" aria-hidden="true">${escapeHtml(time)}</time>
+    <time class="chat-time chat-time-side" datetime="${escapeHtml(iso)}" title="${escapeHtml(fullName)}" aria-hidden="true">${escapeHtml(time)}</time>
   `;
 
   return div;

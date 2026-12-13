@@ -2,6 +2,7 @@ const crypto = require('crypto');
 
 const { getDb } = require('../config/database');
 const { sendEmail } = require('./email.service');
+const { effectiveNowMs } = require('../utils/clock');
 
 
 const CODE_EXPIRY_MS =
@@ -71,7 +72,7 @@ async function createAndSendTwoFactorCode(user) {
   }
 
   const db = getDb();
-  const now = Date.now();
+  const now = effectiveNowMs();
 
 
   /*
@@ -323,7 +324,7 @@ async function verifyTwoFactorCode(
    * Expired challenges are removed immediately.
    */
   if (
-    Date.now() >
+    effectiveNowMs() >
     record.expires_at
   ) {
 

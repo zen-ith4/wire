@@ -11,7 +11,7 @@ Generated from `main` at `9b8cd09fecaac0599877fb55df543d67f3bc0b6c` on branch `t
 - Browser-launching test files found: **35**
 - Agnostic (no Chromium-specific features): **30**
 - Chromium-only (CDP or Chromium-only launch args): **5**
-- Known env failure (AAC unsupported): `tests/dm-audio-attachment-browser.test.mjs` (counted among Chromium-only; expected to skip)
+- AAC capability gate: `tests/dm-audio-attachment-browser.test.mjs` probes `MediaRecorder.isTypeSupported('audio/mp4;codecs=mp4a.40.2')` once per test; where unsupported it prints `SKIPPED: AAC unsupported in this Chromium (m4a fixture)` and skips only the m4a fixture, running wav/mp3/webm for real (counted among Chromium-only)
 
 ## Classification table
 
@@ -48,7 +48,7 @@ Generated from `main` at `9b8cd09fecaac0599877fb55df543d67f3bc0b6c` on branch `t
 | tests/peer-pin-upgrade-browser.test.mjs | agnostic | Uses only `newUserPage()` / page API, no CDP | import `newUserPage`; no `createCDPSession` |
 | tests/peer-trust-browser.test.mjs | agnostic | Uses only `newUserPage()` / page API, no CDP | import `newUserPage`; no `createCDPSession` |
 | tests/_dm-ui-helpers.mjs | Chromium-only | `captureDownloads()` uses CDP `Browser.setDownloadBehavior` | line 266: `browser.target().createCDPSession()`; line 267: `cdp.send('Browser.setDownloadBehavior', ...)` |
-| tests/dm-audio-attachment-browser.test.mjs | Chromium-only | Uses `captureDownloads()` which requires CDP | line 57 imports `captureDownloads`; line 277: `await captureDownloads(B.browser, downloads)`; known env failure (AAC unsupported) |
+| tests/dm-audio-attachment-browser.test.mjs | Chromium-only | Uses `captureDownloads()` which requires CDP | line 57 imports `captureDownloads`; line 277: `await captureDownloads(B.browser, downloads)`; AAC-gated m4a fixture (see Notes) |
 | tests/dm-verify-double-trigger-browser.test.mjs | Chromium-only | CDP `DOMDebugger.getEventListeners` for listener counting | line 203: `createCDPSession()`; lines 204-209: `Runtime.enable`, `Runtime.evaluate`, `DOMDebugger.getEventListeners` |
 | tests/groups/group-attachment-browser.test.mjs | Chromium-only | Chromium-only launch args `--use-fake-device-for-media-stream` / `--use-fake-ui-for-media-stream` | line 645: `newUserPage({ extraArgs: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] })` |
 | tests/media/sw-stream-browser.test.mjs | Chromium-only | CDP `Network.enable` and `ServiceWorker.enable`/`stopAllWorkers` | line 716: `createCDPSession()`; line 717: `cdp.send('Network.enable')`; lines 935-937: `ServiceWorker.enable`, `ServiceWorker.stopAllWorkers` |
@@ -63,6 +63,6 @@ Generated from `main` at `9b8cd09fecaac0599877fb55df543d67f3bc0b6c` on branch `t
 ## Notes
 
 - `tests/_dm-ui-helpers.mjs` exports `captureDownloads()` which is used by `tests/dm-audio-attachment-browser.test.mjs`. Both are Chromium-only due to CDP.
-- `tests/dm-audio-attachment-browser.test.mjs` is a known env failure (AAC unsupported in @sparticuz/chromium); it is expected to be skipped regardless of engine.
+- `tests/dm-audio-attachment-browser.test.mjs` capability-gates its m4a fixture on an in-page `MediaRecorder.isTypeSupported('audio/mp4;codecs=mp4a.40.2')` probe (owner decision, option b): unsupported ⇒ loud `SKIPPED: AAC unsupported in this Chromium (m4a fixture)` line and only that fixture is skipped; supported ⇒ everything runs including m4a. Neither @sparticuz/chromium 158 nor system Chrome 158 on the recorded Linux host supports AAC recording (probed 2026-12-12), so there the file passes with the m4a part skipped. Gate logic: `tests/aac-gate.test.mjs`.
 - All 30 agnostic files use only `page.evaluate()`, `page.click()`, `page.type()`, `page.waitForSelector()`, etc. — all portable across engines.
 - No file under `public/` or server code was inspected for changes (none are in scope for Step 1).

@@ -26,7 +26,6 @@
 import { getCurrentUser } from '../core/auth.js';
 import {
     escapeHtml,
-    escapeHtmlAttr,
     emptyState,
     showToast,
     animateRemoval,
@@ -253,10 +252,10 @@ export function createMessageThread(config) {
         setMessageAccent(div);
 
         const messageText = msg.content == null ? '' : String(msg.content);
-        const sc = escapeHtmlAttr(scope);
+        const sc = escapeHtml(scope);
         const id = Number(msg.id);
-        const ts = escapeHtmlAttr(msg.timestamp || '');
-        const fullTs = escapeHtmlAttr(formatFullDateTime(msg.timestamp));
+        const ts = escapeHtml(msg.timestamp || '');
+        const fullTs = escapeHtml(formatFullDateTime(msg.timestamp));
         const timeText = formatTime(msg.timestamp);
         // Stable per-sender name colour (8 CSS classes in features/groups.css).
         const senderClass = own ? '' : ` chat-sender--c${Math.abs(Number(senderId) || 0) % 8}`;
@@ -448,7 +447,7 @@ export function createMessageThread(config) {
             // flight were parked (see addLiveMessage); replay them now.
             for (const m of earlyLive.splice(0)) await addLiveMessage(m);
         } catch (e) {
-            if (el && isMounted()) el.innerHTML = emptyState(ICONS.empty, 'Failed to load', escapeHtml(e.message));
+            if (el && isMounted()) el.innerHTML = emptyState(ICONS.empty, 'Failed to load', e.message);
         }
     }
 

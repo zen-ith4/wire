@@ -1,9 +1,9 @@
 // public/js/crypto/groups/codec.js
 //
 // Identical logic to the base64 helpers duplicated across
-// identity.js / messages/encrypt.js / messages/decrypt.js /
-// keys/peer-keys.js — centralized here so the group crypto module
-// (all new code) doesn't add a fifth copy.
+// identity.js / keys/peer-keys.js / messages/dm-v2.js —
+// centralized here so the group crypto module doesn't add another
+// copy.
 
 export function bytesToBase64(bytes) {
     const view =

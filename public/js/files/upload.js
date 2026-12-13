@@ -1,10 +1,11 @@
 import { getToken } from '../core/auth.js';
 import { resolveServerUrl } from '../core/server.js';
+import { escapeHtml } from '../core/utils.js';
 
 
 export function progressBarHtml(id) {
   return `
-  <div class="upload-progress" id="${id}">
+  <div class="upload-progress" id="${escapeHtml(id)}">
     <div class="upload-progress-info">
       <span class="upload-progress-name"></span>
     </div>

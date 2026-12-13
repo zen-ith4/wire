@@ -16,7 +16,7 @@
 // selecting text or tapping the header must not toggle it.
 // ============================================================
 
-import { escapeHtml, escapeHtmlAttr, formatBytes, linkifyHtml } from '../core/utils.js';
+import { escapeHtml, formatBytes, linkifyHtml } from '../core/utils.js';
 import { ICONS } from '../icons.js';
 import { registerActions } from '../ui/actions.js';
 
@@ -65,11 +65,11 @@ export function textCardHtml({
         class="chat-text-card-toggle"
         data-action="text-card-toggle"
         aria-expanded="false"
-        aria-controls="${escapeHtmlAttr(bodyId)}"
+        aria-controls="${escapeHtml(bodyId)}"
       >Show all</button>
       ${extraButtonHtml}
     </div>
-    <div class="chat-text-card-body" id="${escapeHtmlAttr(bodyId)}" dir="auto">${bodyHtml}</div>
+    <div class="chat-text-card-body" id="${escapeHtml(bodyId)}" dir="auto">${bodyHtml}</div>
   </div>`;
 }
 

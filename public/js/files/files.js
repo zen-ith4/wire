@@ -16,7 +16,7 @@
 //     handled by ONE delegated listener. A file action (open / download /
 //     share link) reads its target from the row it was clicked in — never
 //     from an array position or from module state — and names are only
-//     ever written through esc(), never into JavaScript (the old
+//     ever written through escapeHtml(), never into JavaScript (the old
 //     onclick="previewFile('<name>')" pattern was injectable through a
 //     crafted filename).
 //   - Clicking a file opens the Files viewer for image/video/audio and
@@ -31,13 +31,7 @@ import { resolveServerUrl } from '../core/server.js';
 import { claimRender, isUserTypingIn } from '../core/view-session.js';
 
 import { ICONS, fileIcon } from '../icons.js';
-import {
-  showToast,
-  loadingState,
-  emptyState,
-  formatBytes,
-  formatDate,
-} from '../core/utils.js';
+import { escapeHtml, showToast, loadingState, emptyState, formatBytes, formatDate } from '../core/utils.js';
 
 import {
   progressBarHtml,
@@ -47,7 +41,6 @@ import {
   xhrUpload,
 } from './upload.js';
 
-import { esc } from './html.js';
 import { previewKind, tileKind } from './kinds.js';
 import { downloadFromSource, folderFileSource } from './download.js';
 import { openViewer } from './viewer.js';
@@ -284,7 +277,7 @@ function folderRowHtml(folder) {
   const id = Number(folder.id);
   const active = id === Number(currentFolderId);
   const mine = myFoldersById.get(id);
-  const name = esc(folder.display_name);
+  const name = escapeHtml(folder.display_name);
 
   return `
     <li class="files-folder${active ? ' is-active' : ''}" data-folder="${id}">
@@ -292,7 +285,7 @@ function folderRowHtml(folder) {
         <span class="files-tile files-tile--folder" aria-hidden="true">${ICONS.folder}</span>
         <span class="files-folder-text">
           <span class="files-folder-name">${name}</span>
-          <span class="files-folder-sub">${esc(folderSubtitle(folder, mine))}</span>
+          <span class="files-folder-sub">${escapeHtml(folderSubtitle(folder, mine))}</span>
         </span>
       </button>
       ${mine ? `
@@ -371,8 +364,8 @@ function paintHeader() {
       ${items.map((c) => `
         <li class="files-crumb${c.last ? ' is-current' : ''}${c.depth === 0 ? ' is-root' : ''}">
           ${c.last
-            ? `<span class="files-crumb-text" aria-current="page" title="${esc(c.label)}">${esc(c.label)}</span>`
-            : `<button type="button" class="files-crumb-btn" data-act="crumb" data-depth="${c.depth}" title="${esc(c.label)}">${esc(c.label)}</button>`}
+            ? `<span class="files-crumb-text" aria-current="page" title="${escapeHtml(c.label)}">${escapeHtml(c.label)}</span>`
+            : `<button type="button" class="files-crumb-btn" data-act="crumb" data-depth="${c.depth}" title="${escapeHtml(c.label)}">${escapeHtml(c.label)}</button>`}
         </li>
       `).join('')}
     </ol>
@@ -455,11 +448,11 @@ function sortHeadHtml() {
 // that row alone (see rowTarget()). Nothing an action does depends on a
 // position in some array or on whatever the module state happens to be
 // when the click lands, so a row can never act on a different file than
-// the one it displays. Values go through esc(), which escapes quotes, so
+// the one it displays. Values go through escapeHtml(), which escapes quotes, so
 // a hostile file name can't break out of the attribute.
 function entryRowHtml(entry) {
   const isDir = entry.type === 'dir';
-  const name = esc(entry.name);
+  const name = escapeHtml(entry.name);
   const size = isDir ? '' : formatBytes(entry.size);
   const date = formatDate(entry.modified);
   const kind = previewKind(entry.name);
@@ -480,21 +473,21 @@ function entryRowHtml(entry) {
   return `
     <li class="files-row${isDir ? ' is-dir' : ''}${busy ? ' is-deleting' : ''}"${busy ? ' inert aria-busy="true"' : ''}
         data-folder="${Number(listedFolderId)}"
-        data-subpath="${esc(listedSubpath)}"
+        data-subpath="${escapeHtml(listedSubpath)}"
         data-name="${name}"
         data-type="${isDir ? 'dir' : 'file'}"
         data-kind="${kind || ''}"
         data-size="${Number(entry.size) || 0}"
-        data-modified="${esc(entry.modified)}">
-      <button type="button" class="files-row-main" data-act="open" aria-label="${esc(openLabel)}">
+        data-modified="${escapeHtml(entry.modified)}">
+      <button type="button" class="files-row-main" data-act="open" aria-label="${escapeHtml(openLabel)}">
         <span class="files-tile files-tile--${tileKind(entry.name, entry.type)}" aria-hidden="true">${fileIcon(entry.name, entry.type)}</span>
         <span class="files-row-text">
           <span class="files-row-name" title="${name}">${name}</span>
-          <span class="files-row-meta">${esc(meta)}</span>
+          <span class="files-row-meta">${escapeHtml(meta)}</span>
         </span>
       </button>
-      <span class="files-row-size">${isDir ? '—' : esc(size)}</span>
-      <span class="files-row-date">${esc(date)}</span>
+      <span class="files-row-size">${isDir ? '—' : escapeHtml(size)}</span>
+      <span class="files-row-date">${escapeHtml(date)}</span>
       <span class="files-row-actions">
         ${isDir ? `
           ${deleteBtn}
@@ -541,7 +534,7 @@ function paintList() {
   if (listingState === 'error') {
     body.innerHTML = `
       <div class="files-empty" role="alert">
-        ${emptyState(ICONS.empty, 'Couldn’t load this folder', esc(listingError))}
+        ${emptyState(ICONS.empty, 'Couldn’t load this folder', listingError)}
         <button type="button" class="btn files-empty-cta" data-act="retry">Try again</button>
       </div>
     `;
@@ -667,7 +660,7 @@ function setListing(folderId, subpath, data) {
 }
 
 function filesErrorHtml(e) {
-  return `<div class="card">${emptyState(ICONS.empty, 'Something went wrong', esc(e.message))}</div>`;
+  return `<div class="card">${emptyState(ICONS.empty, 'Something went wrong', e.message)}</div>`;
 }
 
 /** Forced fresh load of everything (first visit, folder created/deleted). */

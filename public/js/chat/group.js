@@ -27,7 +27,6 @@ import { api } from '../core/api.js';
 import { getCurrentUser } from '../core/auth.js';
 import {
     escapeHtml,
-    escapeHtmlAttr,
     emptyState,
     loadingState,
     showToast,
@@ -215,7 +214,7 @@ function groupAvatarHtml(group, className = 'conv-avatar') {
     const name = group?.name || 'Group';
     const initial = name.charAt(0).toUpperCase();
     return `
-        <div class="${className} group-avatar-badge" title="${escapeHtmlAttr(name)}">
+        <div class="${escapeHtml(className)} group-avatar-badge" title="${escapeHtml(name)}">
             <span class="avatar-initials">${escapeHtml(initial)}</span>
         </div>
     `;
@@ -883,7 +882,7 @@ function renderActiveGroupShell(group) {
                 ${groupAttachmentsEnabled ? `<input type="file" id="group-file-input" class="hidden" multiple>
                 <button class="btn btn-ghost btn-icon" title="Attach" data-action="group-attach">${ICONS.paperclip}</button>` : ''}
                 <button class="btn btn-ghost btn-icon emoji-trigger" title="Emoji" data-action="group-emoji">${ICONS.emoji}</button>
-                <textarea id="group-input" rows="1" placeholder="Message ${escapeHtmlAttr(group?.name || 'group')}…"></textarea>
+                <textarea id="group-input" rows="1" placeholder="Message ${escapeHtml(group?.name || 'group')}…"></textarea>
                 ${groupAttachmentsEnabled ? `<button class="composer-mic-btn" id="group-mic-btn" aria-label="Record a voice message">${ICONS.mic}</button>` : ''}
                 <button type="button" data-action="group-send" class="btn-send" title="Send message (Enter) — Shift+Enter for a new line">${ICONS.send}</button>
             </div>
@@ -1126,7 +1125,7 @@ function wirePicker(panel, prefix, { emptyTitle, emptySubtitle = '', onChange = 
         chipsEl.hidden = selected.size === 0;
         chipsEl.innerHTML = [...selected.values()]
             .map((u) => `
-                <button type="button" class="grp-chip" data-chip-user="${Number(u.id)}" aria-label="Remove ${escapeHtmlAttr(u.username)}">
+                <button type="button" class="grp-chip" data-chip-user="${Number(u.id)}" aria-label="Remove ${escapeHtml(u.username)}">
                     ${avatarHtml(u.id, u.username, 'conv-avatar grp-chip-avatar', false, true)}
                     <span class="grp-chip-name">${escapeHtml(u.username)}</span>
                     <span class="grp-chip-x" aria-hidden="true">×</span>
@@ -1428,7 +1427,7 @@ window.openGroupSettings = async function (groupId) {
                             </div>
                             <span class="grp-member-role grp-role-badge grp-role-${KNOWN_ROLES.has(m.role) ? m.role : 'other'}">${escapeHtml(m.role)}</span>
                             ${canManage && m.role !== 'owner'
-                                ? `<button type="button" class="btn btn-ghost btn-sm grp-remove-btn" data-remove-user="${Number(m.user_id)}" aria-label="Remove ${escapeHtmlAttr(m.username)}">Remove</button>`
+                                ? `<button type="button" class="btn btn-ghost btn-sm grp-remove-btn" data-remove-user="${Number(m.user_id)}" aria-label="Remove ${escapeHtml(m.username)}">Remove</button>`
                                 : ''}
                         </div>
                     `)

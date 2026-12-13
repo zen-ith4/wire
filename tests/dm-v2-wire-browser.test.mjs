@@ -7,7 +7,6 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
 
 import {
     startRealServer,
@@ -50,8 +49,6 @@ before(async () => {
     const db0 = new Database(dbPath, { readonly: false });
     runMigrations(db0);
     db0.close();
-    const script = path.join(ROOT, 'scripts', 'dm-e2ee-optin.mjs');
-    spawnSync(process.execPath, [script, 'bob'], { cwd: ROOT, env: { ...process.env, DB_PATH: dbPath }, encoding: 'utf8' });
     server = await startRealServer({ work: dir, extraEnv: { DB_PATH: dbPath } });
 });
 

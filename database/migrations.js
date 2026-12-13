@@ -1,5 +1,10 @@
 const { ensureCredentialSchema } = require('./credentialSchema');
 const groupsTableSql = require('./tables/groups.tabels');
+const {
+  DM_MIN_VERSION_DROP_TRIGGERS,
+  hasDmMinVersionColumn,
+  dmMinVersionReferences,
+} = require('./dmMinVersion');
 
 const VALID_COLUMNS = {
   users: {
@@ -36,10 +41,6 @@ const VALID_COLUMNS = {
     must_change_password: "must_change_password INTEGER NOT NULL DEFAULT 0",
     legacy_login_closed: "legacy_login_closed INTEGER NOT NULL DEFAULT 0",
     legacy_login_closed_at: "legacy_login_closed_at TEXT",
-    // DM E2EE v2 floor (docs/archive/e2ee-dm-hardening.md 5.1). Default 1 so every
-    // existing row stays on v1 with no backfill. Raised only by
-    // scripts/dm-e2ee-optin.mjs. 1C makes this a hard ratchet.
-    dm_e2ee_min_version: "dm_e2ee_min_version INTEGER NOT NULL DEFAULT 1",
 
     // Session revocation (utils/jwt.js). Bumped on password change; every
     // session-token check compares the token's `tv` claim against it.
@@ -161,26 +162,49 @@ function runMigrations(db) {
 
   ensureCredentialSchema(db);
 
-  // DM E2EE v2 ratchet (docs/archive/e2ee-dm-hardening.md 5.1-5.5, STEP 1C).
-  // Only raises, never lowers. Both triggers idempotent (IF NOT EXISTS).
-  // Explicit IS NULL + typeof checks: NULL NOT IN (1,2) is NULL in SQLite,
-  // and INTEGER affinity must not coerce '2' silently.
-  db.exec(`
-    CREATE TRIGGER IF NOT EXISTS trg_users_dm_e2ee_min_version_upd
-    BEFORE UPDATE OF dm_e2ee_min_version ON users
-    WHEN NEW.dm_e2ee_min_version IS NULL
-      OR typeof(NEW.dm_e2ee_min_version) <> 'integer'
-      OR NEW.dm_e2ee_min_version NOT IN (1,2)
-      OR NEW.dm_e2ee_min_version < OLD.dm_e2ee_min_version
-    BEGIN SELECT RAISE(ABORT, 'dm_e2ee_min_version: invalid or lowering'); END;
+  // Roadmap 05 commit 2: the DM version floor is dead (v1 is refused by
+  // controllers/dm.controller.js and every recipient accepts v2), so drop
+  // the column and its ratchet triggers from existing databases. Fresh
+  // databases never had the column and skip this. See
+  // dropDmE2eeMinVersionColumn below.
+  dropDmE2eeMinVersionColumn(db);
+}
 
-    CREATE TRIGGER IF NOT EXISTS trg_users_dm_e2ee_min_version_ins
-    BEFORE INSERT ON users
-    WHEN NEW.dm_e2ee_min_version IS NULL
-      OR typeof(NEW.dm_e2ee_min_version) <> 'integer'
-      OR NEW.dm_e2ee_min_version NOT IN (1,2)
-    BEGIN SELECT RAISE(ABORT, 'dm_e2ee_min_version: invalid'); END;
-  `);
+/*
+ * One-time, idempotent removal of users.dm_e2ee_min_version and its two
+ * triggers. Order matters: SQLite refuses to drop a column that a trigger
+ * references, so the triggers go first, all in ONE transaction — if any
+ * step fails the transaction rolls back and the old schema stays intact.
+ * When called from runMigrations inside ensureSchema's transaction this
+ * nests as a savepoint, which is still all-or-nothing. If some other
+ * object still references the column, the drop is skipped with a warning
+ * (schema unchanged) rather than failing the boot migration.
+ *
+ * Returns true when the column was dropped, false when it was absent or
+ * the drop was skipped.
+ */
+function dropDmE2eeMinVersionColumn(db) {
+  if (!hasDmMinVersionColumn(db)) return false;
+
+  const refs = dmMinVersionReferences(db);
+  if (refs.length > 0) {
+    console.warn(
+      '[db] WARNING: not dropping users.dm_e2ee_min_version: still referenced by ' +
+      refs.map((r) => `${r.type} ${r.name}`).join(', ') +
+      '; leaving the schema unchanged'
+    );
+    return false;
+  }
+
+  db.transaction(() => {
+    for (const trigger of DM_MIN_VERSION_DROP_TRIGGERS) {
+      db.exec(`DROP TRIGGER IF EXISTS ${trigger}`);
+    }
+    db.exec('ALTER TABLE users DROP COLUMN dm_e2ee_min_version');
+  })();
+
+  console.log('[db] dropped obsolete users.dm_e2ee_min_version column (and its triggers)');
+  return true;
 }
 
 /*
@@ -317,5 +341,7 @@ function migrateGroupsCreatedByNullable(db) {
 
 module.exports = {
   migrateGroupsCreatedByNullable,
-  runMigrations
+  runMigrations,
+  dropDmE2eeMinVersionColumn,
+  dmMinVersionReferences
 };

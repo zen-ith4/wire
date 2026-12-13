@@ -1,5 +1,5 @@
 // C5: config/constants.js validates every *_MAX_MB as a finite positive number,
-// else uses the default. Same style as getDmE2eeDefaultMinVersion.
+// else uses the default.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -12,7 +12,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CONSTANTS = path.join(ROOT, 'config', 'constants.js');
 
 function load(env) {
-  const clean = { PATH: process.env.PATH || '', SystemRoot: process.env.SystemRoot || '' };
+  const clean = { PATH: process.env.PATH || '', SystemRoot: process.env.SystemRoot || '', KDF_FAKE_SALT_SECRET: 'k'.repeat(40) };
   return spawnSync(process.execPath, ['-e', `require(${JSON.stringify(CONSTANTS)})`], {
     env: { ...clean, ...env },
     encoding: 'utf8',
@@ -27,7 +27,7 @@ function maxMB(env, name) {
     const c = require(${JSON.stringify(CONSTANTS)});
     console.log(JSON.stringify({ value: c.${name} }));
   `;
-  const cleanEnv = { PATH: process.env.PATH || '', SystemRoot: process.env.SystemPath || '' };
+  const cleanEnv = { PATH: process.env.PATH || '', SystemRoot: process.env.SystemPath || '', KDF_FAKE_SALT_SECRET: 'k'.repeat(40) };
   const wr = spawnSync(process.execPath, ['-e', wrapper], {
     env: { ...cleanEnv, ...env },
     encoding: 'utf8',

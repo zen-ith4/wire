@@ -3,7 +3,7 @@ const constants = require('./constants');
 
 const { ensureSchema } = require('../database/schema');
 const { seedDatabase } = require('../database/seed');
-const { backupBeforeCredentialMigration } = require('../database/backup');
+const { backupBeforeCredentialMigration, backupBeforeDmMinVersionDrop } = require('../database/backup');
 
 let db = null;
 
@@ -14,6 +14,14 @@ function initDatabase() {
 
   db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');
+
+  // Overwrite deleted/updated content with zeros instead of leaving it in free
+  // pages. This is set on every connection before any statement runs, because
+  // the pragma is per-connection: a DELETE on a connection opened without it
+  // leaves the old bytes behind. It reduces forensic traces inside the main
+  // database file; it does NOT erase the -wal file, backups, filesystem
+  // journals or SSD remapped blocks. See "Data at rest" in docs/PROD_CHECKS.md.
+  db.pragma('secure_delete = ON');
 
   // better-sqlite3 defaults busy_timeout to 5000ms already, but that
   // default was only ever implicit — nothing in this codebase stated
@@ -38,7 +46,20 @@ function initDatabase() {
   // Throws (server refuses to start) if the backup cannot be written.
   backupBeforeCredentialMigration(db, constants.DB_PATH);
 
+  // Roadmap 05: same snapshot BEFORE users.dm_e2ee_min_version is dropped.
+  // The F12 backup above does not cover this: it only fires when
+  // `auth_scheme` is missing, so an already-F12 database (the normal case)
+  // would otherwise drop the column with no pre-upgrade copy. Must stay
+  // before ensureSchema, which is where the drop runs.
+  backupBeforeDmMinVersionDrop(db, constants.DB_PATH);
+
   ensureSchema(db);
+
+  // Roadmap 07.1: anchor the effective clock from persisted last_seen
+  // (docs/CLOCK_MODEL.md). After ensureSchema so server_clock exists;
+  // before any request can be served. Never refuses to boot.
+  const { initClock } = require('../utils/clock');
+  initClock(db);
 
   seedDatabase(db);
 

@@ -1,11 +1,6 @@
 import { fetchBlob } from '../core/api.js';
 import { ICONS } from '../icons.js';
-import {
-  loadingState,
-  emptyState,
-  escapeHtml,
-  escapeAttr
-} from '../core/utils.js';
+import { loadingState, emptyState, escapeHtml } from '../core/utils.js';
 import { pushOverlay, closeOverlay } from '../core/navigation.js';
 
 // State to manage concurrency
@@ -215,7 +210,7 @@ export async function openPreview(type, folderId, subpath, file) {
         content.innerHTML = `
           <img
             src="${objectURL}"
-            alt="${escapeAttr(file)}"
+            alt="${escapeHtml(file)}"
           />
         `;
         break;
@@ -260,8 +255,8 @@ export async function openPreview(type, folderId, subpath, file) {
             controls
             playsinline
             preload="metadata"
-            ${posterUrl ? `poster="${escapeAttr(posterUrl)}"` : ''}
-            src="${escapeAttr(objectURL)}">
+            ${posterUrl ? `poster="${escapeHtml(posterUrl)}"` : ''}
+            src="${escapeHtml(objectURL)}">
           </video>
         `;
 
@@ -273,7 +268,7 @@ export async function openPreview(type, folderId, subpath, file) {
           <audio
             controls
             autoplay
-            src="${escapeAttr(objectURL)}">
+            src="${escapeHtml(objectURL)}">
           </audio>
         `;
         break;
@@ -298,7 +293,7 @@ export async function openPreview(type, folderId, subpath, file) {
     content.innerHTML = emptyState(
       ICONS.empty,
       'Failed to load',
-      escapeHtml(e.message)
+      e.message
     );
 
     delete content.dataset.blobUrl;

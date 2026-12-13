@@ -9,6 +9,17 @@ or `test` and the exact name in backticks. `tests/docs-claims.test.mjs` fails
 when a cited file, symbol or test title no longer exists. There are no
 line-range citations.
 
+## Threat-model boundary: a malicious server supplies the web client
+
+The web client (HTML, JavaScript and CSS) is served by the server it talks to.
+A malicious server can therefore supply different client code — including code
+that exfiltrates keys it should never have — and **this roadmap does not
+prevent that**. The XSS work here removes injection through other users'
+content (names, messages, filenames) when the served code runs as written;
+it is not a defence against the server's own code. Only a client whose code
+arrives out-of-band (the bundled Electron client, and a future separated
+build) can make that stronger claim.
+
 ## DM text and attachments: relabelling and reply re-pointing
 
 The server cannot relabel `senderId` / `recipientId` or re-point `reply_to_id`
@@ -21,6 +32,60 @@ without detection: both are bound into the v2 AAD.
 - `tests/dm-v2-wire-browser-paths.test.mjs` — test `e4. changing the row reply_to_id breaks the AAD binding, so the row is not readable`
 - `tests/dm-v2-attachments-browser.test.mjs` — test `e3. tamper: meta recipientId rewritten -> "Attachment unavailable" only`
 - `tests/dm-v2-attachments-browser.test.mjs` — test `e4. tamper: row reply_to_id changed -> the WHOLE row renders "Unable to decrypt" (reply_to_id is in BOTH the meta and the caption AAD)`
+
+## DM text and attachments: a quoted reply opens the same live and after a reload
+
+A v2 quoted row is opened with the QUOTED row's own `reply_to_id`. The REST reads
+and the live socket row must carry that value identically, or a nested reply is
+readable after a reload but shows "Unable to decrypt" when it arrives live.
+
+- `services/dm.service.js` — symbol `shapeReplyTo`
+- `controllers/dm.controller.js` — symbol `attachDmReplyToIds`
+- `tests/dm-live-nested-reply-browser.test.mjs` — test `live: a reply to a reply opens over the socket exactly as it does after a REST reload`
+
+## DM text and attachments: one ciphertext spelling
+
+`validateDmV2Envelope` re-encodes the base64 fields it returns. `atob()` accepts
+missing padding and embedded whitespace, so echoing the wire spelling would let
+one ciphertext produce several different normalised envelopes. Unpadded or
+whitespace-split input is accepted and normalised to canonical base64.
+
+- `public/js/crypto/messages/dm-v2.js` — symbol `validateDmV2Envelope`
+- `tests/dm-v2.test.mjs` — test `normalised: ciphertext is re-encoded to canonical base64`
+
+## Deleted rows in the main database file
+
+Every connection opened by `initDatabase` sets `secure_delete = ON`, so deleted
+row content is zeroed in the main database file by a TRUNCATE checkpoint. This
+is not whole-disk erasure: the WAL, the pre-migration backup, snapshots, the
+filesystem journal and SSD remapping are outside that pragma. The limits are
+recorded in `docs/PROD_CHECKS.md` §8.
+
+- `config/database.js` — symbol `initDatabase`
+- `tests/database/secure-delete-wal.test.mjs` — test `config: config/database.js opens connections with secure_delete = ON`
+- `tests/database/secure-delete-wal.test.mjs` — test `secure_delete ON scrubs the deleted row after checkpoint; the OFF control still finds it`
+- `tests/database/backup-permissions.test.mjs` — test `pre-dm-min-version-drop backup is 0600`
+- `tests/database/backup-permissions.test.mjs` — test `backup file is never wider than 0600, even with the chmod fallback disabled`
+- `tests/database/backup-permissions.test.mjs` — test `F12 pre-migration backup is created with mode 0600`
+
+## Legacy DM envelope v1: refused end to end
+
+The v1 DM envelope had no AAD, so a server could reflect or relabel a row and it
+still decrypted. It is deleted: the server refuses a v1-shaped text envelope on
+send and edit with 400 `DM_V1_REJECTED`, refuses v1 attachment metadata and
+captions, and the browser renders a stored v1 row only as the fixed
+`Unable to decrypt` placeholder.
+
+- `controllers/dm.controller.js` — symbol `dmV1Rejected`
+- `controllers/dm.controller.js` — symbol `isDmV2EnvelopeShape`
+- `public/js/crypto/messages/message-crypto.js` — symbol `decryptDmTextV2`
+- `tests/dm-v1-refusal.test.mjs` — test `send: a v1-shaped envelope is refused with 400 DM_V1_REJECTED and nothing is stored`
+- `tests/dm-v1-refusal.test.mjs` — test `edit: a v1-shaped envelope is refused with 400 DM_V1_REJECTED and the row is unchanged`
+- `tests/dm-v1-row-browser.test.mjs` — test `a v1 row inserted straight into the database renders only the fixed placeholder`
+- `database/migrations.js` — symbol `dropDmE2eeMinVersionColumn`
+- `database/backup.js` — symbol `backupBeforeDmMinVersionDrop`
+- `tests/database/dm-min-version-drop.test.mjs` — test `(c) previous-schema database: backup first, then column and triggers dropped, rows intact`
+- `tests/database/dm-min-version-drop.test.mjs` — test `(g) backup only when the drop will run: skipped boots create none, the drop boot creates one fresh backup`
 
 ## Group messages: sender authentication and KDM binding
 
@@ -67,6 +132,8 @@ rejected on HTTP and on the socket handshake.
 - `services/user.service.js` — symbol `changeCredentialsV2`
 - `tests/token-version.test.mjs` — test `after a bump, tokens from the old version are rejected on all three paths`
 
+Decision (2026-12-12): **Option B — token stays in localStorage for now; revisit after Trusted Types (09.4).** No cookie migration in roadmap 09.
+
 ## Socket.IO CORS: the bundled origin is an origin allowance, not authentication
 
 `allowedSocketOrigins()` always includes `wire-bundled://app` and adds
@@ -89,9 +156,9 @@ limiting.
 
 - `config/constants.js` — symbol `wildcardSubnet`
 - `middleware/authenticate.js` — symbol `authenticate`
-
-No named test currently asserts the production wildcard-subnet refusal; it is
-listed in the pull request under "claims without a named test".
+- `tests/constants-production-guards.test.mjs` — test `production refuses ALLOWED_SUBNET=0.0.0.0/0 at startup`
+- `tests/constants-production-guards.test.mjs` — test `production refuses ALLOWED_SUBNET=::/0 at startup`
+- `tests/constants-production-guards.test.mjs` — test `production starts with a restricted ALLOWED_SUBNET`
 
 ## credentialMigration does not bump token_version
 
@@ -103,9 +170,69 @@ unused.
 - `services/user.service.js` — symbol `changeCredentialsV2`
 - `services/user.service.js` — symbol `updatePassword`
 - `controllers/me.controller.js` — symbol `updateUserPassword`
+- `tests/credentials/f12-server-legacy.test.mjs` — test `migration leaves token_version unchanged and the pre-migration session token still valid`
 
-No named test currently asserts that a migration leaves `token_version` alone;
-it is listed in the pull request under "claims without a named test".
+## Fake salts: independent secret, never the JWT secret
+
+Fake salts for unknown/inactive usernames are HMAC-SHA256 under the independent
+`KDF_FAKE_SALT_SECRET` with the `wire-fake-kdf-salt-v1|` domain label — never
+derived from `JWT_SECRET`, so rotating `JWT_SECRET` cannot change a fake salt
+and thereby distinguish real accounts from fake ones. The secret is fatal at
+startup in every mode when missing, a placeholder/example, shorter than the
+shared minimum, or equal to `JWT_SECRET`; it must not be rotated. Real stored
+salts are untouched by all of this.
+
+- `utils/credentials.js` — symbol `fakeKdfSalt`
+- `utils/envSecrets.js` — symbol `SECRET_KEYS`
+- `utils/envSecrets.js` — symbol `prepareFirstRunSecrets`
+- `config/constants.js` — symbol `getKdfFakeSaltSecret`
+- `tests/fake-salt-secret.test.mjs` — test `fake salt: stable for a fixed KDF_FAKE_SALT_SECRET, independent of JWT_SECRET`
+- `tests/fake-salt-secret.test.mjs` — test `fakeKdfSalt never reads JWT_SECRET (static guard)`
+- `tests/fake-salt-secret.test.mjs` — test `pre-flight on a completed setup without the key: generates once, persists, logs once, mode not widened`
+
+## XSS: one escaper, inventoried sinks, a sweep whose signal is proven
+
+Every user-controlled string that reaches `innerHTML` goes through the one
+escaper (`escapeHtml` in `public/js/core/utils.js`: `& < > " ' \``), in text
+and in quoted attributes alike; there is no second escaper in the web client
+(the Electron connect renderer carries a byte-identical copy, pinned by
+test). Every HTML sink in `public/js`, the service workers and
+`electron-client` is inventoried in `docs/XSS_SINK_INVENTORY.md` and guarded
+by `tests/xss-sink-guard.test.mjs`. The browser sweep runs its server in
+explicit Report-Only mode and includes a control proving a planted
+unescaped payload really executes there — so a clean sweep is signal, not
+CSP silently hiding an escaping bug. (This says nothing about a malicious
+server's own code; see the threat-model boundary above.)
+
+- `public/js/core/utils.js` — symbol `escapeHtml`
+- `tests/escape-html.test.mjs` — test `escapeHtml: hostile corpus round-trips in a double-quoted attribute with no extra attributes`
+- `tests/escape-html.test.mjs` — test `escapeHtml: hostile corpus round-trips in text context and creates no elements/handlers`
+- `tests/xss-sink-guard.test.mjs` — test `xss sink guard: every HTML sink is allowlisted by file + function + kind + count`
+- `tests/xss-sink-guard.test.mjs` — test `xss sink guard: emptyState icon slot only ever receives ICONS.* or the passthrough icon`
+- `tests/acceptance-xss-sweep-browser.test.mjs` — test `control: the signal can fire here — Report-Only headers observed and a planted unescaped payload executes`
+- `tests/acceptance-xss-sweep-browser.test.mjs` — test `xss sweep: nothing executes and nothing is injected in any view of any page`
+
+## Server clock: expiries survive a dead RTC / no NTP
+
+Every server-side expiry (JWTs, email/2FA codes, migration tickets, share
+links, rate-limit windows, device pruning, the legacy-login SQL cutoff) runs
+on the effective clock in `utils/clock.js`:
+`max(raw, last_seen anchor + monotonic elapsed)`, persisted throttled to the
+`server_clock` table and never moved backwards except by the audited admin
+CLI reset. A backwards wall-clock jump therefore cannot revive anything
+expired, a forwards jump only expires things sooner, and a boot at 1970
+resumes from `last_seen` and keeps advancing. Raw-clock reads outside
+`utils/clock.js` are pinned to an allowlist by the guard test.
+
+- `utils/clock.js` — symbol `effectiveNowMs`
+- `utils/clock.js` — symbol `initClock`
+- `utils/jwt.js` — symbol `signWithTtl`
+- `tests/clock.test.mjs` — test `clock jumps back 1 year while running: effective time never decreases (nothing revives)`
+- `tests/clock.test.mjs` — test `an expired JWT is not revived by a backwards clock jump`
+- `tests/clock.test.mjs` — test `restart with raw clock at 1970: effective resumes from last_seen and advances monotonically`
+- `tests/clock.test.mjs` — test `integration (child): share link + challenge code expire on effective time; SQL cutoff uses bound effective timestamp`
+- `tests/clock-guard.test.mjs` — test `clock guard: raw-clock reads only at allowlisted sites`
+- `tests/clock-admin.test.mjs` — test `admin CLI: reset-last-seen requires --yes, moves last_seen backwards only then, and is audit-logged`
 
 ## Electron: two servers, one install
 

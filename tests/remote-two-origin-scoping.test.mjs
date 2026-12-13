@@ -8,7 +8,6 @@
 //   identity unlock key   IndexedDB wire-e2ee-store / unlock-keys   "<server>::<userId>"
 //   KDF (scheme-2) pin    localStorage wire.auth.scheme2.pins        "<server>|<username>"
 //   peer key pin          IndexedDB wire-peer-trust / peer-pins      "<server>::<own>::<peer>"
-//   DM version pin        localStorage wire.dm.v2.pins               "<server>|<own>|<peer>"
 //   DM replay scope       localStorage wire.dm.v2.replay.v2          "<server>|<own>|<peer>"
 //
 // Test A inspects the REAL records after real flows. Test B keeps the same UI
@@ -62,15 +61,14 @@ e2e('every scoped record written by real flows is keyed to the SERVER endpoint a
 
   assert.deepEqual(Object.keys(await lsJson(alice.page, 'wire.auth.scheme2.pins')), [`${S}|${names.alice.toLowerCase()}`], 'KDF pin');
   assert.deepEqual(await idbKeys(alice.page, 'wire-peer-trust', 'peer-pins'), [`${S}::1::2`], 'peer key pin');
-  assert.deepEqual(Object.keys(await lsJson(alice.page, 'wire.dm.v2.pins')), [`${S}|1|2`], 'DM version pin');
   assert.deepEqual(Object.keys(await lsJson(alice.page, 'wire.dm.v2.replay.v2')), [`${S}|1|2`], 'DM replay scope');
 
   const everything = JSON.stringify([unlock, await lsJson(alice.page, 'wire.auth.scheme2.pins'), await idbKeys(alice.page, 'wire-peer-trust', 'peer-pins'),
-    await lsJson(alice.page, 'wire.dm.v2.pins'), await lsJson(alice.page, 'wire.dm.v2.replay.v2')]);
+    await lsJson(alice.page, 'wire.dm.v2.replay.v2')]);
   assert.ok(!everything.includes(U), 'no scoped record may mention the UI origin');
 });
 
-e2e('a second server behind the SAME UI origin does not inherit pins, replay state or unlock keys', async ({ t }) => {
+e2e('a second server behind the SAME UI origin does not inherit peer pins, replay state or unlock keys', async ({ t }) => {
   const s2 = await startExtraServer(world);
   try {
     const { alice, bob, names } = await twoUsers(world);
@@ -89,14 +87,12 @@ e2e('a second server behind the SAME UI origin does not inherit pins, replay sta
       const ctx = await gate.getPeerTrustContext();
       return {
         kdfPinned: kdf.isScheme2Pinned(name),
-        dmPin: dm.readDmV2Pin(2),
         replayVerdict: dm.classifyDmV2Iv(2, iv, 987654),
         peerPin: Boolean(await trust.getPeerPin(2, ctx)),
         ctxOrigin: ctx && ctx.origin,
       };
     }, knownIv, names.alice);
     assert.equal(control.kdfPinned, true, 'control: KDF pin is visible on server 1');
-    assert.equal(control.dmPin, 2, 'control: server 1 has the DM v2 version pinned (readDmV2Pin is 1 when nothing is recorded)');
     assert.equal(control.replayVerdict, 'replay', 'control: a seen IV is a replay on server 1');
     assert.equal(control.peerPin, true, 'control: the peer pin is visible on server 1');
     assert.equal(control.ctxOrigin, S1);
@@ -138,14 +134,12 @@ e2e('a second server behind the SAME UI origin does not inherit pins, replay sta
       const gate = await import('/js/crypto/keys/peer-key-gate.js');
       const ctx = await gate.getPeerTrustContext();
       return {
-        dmPin: dm.readDmV2Pin(2),
         replayVerdict: dm.classifyDmV2Iv(2, iv, 987654),
         peerPin: await trust.getPeerPin(2, ctx),
         ctxOrigin: ctx && ctx.origin,
       };
     }, knownIv);
     assert.equal(onS2.ctxOrigin, s2.origin, 'the pin store is addressed by the second server');
-    assert.equal(onS2.dmPin, 1, 'the DM v2 pin from server 1 must not apply to server 2 (1 = nothing recorded)');
     assert.equal(onS2.replayVerdict, 'new', 'an IV seen on server 1 must not count as a replay on server 2');
     assert.equal(onS2.peerPin, null, 'the peer key pin from server 1 must not apply to server 2');
     assert.deepEqual(await idbKeys(other.page, 'wire-e2ee-store', 'unlock-keys'), [`${S1}::1`], 'server 1\'s unlock key stays under server 1');

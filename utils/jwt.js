@@ -1,5 +1,22 @@
 const jwt = require('jsonwebtoken');
 const constants = require('../config/constants');
+const { effectiveNowSeconds } = require('./clock');
+
+// Roadmap 07.1: every token's iat/exp comes from the EFFECTIVE clock
+// (docs/CLOCK_MODEL.md), never the raw wall clock — sign via an explicit
+// iat/exp pair (jsonwebtoken would otherwise stamp Date.now()), and verify
+// with clockTimestamp = effective seconds.
+function signWithTtl(payload, ttlSeconds) {
+  const nowSec = effectiveNowSeconds();
+  return jwt.sign(
+    { ...payload, iat: nowSec, exp: nowSec + ttlSeconds },
+    constants.JWT_SECRET
+  );
+}
+
+function verifyWithEffectiveClock(token) {
+  return jwt.verify(token, constants.JWT_SECRET, { clockTimestamp: effectiveNowSeconds() });
+}
 
 // token_version is required (not defaulted): signing a token with a stale or
 // missing version would silently log the account out or let a revoked token
@@ -25,21 +42,22 @@ function tokenVersionMatches(payload, row) {
   return claimed === row.token_version;
 }
 
+const SESSION_TOKEN_TTL_SECONDS = 24 * 60 * 60;
+
 function signToken(user) {
-  return jwt.sign(
+  return signWithTtl(
     {
       id: user.id,
       username: user.username,
       is_admin: !!user.is_admin,
       tv: requireTokenVersion(user),
     },
-    constants.JWT_SECRET,
-    { expiresIn: '24h' }
+    SESSION_TOKEN_TTL_SECONDS
   );
 }
 
 function verifyToken(token) {
-  return jwt.verify(token, constants.JWT_SECRET);
+  return verifyWithEffectiveClock(token);
 }
 
 // ======================================================
@@ -99,15 +117,14 @@ function verifySessionToken(token) {
 const PASSWORD_CHANGE_TOKEN_TTL_SECONDS = 15 * 60;
 
 function signPasswordChangeToken(user) {
-  return jwt.sign(
+  return signWithTtl(
     {
       id: user.id,
       username: user.username,
       typ: 'pcr',
       tv: requireTokenVersion(user),
     },
-    constants.JWT_SECRET,
-    { expiresIn: PASSWORD_CHANGE_TOKEN_TTL_SECONDS }
+    PASSWORD_CHANGE_TOKEN_TTL_SECONDS
   );
 }
 
@@ -144,15 +161,14 @@ function verifySessionOrPasswordChangeToken(token) {
 const MEDIA_TOKEN_TTL_SECONDS = 90;
 
 function signMediaToken(user, resource) {
-  return jwt.sign(
+  return signWithTtl(
     {
       sub: user.id,
       typ: 'media',
       resType: resource.type,
       resId: resource.id,
     },
-    constants.JWT_SECRET,
-    { expiresIn: MEDIA_TOKEN_TTL_SECONDS }
+    MEDIA_TOKEN_TTL_SECONDS
   );
 }
 
@@ -160,7 +176,7 @@ function signMediaToken(user, resource) {
 // minted for this exact resource — a valid, unexpired media token
 // for attachment 5 must not authorize a request for attachment 6.
 function verifyMediaToken(token, resource) {
-  const payload = jwt.verify(token, constants.JWT_SECRET);
+  const payload = verifyWithEffectiveClock(token);
 
   if (
     payload.typ !== 'media' ||
@@ -198,7 +214,7 @@ function verifyMediaToken(token, resource) {
 const FILE_MEDIA_TOKEN_TTL_SECONDS = 300;
 
 function signFileMediaToken(user, resource) {
-  return jwt.sign(
+  return signWithTtl(
     {
       sub: user.id,
       typ: 'media',
@@ -207,13 +223,12 @@ function signFileMediaToken(user, resource) {
       sp: resource.sp || '',
       f: resource.f || '',
     },
-    constants.JWT_SECRET,
-    { expiresIn: FILE_MEDIA_TOKEN_TTL_SECONDS }
+    FILE_MEDIA_TOKEN_TTL_SECONDS
   );
 }
 
 function verifyFileMediaToken(token, resource) {
-  const payload = jwt.verify(token, constants.JWT_SECRET);
+  const payload = verifyWithEffectiveClock(token);
 
   if (
     payload.typ !== 'media' ||
@@ -249,19 +264,19 @@ function verifyFileMediaToken(token, resource) {
 const PUSH_AVATAR_TOKEN_TTL_SECONDS = 6 * 60 * 60; // 6 hours
 
 function signPushAvatarToken(userId) {
-  return jwt.sign(
+  return signWithTtl(
     {
       sub: userId,
       typ: 'media',
       resType: 'avatar',
       resId: userId,
     },
-    constants.JWT_SECRET,
-    { expiresIn: PUSH_AVATAR_TOKEN_TTL_SECONDS }
+    PUSH_AVATAR_TOKEN_TTL_SECONDS
   );
 }
 
 module.exports = {
+  SESSION_TOKEN_TTL_SECONDS,
   signToken,
   tokenVersionMatches,
   verifyToken,

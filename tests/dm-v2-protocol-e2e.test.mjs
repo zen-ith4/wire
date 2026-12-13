@@ -7,7 +7,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 
 import { Database, cleanupTmp, tmpDir, FIXTURE_DB } from './credentials/_fixture.mjs';
@@ -42,12 +42,10 @@ before(async () => {
     const db0 = new Database(dbPath, { readonly: false });
     runMigrations(db0);
     db0.close();
-    const script = path.join(ROOT, 'scripts', 'dm-e2ee-optin.mjs');
-    spawnSync(process.execPath, [script, 'bob'], { cwd: ROOT, env: { ...process.env, DB_PATH: dbPath }, encoding: 'utf8' });
 
     const dirs = makeServerDirs(dir);
     const port = 39500 + Math.floor(Math.random() * 100);
-    const env = serverEnv({ dirs, port, nodeEnv: 'test', jwtSecret: 'x'.repeat(48), dmE2eeDefaultMinVersion: 2, extraEnv: { DB_PATH: dbPath, BCRYPT_ROUNDS: '4', ALLOWED_SUBNET: '127.0.0.0/8' } });
+    const env = serverEnv({ dirs, port, nodeEnv: 'test', jwtSecret: 'x'.repeat(48), extraEnv: { DB_PATH: dbPath, BCRYPT_ROUNDS: '4', ALLOWED_SUBNET: '127.0.0.0/8' } });
     const child = spawn(process.execPath, ['server.js'], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '';
     child.stdout.on('data', (d) => { out += d; });
@@ -69,7 +67,6 @@ before(async () => {
         identity: await import('../public/js/crypto/identity-service.js'),
         peerKeys: await import('../public/js/crypto/keys/peer-keys.js'),
         messageCrypto: await import('../public/js/crypto/messages/message-crypto.js'),
-        payload: await import('../public/js/crypto/messages/payload.js'),
         dmV2: await import('../public/js/crypto/messages/dm-v2.js'),
         dmV2Wire: await import('../public/js/crypto/messages/dm-v2-wire.js'),
     };
@@ -97,19 +94,19 @@ async function unlock(username, password) {
 }
 
 // Scenario 1
-test('1. new account is 2; v1-created (fixture) is 1', async () => {
+test('1. a new account registers; the fixture account stays intact', async () => {
     const reg = await fetch(serverOrigin + '/api/auth/register', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: 'proto-new2', email: 'p2@x.invalid', password: 'Passw0rd!x' }) });
     assert.equal(reg.status, 201);
     const regBody = await reg.json();
     const uid = regBody.user?.id || regBody.id;
     const db = new Database(dbPath, { readonly: true });
-    assert.equal(db.prepare('SELECT dm_e2ee_min_version FROM users WHERE id = ?').get(uid).dm_e2ee_min_version, 2);
-    assert.equal(db.prepare('SELECT dm_e2ee_min_version FROM users WHERE id = ?').get(2).dm_e2ee_min_version, 1); // alice fixture
+    assert.ok(db.prepare('SELECT id FROM users WHERE id = ?').get(uid), 'the new account row exists');
+    assert.ok(db.prepare('SELECT id FROM users WHERE id = 2').get(), 'the alice fixture row exists');
     db.close();
 });
 
 // Scenario 4
-test('4. v2 send to min-1 recipient refused; v1 accepted', async () => {
+test('4. v2 send accepted; v1 refused', async () => {
     let s = await restLogin('sender2', 'Passw0rd!x');
     if (!s.token) {
         await fetch(serverOrigin + '/api/auth/register', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: 'sender2', email: 's2@x.invalid', password: 'Passw0rd!x' }) });
@@ -117,10 +114,16 @@ test('4. v2 send to min-1 recipient refused; v1 accepted', async () => {
     }
     const v2env = JSON.stringify({ encryption: { version: 2, algorithm: 'AES-GCM', iv: Buffer.alloc(12).toString('base64'), ciphertext: Buffer.from('aabb', 'hex').toString('base64'), senderFp: Buffer.alloc(32).toString('base64'), msgId: '0123456789abcdef' }, senderId: s.id, recipientId: 2 });
     const r = await fetch(serverOrigin + '/api/dm/messages', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + s.token }, body: JSON.stringify({ recipient_id: 2, content: v2env }) });
-    assert.equal(r.status, 400);
+    assert.equal(r.status, 200, await r.clone().text().catch(() => ''));
+
     const v1env = JSON.stringify({ encryption: { version: 1, algorithm: 'AES-GCM', iv: Buffer.alloc(12).toString('base64'), ciphertext: Buffer.from('aabb', 'hex').toString('base64') }, senderId: s.id, recipientId: 2 });
     const r2 = await fetch(serverOrigin + '/api/dm/messages', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + s.token }, body: JSON.stringify({ recipient_id: 2, content: v1env }) });
-    assert.equal(r2.status, 200);
+    assert.equal(r2.status, 400);
+    const body2 = await r2.json();
+    assert.deepEqual(body2, {
+        error: 'This message uses the legacy DM encryption format (v1), which is no longer accepted',
+        code: 'DM_V1_REJECTED',
+    });
 });
 
 // Scenarios 5-8: tamper detection.
@@ -300,22 +303,12 @@ test('8. server changes reply_to_id: AAD differs', async () => {
 
 // Scenario 9
 test('9. replay: same iv on new row dropped; same row twice not replay', () => {
-    client.dmV2Wire.resetDmDowngradeNotices();
     // reset replay store by clearing localStorage
     ls.clear();
     const iv = Buffer.alloc(12, 9).toString('base64');
     assert.equal(client.dmV2Wire.classifyDmV2Iv(3, iv, 100), 'new');
     assert.equal(client.dmV2Wire.classifyDmV2Iv(3, iv, 100), 'same-row');
     assert.equal(client.dmV2Wire.classifyDmV2Iv(3, iv, 101), 'replay');
-});
-
-// Scenario 11
-test('11. downgrade pin: v1 send to pinned-2 peer throws DmDowngradeRefusedError', () => {
-    ls.clear();
-    client.auth.setCurrentUser({ id: 9, groups_enabled: true });
-    globalThis.window.location.origin = serverOrigin;
-    client.dmV2Wire.noteDmV2Version(3, 2);
-    assert.throws(() => client.dmV2Wire.assertDmVersionAllowed(3, 1), (e) => e && e.code === 'DM_DOWNGRADE_REFUSED');
 });
 
 // Scenario 12

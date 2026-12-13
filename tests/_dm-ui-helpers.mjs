@@ -186,6 +186,28 @@ export async function recordInPage(page, mimeType, ms = 1600) {
   return Buffer.from(b64, 'base64');
 }
 
+export const AAC_MIME_TYPE = 'audio/mp4;codecs=mp4a.40.2';
+
+/**
+ * Probe, in the page, whether MediaRecorder can record AAC — the way the
+ * audio attachment tests create their .m4a fixture. This is the ONLY
+ * input to the AAC gate: never an env var, never the test name.
+ */
+export async function probeAacSupport(page) {
+  return page.evaluate((mime) => {
+    try {
+      return MediaRecorder.isTypeSupported(mime);
+    } catch {
+      return false;
+    }
+  }, AAC_MIME_TYPE);
+}
+
+/** The gate itself, kept pure so it can be unit-tested with a stubbed probe. */
+export function shouldIncludeAacFixture(probeSupported) {
+  return probeSupported === true;
+}
+
 export function writeTempFile(dir, name, bytes) {
   const p = path.join(dir, name);
   fs.writeFileSync(p, bytes);

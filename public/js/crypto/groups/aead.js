@@ -1,14 +1,13 @@
 // public/js/crypto/groups/aead.js
 //
 // A generic, key-agnostic AES-GCM envelope over raw bytes. The DM
-// system's messages/encrypt.js + decrypt.js do the same thing but
-// hardcode "plaintext is a UTF-8 string" (TextEncoder/TextDecoder) —
-// everything here needs to encrypt raw bytes instead (a Sender
-// Key's 32 key bytes for KDMs; UTF-8-encoded group message text for
-// message-crypto.js, but produced by the caller so this module never
-// assumes a string). Kept separate from messages/* rather than
-// generalizing it, since messages/* is DM production code this task
-// was told to extend, not rewrite.
+// path's helpers hardcode "plaintext is a UTF-8 string"
+// (TextEncoder/TextDecoder); everything here needs to encrypt raw
+// bytes instead (a Sender Key's 32 key bytes for KDMs;
+// UTF-8-encoded group message text for message-crypto.js, but
+// produced by the caller so this module never assumes a string).
+// Kept separate from the DM path rather than generalizing it, since
+// the DM envelope is a different wire format with its own AAD.
 
 import { bytesToBase64, base64ToBytes } from './codec.js';
 

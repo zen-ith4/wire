@@ -2,7 +2,7 @@
 //
 // Encrypts/decrypts actual group message text with a Sender Key
 // (Section 3, step 3). Deliberately does NOT use a random IV the way
-// messages/encrypt.js does for DMs — a Sender Key is shared by
+// the DM v2 path does for DMs — a Sender Key is shared by
 // however many tabs/sessions the owning device has open, so nonce
 // uniqueness can't rely on randomness alone (a big enough group chat
 // really can send fast enough for two random 96-bit IVs to collide

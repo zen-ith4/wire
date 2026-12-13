@@ -23,9 +23,8 @@
 //   }
 // ============================================================
 
-import { esc } from './html.js';
 import { ICONS, fileIcon } from '../icons.js';
-import { formatBytes, formatDate } from '../core/utils.js';
+import { escapeHtml, formatBytes, formatDate } from '../core/utils.js';
 import { openDialog } from './dialog.js';
 import { buildAudioPlayer } from './audio-ui.js';
 import { describeType, formatDuration } from './kinds.js';
@@ -160,7 +159,7 @@ export function openViewer({ items, index = 0 }) {
       <div class="fv-state fv-state--error" role="alert">
         <div class="fv-state-icon" aria-hidden="true">${fileIcon(item.name, 'file')}</div>
         <div class="fv-state-title">Can't preview this file</div>
-        <div class="fv-state-text">${esc(message || 'Something went wrong while loading it.')}</div>
+        <div class="fv-state-text">${escapeHtml(message || 'Something went wrong while loading it.')}</div>
         <div class="fv-state-actions">
           <button type="button" class="btn btn-primary" data-act="download">${ICONS.download} Download</button>
           <button type="button" class="btn" data-act="retry">Try again</button>

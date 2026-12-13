@@ -28,8 +28,6 @@ import {
   emptyState,
   loadingState,
   escapeHtml,
-  escapeHtmlAttr,
-  escapeAttr,
   formatDate,
   insertAtCursor,
   animateRemoval
@@ -107,16 +105,11 @@ import {
 import { createComposer } from './composer.js';
 import { setMessageAccent } from './message-accent.js';
 import {
-  encryptOutgoingMessage,
-  decryptIncomingMessage,
   encryptDmTextV2,
   decryptDmTextV2
 } from '../crypto/messages/message-crypto.js';
 
 import {
-  readDmV2Pin,
-  takeDmDowngradeNotice,
-  DmDowngradeRefusedError,
   maxDmTextPlaintextBytes
 } from '../crypto/messages/dm-v2-wire.js';
 import { maybeNotifyDM } from '../notifications/notification-manager.js';
@@ -597,44 +590,21 @@ async function decryptDmMessage(msg, { arrivedNow = false } = {}) {
 
     // No payload here: history that passed the check above.
     if (payload) {
-      const encVer = payload.encryption.version;
-      if (
-        (encVer !== 1 && encVer !== 2) ||
-        payload.encryption.algorithm !== 'AES-GCM'
-      ) {
+      // A non-v2 envelope is refused inside decryptDmTextV2 before any key is
+      // derived; the row keeps its place as the fixed placeholder. There is no
+      // v1 fallback and no downgrade notice: v1 is not a message this client
+      // can verify, and the server refuses to store one.
+      if (payload.encryption.algorithm !== 'AES-GCM') {
         throw new Error(
           `Unsupported encryption format for DM ${msg.id}`
         );
       }
 
-      if (encVer === 2) {
-        decryptedContent = await decryptDmTextV2(
-          payload,
-          peerId,
-          { replyToId: msg.reply_to_id, rowId: msg.id }
-        );
-      } else {
-        decryptedContent = await decryptIncomingMessage(
-          payload,
-          peerId
-        );
-        // STEP 1B: a v1 envelope from a peer pinned at >= 2 is still decrypted
-        // (history is not the attack), but the user is told once per
-        // conversation per page load.
-        if (
-          readDmV2Pin(peerId) >= 2 &&
-          takeDmDowngradeNotice(peerId)
-        ) {
-          try {
-            showToast(
-              'This conversation was downgraded to legacy encryption.',
-              'warning'
-            );
-          } catch {
-            // no-op
-          }
-        }
-      }
+      decryptedContent = await decryptDmTextV2(
+        payload,
+        peerId,
+        { replyToId: msg.reply_to_id, rowId: msg.id }
+      );
 
       if (typeof decryptedContent !== 'string') {
         throw new Error(
@@ -675,32 +645,20 @@ async function decryptDmMessage(msg, { arrivedNow = false } = {}) {
       // Only decrypt content that is actually an encrypted
       // DM payload. A quote with nothing sealed was settled above.
       if (replyPayload) {
-        const replyVer = replyPayload.encryption.version;
-        if (
-          (replyVer !== 1 && replyVer !== 2) ||
-          replyPayload.encryption.algorithm !== 'AES-GCM'
-        ) {
+        if (replyPayload.encryption.algorithm !== 'AES-GCM') {
           throw new Error(
             `Unsupported encryption format for reply target of DM ${msg.id}`
           );
         }
 
-        let replyPlaintext;
-        if (replyVer === 2) {
-          replyPlaintext = await decryptDmTextV2(
-            replyPayload,
-            peerId,
-            {
-              replyToId: msg.reply_to ? (msg.reply_to.reply_to_id == null ? 0 : Number(msg.reply_to.reply_to_id)) : 0,
-              rowId: msg.reply_to ? msg.reply_to.id : null
-            }
-          );
-        } else {
-          replyPlaintext = await decryptIncomingMessage(
-            replyPayload,
-            peerId
-          );
-        }
+        const replyPlaintext = await decryptDmTextV2(
+          replyPayload,
+          peerId,
+          {
+            replyToId: msg.reply_to ? (msg.reply_to.reply_to_id == null ? 0 : Number(msg.reply_to.reply_to_id)) : 0,
+            rowId: msg.reply_to ? msg.reply_to.id : null
+          }
+        );
 
         if (typeof replyPlaintext !== 'string') {
           throw new Error(
@@ -860,15 +818,8 @@ async function encryptForActivePeer(content, replyToId = 0) {
   const senderId = Number(currentUser.id);
   const recipientId = Number(dmActivePeer.id);
 
-  // STEP 1B: version choice per peer (doc 5.4). encryptDmTextV2 runs the
-  // layer-2 pin check and throws DmDowngradeRefusedError rather than falling
-  // back silently.
+  // v2 is the only envelope this client can produce.
   const result = await encryptDmTextV2(content, senderId, recipientId, replyToId);
-  if (result.version === 1) {
-    // Keep using the unchanged v1 path's output shape. encryptDmTextV2 already
-    // produced a JSON string for v1; pass it through.
-    return result.content;
-  }
   return result.content;
 }
 
@@ -897,11 +848,7 @@ async function decryptConversationPreview(
   }
 
   // Encrypted data must never fall through to the UI.
-  const previewVer = payload.encryption.version;
-  if (
-    (previewVer !== 1 && previewVer !== 2) ||
-    payload.encryption.algorithm !== 'AES-GCM'
-  ) {
+  if (payload.encryption.algorithm !== 'AES-GCM') {
     console.error(
       'Unsupported encryption format in conversation preview'
     );
@@ -924,22 +871,14 @@ async function decryptConversationPreview(
   }
 
   try {
-    let plaintext;
-    if (previewVer === 2) {
-      plaintext = await decryptDmTextV2(
-        payload,
-        peerId,
-        {
-          replyToId: replyToId == null ? 0 : Number(replyToId),
-          rowId: rowId == null ? null : Number(rowId)
-        }
-      );
-    } else {
-      plaintext = await decryptIncomingMessage(
-        payload,
-        peerId
-      );
-    }
+    const plaintext = await decryptDmTextV2(
+      payload,
+      peerId,
+      {
+        replyToId: replyToId == null ? 0 : Number(replyToId),
+        rowId: rowId == null ? null : Number(rowId)
+      }
+    );
 
     if (typeof plaintext !== 'string') {
       throw new Error(
@@ -1390,7 +1329,7 @@ window.openNewDmPicker = async function () {
     dmPickerUsers = await api('/api/share/users');
   } catch (e) {
     dmPickerUsers = null;
-    list.innerHTML = emptyState(ICONS.empty, 'Couldn’t load people', escapeHtml(e.message));
+    list.innerHTML = emptyState(ICONS.empty, 'Couldn’t load people', e.message);
     return;
   }
 
@@ -1417,7 +1356,7 @@ function renderDmPickerRows(filter = '') {
 
   if (filtered.length === 0) {
     list.innerHTML = q
-      ? emptyState(ICONS.search, 'No matches', `No one found for “${escapeHtml(filter.trim())}”`)
+      ? emptyState(ICONS.search, 'No matches', `No one found for “${filter.trim()}”`)
       : emptyState(
           ICONS.users,
           'No one to message yet',
@@ -1435,7 +1374,7 @@ function renderDmPickerRows(filter = '') {
           role="option"
           tabindex="0"
           data-user-id="${u.id}"
-          data-username="${escapeAttr(u.username)}"
+          data-username="${escapeHtml(u.username)}"
           aria-selected="false">
           ${avatarHtml(u.id, u.username, 'conv-avatar dm-picker-avatar', false, true)}
           <div class="dm-picker-info">
@@ -1963,7 +1902,7 @@ thread.innerHTML = `
     <div class="dm-thread-top" id="dm-thread-top">
       <div class="chat-top-bar chat-header-glass">
         <button class="icon-btn dm-back-btn" title="Back" data-action="dm-back-from-thread">${ICONS.arrowLeft}</button>
-        <div class="dm-peer-profile" title="View ${escapeAttr(username)}'s profile" data-action="dm-open-profile-card" data-peer-id="${peerId}">
+        <div class="dm-peer-profile" title="View ${escapeHtml(username)}'s profile" data-action="dm-open-profile-card" data-peer-id="${peerId}">
           ${avatarHtml(peerId, username, 'chat-top-avatar', false, true)}
           <div class="dm-peer-meta">
             <div class="chat-top-name">${escapeHtml(username)}</div>
@@ -2014,7 +1953,7 @@ thread.innerHTML = `
         <input type="file" id="dm-file-input" class="hidden" multiple>
         <button class="btn btn-ghost btn-icon" title="Attach" data-action="dm-attach">${ICONS.paperclip}</button>
         <button class="btn btn-ghost btn-icon emoji-trigger" title="Emoji" data-action="dm-open-emoji-picker">${ICONS.emoji}</button>
-        <textarea id="dm-input" rows="1" placeholder="Message ${escapeHtmlAttr(username)}…"></textarea>
+        <textarea id="dm-input" rows="1" placeholder="Message ${escapeHtml(username)}…"></textarea>
         <button class="composer-mic-btn" id="dm-mic-btn" aria-label="Record a voice message">${ICONS.mic}</button>
         <button data-action="dm-send" class="btn-send" title="Send message (Enter) — Shift+Enter for a new line">${ICONS.send}</button>
       </div>
@@ -2314,7 +2253,7 @@ function renderDmMessagesFromCache() {
     container.innerHTML = emptyState(
       ICONS.mail,
       'No messages yet',
-      `Say hello to ${escapeHtml(dmActivePeer.username)} 👋`
+      `Say hello to ${dmActivePeer.username} 👋`
     );
     return;
   }
@@ -2534,7 +2473,7 @@ async function loadRecentDm() {
       container.innerHTML = emptyState(
         ICONS.mail,
         'No messages yet',
-        `Say hello to ${escapeHtml(dmActivePeer.username)} 👋`
+        `Say hello to ${dmActivePeer.username} 👋`
       );
       entry.hasMore = false;
       entry.atBottom = true;
@@ -2576,7 +2515,7 @@ async function loadRecentDm() {
     refreshJumpToLatestButton();
   } catch (e) {
     if (dmEntry !== entry || !container.isConnected) return;
-    container.innerHTML = emptyState(ICONS.empty, 'Failed to load', escapeHtml(e.message));
+    container.innerHTML = emptyState(ICONS.empty, 'Failed to load', e.message);
   }
 }
 
@@ -2764,7 +2703,7 @@ function buildDmMessageEl(msg, currentUser) {
     <div class="chat-msg-content">
       <div class="chat-meta">
         <span class="chat-sender">${escapeHtml(msg.sender_username)}</span>
-        <time class="chat-time" datetime="${escapeAttr(msg.timestamp)}" title="${escapeAttr(formatFullDateTime(msg.timestamp))}">${formatTime(msg.timestamp)}</time>
+        <time class="chat-time" datetime="${escapeHtml(msg.timestamp)}" title="${escapeHtml(formatFullDateTime(msg.timestamp))}">${formatTime(msg.timestamp)}</time>
         ${
           msg.edited_at
             ? `<span class="chat-edited-flag">Edited</span>`
@@ -2804,7 +2743,7 @@ function buildDmMessageEl(msg, currentUser) {
       </div>
       ${undecryptable ? '' : renderReactionsRow(msg, 'dm')}
     </div>
-    <time class="chat-time chat-time-side" datetime="${escapeAttr(msg.timestamp)}" title="${escapeAttr(formatFullDateTime(msg.timestamp))}" aria-hidden="true">${formatTime(msg.timestamp)}</time>
+    <time class="chat-time chat-time-side" datetime="${escapeHtml(msg.timestamp)}" title="${escapeHtml(formatFullDateTime(msg.timestamp))}" aria-hidden="true">${formatTime(msg.timestamp)}</time>
     ${dmSideStatusHtml(msg, own)}
   `;
 
@@ -3501,7 +3440,7 @@ export function removeDmMessage(id) {
       container.innerHTML = emptyState(
         ICONS.mail,
         'No messages yet',
-        dmActivePeer ? `Say hello to ${escapeHtml(dmActivePeer.username)} 👋` : ''
+        dmActivePeer ? `Say hello to ${dmActivePeer.username} 👋` : ''
       );
     }
   });

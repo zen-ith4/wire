@@ -67,20 +67,10 @@ mock.module(js('crypto/keys/session.js'), {
             const peer = identitiesByUserId.get(Number(peerUserId));
             return deriveSessionKeyFromPeer(me.privateKey, peer._publicKeyCryptoKey, GROUP_KDM_INFO);
         },
-        getOrCreateSessionKey: async (peerUserId) => {
-            const { deriveSessionKeyFromPeer } = await import(
-                js('crypto/keys/key-derivation.js')
-            );
-            const me = identitiesByUserId.get(currentActorId);
-            const peer = identitiesByUserId.get(Number(peerUserId));
-            return deriveSessionKeyFromPeer(me.privateKey, peer._publicKeyCryptoKey);
-        },
     },
 });
 
 const {
-    encryptAttachmentForDm,
-    decryptAttachmentForDm,
     encryptAttachmentForGroup,
     decryptAttachmentForGroup,
 } = await import(js('crypto/messages/attachment-crypto.js'));
@@ -110,41 +100,6 @@ async function groupBinding(identity, groupId, { ivBase64, ciphertext, plaintext
     assert.ok(opened.attachmentBinding, 'a verified attachment message must expose a binding');
     return opened.attachmentBinding;
 }
-
-test('DM attachment: encrypt as alice, decrypt as bob, plaintext matches', async () => {
-    await ensureUsers(1, 2);
-
-    const original = new TextEncoder().encode('this is definitely a photo of my cat').buffer;
-
-    setActor(1);
-    const { ivBase64, ciphertext } = await encryptAttachmentForDm(2, original);
-
-    assert.ok(ivBase64.length > 0);
-    assert.notDeepEqual(Buffer.from(ciphertext), Buffer.from(original), 'ciphertext must not equal plaintext');
-
-    setActor(2);
-    const decrypted = await decryptAttachmentForDm(1, ciphertext, ivBase64);
-
-    assert.deepEqual(Buffer.from(decrypted), Buffer.from(original));
-});
-
-test('DM attachment: tampered ciphertext fails authentication', async () => {
-    await ensureUsers(11, 12);
-
-    const original = new TextEncoder().encode('secret file bytes').buffer;
-
-    setActor(11);
-    const { ivBase64, ciphertext } = await encryptAttachmentForDm(12, original);
-
-    const tampered = new Uint8Array(ciphertext);
-    tampered[0] ^= 0xff;
-
-    setActor(12);
-    await assert.rejects(
-        () => decryptAttachmentForDm(11, tampered.buffer, ivBase64),
-        /authentication failed/
-    );
-});
 
 test('group attachment: encrypt/decrypt round trip using the message-associated senderKeyId', async () => {
     await ensureUsers(21);

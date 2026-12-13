@@ -13,7 +13,7 @@ import { applyDynamicVars } from '../ui/dynamic-vars.js';
 // ============================================================
 
 import { ICONS } from '../icons.js';
-import { escapeHtml, escapeHtmlAttr, showToast } from '../core/utils.js';
+import { escapeHtml, showToast } from '../core/utils.js';
 
 import {
   OWN_BUBBLE_GRADIENT_LIMITS,
@@ -63,7 +63,7 @@ function stopsHtml(stops) {
         <input
           type="color"
           class="own-gradient-color"
-          value="${escapeHtmlAttr(stop.color)}"
+          value="${escapeHtml(stop.color)}"
           data-og-color="${index}"
           aria-label="Color ${index + 1}"
           title="Color ${index + 1}">

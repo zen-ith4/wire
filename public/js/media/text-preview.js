@@ -25,7 +25,7 @@
 //    asked to click.
 // ============================================================
 
-import { escapeHtmlAttr, formatBytes } from '../core/utils.js';
+import { escapeHtml, formatBytes } from '../core/utils.js';
 import { ICONS } from '../icons.js';
 import {
   getAttachmentSecret,
@@ -67,17 +67,17 @@ export function textPreviewCardHtml(msg, scope) {
       <button
         type="button"
         class="chat-text-card-download"
-        title="Download ${escapeHtmlAttr(name)}"
-        aria-label="Download ${escapeHtmlAttr(name)}"
+        title="Download ${escapeHtml(name)}"
+        aria-label="Download ${escapeHtml(name)}"
         data-action="attachment-download"
-        data-msg-id="${escapeHtmlAttr(msg.id)}"
-        data-filename="${escapeHtmlAttr(name)}"
-        data-scope="${escapeHtmlAttr(scope)}"
-        data-mime="${escapeHtmlAttr(msg.attachment_mime || '')}"
+        data-msg-id="${escapeHtml(msg.id)}"
+        data-filename="${escapeHtml(name)}"
+        data-scope="${escapeHtml(scope)}"
+        data-mime="${escapeHtml(msg.attachment_mime || '')}"
       >${ICONS.download}</button>`;
 
   return textCardHtml({
-    cardAttrs: `id="${escapeHtmlAttr(cardId)}" data-msg-id="${escapeHtmlAttr(msg.id)}" data-scope="${escapeHtmlAttr(scope)}"`,
+    cardAttrs: `id="${escapeHtml(cardId)}" data-msg-id="${escapeHtml(msg.id)}" data-scope="${escapeHtml(scope)}"`,
     name,
     metaHtml: meta,
     bodyId: `${cardId}-body`,

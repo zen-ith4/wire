@@ -40,13 +40,18 @@ const require = createRequire(import.meta.url);
 // cannot silently make every group call below a 426.
 const { GROUP_PROTOCOL_MIN } = require(path.join(ROOT, 'middleware', 'groupProtocol.js'));
 
-// These tests only need a DM to exist, and the server only checks an envelope's shape.
+// These tests only need a DM to exist, and the server only checks a v2
+// envelope's shape (isDmV2EnvelopeShape in controllers/dm.controller.js);
+// v1 envelopes are refused outright, so the fixture must be v2-shaped.
+// The bytes are dummy shape filler, never decrypted by anything here.
 const ANY_DM_ENVELOPE = JSON.stringify({
     encryption: {
-        version: 1,
+        version: 2,
         algorithm: 'AES-GCM',
         iv: Buffer.alloc(12).toString('base64'),
         ciphertext: Buffer.from('aabbcc', 'hex').toString('base64'),
+        senderFp: Buffer.alloc(32).toString('base64'),
+        msgId: '0123456789abcdef',
     },
 });
 

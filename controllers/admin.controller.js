@@ -35,10 +35,28 @@ const { emitGroupChangesAfterUserDeletion } = require('../services/socket.servic
 const credentialAdmin = require('../services/credentialAdmin.service');
 const { auditUsernames } = require('../services/usernameAudit.service');
 const { getDb } = require('../config/database');
+const { clockStatus } = require('../utils/clock');
 
 // GET /api/admin/usernames/audit  (read-only)
 function usernameAudit(req, res) {
   return res.json(auditUsernames(getDb()));
+}
+
+// GET /api/admin/clock (read-only): raw vs effective server time and the
+// persisted last_seen anchor (roadmap 07.1, docs/CLOCK_MODEL.md).
+function clockStatusHandler(req, res) {
+  const s = clockStatus();
+  const iso = (ms) => (ms > 0 ? new Date(ms).toISOString() : null);
+  return res.json({
+    raw_ms: s.rawMs,
+    raw_iso: iso(s.rawMs),
+    effective_ms: s.effectiveMs,
+    effective_iso: iso(s.effectiveMs),
+    last_seen_ms: s.lastSeenMs,
+    last_seen_iso: iso(s.lastSeenMs),
+    behind_ms: s.behindMs,
+    ahead_ms: s.aheadMs,
+  });
 }
 
 function credentialStatus(req, res) {
@@ -609,6 +627,7 @@ module.exports = {
   usernameAudit,
   auditLog,
   credentialStatus,
+  clockStatus: clockStatusHandler,
   previewInactiveLegacy,
   closeInactiveLegacy,
   setLegacyLogin,

@@ -299,12 +299,12 @@ export function avatarHtml(userId, username, className = 'chat-avatar', showPres
   });
 
   const dotHtml = showPresence
-    ? `<span class="presence-dot${isUserOnline(userId) ? ' online' : ''}" data-presence-user="${userId}"></span>`
+    ? `<span class="presence-dot${isUserOnline(userId) ? ' online' : ''}" data-presence-user="${Number(userId)}"></span>`
     : '';
 
   return `
   <div
-    class="${className} clickable-avatar"
+    class="${escapeHtml(className)} clickable-avatar"
     id="${id}"
     data-avatar-user="${Number(userId)}"
     data-avatar-action="profile"
@@ -336,7 +336,7 @@ export function bannerHtml(userId, className = 'profile-banner') {
     applyBanner(id, userId);
   });
 
-  return `<div class="${className}" id="${id}" data-banner-user="${Number(userId)}"></div>`;
+  return `<div class="${escapeHtml(className)}" id="${id}" data-banner-user="${Number(userId)}"></div>`;
 }
 
 /**

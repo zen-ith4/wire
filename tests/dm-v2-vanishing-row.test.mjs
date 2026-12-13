@@ -161,9 +161,9 @@ function assertSafe(page, { secret, ciphertext }, label) {
 }
 async function await_text(page) { return threadText(page); }
 
-// ============================================================== A1: v1 parity
-test('A1. v1 parity: a v1 row with one flipped ciphertext byte behaves the same way', { timeout: 300000 }, async () => {
-    const spec = makeServer({ DM_E2EE_DEFAULT_MIN_VERSION: '1' });
+// ============================================================== A1: v2 parity
+test('A1. v2 parity: a v2 row with one flipped ciphertext byte behaves the same way', { timeout: 300000 }, async () => {
+    const spec = makeServer({});
     const server = await bootServer(spec);
     const sink = [];
     try {
@@ -172,14 +172,14 @@ test('A1. v1 parity: a v1 row with one flipped ciphertext byte behaves the same 
 
         await openDmUi(p.a.page, p.bid, p.bn);
         await openDmUi(p.b.page, p.aid, p.an);
-        await sendOnce(p.a.page, 'v1-good');
+        await sendOnce(p.a.page, 'v2-good');
         await new Promise((r) => setTimeout(r, 2500));
-        assert.equal(await rendered(p.b.page), 1, 'the untouched v1 row must render');
+        assert.equal(await rendered(p.b.page), 1, 'the untouched v2 row must render');
 
         // Flip ONE byte of the stored ciphertext.
         const [row] = await rowsOf(p.b.page, p.aid);
         const env = JSON.parse(row.content);
-        assert.equal(env.encryption.version, 1, 'this scenario must really be v1');
+        assert.equal(env.encryption.version, 2, 'this scenario must really be v2');
         const raw = Buffer.from(env.encryption.ciphertext, 'base64');
         raw[0] ^= 0xff;
         const broken = Buffer.from(raw).toString('base64');
@@ -203,10 +203,10 @@ test('A1. v1 parity: a v1 row with one flipped ciphertext byte behaves the same 
         const text = await threadText(p.b.page);
         const con = sink.find((s) => /Failed to (process|sync)/.test(s)) || sink[0] || '(no console error)';
 
-        report({ scenario: 'A1 v1 parity', wire: 'v1', bubbles, placeholder, rows,
-            plaintext: text.includes('v1-good'), ciphertext: text.includes(env.encryption.ciphertext), console: con });
+        report({ scenario: 'A1 v2 parity', wire: 'v2', bubbles, placeholder, rows,
+            plaintext: text.includes('v2-good'), ciphertext: text.includes(env.encryption.ciphertext), console: con });
 
-        assert.ok(!text.includes('v1-good'), 'A1: PLAINTEXT reached the DOM');
+        assert.ok(!text.includes('v2-good'), 'A1: PLAINTEXT reached the DOM');
         assert.ok(!text.includes(env.encryption.ciphertext), 'A1: CIPHERTEXT reached the DOM');
     } finally {
         await closeUserBrowsers();

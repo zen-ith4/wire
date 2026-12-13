@@ -9,7 +9,7 @@
 // ============================================================
 
 import { api } from '../core/api.js';
-import { escapeHtml, escapeAttr, loadingState, formatBytes } from '../core/utils.js';
+import { escapeHtml, loadingState, formatBytes } from '../core/utils.js';
 import { registerActions } from './actions.js';
 import { avatarHtml, bannerHtml } from './avatar.js';
 import { isUserOnline, setUserOnline, setLastSeenAt, onPresenceChange, getPresenceStatusText } from '../chat/presence.js';
@@ -114,7 +114,7 @@ function renderProfileCard(profile) {
       <button class="btn btn-primary btn-sm profile-card-message-btn"
         data-action="profile-card-message"
         data-user-id="${profile.id}"
-        data-username="${escapeAttr(profile.username)}">
+        data-username="${escapeHtml(profile.username)}">
         Send Message
       </button>
     ` : ''}

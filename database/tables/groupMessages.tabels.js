@@ -10,8 +10,8 @@ CREATE TABLE IF NOT EXISTS group_messages (
   -- for the stringified envelope, not the plaintext it wraps — a
   -- JSON-wrapped, base64-encoded AES-GCM ciphertext is meaningfully
   -- larger than the plaintext that went in (see
-  -- public/js/crypto/messages/payload.js's MAX_CIPHERTEXT_LENGTH,
-  -- 64KB base64). 90000 gives headroom above that plus JSON framing
+  -- public/js/crypto/messages/dm-v2.js's DM_V2_MAX_CIPHERTEXT_LENGTH,
+  -- 64KB). 90000 gives headroom above that plus JSON framing
   -- overhead without being unbounded.
   content TEXT NOT NULL DEFAULT ''
     CHECK(length(content) <= 90000),

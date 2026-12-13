@@ -1,4 +1,5 @@
 import { api } from './api.js';
+import { escapeHtml } from './utils.js';
 
 import {
   clearAllAttachmentSecrets
@@ -2509,15 +2510,6 @@ function renderAuthCard(
 /* =========================================================
  * HTML escaping
  * ========================================================= */
-
-function escapeHtml(value) {
-  return String(value ?? '')
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#039;');
-}
 
 /* =========================================================
  * Login UI

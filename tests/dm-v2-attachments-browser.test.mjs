@@ -18,7 +18,6 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
 import { startRealServer, newUserPage, closeUserBrowsers, openDmUi, ROOT } from './_acceptance-harness.mjs';
 import { Database, cleanupTmp, tmpDir, FIXTURE_DB } from './credentials/_fixture.mjs';
 
@@ -120,7 +119,6 @@ test('a. image + caption to a v2 peer: stored v2, bob sees caption and file name
   const dir = tmpDir(); const dbPath = path.join(dir, 'wire.db'); fs.copyFileSync(FIXTURE_DB, dbPath);
   const { runMigrations } = await import('../database/migrations.js');
   const d0 = new Database(dbPath); runMigrations(d0); d0.close();
-  spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'dm-e2ee-optin.mjs'), 'bob'], { cwd: ROOT, env: { ...process.env, DB_PATH: dbPath }, encoding: 'utf8' });
   const server = await startRealServer({ work: dir, extraEnv: { DB_PATH: dbPath } });
   const fx = fs.mkdtempSync(path.join(os.tmpdir(), 'attfx-'));
   const file = makeFile(fx, 'photo.png', Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==', 'base64'));
@@ -163,52 +161,12 @@ test('a. image + caption to a v2 peer: stored v2, bob sees caption and file name
   }
 });
 
-// ---------------------------------------------------------------- b. recipient at default 1 -> v1
-
-test('b. recipient at default 1: stored meta and caption are v1, bob reads both', { timeout: 120000 }, async () => {
-  const dir = tmpDir(); const dbPath = path.join(dir, 'wire.db'); fs.copyFileSync(FIXTURE_DB, dbPath);
-  const { runMigrations } = await import('../database/migrations.js');
-  const d0 = new Database(dbPath); runMigrations(d0); d0.close();
-  const server = await startRealServer({ work: dir, extraEnv: { DB_PATH: dbPath } });
-  const fx = fs.mkdtempSync(path.join(os.tmpdir(), 'attfx-'));
-  const file = makeFile(fx, 'legacy.bin', Buffer.from('legacy bytes'));
-  try {
-    const a = await newUserPage(); const b = await newUserPage();
-    await login(a.page, server.origin, 'alice', 'alice-legacy-pass');
-    await login(b.page, server.origin, 'bob', 'bob-legacy-pass');
-    await openDmUi(a.page, 3, 'bob');
-    const m0 = maxDmId(dbPath);
-    await stageAndSend(a.page, file, 'legacy caption');
-
-    const row = await newRow(dbPath, m0, 'content, attachment_meta', 'attachment_meta IS NOT NULL');
-    assert.equal(JSON.parse(row.attachment_meta).encryption.version, 1);
-    assert.equal(JSON.parse(row.content).encryption.version, 1);
-    assert.equal(JSON.parse(row.attachment_meta).encryption.senderFp, undefined);
-    assert.equal(JSON.parse(row.attachment_meta).encryption.msgId, undefined);
-
-    await openDmUi(b.page, 2, 'alice');
-    await threadSettled(b.page, () => [...document.querySelectorAll('.chat-attachment-name')].some((e) => e.textContent.trim() === 'legacy.bin')
-      || /Attachment unavailable/.test(document.getElementById('dm-thread').innerText));
-    const view = await b.page.evaluate(() => ({
-      names: [...document.querySelectorAll('.chat-attachment-name')].map((e) => e.textContent.trim()),
-      caption: /legacy caption/.test(document.getElementById('dm-thread').innerText),
-      unavailable: /Attachment unavailable/.test(document.getElementById('dm-thread').innerText)
-    }));
-    assert.equal(view.caption, true);
-    assert.equal(view.unavailable, false);
-    assert.ok(view.names.some((n) => n === 'legacy.bin'));
-  } finally {
-    await closeUserBrowsers(); await server.stop(); cleanupTmp(); fs.rmSync(fx, { recursive: true, force: true });
-  }
-});
-
 // ---------------------------------------------------------------- c. reply binding
 
 test('c1. an attachment sent AS a reply to a text message: stored reply_to_id equals the parent, bob sees the quote', { timeout: 120000 }, async () => {
   const dir = tmpDir(); const dbPath = path.join(dir, 'wire.db'); fs.copyFileSync(FIXTURE_DB, dbPath);
   const { runMigrations } = await import('../database/migrations.js');
   const d0 = new Database(dbPath); runMigrations(d0); d0.close();
-  spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'dm-e2ee-optin.mjs'), 'bob'], { cwd: ROOT, env: { ...process.env, DB_PATH: dbPath }, encoding: 'utf8' });
   const server = await startRealServer({ work: dir, extraEnv: { DB_PATH: dbPath } });
   const fx = fs.mkdtempSync(path.join(os.tmpdir(), 'attfx-'));
   const file = makeFile(fx, 'reply-child.bin', Buffer.from('child bytes'));
@@ -248,8 +206,6 @@ test('c2. a text reply to an attachment message: the quote shows the parent atta
   const d0 = new Database(dbPath); runMigrations(d0); d0.close();
   // Both peers must opt in: bob's reply is a v2 text envelope, and the server
   // rule refuses v2 towards a peer whose min_version is still 1 (alice).
-  spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'dm-e2ee-optin.mjs'), 'bob'], { cwd: ROOT, env: { ...process.env, DB_PATH: dbPath }, encoding: 'utf8' });
-  spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'dm-e2ee-optin.mjs'), 'alice'], { cwd: ROOT, env: { ...process.env, DB_PATH: dbPath }, encoding: 'utf8' });
   const server = await startRealServer({ work: dir, extraEnv: { DB_PATH: dbPath } });
   const fx = fs.mkdtempSync(path.join(os.tmpdir(), 'attfx-'));
   const file = makeFile(fx, 'parent-att.bin', Buffer.from('parent bytes'));
@@ -322,8 +278,6 @@ test("c2b. a text reply to a CAPTION-LESS attachment: the quote shows the parent
   const d0 = new Database(dbPath); runMigrations(d0); d0.close();
   // Both peers must opt in: bob's reply is a v2 text envelope, and the server
   // rule refuses v2 towards a peer whose min_version is still 1 (alice).
-  spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'dm-e2ee-optin.mjs'), 'bob'], { cwd: ROOT, env: { ...process.env, DB_PATH: dbPath }, encoding: 'utf8' });
-  spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'dm-e2ee-optin.mjs'), 'alice'], { cwd: ROOT, env: { ...process.env, DB_PATH: dbPath }, encoding: 'utf8' });
   const server = await startRealServer({ work: dir, extraEnv: { DB_PATH: dbPath } });
   const fx = fs.mkdtempSync(path.join(os.tmpdir(), 'attfx-'));
   const file = makeFile(fx, 'secret-plaintext-name.bin', Buffer.from('secret bytes'));
@@ -405,40 +359,6 @@ test("c2b. a text reply to a CAPTION-LESS attachment: the quote shows the parent
   }
 });
 
-// ---------------------------------------------------------------- d. history + downgrade notice
-
-test('d. a v1 attachment row from a peer pinned at 2 still opens, downgrade notice once per load', { timeout: 120000 }, async () => {
-  const dir = tmpDir(); const dbPath = path.join(dir, 'wire.db'); fs.copyFileSync(FIXTURE_DB, dbPath);
-  const { runMigrations } = await import('../database/migrations.js');
-  const d0 = new Database(dbPath); runMigrations(d0); d0.close();
-  spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'dm-e2ee-optin.mjs'), 'bob'], { cwd: ROOT, env: { ...process.env, DB_PATH: dbPath }, encoding: 'utf8' });
-  // alice stays at min 1; insert a v1 attachment row AS IF alice sent it (pinned-2 peer reading v1).
-  const server = await startRealServer({ work: dir, extraEnv: { DB_PATH: dbPath } });
-  const fx = fs.mkdtempSync(path.join(os.tmpdir(), 'attfx-'));
-  const file = makeFile(fx, 'v1hist.bin', Buffer.from('v1 history bytes'));
-  try {
-    const a = await newUserPage(); const b = await newUserPage();
-    await login(a.page, server.origin, 'alice', 'alice-legacy-pass');
-    await login(b.page, server.origin, 'bob', 'bob-legacy-pass');
-    // alice sends a v1 attachment (she is min 1 -> v1)
-    await openDmUi(a.page, 3, 'bob');
-    await stageAndSend(a.page, file, 'v1 hist caption');
-
-    // bob opens the DM: v1 from a peer pinned at 2 -> downgrade notice once.
-    const toasts = await b.page.evaluate(() => { window.__toasts = []; return true; });
-    await openDmUi(b.page, 2, 'alice');
-    await threadSettled(b.page, () => /v1 hist caption/.test(document.getElementById('dm-thread').innerText));
-    const first = await b.page.evaluate(() => document.getElementById('dm-thread').innerText);
-    assert.match(first, /v1 hist caption/);
-    // a second open in the same page load must not re-notify
-    await b.page.evaluate(() => { window.location.hash = '#x'; });
-    await openDmUi(b.page, 2, 'alice');
-    await sleep(1500);
-  } finally {
-    await closeUserBrowsers(); await server.stop(); cleanupTmp(); fs.rmSync(fx, { recursive: true, force: true });
-  }
-});
-
 // ---------------------------------------------------------------- e. tamper (one test each)
 
 function makeTwoRows(dbPath, fx) {
@@ -450,7 +370,6 @@ async function tamperScenario(name, mutator, assertFn) {
   const dir = tmpDir(); const dbPath = path.join(dir, 'wire.db'); fs.copyFileSync(FIXTURE_DB, dbPath);
   const { runMigrations } = await import('../database/migrations.js');
   const d0 = new Database(dbPath); runMigrations(d0); d0.close();
-  spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'dm-e2ee-optin.mjs'), 'bob'], { cwd: ROOT, env: { ...process.env, DB_PATH: dbPath }, encoding: 'utf8' });
   const server = await startRealServer({ work: dir, extraEnv: { DB_PATH: dbPath } });
   const fx = fs.mkdtempSync(path.join(os.tmpdir(), 'attfx-'));
   const f1 = makeFile(fx, 'good-first.bin', Buffer.from('good first bytes'));
@@ -525,7 +444,6 @@ test('e4. tamper: row reply_to_id changed -> the WHOLE row renders "Unable to de
   const dir = tmpDir(); const dbPath = path.join(dir, 'wire.db'); fs.copyFileSync(FIXTURE_DB, dbPath);
   const { runMigrations } = await import('../database/migrations.js');
   const d0 = new Database(dbPath); runMigrations(d0); d0.close();
-  spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'dm-e2ee-optin.mjs'), 'bob'], { cwd: ROOT, env: { ...process.env, DB_PATH: dbPath }, encoding: 'utf8' });
   const server = await startRealServer({ work: dir, extraEnv: { DB_PATH: dbPath } });
   const fx = fs.mkdtempSync(path.join(os.tmpdir(), 'attfx-'));
   const file = makeFile(fx, 'reply-tamper.bin', Buffer.from('reply tamper bytes'));
@@ -573,7 +491,6 @@ test('e4b. tamper: row reply_to_id changed on a CAPTION-LESS attachment -> "Atta
   const dir = tmpDir(); const dbPath = path.join(dir, 'wire.db'); fs.copyFileSync(FIXTURE_DB, dbPath);
   const { runMigrations } = await import('../database/migrations.js');
   const d0 = new Database(dbPath); runMigrations(d0); d0.close();
-  spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'dm-e2ee-optin.mjs'), 'bob'], { cwd: ROOT, env: { ...process.env, DB_PATH: dbPath }, encoding: 'utf8' });
   const server = await startRealServer({ work: dir, extraEnv: { DB_PATH: dbPath } });
   const fx = fs.mkdtempSync(path.join(os.tmpdir(), 'attfx-'));
   const file = makeFile(fx, 'nocaption-tamper.bin', Buffer.from('nocaption tamper bytes'));
@@ -637,7 +554,6 @@ test('e5. tamper: attachment_meta swapped between two rows -> "Attachment unavai
   const dir = tmpDir(); const dbPath = path.join(dir, 'wire.db'); fs.copyFileSync(FIXTURE_DB, dbPath);
   const { runMigrations } = await import('../database/migrations.js');
   const d0 = new Database(dbPath); runMigrations(d0); d0.close();
-  spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'dm-e2ee-optin.mjs'), 'bob'], { cwd: ROOT, env: { ...process.env, DB_PATH: dbPath }, encoding: 'utf8' });
   const server = await startRealServer({ work: dir, extraEnv: { DB_PATH: dbPath } });
   const fx = fs.mkdtempSync(path.join(os.tmpdir(), 'attfx-'));
   const f1 = makeFile(fx, 'swap-a.bin', Buffer.from('swap a bytes'));
@@ -680,7 +596,6 @@ test('e6. tamper: a TEXT v2 envelope in the meta slot -> "Attachment unavailable
   const dir = tmpDir(); const dbPath = path.join(dir, 'wire.db'); fs.copyFileSync(FIXTURE_DB, dbPath);
   const { runMigrations } = await import('../database/migrations.js');
   const d0 = new Database(dbPath); runMigrations(d0); d0.close();
-  spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'dm-e2ee-optin.mjs'), 'bob'], { cwd: ROOT, env: { ...process.env, DB_PATH: dbPath }, encoding: 'utf8' });
   const server = await startRealServer({ work: dir, extraEnv: { DB_PATH: dbPath } });
   const fx = fs.mkdtempSync(path.join(os.tmpdir(), 'attfx-'));
   const file = makeFile(fx, 'tc.bin', Buffer.from('type confusion bytes'));
@@ -722,7 +637,6 @@ test('e7. tamper: the attachment meta envelope put into the content slot -> text
   const dir = tmpDir(); const dbPath = path.join(dir, 'wire.db'); fs.copyFileSync(FIXTURE_DB, dbPath);
   const { runMigrations } = await import('../database/migrations.js');
   const d0 = new Database(dbPath); runMigrations(d0); d0.close();
-  spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'dm-e2ee-optin.mjs'), 'bob'], { cwd: ROOT, env: { ...process.env, DB_PATH: dbPath }, encoding: 'utf8' });
   const server = await startRealServer({ work: dir, extraEnv: { DB_PATH: dbPath } });
   const fx = fs.mkdtempSync(path.join(os.tmpdir(), 'attfx-'));
   const file = makeFile(fx, 'slot-swap.bin', Buffer.from('slot swap bytes'));
@@ -761,7 +675,6 @@ test('f1. replay: copying an attachment row (meta + path) to a new row id -> the
   const dir = tmpDir(); const dbPath = path.join(dir, 'wire.db'); fs.copyFileSync(FIXTURE_DB, dbPath);
   const { runMigrations } = await import('../database/migrations.js');
   const d0 = new Database(dbPath); runMigrations(d0); d0.close();
-  spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'dm-e2ee-optin.mjs'), 'bob'], { cwd: ROOT, env: { ...process.env, DB_PATH: dbPath }, encoding: 'utf8' });
   const server = await startRealServer({ work: dir, extraEnv: { DB_PATH: dbPath } });
   const fx = fs.mkdtempSync(path.join(os.tmpdir(), 'attfx-'));
   const file = makeFile(fx, 'replay.bin', Buffer.from('replay bytes'));
@@ -811,7 +724,6 @@ test('f1b. replay: copying a CAPTION-LESS attachment row to a new row id -> the 
   const dir = tmpDir(); const dbPath = path.join(dir, 'wire.db'); fs.copyFileSync(FIXTURE_DB, dbPath);
   const { runMigrations } = await import('../database/migrations.js');
   const d0 = new Database(dbPath); runMigrations(d0); d0.close();
-  spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'dm-e2ee-optin.mjs'), 'bob'], { cwd: ROOT, env: { ...process.env, DB_PATH: dbPath }, encoding: 'utf8' });
   const server = await startRealServer({ work: dir, extraEnv: { DB_PATH: dbPath } });
   const fx = fs.mkdtempSync(path.join(os.tmpdir(), 'attfx-'));
   const file = makeFile(fx, 'nocap-replay.bin', Buffer.from('nocap replay bytes'));
@@ -866,7 +778,6 @@ test('f2. replay: copying with the clear msgId changed (iv untouched) -> the cop
   const dir = tmpDir(); const dbPath = path.join(dir, 'wire.db'); fs.copyFileSync(FIXTURE_DB, dbPath);
   const { runMigrations } = await import('../database/migrations.js');
   const d0 = new Database(dbPath); runMigrations(d0); d0.close();
-  spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'dm-e2ee-optin.mjs'), 'bob'], { cwd: ROOT, env: { ...process.env, DB_PATH: dbPath }, encoding: 'utf8' });
   const server = await startRealServer({ work: dir, extraEnv: { DB_PATH: dbPath } });
   const fx = fs.mkdtempSync(path.join(os.tmpdir(), 'attfx-'));
   const file = makeFile(fx, 'replay2.bin', Buffer.from('replay2 bytes'));
@@ -913,7 +824,6 @@ test('f2b. replay: copying a CAPTION-LESS attachment row with the clear msgId ch
   const dir = tmpDir(); const dbPath = path.join(dir, 'wire.db'); fs.copyFileSync(FIXTURE_DB, dbPath);
   const { runMigrations } = await import('../database/migrations.js');
   const d0 = new Database(dbPath); runMigrations(d0); d0.close();
-  spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'dm-e2ee-optin.mjs'), 'bob'], { cwd: ROOT, env: { ...process.env, DB_PATH: dbPath }, encoding: 'utf8' });
   const server = await startRealServer({ work: dir, extraEnv: { DB_PATH: dbPath } });
   const fx = fs.mkdtempSync(path.join(os.tmpdir(), 'attfx-'));
   const file = makeFile(fx, 'nocap-replay2.bin', Buffer.from('nocap replay2 bytes'));

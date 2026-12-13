@@ -115,15 +115,16 @@ WHERE name IN ('attachment_path', 'attachment_iv', 'is_voice_message', 'reply_to
 
 SELECT name, type, "notnull", dflt_value
 FROM pragma_table_info('users')
-WHERE name IN ('is_active', 'must_change_password', 'dm_e2ee_min_version',
+WHERE name IN ('is_active', 'must_change_password',
                'legacy_login_closed', 'legacy_login_closed_at');
 ```
 
-Expected: every row listed (5 columns for `users`, 5 for `direct_messages`,
+Expected: every row listed (4 columns for `users`, 5 for `direct_messages`,
 4 for `group_messages`). A missing row means production is behind `github/main`
-and must be updated **before** this deploy; the trigger-based ratchet in
-`database/migrations.js` runs at boot and would not be able to add a column the
-code reads.
+and must be updated **before** this deploy; migrations in
+`database/migrations.js` run at boot and would not be able to add a column the
+code reads. (Roadmap 05 commit 2 drops `users.dm_e2ee_min_version` at boot;
+its absence after that deploy is expected.)
 
 ## 6. Filesystem checks (not SQL — run on the server host)
 
@@ -145,3 +146,68 @@ ls -l "$APK_PATH" 2>/dev/null || ls -l "$(dirname "$APK_PATH")/app-debug.apk"
    nothing), and §2 must still be 0 for group attachments with the flag off.
 3. §4's deactivated user, using their old token, must now get `401` on a media
    URL. That is a live test, not SQL — the exact `curl` is in the runbook.
+
+## 8. Data at rest: deleted rows, the WAL, and the migration backup
+
+`config/database.js` sets `secure_delete = ON` on every connection it opens
+(`initDatabase`). SQLite then overwrites deleted and updated content with zeros
+in the database pages instead of leaving the old bytes in free space.
+
+What was measured (same sequence in both modes; temporary WAL database, one row
+holding a unique 48-character marker plus 8 KiB of padding):
+
+| Observation | `secure_delete = ON` | `secure_delete = OFF` |
+| --- | --- | --- |
+| after `DELETE`, connection open | marker in the main `.db` file (pre-delete page, not yet checkpointed); **not** in `-wal` | marker in the main `.db` file **and** in `-wal` |
+| after `wal_checkpoint(TRUNCATE)` | marker **not found** in any file | marker still in the main `.db` file |
+| after `close()` | marker **not found** in any file | marker still in the main `.db` file |
+
+The row is pinned by
+`tests/database/secure-delete-wal.test.mjs` — test `secure_delete ON scrubs the deleted row after checkpoint; the OFF control still finds it`
+(and `config/database.js` — symbol `initDatabase`). The OFF run is the control:
+if it stops finding the marker anywhere, the test fails as INCONCLUSIVE rather
+than passing.
+
+**This is not whole-disk erasure.** `secure_delete` only scrubs pages in the
+main database file. The following can still retain the bytes and are not
+covered by that pragma:
+
+- **WAL**: the `-wal` file is written before a checkpoint, and old frames can
+  survive until SQLite truncates/overwrites them. The test's TRUNCATE checkpoint
+  is what makes the ON column clean; an unclean shutdown leaves the WAL in place.
+- **Backups**: `database/backup.js` writes **unencrypted** `VACUUM INTO` copies
+  before one-way schema upgrades: `<db>.pre-f12.<UTC timestamp>` before the
+  first credential-schema upgrade (`backupBeforeCredentialMigration`), and
+  `<db>.pre-dm-min-version-drop.<UTC timestamp>` before the DM floor column is
+  dropped (`backupBeforeDmMinVersionDrop`). Each contains whatever the live
+  database holds, including legacy plaintext message rows, password hashes and
+  metadata. Immediately after creation the code restricts each backup to mode
+  `0600` on POSIX: the `VACUUM INTO` runs under a temporary
+  `process.umask(0o077)` (restored in a finally block) so the file is created
+  owner-only, with an `fs.chmodSync(target, 0o600)` afterwards as a fallback
+  (best effort, skipped on Windows) — pinned by
+  `tests/database/backup-permissions.test.mjs` — test `backup file is never wider than 0600, even with the chmod fallback disabled`.
+  `0600` limits who can read the copy; the file is still **not encrypted**, so
+  anyone who can read it as the owner (or root) has the whole database. The
+  pre-dm-min-version-drop backup is taken only in a boot where the column
+  drop will actually run (column present and unreferenced, the same scan the
+  migration uses): a boot where the drop is skipped because another object
+  references the column takes no backup at all.
+- **Snapshots / volume copies**: filesystem or hypervisor snapshots taken before
+  the delete keep the old file bytes.
+- **Filesystem journal** and **SSD wear leveling**: the filesystem may retain old
+  blocks in its journal, and the drive's controller may keep remapped copies of
+  overwritten blocks. No application-level pragma can reach those.
+
+**Baseline assumption: full-disk encryption** (LUKS, FileVault, BitLocker or the
+host's equivalent) for the volume that holds `DB_PATH`, the WAL and the backup
+files. `secure_delete` reduces what remains inside the database file; it does not
+replace encryption at rest.
+
+**Backup retention: `OWNER TO DECIDE: ___` days.** Nothing in this tree deletes
+`<db>.pre-f12.*` or `<db>.pre-dm-min-version-drop.*` automatically, and it must
+not start to: the copies are the only rollback points for those one-way
+migrations. The owner should decide a retention window, then remove old copies
+manually (or with an explicitly reviewed operator script) only after the
+migration has been stable for that window. Do not add automatic deletion as
+part of this change.

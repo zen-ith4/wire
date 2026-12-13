@@ -10,24 +10,13 @@ const {
 
 const isProduction = process.env.NODE_ENV === 'production';
 
-// DM E2EE: default floor for NEWLY REGISTERED accounts (docs/archive/e2ee-dm-hardening.md 5.1).
-// Read in ONE place. Unset -> 2. Exactly "1"/"2" accepted. Anything else is fatal.
-function getDmE2eeDefaultMinVersion() {
-  const raw = process.env.DM_E2EE_DEFAULT_MIN_VERSION;
-  if (raw === undefined) {
-    return 2;
-  }
-  if (raw === '1') {
-    return 1;
-  }
-  if (raw === '2') {
-    return 2;
-  }
-  console.error(
-    '❌ FATAL: DM_E2EE_DEFAULT_MIN_VERSION must be unset, "1", or "2" ' +
-      '(got ' + JSON.stringify(raw) + ').'
-  );
-  process.exit(1);
+// Roadmap 05 commit 2: DM_E2EE_DEFAULT_MIN_VERSION used to default the
+// per-account DM version floor (users.dm_e2ee_min_version). The floor is
+// gone — every client speaks v2 and the server refuses v1 — so the
+// variable is obsolete. An environment that still sets it must NOT fail
+// startup: log one line and ignore it.
+if (process.env.DM_E2EE_DEFAULT_MIN_VERSION !== undefined) {
+  console.warn('[config] DM_E2EE_DEFAULT_MIN_VERSION is obsolete and ignored (the DM version floor was removed)');
 }
 
 // Example secrets that shipped in .env.example are defined in
@@ -88,6 +77,41 @@ function checkEmailVerificationSecret() {
 
 checkEmailVerificationSecret();
 
+// KDF_FAKE_SALT_SECRET keys the fake salts served for unknown/inactive
+// usernames (utils/credentials.js fakeKdfSalt). Unlike JWT_SECRET it has NO
+// fallback and NO development random value, in either mode: a missing,
+// placeholder, example or too-short value is fatal, and so is a value equal
+// to JWT_SECRET (the two secrets must be independent — see
+// docs/FAKE_SALT_SECRET_DESIGN.md). The minimum is the shared
+// MIN_SECRET_LENGTH (32 chars, secretProblem in utils/envSecrets.js), the
+// same floor as the other application secrets; generated values are 64 hex
+// chars. The only allowance is the first-run window
+// (isFirstRunSetupInProgress), where the pre-flight generates the value into
+// process.env/.env before this module loads in the normal server flow;
+// anywhere else, fatal is the point — a random per-process value would make
+// fake salts change on every restart, recreating the rotation oracle.
+// This secret must not be rotated.
+function getKdfFakeSaltSecret() {
+  const secret = process.env.KDF_FAKE_SALT_SECRET;
+
+  if (isFirstRunSetupInProgress()) {
+    return secret || '';
+  }
+
+  const problem = secretProblem(secret);
+  if (problem) {
+    fatal(`KDF_FAKE_SALT_SECRET is unsafe: ${problem}.`);
+  }
+
+  if (secret === process.env.JWT_SECRET && process.env.JWT_SECRET) {
+    fatal('KDF_FAKE_SALT_SECRET must be independent of JWT_SECRET (they must not be equal).');
+  }
+
+  return secret;
+}
+
+checkEmailVerificationSecret();
+
 // Validate that the value is a finite positive number; otherwise use the default.
 function parseMaxMB(envName, def) {
   const n = Number(process.env[envName]);
@@ -121,8 +145,7 @@ const constants = {
 
   JWT_SECRET: getJwtSecret(),
 
-  // Default DM E2EE floor for new accounts (docs/archive/e2ee-dm-hardening.md 5.1).
-  DM_E2EE_DEFAULT_MIN_VERSION: getDmE2eeDefaultMinVersion(),
+  KDF_FAKE_SALT_SECRET: getKdfFakeSaltSecret(),
 
   // ======================================================
   // WireGuard

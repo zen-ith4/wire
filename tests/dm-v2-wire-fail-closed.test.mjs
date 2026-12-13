@@ -102,7 +102,6 @@ mock.module(new URL('./js/crypto/keys/peer-keys.js', PUBLIC).href, {
     namedExports: {
         getPeerPublicKeyBase64: async () => Buffer.alloc(32, 0xcd).toString('base64'),
         getPeerKeyCandidates: async () => ({ current: Buffer.alloc(32, 0xcd).toString('base64'), history: [] }),
-        getPeerDmMinVersion: async () => 2,
     },
 });
 

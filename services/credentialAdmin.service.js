@@ -9,6 +9,7 @@
 // must be confirmed with the exact number the admin was shown (confirm_count).
 
 const { getDb } = require('../config/database');
+const { effectiveNowMs, effectiveSqlTimestamp, effectiveSqlTimestampForMs } = require('../utils/clock');
 
 const DEFAULT_INACTIVE_DAYS = 90;
 const MAX_INACTIVE_DAYS = 3650;
@@ -25,15 +26,21 @@ function normalizeDays(days) {
   return n;
 }
 
-// SQLite datetime('now', '-N days') formatted like CURRENT_TIMESTAMP columns.
+// Eligibility cutoff as a BOUND effective-clock timestamp (roadmap 07.1):
+// formatted like the stored SQL timestamps, but computed from the effective
+// clock in JS — never SQLite's datetime('now'), which reads the raw OS clock.
 const CANDIDATE_WHERE = `
   auth_scheme = 1
   AND legacy_login_closed = 0
   AND is_active = 1
   AND is_admin = 0
   AND id != ?
-  AND COALESCE(legacy_last_login_at, created_at) < datetime('now', ?)
+  AND COALESCE(legacy_last_login_at, created_at) < ?
 `;
+
+function inactiveCutoffSql(days) {
+  return effectiveSqlTimestampForMs(effectiveNowMs() - days * 24 * 60 * 60 * 1000);
+}
 
 function listCredentialStatus() {
   const db = getDb();
@@ -79,7 +86,7 @@ function inactiveLegacyCandidates(days, excludeUserId) {
     FROM users
     WHERE ${CANDIDATE_WHERE}
     ORDER BY username
-  `).all(excludeUserId ?? 0, `-${d} days`);
+  `).all(excludeUserId ?? 0, inactiveCutoffSql(d));
 
   return { days: d, count: users.length, users };
 }
@@ -104,8 +111,8 @@ function setLegacyLoginClosed(userId, closed) {
   db.transaction(() => {
     if (closed) {
       db.prepare(`
-        UPDATE users SET legacy_login_closed = 1, legacy_login_closed_at = CURRENT_TIMESTAMP WHERE id = ?
-      `).run(userId);
+        UPDATE users SET legacy_login_closed = 1, legacy_login_closed_at = ? WHERE id = ?
+      `).run(effectiveSqlTimestamp(), userId);
 
       // an outstanding migration ticket belongs to the login being closed
       db.prepare('DELETE FROM auth_migration_tickets WHERE user_id = ?').run(userId);
@@ -126,7 +133,7 @@ function closeInactiveLegacy(days, confirmCount, excludeUserId) {
   return db.transaction(() => {
     const ids = db.prepare(`
       SELECT id FROM users WHERE ${CANDIDATE_WHERE}
-    `).all(excludeUserId ?? 0, `-${d} days`).map((r) => r.id);
+    `).all(excludeUserId ?? 0, inactiveCutoffSql(d)).map((r) => r.id);
 
     if (!Number.isInteger(confirmCount) || confirmCount !== ids.length) {
       const e = new Error(`The number of affected accounts is ${ids.length}, not ${confirmCount}. Review the preview and confirm again.`);
@@ -136,14 +143,14 @@ function closeInactiveLegacy(days, confirmCount, excludeUserId) {
     }
 
     const close = db.prepare(`
-      UPDATE users SET legacy_login_closed = 1, legacy_login_closed_at = CURRENT_TIMESTAMP
+      UPDATE users SET legacy_login_closed = 1, legacy_login_closed_at = ?
       WHERE id = ? AND auth_scheme = 1 AND legacy_login_closed = 0
     `);
     const dropTicket = db.prepare('DELETE FROM auth_migration_tickets WHERE user_id = ?');
 
     let closed = 0;
     for (const id of ids) {
-      closed += close.run(id).changes;
+      closed += close.run(effectiveSqlTimestamp(), id).changes;
       dropTicket.run(id);
     }
 

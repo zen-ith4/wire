@@ -30,7 +30,7 @@ const CONFIG = {
 
 const SECRET_LINE = (key, value) => new RegExp(`^${key}=${value}$`, 'm');
 const HEX64 = '[0-9a-f]{64}';
-const SECRET_KEYS = ['JWT_SECRET', 'EMAIL_VERIFICATION_SECRET'];
+const SECRET_KEYS = ['JWT_SECRET', 'EMAIL_VERIFICATION_SECRET', 'KDF_FAKE_SALT_SECRET'];
 
 // The test runner itself is started with tests/test.env, which sets
 // JWT_SECRET. updateEnvFile() deliberately reuses a usable process.env value

@@ -14,9 +14,8 @@
 import { api } from '../core/api.js';
 import { claimRender } from '../core/view-session.js';
 import { resolveServerUrl } from '../core/server.js';
-import { esc } from './html.js';
 import { ICONS, fileIcon } from '../icons.js';
-import { formatBytes, formatDate } from '../core/utils.js';
+import { escapeHtml, formatBytes, formatDate } from '../core/utils.js';
 import { openViewer } from './viewer.js';
 import { downloadFromSource, shareLinkSource } from './download.js';
 import { describeType, tileKind } from './kinds.js';
@@ -115,9 +114,9 @@ export async function renderSharedFile(params = {}) {
         <div class="files-tile files-tile--${tileKind(name, 'file')} files-tile--xl" aria-hidden="true">
           ${fileIcon(name, 'file')}
         </div>
-        <h1 class="sv-title" title="${esc(name)}">${esc(name)}</h1>
-        <p class="sv-meta">${esc(meta)}</p>
-        <p class="sv-from">Shared by <strong>${esc(info.shared_by)}</strong> · ${esc(expires)}</p>
+        <h1 class="sv-title" title="${escapeHtml(name)}">${escapeHtml(name)}</h1>
+        <p class="sv-meta">${escapeHtml(meta)}</p>
+        <p class="sv-from">Shared by <strong>${escapeHtml(info.shared_by)}</strong> · ${escapeHtml(expires)}</p>
         <div class="sv-actions">
           ${kind ? `<button type="button" class="btn btn-primary sv-btn" data-act="preview">${ICONS.eye}<span>${kind === 'image' ? 'View' : 'Play'}</span></button>` : ''}
           <button type="button" class="btn ${kind ? '' : 'btn-primary'} sv-btn" data-act="download">${ICONS.download}<span>Download</span></button>

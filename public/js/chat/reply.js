@@ -9,7 +9,7 @@
 // instead of being duplicated in chat.js and dm.js.
 // ============================================================
 
-import { escapeHtml, escapeHtmlAttr, showToast } from '../core/utils.js';
+import { escapeHtml, showToast } from '../core/utils.js';
 
 const MESSAGES_CONTAINER_ID = {
   chat: 'chat-messages',
@@ -64,7 +64,7 @@ export function buildReplyQuoteHtml(msg, scope) {
   );
 
   return `
-    <div class="reply-quote" data-action="scroll-to-replied" data-scope="${escapeHtmlAttr(scope)}" data-msg-id="${Number(r.id)}">
+    <div class="reply-quote" data-action="scroll-to-replied" data-scope="${escapeHtml(scope)}" data-msg-id="${Number(r.id)}">
       <div class="reply-quote-bar"></div>
       <div class="reply-quote-body">
         <div class="reply-quote-name">${escapeHtml(r.username)}</div>

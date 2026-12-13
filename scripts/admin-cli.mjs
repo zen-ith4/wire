@@ -30,6 +30,7 @@ const { hashPassword } = require('../utils/password');
 const { validateNewFolderPath } = require('../utils/folderPolicy');
 const { recordAdminAction } = require('../services/adminAudit.service');
 const userService = require('../services/user.service');
+const { clockStatus, loadLastSeen, resetLastSeenInDb } = require('../utils/clock');
 const fileService = require('../services/file.service');
 
 const MIN_PASSWORD_LENGTH = 12;
@@ -283,6 +284,41 @@ function cmdAddFolder(folderPath, displayName) {
   console.log(`Shared "${checked.realPath}" as "${name}".`);
 }
 
+function cmdClockStatus() {
+  const s = clockStatus();
+  const iso = (ms) => (ms > 0 ? new Date(ms).toISOString() : '(none)');
+  console.log(`raw: ${iso(s.rawMs)} (${s.rawMs})`);
+  console.log(`effective: ${iso(s.effectiveMs)} (${s.effectiveMs})`);
+  console.log(`last_seen: ${iso(s.lastSeenMs)} (${s.lastSeenMs})`);
+  console.log(`behind_by_ms: ${s.behindMs}`);
+  console.log(`ahead_by_ms: ${s.aheadMs}`);
+}
+
+function cmdClockResetLastSeen(flags) {
+  if (flags.yes !== true) {
+    fail('clock reset-last-seen needs --yes (it moves last_seen, possibly backwards).');
+  }
+  const to = flags.to;
+  if (typeof to !== 'string' || !to) {
+    fail('clock reset-last-seen needs --to <iso|now>.');
+  }
+  const toMs = to === 'now' ? Date.now() : Date.parse(to);
+  if (!Number.isFinite(toMs) || toMs < 0) {
+    fail(`clock reset-last-seen: cannot parse --to ${JSON.stringify(to)} (expected an ISO timestamp or "now").`);
+  }
+  const db = getDb();
+  const previous = loadLastSeen(db);
+  resetLastSeenInDb(db, toMs);
+  recordAdminAction({
+    adminId: null,
+    action: 'clock_reset_last_seen',
+    targetType: 'server_clock',
+    targetId: 1,
+    details: { ...CLI_SOURCE, from_last_seen: previous, to_last_seen: Math.floor(toMs) },
+  });
+  console.log(`last_seen reset from ${previous} to ${Math.floor(toMs)} (${new Date(toMs).toISOString()}). Restart the server after fixing the OS clock if it was stuck.`);
+}
+
 async function main() {
   const { positional, flags } = parseArgs(process.argv.slice(2));
   const [command, arg] = positional;
@@ -294,7 +330,9 @@ async function main() {
   set-admin <username>
   create-user <username> --email <address>
   delete-user <username>
-  add-folder <path> [--name <display name>]`);
+  add-folder <path> [--name <display name>]
+  clock status
+  clock reset-last-seen --to <iso|now> --yes`);
     return;
   }
 
@@ -315,6 +353,10 @@ async function main() {
     case 'add-folder':
       if (!arg) fail('add-folder needs a path.');
       return cmdAddFolder(arg, typeof flags.name === 'string' ? flags.name : null);
+    case 'clock':
+      if (arg === 'status') return cmdClockStatus();
+      if (arg === 'reset-last-seen') return cmdClockResetLastSeen(flags);
+      fail('clock needs a subcommand: status | reset-last-seen --to <iso|now> --yes.');
     default:
       fail(`Unknown command "${command}". Run "npm run admin -- help".`);
   }

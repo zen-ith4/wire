@@ -18,7 +18,7 @@
 // In both, the next account must see none of the previous account's held rows
 // or its pending key question.
 
-import { test, before, after } from 'node:test';
+import { test, beforeEach, afterEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 
@@ -45,13 +45,26 @@ const Database = require('better-sqlite3');
 
 let server = null;
 
-before(async () => {
+// One fresh server per test, deliberately: the registration rate limiter
+// (middleware/rateLimiter.js registerRateLimiter) counts attempts per IP
+// per server process (5 per 15 minutes), and LOADTEST_DISABLE_RATE_LIMITS
+// does not exempt it. Each K4 variant registers alice+carol+dave (3), so
+// sharing one server across the file made the 6th registration
+// (k4ii-dave) fail with 429 before K4(ii)'s assertions could run again.
+// A fresh server per test keeps each variant at 3 registrations, under
+// the limit, with the limiter itself unchanged.
+beforeEach(async () => {
   server = await startRealServer({ csp: 'true' });
+});
+
+afterEach(async () => {
+  await closeUserBrowsers();
+  if (server) await server.stop().catch(() => {});
+  server = null;
 });
 
 after(async () => {
   await closeUserBrowsers();
-  if (server) await server.stop().catch(() => {});
 });
 
 // ------------------------------------------------------------------ reading

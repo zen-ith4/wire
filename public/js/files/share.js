@@ -17,9 +17,8 @@
 // ============================================================
 
 import { api } from '../core/api.js';
-import { esc } from './html.js';
 import { ICONS } from '../icons.js';
-import { showToast } from '../core/utils.js';
+import { escapeHtml, showToast } from '../core/utils.js';
 import { showConfirm } from '../ui/confirm.js';
 import { openDialog } from './dialog.js';
 
@@ -75,7 +74,7 @@ export async function deleteShareFolder(id, name) {
 // ---------------------------------------------------------------
 
 function initialOf(name) {
-  return esc(String(name || '?').charAt(0).toUpperCase());
+  return escapeHtml(String(name || '?').charAt(0).toUpperCase());
 }
 
 /**
@@ -104,7 +103,7 @@ export function openShareDialog({ folderId, folderName, onChanged }) {
     <div class="fd-head">
       <div class="files-tile files-tile--folder" aria-hidden="true">${ICONS.folder}</div>
       <div class="fd-titles">
-        <h2 class="fd-title" id="fs-title">Share “${esc(folderName)}”</h2>
+        <h2 class="fd-title" id="fs-title">Share “${escapeHtml(folderName)}”</h2>
         <p class="fd-sub fs-summary">Loading…</p>
       </div>
       <button type="button" class="fd-close" aria-label="Close" data-act="close" autofocus>${ICONS.close}</button>
@@ -134,7 +133,7 @@ export function openShareDialog({ folderId, folderName, onChanged }) {
 
     const rows = access.map((a) => {
       const confirming = pendingRemove === a.user_id;
-      const name = esc(a.username);
+      const name = escapeHtml(a.username);
 
       return `
         <li class="fs-row${confirming ? ' is-confirming' : ''}" data-user="${a.user_id}">
@@ -188,7 +187,7 @@ export function openShareDialog({ folderId, folderName, onChanged }) {
             <div class="fs-field">
               <label class="fd-label" for="fs-user">Person</label>
               <select id="fs-user" class="fd-select fs-add-user">
-                ${available.map((u) => `<option value="${u.id}">${esc(u.username)}</option>`).join('')}
+                ${available.map((u) => `<option value="${u.id}">${escapeHtml(u.username)}</option>`).join('')}
               </select>
             </div>
             <div class="fs-field">
@@ -229,7 +228,7 @@ export function openShareDialog({ folderId, folderName, onChanged }) {
 
       body.innerHTML = `
         <div class="fd-error" role="alert">
-          <p>${esc(error.message || 'Couldn’t load sharing settings.')}</p>
+          <p>${escapeHtml(error.message || 'Couldn’t load sharing settings.')}</p>
           <button type="button" class="btn fd-btn" data-act="retry">Try again</button>
         </div>
       `;

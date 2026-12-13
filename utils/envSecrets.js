@@ -16,7 +16,13 @@ const path = require('path');
 
 const ENV_PATH = path.join(__dirname, '..', '.env');
 
-const SECRET_KEYS = ['JWT_SECRET', 'EMAIL_VERIFICATION_SECRET'];
+const SECRET_KEYS = ['JWT_SECRET', 'EMAIL_VERIFICATION_SECRET', 'KDF_FAKE_SALT_SECRET'];
+
+// The one key with generation behaviour beyond ensureSecretEnvLines: on a
+// completed setup whose .env predates KDF_FAKE_SALT_SECRET, prepareFirstRunSecrets
+// generates it once (see below) because config/constants.js now refuses to
+// start without it in every mode.
+const FAKE_SALT_SECRET_KEY = 'KDF_FAKE_SALT_SECRET';
 
 const PLACEHOLDER_SECRETS = new Set(['', 'CHANGE_ME']);
 
@@ -185,17 +191,84 @@ function ensureSecretEnvLines(envContent, { fallbacks = {} } = {}) {
   return { content: lines.join('\n'), values };
 }
 
+function fileUsableSecretValue(content, key) {
+  if (!content) return null;
+  const pattern = secretLinePattern(key);
+  for (const line of content.split('\n')) {
+    const match = line.match(pattern);
+    if (match) {
+      const parsed = parseEnvValue(match[1]);
+      if (isUsableSecret(parsed)) return parsed;
+    }
+  }
+  return null;
+}
+
+function logFakeSaltSecretGenerated() {
+  console.log('[secrets] KDF_FAKE_SALT_SECRET was missing; generated a new one. Fake salts changed once — this secret must not be rotated (see docs/FAKE_SALT_SECRET_DESIGN.md).');
+}
+
 // Runs in server.js BEFORE config/constants.js. On a first run
 // (SETUP_COMPLETED is not "true") it makes an existing .env contain usable
 // secrets and updates process.env to the values it just wrote, so the rest of
 // the process uses them without a restart. A missing .env is not created here:
 // the values are only needed in process.env before the checks, and the wizard
 // writes the file (reusing those values) when setup completes. On a completed
-// setup it does nothing: the existing fatal checks stay in force.
+// setup it does nothing for JWT_SECRET/EMAIL_VERIFICATION_SECRET (the
+// existing fatal checks stay in force), with ONE exception: a completed
+// deployment whose .env predates KDF_FAKE_SALT_SECRET gets one generated and
+// persisted here, because config/constants.js now refuses to start without
+// it in every mode. Only that one key's lines are touched; a missing file
+// cannot be persisted to, so the value then lives in process.env only (the
+// test-spawn case) and the same log line says so by omission.
 function prepareFirstRunSecrets({ envPath = ENV_PATH, env = process.env } = {}) {
   if (env.SETUP_COMPLETED === 'true') {
     firstRunSetupInProgress = false;
-    return { firstRun: false, changed: false, values: {} };
+
+    if (isUsableSecret(env[FAKE_SALT_SECRET_KEY])) {
+      return { firstRun: false, changed: false, values: {} };
+    }
+
+    let content = null;
+    try {
+      content = fs.readFileSync(envPath, 'utf8');
+    } catch (error) {
+      if (error.code !== 'ENOENT') {
+        throw error;
+      }
+    }
+
+    const fromFile = fileUsableSecretValue(content, FAKE_SALT_SECRET_KEY);
+    if (fromFile) {
+      env[FAKE_SALT_SECRET_KEY] = fromFile;
+      return { firstRun: false, changed: false, values: { [FAKE_SALT_SECRET_KEY]: fromFile } };
+    }
+
+    const value = crypto.randomBytes(32).toString('hex');
+    env[FAKE_SALT_SECRET_KEY] = value;
+
+    if (content !== null) {
+      const pattern = secretLinePattern(FAKE_SALT_SECRET_KEY);
+      const lines = content.split('\n');
+      const indexes = [];
+      lines.forEach((line, index) => {
+        if (line.match(pattern)) indexes.push(index);
+      });
+      if (indexes.length === 0) {
+        lines.push(`${FAKE_SALT_SECRET_KEY}=${value}`);
+      } else {
+        lines[indexes[0]] = `${FAKE_SALT_SECRET_KEY}=${value}`;
+        for (let i = indexes.length - 1; i >= 1; i--) {
+          lines.splice(indexes[i], 1);
+        }
+      }
+      // writeFileSync truncates the existing file in place: its mode (and
+      // inode) are preserved, never widened.
+      fs.writeFileSync(envPath, lines.join('\n').trim() + '\n');
+    }
+
+    logFakeSaltSecretGenerated();
+    return { firstRun: false, changed: content !== null, values: { [FAKE_SALT_SECRET_KEY]: value } };
   }
 
   firstRunSetupInProgress = true;
@@ -218,6 +291,9 @@ function prepareFirstRunSecrets({ envPath = ENV_PATH, env = process.env } = {}) 
     }
   }
 
+  const fakeSaltWasUsable = isUsableSecret(env[FAKE_SALT_SECRET_KEY])
+    || fileUsableSecretValue(content, FAKE_SALT_SECRET_KEY) !== null;
+
   const { content: next, values } = ensureSecretEnvLines(content ?? '', { fallbacks });
   let changed = false;
 
@@ -231,6 +307,10 @@ function prepareFirstRunSecrets({ envPath = ENV_PATH, env = process.env } = {}) 
     if (!isUsableSecret(env[key])) {
       env[key] = values[key];
     }
+  }
+
+  if (!fakeSaltWasUsable) {
+    logFakeSaltSecretGenerated();
   }
 
   return { firstRun: true, changed, values };
@@ -248,6 +328,7 @@ function isFirstRunSetupInProgress() {
 
 module.exports = {
   SECRET_KEYS,
+  FAKE_SALT_SECRET_KEY,
   ENV_PATH,
   MIN_SECRET_LENGTH,
   isPlaceholderSecret,

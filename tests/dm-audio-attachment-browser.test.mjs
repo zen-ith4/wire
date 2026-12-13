@@ -50,6 +50,9 @@ import {
   wavBytes,
   mp3Bytes,
   recordInPage,
+  probeAacSupport,
+  shouldIncludeAacFixture,
+  AAC_MIME_TYPE,
   writeTempFile,
   tempDir,
   stubMicrophone,
@@ -134,11 +137,17 @@ test('audio attachments play in the app across formats: ready state, play, pause
 
   const dir = tempDir('wire-audio-');
   cleanup.push(dir);
+  // AAC capability gate (owner decision, PR #11 item 7 option b): probe the
+  // page's MediaRecorder once. Only the m4a fixture (and its assertions,
+  // which run by looping over `fixtures`) is skipped when unsupported; the
+  // wav/mp3/webm parts always run for real.
+  const includeAac = shouldIncludeAacFixture(await probeAacSupport(A.page));
+  if (!includeAac) console.log('SKIPPED: AAC unsupported in this Chromium (m4a fixture)');
   const fixtures = [
     { name: 'tone.wav', bytes: wavBytes({ seconds: 1.5 }), seconds: 1.5 },
     { name: 'silence.mp3', bytes: mp3Bytes({ frames: 50 }), seconds: 1.306 },
     { name: 'clip.weba', bytes: await recordInPage(A.page, 'audio/webm;codecs=opus', 1600), seconds: 1.6 },
-    { name: 'clip.m4a', bytes: await recordInPage(A.page, 'audio/mp4;codecs=mp4a.40.2', 1600), seconds: 1.6 },
+    ...(includeAac ? [{ name: 'clip.m4a', bytes: await recordInPage(A.page, AAC_MIME_TYPE, 1600), seconds: 1.6 }] : []),
   ];
 
   await openDmUi(A.page, bob.id, 'au-bob');
@@ -248,11 +257,15 @@ test('every audio attachment and a voice message have a working download: origin
   const downloads = tempDir('wire-downloads-');
   cleanup.push(dir, downloads);
 
+  // Same AAC capability gate as the playback test above: probe once, skip
+  // only the m4a fixture (and its download assertions) when unsupported.
+  const includeAac = shouldIncludeAacFixture(await probeAacSupport(A.page));
+  if (!includeAac) console.log('SKIPPED: AAC unsupported in this Chromium (m4a fixture)');
   const fixtures = [
     { name: 'tone.wav', bytes: wavBytes({ seconds: 1.2 }) },
     { name: 'silence.mp3', bytes: mp3Bytes({ frames: 40 }) },
     { name: 'clip.weba', bytes: await recordInPage(A.page, 'audio/webm;codecs=opus', 1000) },
-    { name: 'clip.m4a', bytes: await recordInPage(A.page, 'audio/mp4;codecs=mp4a.40.2', 1000) },
+    ...(includeAac ? [{ name: 'clip.m4a', bytes: await recordInPage(A.page, AAC_MIME_TYPE, 1000) }] : []),
   ];
 
   await openDmUi(A.page, bob.id, 'dl-bob');

@@ -1,5 +1,5 @@
 const { getDb } = require('../config/database');
-const constants = require('../config/constants');
+const { effectiveSqlTimestamp } = require('../utils/clock');
 
 const {
   hashPassword,
@@ -178,8 +178,8 @@ async function authenticateUser(username, credentials) {
 
   if (isLegacy) {
     db.prepare(
-      'UPDATE users SET legacy_last_login_at = CURRENT_TIMESTAMP WHERE id = ?'
-    ).run(user.id);
+      'UPDATE users SET legacy_last_login_at = ? WHERE id = ?'
+    ).run(effectiveSqlTimestamp(), user.id);
   }
 
   /*
@@ -393,10 +393,9 @@ async function registerUser(username, email, password) {
         email_verified,
         auth_scheme,
         kdf_salt,
-        kdf_iterations,
-        dm_e2ee_min_version
+        kdf_iterations
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
     `).run(
       username,
       email,
@@ -404,8 +403,7 @@ async function registerUser(username, email, password) {
       initialEmailVerified,
       v2 ? 2 : 1,
       v2 ? v2.kdfSalt : null,
-      v2 ? v2.kdfIterations : null,
-      constants.DM_E2EE_DEFAULT_MIN_VERSION
+      v2 ? v2.kdfIterations : null
     );
 
     userId =

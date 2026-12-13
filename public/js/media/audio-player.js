@@ -1,5 +1,5 @@
 import { ICONS } from '../icons.js';
-import { escapeAttr, escapeHtml, escapeHtmlAttr } from '../core/utils.js';
+import { escapeHtml } from '../core/utils.js';
 import { getMediaSrcUrl, refreshMediaSrcUrl, resolveMediaSrc } from './mediaToken.js';
 import { isLazyE2eeMedia, installLazySource, waitUntilAttached } from './lazy-e2ee-media.js';
 import { resolveServerUrl } from '../core/server.js';
@@ -233,7 +233,7 @@ export async function renderAudio(msg, scope, containerEl) {
       <div class="audio-player-header">
         <div
           class="audio-player-title"
-          title="${escapeAttr(filename)}"
+          title="${escapeHtml(filename)}"
         >${escapeHtml(filename)}</div>
 
         <span class="audio-player-current-time">0:00</span>
@@ -280,13 +280,13 @@ export async function renderAudio(msg, scope, containerEl) {
         <button
           type="button"
           class="audio-player-download"
-          title="Download ${escapeAttr(filename)}"
-          aria-label="Download ${escapeAttr(filename)}"
+          title="Download ${escapeHtml(filename)}"
+          aria-label="Download ${escapeHtml(filename)}"
           data-action="audio-player-download"
           data-msg-id="${Number(msg.id)}"
-          data-filename="${escapeHtmlAttr(filename)}"
-          data-scope="${escapeHtmlAttr(scope)}"
-          data-mime="${escapeHtmlAttr(msg.attachment_mime || '')}"
+          data-filename="${escapeHtml(filename)}"
+          data-scope="${escapeHtml(scope)}"
+          data-mime="${escapeHtml(msg.attachment_mime || '')}"
         >${ICONS.download}</button>
       </div>
 
@@ -297,8 +297,8 @@ export async function renderAudio(msg, scope, containerEl) {
       <audio
         id="audio-${messageId}"
         preload="${lazyE2ee ? 'none' : 'metadata'}"
-        ${lazyE2ee ? '' : `src="${escapeAttr(attachmentUrl)}"`}
-        ${attachmentIsBlob ? `data-blob-url="${escapeAttr(attachmentUrl)}"` : ''}
+        ${lazyE2ee ? '' : `src="${escapeHtml(attachmentUrl)}"`}
+        ${attachmentIsBlob ? `data-blob-url="${escapeHtml(attachmentUrl)}"` : ''}
       ></audio>
     </div>
   `;

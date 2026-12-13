@@ -255,11 +255,11 @@ Some stores are namespaced by server endpoint:
 
 - peer pins: `public/js/crypto/keys/peer-key-gate.js:143-151` + `peer-trust.js` (IndexedDB `wire-peer-trust`/`peer-pins`, key `"<server>::<own>::<peer>"`)
 - scheme-2 KDF pins: `public/js/crypto/account-kdf.js:28-35` (localStorage `wire.auth.scheme2.pins`, key `"<server>|<username>"`)
-- DM version pin and replay scope: `public/js/crypto/messages/dm-v2-wire.js` (localStorage `wire.dm.v2.pins` and `wire.dm.v2.replay.v2`, key `"<server>|<own>|<peer>"`)
+- DM v2 replay scope: `public/js/crypto/messages/dm-v2-wire.js` (localStorage `wire.dm.v2.replay.v2`, key `"<server>|<own>|<peer>"`)
 - identity unlock key: `public/js/core/auth.js:321-322` (`getIdentityStorageOrigin`) + `crypto/keys/unlock-key-store.js` (IndexedDB `wire-e2ee-store`/`unlock-keys`, key `"<server>::<userId>"`)
 - session token: `tokenStorageKey()` in `public/js/core/auth.js:58-60` (localStorage key `'token::' + getServerEndpoint()`; the unscoped `'token'` only as legacy fallback/migration, `public/js/core/auth.js:66-80`); `tests/remote-two-origin-scoping.test.mjs:116` asserts server 1's token is not sent to server 2.
 
-These five scopes are **proven by behaviour** in `tests/remote-two-origin-scoping.test.mjs`:
+These four scopes are **proven by behaviour** in `tests/remote-two-origin-scoping.test.mjs`:
 the real records written after real flows carry the server endpoint and never the UI
 origin, and a second server behind the same UI origin does not inherit them.
 

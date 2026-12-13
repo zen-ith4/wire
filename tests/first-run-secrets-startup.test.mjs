@@ -24,7 +24,7 @@ const jwt = require('jsonwebtoken');
 const Database = require('better-sqlite3');
 const cred = require(path.join(ROOT, 'utils', 'credentials.js'));
 
-const SECRET_KEYS = ['JWT_SECRET', 'EMAIL_VERIFICATION_SECRET'];
+const SECRET_KEYS = ['JWT_SECRET', 'EMAIL_VERIFICATION_SECRET', 'KDF_FAKE_SALT_SECRET'];
 const HEX64 = /^[0-9a-f]{64}$/;
 const GOOD_PW = 'first run admin password';
 
@@ -91,6 +91,7 @@ function buildEnv({ dir, port, nodeEnv }) {
     // must not supply usable secrets or a completed-setup flag.
     delete env.JWT_SECRET;
     delete env.EMAIL_VERIFICATION_SECRET;
+    delete env.KDF_FAKE_SALT_SECRET;
     delete env.SETUP_COMPLETED;
 
     env.EMAIL_ENABLED = 'false';

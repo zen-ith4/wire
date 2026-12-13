@@ -3,6 +3,7 @@ const path = require('path');
 
 const constants = require('../config/constants');
 const { getDb } = require('../config/database');
+const { effectiveSqlTimestamp } = require('../utils/clock');
 const {
   getIdentityKeyHistory: readIdentityKeyHistory,
   canViewIdentityKeyHistory
@@ -878,7 +879,7 @@ async function rotateIdentityKey(req, res) {
         salt = ?,
         iv = ?,
         version = ?,
-        updated_at = CURRENT_TIMESTAMP
+        updated_at = ?
       WHERE user_id = ?
         AND public_key = ?
         AND updated_at = ?
@@ -890,6 +891,7 @@ async function rotateIdentityKey(req, res) {
       check.value.salt,
       check.value.iv,
       check.value.version,
+      effectiveSqlTimestamp(),
       req.user.id,
       expected_public_key,
       expected_updated_at
@@ -955,16 +957,12 @@ function getUserIdentityPublicKey(req, res) {
         });
     }
 
-    // STEP 1B: the peer's DM E2EE floor. Additive - the existing
-    // {publicKey} shape is unchanged. Missing/NULL/non-integer => 1, so a
-    // row that predates the column behaves exactly as an unupgraded peer.
-    const userRow = db.prepare('SELECT dm_e2ee_min_version FROM users WHERE id = ?').get(userId);
-    const raw = userRow ? userRow.dm_e2ee_min_version : null;
-    const dmE2eeMinVersion = Number.isInteger(raw) && raw >= 1 ? raw : 1;
-
+    // Roadmap 05: the response used to also carry dmE2eeMinVersion, the
+    // peer's per-account DM version floor. The floor is gone (every client
+    // speaks v2; the server refuses v1 in controllers/dm.controller.js),
+    // so the response is the public key only.
     return res.json({
-        publicKey: identity.public_key,
-        dmE2eeMinVersion
+        publicKey: identity.public_key
     });
 }
 

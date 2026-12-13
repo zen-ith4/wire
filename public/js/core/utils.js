@@ -1,7 +1,31 @@
+// The ONE HTML escaper for the web client (roadmap 09): safe in element
+// text AND inside single- or double-quoted attribute values. It replaces
+// the former escapeHtml (textContent round-trip: & < > only), escapeAttr
+// (JS-string-in-onclick contexts — no call sites remain; every former
+// caller now puts the value in a data-*/title attribute read back via
+// dataset), escapeHtmlAttr, files/html.js esc(), and the local copies in
+// core/auth.js and chat/group-attachments.js. The Electron connect
+// renderer keeps a byte-identical copy because it is a classic script
+// with no module loader (see electron-client/renderer/connect.js).
+//
+// Backtick IS escaped (&#96;): it is inert in text and in quoted
+// attributes, but escaping it costs nothing (the HTML parser decodes the
+// entity back to a literal backtick in text/attribute values) and keeps
+// the escaper safe even if a future template uses an unquoted or
+// backtick-quoted attribute. The result must only be placed where HTML
+// will be parsed (innerHTML templates) — never assigned to textContent,
+// which would display the entities literally (double-escaping).
+const HTML_ESCAPES = {
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+  "'": '&#39;',
+  '`': '&#96;',
+};
+
 export function escapeHtml(text) {
-  const div = document.createElement('div');
-  div.textContent = text;
-  return div.innerHTML;
+  return String(text ?? '').replace(/[&<>"'`]/g, (c) => HTML_ESCAPES[c]);
 }
 
 // ============================================================
@@ -112,7 +136,7 @@ export function linkifyHtml(text) {
       // scheme-completed. escapeHtml() on both keeps this safe even
       // though URL_REGEX already excludes the characters that would
       // matter for breaking out of the href attribute.
-      result += `<a href="${escapeHtmlAttr(href)}" target="_blank" rel="noopener noreferrer" class="chat-link">${escapeHtml(trimmedUrl)}</a>`;
+      result += `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer" class="chat-link">${escapeHtml(trimmedUrl)}</a>`;
       result += escapeHtml(suffix);
     } else {
       // Matched the shape of a URL but didn't resolve to a safe
@@ -126,19 +150,6 @@ export function linkifyHtml(text) {
 
   result += escapeHtml(text.slice(lastIndex));
   return result;
-}
-
-export function escapeAttr(s) {
-  // For a value placed inside a double-quoted HTML attribute that the browser then parses as a
-  // single-quoted JS string (onclick="fn('<value>')"). Two parsers run in order: HTML first (it
-  // decodes entities), JS second. So '&' MUST be escaped first: otherwise a name like
-  // x&#39;);evil();(&#39; is turned into x');evil();(' by the HTML parser and closes the JS string.
-  return String(s)
-    .replace(/&/g, '&amp;')
-    .replace(/\\/g, '\\\\')
-    .replace(/'/g, "\\'")
-    .replace(/"/g, '&quot;')
-    .replace(/\r\n|[\r\n\u2028\u2029]/g, ' ');
 }
 
 export function formatBytes(bytes) {
@@ -159,11 +170,14 @@ export function formatDate(iso) {
   });
 }
 
+// `icon` is trusted inline SVG from ICONS (never caller data); `title` and
+// `sub` are TEXT and are escaped here, so callers must pass them raw (do not
+// pre-escape: that would double-escape).
 export function emptyState(icon, title, sub) {
   return `<div class="empty-state">
     ${icon}
-    <div class="title">${title}</div>
-    <div class="sub">${sub || ''}</div>
+    <div class="title">${escapeHtml(title ?? '')}</div>
+    <div class="sub">${escapeHtml(sub || '')}</div>
   </div>`;
 }
 
@@ -240,19 +254,4 @@ export function showToast(msg, type = 'info') {
   const host = openDialogs.length ? openDialogs[openDialogs.length - 1] : document.body;
   host.appendChild(div);
   setTimeout(() => div.remove(), 3000);
-}
-
-// Escapes a value for use inside an HTML attribute (single- or double-
-// quoted). Unlike escapeAttr() above -- which is written for values that
-// get re-parsed as a JS string inside an inline onclick="" handler, and so
-// rewrites ' and \ -- this one is for plain data-*/title attributes that
-// are read back verbatim via dataset/getAttribute: the browser decodes the
-// entities, so the original string round-trips exactly.
-export function escapeHtmlAttr(s) {
-  return String(s)
-    .replace(/&/g, '&amp;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
 }

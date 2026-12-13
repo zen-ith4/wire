@@ -5,15 +5,21 @@
 // error lines from the captured log. Nothing here mutates state; every raw
 // value comes from `collectOverview` (lib/overview.mjs).
 //
+// It is also the supervisor's control surface: `s` starts/stops the child
+// server (stopping asks first) and `R` restarts it. The child is the only
+// copy of the server the TUI ever manages.
+//
 // The screen is height-aware: the body area is rows-10 (header, tab bar,
 // footer, borders) and the layout is compact so a 24-row terminal still
 // shows every section instead of overlapping rows.
 
 import { useEffect, useState } from 'react';
-import { Box, Text, useStdout } from 'ink';
+import { Box, Text, useInput, useStdout } from 'ink';
 import { html } from '../lib/html.mjs';
 import { palette, statusColor } from '../lib/theme.mjs';
 import { formatBytes, formatUptime, formatDateTime, formatDelta } from '../lib/format.mjs';
+import { useKeyCapture } from '../lib/keyboard.mjs';
+import Confirm from '../components/Confirm.mjs';
 
 const CHROME_ROWS = 10; // header + tab bar + footer + borders
 const FIXED_ROWS = 11; // status line + four titles + seven data rows
@@ -93,12 +99,22 @@ export function OverviewView({ snapshot, height = 14 }) {
   </Box>`;
 }
 
-export default function OverviewScreen({ provider }) {
+export default function OverviewScreen({ provider, supervisor = null, setupPending = false }) {
+  const p = palette();
   const dims = useStdout()?.dimensions;
   const rows = Number(dims?.rows) > 0 ? Number(dims.rows) : 24;
   const height = Math.max(8, rows - CHROME_ROWS);
 
   const [snapshot, setSnapshot] = useState(() => (provider ? provider() : null));
+  const [notice, setNotice] = useState('');
+  const [confirm, setConfirm] = useState(null);
+  const { setCapture } = useKeyCapture();
+
+  // The confirm dialog owns the keyboard so `q` cannot quit underneath it.
+  useEffect(() => {
+    setCapture(Boolean(confirm));
+    return () => setCapture(false);
+  }, [confirm, setCapture]);
 
   useEffect(() => {
     if (!provider) return undefined;
@@ -106,6 +122,66 @@ export default function OverviewScreen({ provider }) {
     return () => clearInterval(timer);
   }, [provider]);
 
+  useInput((input, key) => {
+    if (confirm) {
+      if (input === 'y' || input === 'Y' || key.return) {
+        const action = confirm;
+        setConfirm(null);
+        try {
+          const result = action.run();
+          Promise.resolve(result).catch((error) => setNotice(String(error?.message ?? error)));
+        } catch (error) {
+          setNotice(String(error?.message ?? error));
+        }
+      } else if (input === 'n' || input === 'N' || key.escape) {
+        setConfirm(null);
+      }
+      return;
+    }
+
+    if (!supervisor) return;
+
+    if (input === 's') {
+      if (setupPending) {
+        setNotice('Finish setup first (Setup tab).');
+        return;
+      }
+      if (supervisor.running) {
+        setConfirm({
+          title: 'Stop the server?',
+          body: 'Connected clients lose the connection until it is started again.',
+          run: () => supervisor.stop().then(() => setNotice('server stopped')),
+        });
+        return;
+      }
+      setNotice(supervisor.start() ? 'server starting' : 'server is already running');
+      return;
+    }
+
+    if (input === 'R') {
+      if (setupPending) {
+        setNotice('Finish setup first (Setup tab).');
+        return;
+      }
+      setConfirm({
+        title: 'Restart the server?',
+        body: 'The child server is stopped and started again; clients reconnect.',
+        run: () => supervisor.restart().then(() => setNotice('server restarted')),
+      });
+    }
+  });
+
   if (!snapshot) return html`<Text dimColor>Overview unavailable.</Text>`;
-  return html`<${OverviewView} snapshot=${snapshot} height=${height} />`;
+  return html`<Box flexDirection="column">
+    <${OverviewView} snapshot=${snapshot} height=${confirm ? 8 : height} />
+    <Box marginTop=${1} justifyContent="space-between">
+      <Text dimColor=${Boolean(p.dim)}>s ${snapshot.running ? 'stop' : 'start'} · R restart</Text>
+      ${notice ? html`<Text color=${p.accent || undefined} wrap="truncate-end">${notice}</Text>` : null}
+    </Box>
+    ${confirm
+      ? html`<Box marginTop=${1}>
+          <${Confirm} title=${confirm.title} body=${confirm.body} />
+        </Box>`
+      : null}
+  </Box>`;
 }

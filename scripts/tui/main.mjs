@@ -24,8 +24,13 @@ import { html } from './lib/html.mjs';
 import { ServerSupervisor } from './lib/supervisor.mjs';
 import { LogStream, DEFAULT_RING_CAPACITY, DEFAULT_MAX_FILE_BYTES } from './lib/logstream.mjs';
 import { createOverviewProvider } from './lib/overview.mjs';
+import { createAdminOps, unavailableOps } from './lib/admin-ops.mjs';
 import OverviewScreen from './screens/Overview.mjs';
 import LogsScreen from './screens/Logs.mjs';
+import UsersScreen from './screens/Users.mjs';
+import FoldersScreen from './screens/Folders.mjs';
+import ClockScreen from './screens/Clock.mjs';
+import AuditScreen from './screens/Audit.mjs';
 
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -57,15 +62,29 @@ const constants = require(path.join(ROOT, 'config', 'constants.js'));
 const { clockStatus } = require(path.join(ROOT, 'utils', 'clock.js'));
 
 let services = {};
+let ops = null;
 try {
   initDatabase();
   services = {
     userService: require(path.join(ROOT, 'services', 'user.service.js')),
     fileService: require(path.join(ROOT, 'services', 'file.service.js')),
   };
+  ops = createAdminOps({
+    db: require(path.join(ROOT, 'config', 'database.js')).getDb(),
+    userService: services.userService,
+    fileService: services.fileService,
+    audit: require(path.join(ROOT, 'services', 'adminAudit.service.js')),
+    clock: require(path.join(ROOT, 'utils', 'clock.js')),
+    folderPolicy: require(path.join(ROOT, 'utils', 'folderPolicy.js')),
+    credentials: require(path.join(ROOT, 'utils', 'credentials.js')),
+  });
 } catch {
+  // Setup has not completed yet (no schema): the admin screens say why.
   services = {};
+  ops = null;
 }
+
+if (!ops) ops = unavailableOps();
 
 const dbPath = path.isAbsolute(constants.DB_PATH)
   ? constants.DB_PATH
@@ -85,8 +104,8 @@ const screens = [
   {
     key: 'overview',
     label: 'Overview',
-    hints: 'live server state · clock · counts',
-    render: () => html`<${OverviewScreen} provider=${overviewProvider} />`,
+    hints: 's start/stop · R restart · live state · clock · counts',
+    render: () => html`<${OverviewScreen} provider=${overviewProvider} supervisor=${supervisor} setupPending=${setupPending} />`,
   },
   {
     key: 'logs',
@@ -103,32 +122,32 @@ const screens = [
   {
     key: 'users',
     label: 'Users',
-    hints: 'list · create · set-admin · delete',
-    render: () => html`<Text dimColor>Users arrive in phase 3.</Text>`,
+    hints: 'j/k select · c create · a set-admin · d delete',
+    render: () => html`<${UsersScreen} ops=${ops} />`,
   },
   {
     key: 'folders',
     label: 'Folders',
-    hints: 'list · add shared folder',
-    render: () => html`<Text dimColor>Folders arrive in phase 3.</Text>`,
+    hints: 'j/k select · a add shared folder',
+    render: () => html`<${FoldersScreen} ops=${ops} />`,
   },
   {
     key: 'clock',
     label: 'Clock',
-    hints: 'status · reset last seen',
-    render: () => html`<Text dimColor>Clock arrives in phase 3.</Text>`,
+    hints: 'r reset last_seen (server stopped)',
+    render: () => html`<${ClockScreen} ops=${ops} supervisor=${supervisor} />`,
   },
   {
     key: 'config',
     label: 'Config',
     hints: '.env diff · secret flags',
-    render: () => html`<Text dimColor>Config arrives in phase 3.</Text>`,
+    render: () => html`<Text dimColor>Config arrives in phase 6.</Text>`,
   },
   {
     key: 'audit',
     label: 'Audit',
-    hints: 'admin_audit_log · filters',
-    render: () => html`<Text dimColor>Audit arrives in phase 3.</Text>`,
+    hints: 'j/k select · m details · r refresh',
+    render: () => html`<${AuditScreen} ops=${ops} />`,
   },
   {
     key: 'checks',

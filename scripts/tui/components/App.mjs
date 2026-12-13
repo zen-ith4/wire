@@ -185,7 +185,10 @@ export default function App({
           <Box borderStyle="round" borderColor=${p.accent || undefined} flexDirection="column" paddingX=${2} paddingY=${1}>
             <Text bold=${true} color=${p.accent || undefined}>Help</Text>
             <Text dimColor=${Boolean(p.dim)}>1-9 tabs · Tab/arrows cycle · ? this panel · q quit</Text>
+            <Text dimColor=${Boolean(p.dim)}>Overview: s start/stop · R restart</Text>
             <Text dimColor=${Boolean(p.dim)}>Logs: / search · f filter · p pause · j k PgUp PgDn g G · e export</Text>
+            <Text dimColor=${Boolean(p.dim)}>Users: j k · c create · a set-admin · d delete · r refresh</Text>
+            <Text dimColor=${Boolean(p.dim)}>Folders: a add · Clock: r reset (server stopped) · Audit: m details</Text>
             <Text dimColor=${Boolean(p.dim)}>Setup: Enter next step · y/n confirms</Text>
           </Box>
         </Box>`

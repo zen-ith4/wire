@@ -33,6 +33,8 @@ const TOTP_DIGITS = 6;
 const TOTP_WINDOW_STEPS = 1;
 const TOTP_SECRET_BYTES = 20;
 const TOTP_CHALLENGE_TTL_MS = 10 * 60 * 1000;
+const TOTP_CHALLENGE_TOKEN_BYTES = 32; // 256-bit opaque challenge id
+const TOTP_CHALLENGE_TOKEN_RE = /^[A-Za-z0-9_-]{43}$/; // 32 bytes -> 43 base64url chars
 const TOTP_PENDING_TTL_MS = 10 * 60 * 1000;
 const TOTP_MAX_ATTEMPTS = 5;
 const TOTP_LOCKOUT_MS = 15 * 60 * 1000;
@@ -189,10 +191,35 @@ function recoveryRemaining(userId) {
   ).get(userId).n;
 }
 
+// ------------------------------------------------------- challenge tokens
+//
+// The value handed to the client is an opaque 256-bit random token; the
+// database stores only its SHA-256 hash (same principle as recovery codes).
+// Sequential ids are never accepted, so knowing a victim's userId is not
+// enough to address (or lock) their challenge.
+function isTotpChallengeToken(value) {
+  return typeof value === 'string' && TOTP_CHALLENGE_TOKEN_RE.test(value);
+}
+
+function hashChallengeToken(token) {
+  return crypto.createHash('sha256').update(token, 'utf8').digest('hex');
+}
+
 // --------------------------------------------------------------- guard/locks
+//
+// Semantics (see docs/TOTP_DESIGN.md):
+//   - Only a failure on a REAL, unexpired challenge is counted: that is the
+//     caller who proved knowledge of the password by obtaining the challenge.
+//     Missing/foreign/expired/malformed challenges never touch this row.
+//   - `fails` counts failures inside a window that starts at the first
+//     failure and lasts TOTP_LOCKOUT_MS. When the window (or an actual
+//     lockout) has passed, the next failure starts a fresh count, so one
+//     failure after expiry never instantly re-locks the account.
+//   - At TOTP_MAX_ATTEMPTS the account is locked until now + TOTP_LOCKOUT_MS.
+//   - A successful code (login or authenticated verification) clears the row.
 
 function guardRow(db, userId) {
-  return db.prepare('SELECT fails, locked_until_ms FROM totp_login_guard WHERE user_id = ?').get(userId);
+  return db.prepare('SELECT fails, locked_until_ms, window_started_ms FROM totp_login_guard WHERE user_id = ?').get(userId);
 }
 
 function isLockedOut(userId) {
@@ -204,12 +231,26 @@ function recordLoginFailure(userId) {
   const db = getDb();
   const now = effectiveNowMs();
   const row = guardRow(db, userId);
-  const fails = (row ? row.fails : 0) + 1;
-  const lockedUntil = fails >= TOTP_MAX_ATTEMPTS ? now + TOTP_LOCKOUT_MS : (row ? row.locked_until_ms : 0);
+
+  const lockExpired = Boolean(row && row.locked_until_ms > 0 && row.locked_until_ms <= now);
+  const windowExpired = Boolean(
+    row && row.window_started_ms > 0 && now - row.window_started_ms >= TOTP_LOCKOUT_MS
+  );
+  const freshWindow = !row || lockExpired || windowExpired;
+
+  const fails = freshWindow ? 1 : row.fails + 1;
+  const windowStarted = freshWindow || !row.window_started_ms ? now : row.window_started_ms;
+  const lockedUntil = fails >= TOTP_MAX_ATTEMPTS ? now + TOTP_LOCKOUT_MS : 0;
+
   db.prepare(`
-    INSERT INTO totp_login_guard (user_id, fails, locked_until_ms) VALUES (?, ?, ?)
-    ON CONFLICT(user_id) DO UPDATE SET fails = excluded.fails, locked_until_ms = excluded.locked_until_ms
-  `).run(userId, fails, lockedUntil);
+    INSERT INTO totp_login_guard (user_id, fails, locked_until_ms, window_started_ms)
+    VALUES (?, ?, ?, ?)
+    ON CONFLICT(user_id) DO UPDATE SET
+      fails = excluded.fails,
+      locked_until_ms = excluded.locked_until_ms,
+      window_started_ms = excluded.window_started_ms
+  `).run(userId, fails, lockedUntil, windowStarted);
+
   return fails >= TOTP_MAX_ATTEMPTS;
 }
 
@@ -345,15 +386,16 @@ function confirmEnrollment(userId, code) {
 function createTotpChallenge(userId) {
   const db = getDb();
   const now = effectiveNowMs();
-  let challengeId;
+  // Opaque 256-bit token; only its hash is persisted. One live challenge per
+  // user (DELETE first, UNIQUE(user_id) as the invariant).
+  const token = crypto.randomBytes(TOTP_CHALLENGE_TOKEN_BYTES).toString('base64url');
   db.transaction(() => {
     db.prepare('DELETE FROM totp_challenges WHERE user_id = ?').run(userId);
-    const result = db.prepare(
-      'INSERT INTO totp_challenges (user_id, attempts, created_at_ms, expires_at_ms) VALUES (?, 0, ?, ?)'
-    ).run(userId, now, now + TOTP_CHALLENGE_TTL_MS);
-    challengeId = Number(result.lastInsertRowid);
+    db.prepare(
+      'INSERT INTO totp_challenges (user_id, token_hash, attempts, created_at_ms, expires_at_ms) VALUES (?, ?, 0, ?, ?)'
+    ).run(userId, hashChallengeToken(token), now, now + TOTP_CHALLENGE_TTL_MS);
   })();
-  return { challengeId, expiresAtMs: now + TOTP_CHALLENGE_TTL_MS, serverRawMs: rawNowMs() };
+  return { challengeId: token, expiresAtMs: now + TOTP_CHALLENGE_TTL_MS, serverRawMs: rawNowMs() };
 }
 
 function failTotp(userId, reason, db) {
@@ -378,23 +420,46 @@ function tryConsumeRecoveryCode(userId, rawCode) {
   return { recoveryRemaining: recoveryRemaining(userId) };
 }
 
+function invalidChallengeResult(db) {
+  return { success: false, reason: 'INVALID_CODE', clockLooksWrong: clockLooksWrong(db) };
+}
+
 function verifyTotpLogin(userId, challengeId, codeInput) {
   const db = getDb();
   const code = String(codeInput || '').trim();
 
-  if (!Number.isInteger(userId) || !Number.isSafeInteger(Number(challengeId)) || Number(challengeId) <= 0) {
-    return { success: false, reason: 'INVALID_CODE', clockLooksWrong: clockLooksWrong(db) };
+  // Shape checks before any DB work: only an opaque token can address a TOTP
+  // challenge, so junk ids/types cannot reach the account guard below.
+  if (!Number.isSafeInteger(userId) || userId <= 0 || !isTotpChallengeToken(challengeId)) {
+    return { success: false, reason: 'INVALID_CODE', clockLooksWrong: false };
   }
-  const cid = Number(challengeId);
+
+  const challenge = db.prepare(
+    'SELECT id, attempts, expires_at_ms FROM totp_challenges WHERE user_id = ? AND token_hash = ?'
+  ).get(userId, hashChallengeToken(challengeId));
+
+  // Unknown/foreign token: the caller has demonstrated nothing, so this is
+  // never counted against the account (the per-IP verify rate limiter is the
+  // control for unauthenticated junk). Same for an expired challenge.
+  if (!challenge) return invalidChallengeResult(db);
+
+  if (effectiveNowMs() > challenge.expires_at_ms) {
+    db.prepare('DELETE FROM totp_challenges WHERE user_id = ?').run(userId);
+    return invalidChallengeResult(db);
+  }
 
   if (isLockedOut(userId)) {
     return { success: false, reason: 'LOCKED', clockLooksWrong: clockLooksWrong(db) };
   }
 
-  const secretRow = db.prepare('SELECT * FROM totp_secrets WHERE user_id = ?').get(userId);
-  if (!secretRow || !secretRow.enc_secret) {
-    return { success: false, reason: 'INVALID_CODE', clockLooksWrong: clockLooksWrong(db) };
+  if (challenge.attempts >= TOTP_MAX_ATTEMPTS) {
+    // Defensive: normally the account guard locks at the same count already.
+    db.prepare('DELETE FROM totp_challenges WHERE user_id = ?').run(userId);
+    return invalidChallengeResult(db);
   }
+
+  const secretRow = db.prepare('SELECT * FROM totp_secrets WHERE user_id = ?').get(userId);
+  if (!secretRow || !secretRow.enc_secret) return invalidChallengeResult(db);
 
   let secretBytes;
   try {
@@ -403,15 +468,9 @@ function verifyTotpLogin(userId, challengeId, codeInput) {
     return { success: false, reason: 'SECRET_UNREADABLE', clockLooksWrong: clockLooksWrong(db) };
   }
 
-  const challenge = db.prepare('SELECT * FROM totp_challenges WHERE id = ? AND user_id = ?').get(cid, userId);
-  if (!challenge) {
-    return failTotp(userId, 'INVALID_CODE', db);
-  }
-  if (effectiveNowMs() > challenge.expires_at_ms || challenge.attempts >= TOTP_MAX_ATTEMPTS) {
-    db.prepare('DELETE FROM totp_challenges WHERE id = ?').run(cid);
-    return failTotp(userId, challenge.attempts >= TOTP_MAX_ATTEMPTS ? 'LOCKED' : 'INVALID_CODE', db);
-  }
-  db.prepare('UPDATE totp_challenges SET attempts = attempts + 1 WHERE id = ?').run(cid);
+  // From here the caller proved the password (real, unexpired challenge), so
+  // failures count against the account guard.
+  db.prepare('UPDATE totp_challenges SET attempts = attempts + 1 WHERE id = ?').run(challenge.id);
 
   if (/^\d{6}$/.test(code)) {
     const matchedStep = verifyTotpAgainstSteps(secretBytes, code, rawNowMs());
@@ -420,7 +479,7 @@ function verifyTotpLogin(userId, challengeId, codeInput) {
       db.transaction(() => {
         db.prepare('UPDATE totp_secrets SET last_accepted_step = ?, updated_at = ? WHERE user_id = ?')
           .run(matchedStep, effectiveSqlTimestamp(), userId);
-        db.prepare('DELETE FROM totp_challenges WHERE id = ?').run(cid);
+        db.prepare('DELETE FROM totp_challenges WHERE id = ?').run(challenge.id);
       })();
       recordLoginSuccess(userId);
       return { success: true, recoveryUsed: false, recoveryRemaining: recoveryRemaining(userId) };
@@ -430,7 +489,7 @@ function verifyTotpLogin(userId, challengeId, codeInput) {
 
   const recovery = tryConsumeRecoveryCode(userId, code);
   if (recovery) {
-    db.prepare('DELETE FROM totp_challenges WHERE id = ?').run(cid);
+    db.prepare('DELETE FROM totp_challenges WHERE id = ?').run(challenge.id);
     recordLoginSuccess(userId);
     return { success: true, recoveryUsed: true, recoveryRemaining: recovery.recoveryRemaining };
   }
@@ -439,12 +498,25 @@ function verifyTotpLogin(userId, challengeId, codeInput) {
 }
 
 // Verify a code (TOTP or recovery) outside a login challenge — used by
-// disable/regenerate, which the caller has already password-gated.
+// disable/regenerate, which the caller has already password-gated (see
+// services/settings.service.js verifyPasswordForTotp). Because the caller is
+// authenticated AND password-checked, failures here count against the same
+// account guard as login failures and return LOCKED; the guard is shared, so
+// hammering this endpoint locks the login 2FA too (and vice versa).
 function verifyTotpOrRecovery(userId, codeInput) {
   const db = getDb();
   const code = String(codeInput || '').trim();
+
+  if (!Number.isSafeInteger(userId) || userId <= 0) {
+    return { success: false, reason: 'INVALID_CODE' };
+  }
+
+  if (isLockedOut(userId)) {
+    return { success: false, reason: 'LOCKED' };
+  }
+
   const secretRow = db.prepare('SELECT * FROM totp_secrets WHERE user_id = ?').get(userId);
-  if (!secretRow || !secretRow.enc_secret) return { success: false };
+  if (!secretRow || !secretRow.enc_secret) return { success: false, reason: 'INVALID_CODE' };
 
   let secretBytes;
   try {
@@ -459,14 +531,19 @@ function verifyTotpOrRecovery(userId, codeInput) {
     if (matchedStep !== null && matchedStep > lastAccepted) {
       db.prepare('UPDATE totp_secrets SET last_accepted_step = ?, updated_at = ? WHERE user_id = ?')
         .run(matchedStep, effectiveSqlTimestamp(), userId);
+      recordLoginSuccess(userId);
       return { success: true, recoveryUsed: false };
     }
-    return { success: false };
+  } else {
+    const recovery = tryConsumeRecoveryCode(userId, code);
+    if (recovery) {
+      recordLoginSuccess(userId);
+      return { success: true, recoveryUsed: true, recoveryRemaining: recovery.recoveryRemaining };
+    }
   }
 
-  const recovery = tryConsumeRecoveryCode(userId, code);
-  if (recovery) return { success: true, recoveryUsed: true, recoveryRemaining: recovery.recoveryRemaining };
-  return { success: false };
+  const locked = recordLoginFailure(userId);
+  return { success: false, reason: locked ? 'LOCKED' : 'INVALID_CODE' };
 }
 
 // ------------------------------------------------------------ disable/reset
@@ -517,6 +594,7 @@ module.exports = {
   TOTP_WINDOW_STEPS,
   TOTP_SECRET_BYTES,
   TOTP_CHALLENGE_TTL_MS,
+  TOTP_CHALLENGE_TOKEN_BYTES,
   TOTP_PENDING_TTL_MS,
   TOTP_MAX_ATTEMPTS,
   TOTP_LOCKOUT_MS,
@@ -535,6 +613,9 @@ module.exports = {
   hashRecoveryCode,
   generateRecoveryCodes,
   recoveryRemaining,
+  isTotpChallengeToken,
+  hashChallengeToken,
+  isLockedOut,
   clockLooksWrong,
   getTotpStatus,
   buildOtpAuthUri,

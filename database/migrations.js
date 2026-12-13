@@ -1,5 +1,6 @@
 const { ensureCredentialSchema } = require('./credentialSchema');
 const groupsTableSql = require('./tables/groups.tabels');
+const totpTablesSql = require('./tables/totp.tabels');
 const {
   DM_MIN_VERSION_DROP_TRIGGERS,
   hasDmMinVersionColumn,
@@ -70,6 +71,13 @@ const VALID_COLUMNS = {
     is_voice_message: "is_voice_message INTEGER NOT NULL DEFAULT 0"
   },
 
+  // Roadmap 07.2 review follow-up: the failure window start (see
+  // database/tables/totp.tabels.js and services/totp.service.js). Added to
+  // existing databases that already had the branch's guard table.
+  totp_login_guard: {
+    window_started_ms: "window_started_ms INTEGER NOT NULL DEFAULT 0"
+  },
+
   direct_messages: {
     reply_to_id: "reply_to_id INTEGER",
     is_voice_message: "is_voice_message INTEGER NOT NULL DEFAULT 0",
@@ -134,6 +142,14 @@ function runMigrations(db) {
         .map(column => column.name)
     );
 
+    // Tables are created by ensureSchema/indexes DDL with their current shape;
+    // this pass only brings pre-existing tables up to date. Some callers run
+    // runMigrations() on older databases before ensureSchema (e.g. migration
+    // tests), where a newer table may not exist yet — nothing to alter then.
+    if (existing.size === 0) {
+      continue;
+    }
+
     for (const [column, ddl] of Object.entries(columns)) {
       if (!existing.has(column)) {
         db.exec(
@@ -162,6 +178,13 @@ function runMigrations(db) {
   enforceSingleAdmin(db);
 
   ensureCredentialSchema(db);
+
+  // Roadmap 07.2 review follow-up: databases created from an earlier build of
+  // this branch have totp_challenges with a sequential `id` handed to clients
+  // and no token hash. Rebuild it (same one-transaction pattern as the other
+  // migrations here); the rows are ephemeral (10-minute login challenges), so
+  // they are discarded rather than copied.
+  migrateTotpChallengesToTokenHash(db);
 
   // Roadmap 05 commit 2: the DM version floor is dead (v1 is refused by
   // controllers/dm.controller.js and every recipient accepts v2), so drop
@@ -205,6 +228,43 @@ function dropDmE2eeMinVersionColumn(db) {
   })();
 
   console.log('[db] dropped obsolete users.dm_e2ee_min_version column (and its triggers)');
+  return true;
+}
+
+/*
+ * One-time, idempotent rebuild of totp_challenges for databases created from
+ * an earlier build of roadmap 07.2: the old shape stored the client-visible
+ * challenge as this table's AUTOINCREMENT id, which is guessable from the
+ * sequential user-id space. The current shape stores only a SHA-256 hash of a
+ * 256-bit random token (services/totp.service.js hashChallengeToken).
+ *
+ * Detected from the stored CREATE TABLE SQL, so it is a no-op for fresh
+ * databases and for databases already migrated. Rows are necessarily
+ * discarded: an old id cannot be converted into a token hash, and these rows
+ * are login challenges that live 10 minutes. All of it runs in one
+ * transaction; runMigrations already runs inside ensureSchema's transaction,
+ * so this nests as a savepoint. No backup is taken: the table holds no user
+ * data, secrets, or recovery codes — only ephemeral challenge counters.
+ *
+ * Returns true when the table was rebuilt, false when it was already current.
+ */
+function migrateTotpChallengesToTokenHash(db) {
+  const row = db.prepare(`
+    SELECT sql FROM sqlite_master
+    WHERE type = 'table' AND name = 'totp_challenges'
+  `).get();
+
+  if (!row || row.sql.includes('token_hash')) return false;
+
+  db.transaction(() => {
+    db.exec('DROP TABLE totp_challenges');
+    // Re-runs the whole totp DDL string: CREATE TABLE IF NOT EXISTS makes the
+    // other three statements no-ops, and this recreates totp_challenges plus
+    // any indexes it defines.
+    db.exec(totpTablesSql);
+  })();
+
+  console.log('[db] rebuilt totp_challenges with hashed challenge tokens (ephemeral rows discarded)');
   return true;
 }
 
@@ -344,5 +404,6 @@ module.exports = {
   migrateGroupsCreatedByNullable,
   runMigrations,
   dropDmE2eeMinVersionColumn,
+  migrateTotpChallengesToTokenHash,
   dmMinVersionReferences
 };

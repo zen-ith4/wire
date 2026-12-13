@@ -14,7 +14,8 @@ const {
 } = require('../services/email2fa.service');
 
 const {
-  verifyTotpLogin
+  verifyTotpLogin,
+  isTotpChallengeToken
 } = require('../services/totp.service');
 
 const {
@@ -509,6 +510,20 @@ async function verifyTwoFactor(req, res) {
     });
   }
 
+  const genericInvalid = {
+    error: 'Invalid verification code'
+  };
+
+  // Reject malformed TOTP challenge tokens BEFORE any DB work. A TOTP
+  // challenge id is an opaque 43-char base64url token (never an integer);
+  // Email 2FA challenges are numeric ids and are out of scope for this PR,
+  // so all-digit strings/numbers stay allowed here and are dispatched by the
+  // (single, indexed) user-method read below.
+  const isDigitString = typeof challengeId === 'string' && /^\d+$/.test(challengeId);
+  if (typeof challengeId === 'string' && !isDigitString && !isTotpChallengeToken(challengeId)) {
+    return res.status(400).json(genericInvalid);
+  }
+
   const db =
     getDb();
 
@@ -519,10 +534,6 @@ async function verifyTwoFactor(req, res) {
       WHERE id = ?
       LIMIT 1
     `).get(userId);
-
-  const genericInvalid = {
-    error: 'Invalid verification code'
-  };
 
   if (!methodRow) {
     return res.status(400).json(genericInvalid);
@@ -590,6 +601,13 @@ async function verifyTwoFactor(req, res) {
     // raw clock demonstrably disagrees with its persisted last_seen — a
     // fact about the server, not about the submitted code, so it leaks
     // nothing about which part failed.
+    //
+    // A TOTP challenge id must be the opaque token string issued at login.
+    // Anything else (a number, a too-short/long string) cannot address a
+    // challenge; the service also enforces this before its DB work.
+    if (!isTotpChallengeToken(challengeId)) {
+      return res.status(400).json(genericInvalid);
+    }
     const result = verifyTotpLogin(userId, challengeId, code);
 
     if (!result.success) {

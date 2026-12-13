@@ -705,7 +705,7 @@ function createTotpController() {
       });
       if (qrImg && data.qrDataUrl) {
         qrImg.src = data.qrDataUrl;
-        qrImg.style.display = '';
+        qrImg.hidden = false;
       }
       if (secretEl) secretEl.textContent = data.secretBase32 || '';
       if (clockDiffEl) clockDiffEl.textContent = clockDiffText(data.serverRawMs);

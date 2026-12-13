@@ -16,6 +16,10 @@ const all = (sql, ...a) => { const d = new Database(dbPath, { readonly: true });
 before(async () => {
     ({ dir, dbPath } = copyLegacyFixture());
     srv = await bootServer(dbPath, dir);
+    // Dave's fixture Email-2FA flag would (correctly, fail-closed) refuse
+    // his legacy login with email off in this harness; the dave tests here
+    // exercise migration/kdf-params, not the 2FA gate, so clear it on the copy.
+    rawW().prepare("UPDATE users SET email_2fa_enabled = 0 WHERE username = 'dave'").run();
 });
 after(async () => { await srv?.stop(); cleanupTmp(); assertFixtureUntouched(); });
 

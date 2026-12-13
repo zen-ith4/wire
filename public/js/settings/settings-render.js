@@ -1445,7 +1445,7 @@ function renderSecurity(security, privacy) {
               alt="Authenticator setup QR code"
               width="240"
               height="240"
-              style="display:none"
+              hidden
             />
 
             <div class="settings-row-sublabel">

@@ -33,6 +33,7 @@ function cliEnv(dbPath, dir) {
         NODE_ENV: 'development',
         JWT_SECRET: 'c'.repeat(48),
         KDF_FAKE_SALT_SECRET: 'k'.repeat(48),
+        TOTP_ENC_KEY: 't'.repeat(48),
         EMAIL_VERIFICATION_SECRET: 'e'.repeat(48),
         USER_DATA_ROOT: path.join(dir, 'user-data'),
         CHAT_UPLOAD_DIR: path.join(dir, 'chat'),

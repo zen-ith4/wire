@@ -64,6 +64,8 @@ const {
   isEmailEnabled
 } = require('./email.service');
 
+const totpService = require('./totp.service');
+
 const { isValidAuthKey, isValidKdfSalt, isValidIterations } = require('../utils/credentials');
 const { issueTicket } = require('./credentialMigration.service');
 
@@ -121,6 +123,7 @@ async function authenticateUser(username, credentials) {
       email,
       email_verified,
       email_2fa_enabled,
+      totp_enabled,
       password_hash,
       is_admin,
       is_active,
@@ -191,7 +194,12 @@ async function authenticateUser(username, credentials) {
    * deliberately has no dependency on email state — unverified emails do
    * not block them, per the block below.)
    */
-  if (!isEmailEnabled() && user.email_2fa_enabled === 1) {
+  // Fail-closed method resolution (roadmap 07.2): at most one active
+  // method — TOTP when enrolled (it needs no email at all), else Email 2FA.
+  const hasTotp = user.totp_enabled === 1;
+  const hasEmail2fa = user.email_2fa_enabled === 1;
+
+  if (!hasTotp && !isEmailEnabled() && hasEmail2fa) {
     return {
       id: user.id,
       username: user.username,
@@ -202,6 +210,40 @@ async function authenticateUser(username, credentials) {
       token: null,
       twoFactorUnavailable: true,
       error: 'Two-factor authentication is enabled for this account, but email delivery is disabled on this server, so the verification code cannot be sent. Sign-in is refused. Use your recovery codes, or ask an administrator to reset two-factor authentication (admin CLI: totp reset).'
+    };
+  }
+
+  if (hasTotp) {
+    let challenge;
+    try {
+      challenge = totpService.createTotpChallenge(user.id);
+    } catch (err) {
+      console.error('[auth] TOTP challenge creation failed:', err);
+      return {
+        id: user.id,
+        username: user.username,
+        email: user.email,
+        email_verified: Boolean(user.email_verified),
+        is_admin: Boolean(user.is_admin),
+        accent_color: user.accent_color || null,
+        token: null,
+        twoFactorUnavailable: true,
+        error: 'Two-factor authentication is unavailable for this account. Sign-in is refused. Ask an administrator to reset two-factor authentication (admin CLI: totp reset).'
+      };
+    }
+    return {
+      id: user.id,
+      username: user.username,
+      email: user.email,
+      email_verified: Boolean(user.email_verified),
+      is_admin: Boolean(user.is_admin),
+      accent_color: user.accent_color || null,
+      requiresTwoFactor: true,
+      twoFactorMethod: 'totp',
+      totp_enabled: true,
+      challengeId: challenge.challengeId,
+      serverRawMs: challenge.serverRawMs,
+      token: null
     };
   }
 

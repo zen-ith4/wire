@@ -8,6 +8,7 @@ CREATE TABLE IF NOT EXISTS users (
 
     email_verified INTEGER NOT NULL DEFAULT 0,
     email_2fa_enabled INTEGER NOT NULL DEFAULT 0,
+    totp_enabled INTEGER NOT NULL DEFAULT 0,
 
     is_admin INTEGER NOT NULL DEFAULT 0,
 

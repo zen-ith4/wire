@@ -33,6 +33,7 @@ function baseEnv(overrides = {}) {
         JWT_SECRET: JWT_A,
         EMAIL_VERIFICATION_SECRET: 'e'.repeat(48),
         KDF_FAKE_SALT_SECRET: KDF_A,
+        TOTP_ENC_KEY: 't'.repeat(48),
         SETUP_COMPLETED: 'true',
         EMAIL_ENABLED: 'false',
         ALLOWED_SUBNET: '127.0.0.0/8',

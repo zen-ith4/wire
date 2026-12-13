@@ -11,6 +11,7 @@ const VALID_COLUMNS = {
     email: "email TEXT",
     email_verified: "email_verified INTEGER NOT NULL DEFAULT 0",
     email_2fa_enabled: "email_2fa_enabled INTEGER NOT NULL DEFAULT 0",
+    totp_enabled: "totp_enabled INTEGER NOT NULL DEFAULT 0",
     is_active: "is_active INTEGER NOT NULL DEFAULT 1",
 
     bio: "bio TEXT",

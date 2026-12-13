@@ -14,6 +14,10 @@ const {
 } = require('../services/email2fa.service');
 
 const {
+  verifyTotpLogin
+} = require('../services/totp.service');
+
+const {
   getDb
 } = require('../config/database');
 
@@ -481,17 +485,10 @@ async function resendVerification(req, res) {
 
 
 /* =========================================================
- * Verify Email 2FA
+ * Verify 2FA (email code, TOTP code, or recovery code)
  * ========================================================= */
 
 async function verifyTwoFactor(req, res) {
-  if (!isEmailEnabled()) {
-    return res.status(400).json({
-      error:
-        'Email feature disabled'
-    });
-  }
-
   const userId =
     req.body?.userId;
 
@@ -499,12 +496,12 @@ async function verifyTwoFactor(req, res) {
     req.body?.challengeId;
 
   const code =
-    req.body?.code?.trim();
+    typeof req.body?.code === 'string' ? req.body.code.trim() : '';
 
 
   if (
     !Number.isInteger(userId) ||
-    !/^\d{6}$/.test(code || '')
+    !code
   ) {
     return res.status(400).json({
       error:
@@ -512,40 +509,108 @@ async function verifyTwoFactor(req, res) {
     });
   }
 
+  const db =
+    getDb();
 
-  const result =
-    await verifyTwoFactorCode(
-      userId,
-      challengeId,
-      code
-    );
+  const methodRow =
+    db.prepare(`
+      SELECT totp_enabled, email_2fa_enabled
+      FROM users
+      WHERE id = ?
+      LIMIT 1
+    `).get(userId);
 
+  const genericInvalid = {
+    error: 'Invalid verification code'
+  };
 
-  if (!result.success) {
+  if (!methodRow) {
+    return res.status(400).json(genericInvalid);
+  }
 
-    switch (result.reason) {
+  const method = methodRow.totp_enabled === 1
+    ? 'totp'
+    : methodRow.email_2fa_enabled === 1
+      ? 'email'
+      : null;
 
-      case 'TOO_MANY_ATTEMPTS':
-        return res.status(429).json({
-          error:
-            'Too many verification attempts'
-        });
+  if (!method) {
+    return res.status(400).json(genericInvalid);
+  }
 
-      case 'EXPIRED':
-        return res.status(400).json({
-          error:
-            'Verification code expired'
-        });
+  let recoveryInfo = null;
 
-      case 'INVALID_CHALLENGE':
-      case 'INVALID_USER':
-      case 'INVALID_CODE':
-      default:
-        return res.status(400).json({
-          error:
-            'Invalid verification code'
-        });
+  if (method === 'email') {
+    if (!isEmailEnabled()) {
+      return res.status(400).json(genericInvalid);
     }
+
+    if (!/^\d{6}$/.test(code)) {
+      return res.status(400).json({
+        error:
+          'Invalid verification code'
+      });
+    }
+
+    const result =
+      await verifyTwoFactorCode(
+        userId,
+        challengeId,
+        code
+      );
+
+
+    if (!result.success) {
+
+      switch (result.reason) {
+
+        case 'TOO_MANY_ATTEMPTS':
+          return res.status(429).json({
+            error:
+              'Too many verification attempts'
+          });
+
+        case 'EXPIRED':
+          return res.status(400).json({
+            error:
+              'Verification code expired'
+          });
+
+        case 'INVALID_CHALLENGE':
+        case 'INVALID_USER':
+        case 'INVALID_CODE':
+        default:
+          return res.status(400).json(genericInvalid);
+      }
+    }
+  } else {
+    // TOTP (including recovery codes): one generic failure text for wrong,
+    // expired, replayed and unknown-challenge codes alike. The only
+    // variation is a server-clock hint, shown only when the SERVER's own
+    // raw clock demonstrably disagrees with its persisted last_seen — a
+    // fact about the server, not about the submitted code, so it leaks
+    // nothing about which part failed.
+    const result = verifyTotpLogin(userId, challengeId, code);
+
+    if (!result.success) {
+      if (result.reason === 'SECRET_UNREADABLE') {
+        return res.status(503).json({
+          error: 'Two-factor authentication is unavailable for this account. Sign-in is refused. Ask an administrator to reset two-factor authentication (admin CLI: totp reset).'
+        });
+      }
+      if (result.reason === 'LOCKED') {
+        return res.status(429).json({
+          error: 'Too many verification attempts'
+        });
+      }
+      const body = { ...genericInvalid };
+      if (result.clockLooksWrong) {
+        body.error = 'Invalid verification code. If this code is correct, the server clock may be wrong — use a recovery code instead, or ask an administrator to check the server clock.';
+      }
+      return res.status(400).json(body);
+    }
+
+    recoveryInfo = result;
   }
 
 
@@ -553,10 +618,6 @@ async function verifyTwoFactor(req, res) {
    * The 2FA challenge has now been successfully
    * verified. Only now is the final JWT issued.
    */
-  const db =
-    getDb();
-
-
   const user =
     db.prepare(`
       SELECT
@@ -565,6 +626,7 @@ async function verifyTwoFactor(req, res) {
         email,
         email_verified,
         email_2fa_enabled,
+        totp_enabled,
         is_admin,
         is_active,
         accent_color,
@@ -581,7 +643,7 @@ async function verifyTwoFactor(req, res) {
   if (
     !user ||
     user.is_active === 0 ||
-    user.email_verified === 0
+    (method === 'email' && user.email_verified === 0)
   ) {
     return res.status(401).json({
       error:
@@ -596,7 +658,9 @@ async function verifyTwoFactor(req, res) {
    * a token if 2FA is no longer enabled.
    */
   if (
-    user.email_2fa_enabled !== 1
+    method === 'email'
+      ? user.email_2fa_enabled !== 1
+      : user.totp_enabled !== 1
   ) {
     return res.status(401).json({
       error:
@@ -624,12 +688,19 @@ async function verifyTwoFactor(req, res) {
     id: user.id,
     username: user.username,
     email: user.email,
-    email_verified: true,
+    email_verified: method === 'email' ? true : Boolean(user.email_verified),
     is_admin: Boolean(
       user.is_admin
     ),
     accent_color: user.accent_color || null,
-    email_2fa_enabled: true,
+    email_2fa_enabled: method === 'email',
+    totp_enabled: method === 'totp',
+    ...(recoveryInfo && recoveryInfo.recoveryUsed
+      ? {
+          recoveryCodeUsed: true,
+          recoveryCodesRemaining: recoveryInfo.recoveryRemaining
+        }
+      : {}),
     auth_scheme: user.auth_scheme,
     ...session,
     ...(isLegacy

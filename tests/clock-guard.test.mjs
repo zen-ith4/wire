@@ -237,6 +237,13 @@ const ALLOWLIST = [
     "reason": "schema DEFAULT recorded/display timestamp, not used for expiry"
   },
   {
+    "file": "database/tables/totp.tabels.js",
+    "fn": "(top-level)",
+    "kind": "CURRENT_TIMESTAMP",
+    "count": 3,
+    "reason": "schema DEFAULT recorded timestamps (created_at/updated_at on totp tables), not expiry decisions - same class as other tables/*.tabels.js defaults"
+  },
+  {
     "file": "database/tables/userFolders.tabels.js",
     "fn": "(top-level)",
     "kind": "CURRENT_TIMESTAMP",

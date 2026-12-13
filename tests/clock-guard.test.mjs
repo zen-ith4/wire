@@ -209,6 +209,13 @@ const ALLOWLIST = [
     "reason": "schema DEFAULT recorded/display timestamp, not used for expiry"
   },
   {
+    "file": "database/tables/invites.tabels.js",
+    "fn": "(top-level)",
+    "kind": "CURRENT_TIMESTAMP",
+    "count": 1,
+    "reason": "schema DEFAULT created_at recorded/display timestamp; invite expiry compares expires_at on the effective clock, never this default"
+  },
+  {
     "file": "database/tables/messageReactions.tabels.js",
     "fn": "(top-level)",
     "kind": "CURRENT_TIMESTAMP",
@@ -235,6 +242,13 @@ const ALLOWLIST = [
     "kind": "CURRENT_TIMESTAMP",
     "count": 1,
     "reason": "schema DEFAULT recorded/display timestamp, not used for expiry"
+  },
+  {
+    "file": "database/tables/serverSettings.tabels.js",
+    "fn": "(top-level)",
+    "kind": "CURRENT_TIMESTAMP",
+    "count": 1,
+    "reason": "schema DEFAULT updated_at recorded/display timestamp; setRegistrationMode binds an effective timestamp instead"
   },
   {
     "file": "database/tables/totp.tabels.js",

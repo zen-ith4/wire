@@ -7,6 +7,11 @@
 //   npm run admin -- create-user <username> --email <email>
 //   npm run admin -- delete-user <username>
 //   npm run admin -- add-folder <path> [--name <display name>]
+//   npm run admin -- invite create [--label <label>] [--max-uses <n>] [--expires <iso>]
+//   npm run admin -- invite list
+//   npm run admin -- invite revoke <id>
+//   npm run admin -- registration-mode get
+//   npm run admin -- registration-mode set <open|invite|closed>
 //
 // Anyone who can run this already controls the server, so these commands
 // take no web password. Every change is recorded in admin_audit_log with
@@ -33,6 +38,9 @@ const userService = require('../services/user.service');
 const { clockStatus, loadLastSeen, resetLastSeenInDb } = require('../utils/clock');
 const totpService = require('../services/totp.service');
 const fileService = require('../services/file.service');
+const registrationAdmin = require('../services/registrationAdmin.service');
+const { REGISTRATION_MODES } = require('../services/serverSettings.service');
+const { isEmailEnabled } = require('../services/email.service');
 
 const MIN_PASSWORD_LENGTH = 12;
 const CLI_SOURCE = { source: 'cli' };
@@ -189,7 +197,10 @@ function cmdSetAdmin(username) {
 }
 
 async function cmdCreateUser(username, email) {
-  if (!email) fail('create-user needs --email <address>.');
+  // Roadmap 07.3: the address is only required while the email feature is on.
+  if (!email && isEmailEnabled()) {
+    fail('create-user needs --email <address> (the email feature is enabled).');
+  }
 
   const password = await askHidden('Temporary password: ');
   const confirm = await askHidden('Repeat temporary password: ');
@@ -337,6 +348,130 @@ function cmdTotpReset(username, flags) {
   console.log(`TOTP reset for "${user.username}": two-factor authentication cleared (sessions revoked). The user can sign in with their password and re-enroll.`);
 }
 
+/* =========================================================
+ * Roadmap 07.3: registration invites + registration mode
+ * ========================================================= */
+
+function requireAdminAccount() {
+  const admin = currentAdmin();
+  if (!admin) {
+    fail('No admin account exists yet. Finish first-run setup (or "set-admin <username>") and try again.');
+  }
+  return admin;
+}
+
+function cmdInviteCreate(flags) {
+  const admin = requireAdminAccount();
+
+  const maxUses = flags['max-uses'] === undefined ? 1 : Number(flags['max-uses']);
+  if (!Number.isInteger(maxUses) || maxUses < 1) {
+    fail('invite create: --max-uses must be a positive integer.');
+  }
+
+  let expiresAtMs = null;
+  if (flags.expires !== undefined) {
+    if (typeof flags.expires !== 'string' || !flags.expires) {
+      fail('invite create: --expires needs an ISO-8601 timestamp.');
+    }
+    expiresAtMs = Date.parse(flags.expires);
+    if (!Number.isFinite(expiresAtMs) || expiresAtMs < 0) {
+      fail(`invite create: cannot parse --expires ${JSON.stringify(flags.expires)} (expected an ISO timestamp).`);
+    }
+  }
+
+  const label = typeof flags.label === 'string' && flags.label ? flags.label : null;
+
+  let invite;
+  try {
+    invite = registrationAdmin.createInviteAsAdmin({
+      adminId: null,
+      createdBy: admin.id,
+      label,
+      maxUses,
+      expiresAtMs,
+      source: CLI_SOURCE,
+    });
+  } catch (err) {
+    fail(err.message);
+  }
+
+  console.log(`Created invite #${invite.id}${invite.label ? ` "${invite.label}"` : ''} (max uses ${invite.max_uses}, uses 0${invite.expires_at ? `, expires ${new Date(invite.expires_at).toISOString()}` : ''}).`);
+  console.log(`  code: ${invite.code}`);
+  console.log(`  link: /#invite=${invite.code}`);
+  console.log('The code is shown ONLY once; only its SHA-256 hash is stored. Copy it now.');
+}
+
+function isoOrNone(ms) {
+  return ms ? new Date(ms).toISOString() : '(never)';
+}
+
+function cmdInviteList() {
+  const invites = registrationAdmin.listInvitesForAdmin();
+
+  if (invites.length === 0) {
+    console.log('No invites.');
+    return;
+  }
+
+  for (const invite of invites) {
+    const state = invite.revoked_at
+      ? 'revoked'
+      : invite.uses >= invite.max_uses
+        ? 'used up'
+        : 'active';
+    console.log(
+      `#${invite.id}  ${state}  uses ${invite.uses}/${invite.max_uses}` +
+      `  created ${invite.created_at} by ${invite.created_by_username || invite.created_by}` +
+      `  expires ${isoOrNone(invite.expires_at)}` +
+      `  revoked ${isoOrNone(invite.revoked_at)}` +
+      `  label ${invite.label ? JSON.stringify(invite.label) : '(none)'}`
+    );
+  }
+
+  console.log('Codes are not recoverable: only hashes are stored.');
+}
+
+function cmdInviteRevoke(id) {
+  const numeric = Number(id);
+  if (!Number.isInteger(numeric) || numeric <= 0) {
+    fail('invite revoke needs a numeric invite id (see "invite list").');
+  }
+
+  try {
+    const invite = registrationAdmin.revokeInviteAsAdmin({
+      adminId: null,
+      id: numeric,
+      source: CLI_SOURCE,
+    });
+    console.log(`Revoked invite #${invite.id}. Registrations using it are refused from now on.`);
+  } catch (err) {
+    fail(err.message);
+  }
+}
+
+function cmdRegistrationModeGet() {
+  const status = registrationAdmin.getRegistrationStatus();
+  console.log(`registration_mode: ${status.registration_mode}`);
+  console.log(`allowed: ${status.registration_modes.join(', ')}`);
+}
+
+function cmdRegistrationModeSet(mode) {
+  if (!mode) {
+    fail(`registration-mode set needs a mode (${REGISTRATION_MODES.join('|')}).`);
+  }
+
+  try {
+    const result = registrationAdmin.setRegistrationModeAsAdmin({
+      adminId: null,
+      mode,
+      source: CLI_SOURCE,
+    });
+    console.log(`registration_mode: ${result.from} -> ${result.to}`);
+  } catch (err) {
+    fail(err.message);
+  }
+}
+
 async function main() {
   const { positional, flags } = parseArgs(process.argv.slice(2));
   const [command, arg, arg2] = positional;
@@ -346,12 +481,17 @@ async function main() {
 
   list-users
   set-admin <username>
-  create-user <username> --email <address>
+  create-user <username> [--email <address>]   (email required while the email feature is ON)
   delete-user <username>
   add-folder <path> [--name <display name>]
   clock status
   clock reset-last-seen --to <iso|now> --yes
-  totp reset <username> --yes`);
+  totp reset <username> --yes
+  invite create [--label <label>] [--max-uses <n>] [--expires <iso>]
+  invite list
+  invite revoke <id>
+  registration-mode get
+  registration-mode set <open|invite|closed>`);
     return;
   }
 
@@ -380,6 +520,18 @@ async function main() {
       if (arg === 'status') return cmdClockStatus();
       if (arg === 'reset-last-seen') return cmdClockResetLastSeen(flags);
       fail('clock needs a subcommand: status | reset-last-seen --to <iso|now> --yes.');
+    case 'invite':
+      if (arg === 'create') return cmdInviteCreate(flags);
+      if (arg === 'list') return cmdInviteList();
+      if (arg === 'revoke') {
+        if (!arg2) fail('invite revoke needs an invite id.');
+        return cmdInviteRevoke(arg2);
+      }
+      fail('invite needs a subcommand: create [--label --max-uses --expires] | list | revoke <id>.');
+    case 'registration-mode':
+      if (arg === 'get') return cmdRegistrationModeGet();
+      if (arg === 'set') return cmdRegistrationModeSet(arg2);
+      fail('registration-mode needs a subcommand: get | set <open|invite|closed>.');
     default:
       fail(`Unknown command "${command}". Run "npm run admin -- help".`);
   }

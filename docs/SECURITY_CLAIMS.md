@@ -302,6 +302,71 @@ Limits: this covers localStorage and IndexedDB only; cookies were not
 investigated. Forget-is-not-a-wipe is a deliberate design gap, not a claim that
 forget erases data.
 
+## Registration invites: hash-only codes, one transaction, one refusal
+
+Invite codes are 32 random bytes shown to the admin once and never stored: only
+the SHA-256 hex digest is in the database, no code is accepted from a server log
+or audit row, and the invite link/QR carry the code in the URL fragment (never
+sent in a request path or `Referer`). Consumption is a guarded `UPDATE` inside
+the same transaction as the user INSERT, so `max_uses` cannot be exceeded by a
+race and a later failure (e.g. duplicate username) does not consume the invite.
+Unknown, used-up, revoked, expired and missing codes get one identical
+`403 {"error":"Invalid invite"}`, and the code is checked before the username,
+so invite mode cannot be used to probe account existence. Expiry and revocation
+are compared on the effective clock (`effectiveNowMs`), never the raw wall
+clock. Under the `closed` mode registration is refused without revealing that
+invites exist. New accounts start with no second factor; nothing here changes
+the fail-closed 2FA behaviour of 07.2.
+
+- `services/invite.service.js` — symbol `hashInviteCode`
+- `services/invite.service.js` — symbol `consumeInviteForRegistration`
+- `services/registrationAdmin.service.js` — symbol `createInviteAsAdmin`
+- `services/registrationAdmin.service.js` — symbol `revokeInviteAsAdmin`
+- `services/auth.service.js` — symbol `registerUser`
+- `services/serverSettings.service.js` — symbol `getRegistrationMode`
+- `controllers/admin.controller.js` — symbol `createInviteHandler`
+- `controllers/auth.controller.js` — symbol `getAuthConfig`
+- `utils/clock.js` — symbol `effectiveNowMs`
+- `middleware/rateLimiter.js` — symbol `registerRateLimiter`
+- `public/js/core/auth.js` — symbol `readAndStripInviteFragment`
+- `tests/credentials/invites.test.mjs` — test `admin invites: create returns the code once; DB, logs and audit never store it`
+- `tests/credentials/invites.test.mjs` — test `concurrency: max_uses = 1 admits exactly one of two racing registrations`
+- `tests/credentials/invites.test.mjs` — test `concurrency: max_uses = 3 admits exactly three of five racing registrations`
+- `tests/credentials/invites.test.mjs` — test `invalid invites: unknown, used-up, revoked and expired answers are byte-identical`
+- `tests/credentials/invites.test.mjs` — test `expiry: invites expire on the EFFECTIVE clock, not the raw wall clock`
+- `tests/credentials/invites.test.mjs` — test `modes: in invite mode a missing code cannot reveal whether a username exists`
+- `tests/credentials/invites.test.mjs` — test `modes: closed refuses registration and never hints that invites exist`
+- `tests/credentials/invites.test.mjs` — test `first-run admin never needs an invite, in every mode`
+- `tests/credentials/invites.test.mjs` — test `audit: registration-mode changes and invite lifecycle are recorded`
+- `tests/invites-cli.test.mjs` — test `invite plaintext code is stored nowhere and cannot be recovered by invite list`
+- `tests/invites-cli.test.mjs` — test `admin_audit_log: invite create/revoke and registration-mode set are CLI rows without the code`
+- `tests/invites-ui-browser.test.mjs` — test `admin panel: set invite mode, create an invite (code shown once + local QR), then revoke it`
+- `tests/invites-ui-browser.test.mjs` — test `invite link: opens the register card prefilled, creates a working email-less account`
+- `tests/invites-ui-browser.test.mjs` — test `closed mode: the register card says registration is closed and offers no form`
+
+Limits: the error-identity claim covers status, body and gross timing only; a
+microsecond side channel is not excluded. The rate limit is per IP, so a
+distributed caller is not bounded by it. Invite codes protect who may create an
+account, not what that account can do afterwards.
+
+## Accounts without an email (email feature OFF)
+
+`users.email` is nullable, so an account created while `EMAIL_ENABLED=false` may
+have no address (stored as `NULL`, never `''`). Such an account is fully usable:
+sign-in, TOTP enrolment, and every username-addressed feature. The register card
+states the consequence instead of hiding it: there is no email-based password
+recovery, and an admin password reset cannot restore encrypted keys or message
+history (no Recovery Key exists yet — roadmap 11). Email 2FA on such an account
+is refused with a documented message rather than silently skipped. With
+`EMAIL_ENABLED=true`, email stays required everywhere it was.
+
+- `services/user.service.js` — symbol `createUser`
+- `tests/credentials/invites.test.mjs` — test `email-optional: an account without an email registers, signs in and stores NULL`
+- `tests/credentials/invites.test.mjs` — test `email-optional: the admin user list shows the missing email as null`
+- `tests/credentials/invites.test.mjs` — test `email-optional: TOTP can be enrolled by an account with no email`
+- `tests/credentials/invites.test.mjs` — test `email-optional: Email 2FA is refused for an email-less account with the documented message`
+- `tests/credentials/invites.test.mjs` — test `email ON: email stays required for registration and admin-created accounts`
+
 ## What is not protected
 
 Metadata, a compromised endpoint, a server that serves modified client

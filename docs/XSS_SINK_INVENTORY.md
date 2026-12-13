@@ -155,6 +155,7 @@ a byte-identical copy (classic script, no module loader), pinned by
 | renderVerification | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
 | renderForcedPasswordChange | .innerHTML = | constant | MIN_PASSWORD_LENGTH is an imported numeric constant; username escaped |
 | renderTwoFactor | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
+| renderAuthCard | .innerHTML = | constant | ternary branches are literal markup (the 07.3 closed-registration card is a literal too); dynamic fields escaped |
 | renderAuthCard | .innerHTML = | constant | ternary branches are literal markup; dynamic fields escaped |
 | renderUnlock | .innerHTML = | constant | ternary branches are literal markup; username escaped |
 ## public/js/core/view-session.js
@@ -306,6 +307,12 @@ a byte-identical copy (classic script, no module loader), pinned by
 | renderAdminAudit | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
 | renderAdminAudit | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
 | renderAdminAudit | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
+| renderAdminRegistration | .innerHTML = | escaped | invite mode/label/creator/expiry escaped, numeric ids and counts (the in-place rows refresh reuses the escaped builder); the one-time invite code and link are NOT interpolated into HTML (rendered with textContent/createElement) |
+| renderAdminRegistration | .innerHTML = | escaped | invite mode/label/creator/expiry escaped, numeric ids and counts (the in-place rows refresh reuses the escaped builder); the one-time invite code and link are NOT interpolated into HTML (rendered with textContent/createElement) |
+| renderAdminRegistration | .innerHTML = | escaped | invite mode/label/creator/expiry escaped, numeric ids and counts (the in-place rows refresh reuses the escaped builder); the one-time invite code and link are NOT interpolated into HTML (rendered with textContent/createElement) |
+| renderAdminRegistration | .innerHTML = | escaped | invite mode/label/creator/expiry escaped, numeric ids and counts (the in-place rows refresh reuses the escaped builder); the one-time invite code and link are NOT interpolated into HTML (rendered with textContent/createElement) |
+| revokeInviteFlow | .innerHTML = | escaped | re-renders the invite table body through inviteRowsHtml(), every field escaped or numeric |
+| renderAdminRegistration | .src = | constant | img.src is the server-generated data:image/svg+xml QR payload from the pinned qrcode dependency (no remote URL, blackout-safe) |
 ## public/js/settings/custom-background.js
 
 | Enclosing function | Sink | Class | Evidence |

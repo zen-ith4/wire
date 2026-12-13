@@ -5,6 +5,18 @@ const {
 } = require('../services/auth.service');
 
 const {
+  isEmailEnabled
+} = require('../services/email.service');
+
+const {
+  getRegistrationMode
+} = require('../services/serverSettings.service');
+
+const {
+  INVITE_NOT_VALID
+} = require('../services/invite.service');
+
+const {
   verifyEmailCode,
   createAndSendVerificationCode
 } = require('../services/emailVerification.service');
@@ -29,10 +41,6 @@ const {
 const {
   clearLoginAttempts
 } = require('../middleware/rateLimiter');
-
-const {
-  isEmailEnabled
-} = require('../services/email.service');
 
 const {
   issueTicket,
@@ -91,6 +99,27 @@ function getKdfParams(req, res) {
     scheme: 2,
     salt: fakeKdfSalt(username),
     iterations: KDF_ITERATIONS
+  });
+}
+
+
+/*
+ * Roadmap 07.3: public auth config. The auth card reads this before
+ * rendering so it can ask for the invite code only in invite mode, hide
+ * the email field when the email feature is OFF, and say plainly that
+ * registration is closed. It answers only what the register endpoint
+ * would already reveal; it never lists invites.
+ */
+function getAuthConfig(req, res) {
+  const emailEnabled = isEmailEnabled();
+  const registrationMode = getRegistrationMode();
+
+  return res.json({
+    registration_mode: registrationMode,
+    registration_open: registrationMode !== 'closed',
+    invite_required: registrationMode === 'invite',
+    email_enabled: emailEnabled,
+    email_required: emailEnabled
   });
 }
 
@@ -179,10 +208,22 @@ async function register(req, res) {
     });
   }
 
-  if (!username || !email || (!password && !isV2)) {
+  /*
+   * Roadmap 07.3: email is required only while the email feature is ON.
+   * With email OFF an account may be created without one; the register
+   * form sends an empty string, which registerUser() stores as NULL.
+   */
+  const emailRequired = isEmailEnabled();
+
+  if (
+    !username ||
+    (emailRequired && !email) ||
+    (!password && !isV2)
+  ) {
     return res.status(400).json({
-      error:
-        'Username, email and password required'
+      error: emailRequired
+        ? 'Username, email and password required'
+        : 'Username and password required'
     });
   }
 
@@ -198,12 +239,40 @@ async function register(req, res) {
               kdfSalt: req.body?.kdf_salt,
               kdfIterations: req.body?.kdf_iterations
             }
-          : password
+          : password,
+        {
+          inviteCode:
+            typeof req.body?.invite_code === 'string'
+              ? req.body.invite_code
+              : ''
+        }
       );
 
     return res.status(201).json(result);
 
   } catch (error) {
+
+    /*
+     * Roadmap 07.3: closed mode and every invalid-invite state answer
+     * with a fixed, non-enumerating error. INVITE_NOT_VALID covers
+     * unknown / used-up / revoked / expired / missing codes with ONE
+     * identical text and status, and REGISTRATION_CLOSED never hints
+     * that invites exist.
+     */
+    if (error.code === 'REGISTRATION_CLOSED') {
+      return res.status(403).json({
+        error: 'Registration is closed'
+      });
+    }
+
+    if (
+      error.code === INVITE_NOT_VALID ||
+      error.message === 'Invalid invite'
+    ) {
+      return res.status(403).json({
+        error: 'Invalid invite'
+      });
+    }
 
     if (
       error.code === 'USERNAME_EXISTS' ||
@@ -760,5 +829,6 @@ module.exports = {
   resendVerification,
   verifyTwoFactor,
   getKdfParams,
+  getAuthConfig,
   migrateCredentials: migrateCredentialsHandler
 };

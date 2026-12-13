@@ -322,10 +322,10 @@ const ALLOWLIST = [
   },
   {
     "file": "utils/tlsSetup.js",
-    "fn": "generateSelfSignedCert",
-    "kind": "new Date()",
+    "fn": "rawWallClockMs",
+    "kind": "Date.now",
     "count": 1,
-    "reason": "certificate notBefore must match the real-world clock browsers verify against"
+    "reason": "certificate notBefore/notAfter are wall-clock fields browsers verify against their own clock; also the no-RTC floor check (docs/CLOCK_MODEL.md, roadmap 10.1)"
   }
 ];
 

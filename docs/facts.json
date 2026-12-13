@@ -178,6 +178,33 @@
       "docs": [
         "docs/INVITES_DESIGN.md"
       ]
+    },
+    {
+      "fact": "TLS_CERT_VALIDITY_YEARS",
+      "code": "utils/tlsSetup.js",
+      "regex": "TLS_CERT_VALIDITY_YEARS = (\\d+);",
+      "docs": [
+        "docs/TLS_PINNING_DESIGN.md",
+        "docs/CLOCK_MODEL.md"
+      ]
+    },
+    {
+      "fact": "TLS_CERT_NOT_BEFORE_MARGIN_DAYS",
+      "code": "utils/tlsSetup.js",
+      "regex": "TLS_CERT_NOT_BEFORE_MARGIN_DAYS = (\\d+);",
+      "docs": [
+        "docs/TLS_PINNING_DESIGN.md",
+        "docs/CLOCK_MODEL.md"
+      ]
+    },
+    {
+      "fact": "TLS_CLOCK_FLOOR_ISO",
+      "code": "utils/tlsSetup.js",
+      "regex": "TLS_CLOCK_FLOOR_ISO = '([^']+)';",
+      "docs": [
+        "docs/TLS_PINNING_DESIGN.md",
+        "docs/CLOCK_MODEL.md"
+      ]
     }
   ]
 }

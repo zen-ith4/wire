@@ -234,6 +234,51 @@ resumes from `last_seen` and keeps advancing. Raw-clock reads outside
 - `tests/clock-guard.test.mjs` — test `clock guard: raw-clock reads only at allowlisted sites`
 - `tests/clock-admin.test.mjs` — test `admin CLI: reset-last-seen requires --yes, moves last_seen backwards only then, and is audit-logged`
 
+## Self-signed TLS: one stable key, loud failures, two labelled fingerprints
+
+Roadmap 10.1. Self-signed TLS (WireGuard-only mode) has one identity: the
+private key. It is generated once and reused; re-running setup never
+regenerates it implicitly. An existing current certificate whose SANs cover
+the requested IP, `127.0.0.1` and `localhost` and that was issued for that
+key is kept byte-for-byte untouched, so setup twice produces identical
+files. A new IP or an expired certificate re-issues the certificate for the
+**same key**, which keeps the SPKI pin (SHA-256 of the DER
+SubjectPublicKeyInfo) unchanged while the certificate SHA-256 (what a
+browser dialog shows) changes. An invalid/unreadable key, a key that does
+not match the certificate, or a missing key next to an existing certificate
+is a loud refusal that changes no file — there is no silent regeneration.
+Minting is refused when the raw wall clock is before
+`2026-01-01T00:00:00.000Z` (an unset RTC), unless the operator explicitly
+overrides it; `notBefore` is backdated one day for slightly-behind client
+clocks, and validity is 10 years. Files are written atomically (temp file +
+rename, key first) with key mode 0600 and tls/ mode 0700 where the platform
+allows. The admin CLI (`tls fingerprint`, `tls backup`, `tls rotate`) works
+without a database or a running server; rotation archives the old key and
+certificate and never restarts anything.
+
+Honest limits: this does **not** add certificate pinning to any client yet.
+The Electron client has no `certificate-error` handler and no
+`setCertificateVerifyProc` (10.2 adds SPKI pinning); browsers still show
+their one-time warning for a self-signed certificate. Pinning, when it
+arrives, does not replace E2EE and does not protect a client from a
+malicious server that legitimately holds the pinned key — see
+`docs/TLS_PINNING_DESIGN.md`.
+
+- `utils/tlsSetup.js` — symbol `generateSelfSignedCert`
+- `utils/tlsSetup.js` — symbol `spkiFingerprint`
+- `utils/tlsSetup.js` — symbol `certFingerprint`
+- `tests/tls-stable-key.test.mjs` — test `re-running setup keeps the key, the SPKI pin and both files byte-identical`
+- `tests/tls-stable-key.test.mjs` — test `a new IP re-issues the certificate for the same key: SPKI pin unchanged, certificate fingerprint changes`
+- `tests/tls-stable-key.test.mjs` — test `invalid key: setup refuses, reports loudly, and leaves every byte on disk unchanged`
+- `tests/tls-stable-key.test.mjs` — test `key/certificate mismatch: setup refuses and changes nothing`
+- `tests/tls-stable-key.test.mjs` — test `missing key with an existing certificate: setup refuses unless start-over is explicit`
+- `tests/tls-stable-key.test.mjs` — test `minting refuses an unset clock; the override mints and sets notBefore one day in the past`
+- `tests/tls-stable-key.test.mjs` — test `TLS_ALLOW_BAD_CLOCK=1 is the documented wizard override for the clock floor`
+- `tests/tls-stable-key.test.mjs` — test `atomic writes + modes: a fault after the key temp file leaves the live files untouched`
+- `tests/tls-admin-cli.test.mjs` — test `tls fingerprint --json prints both fingerprints and works without a database`
+- `tests/tls-admin-cli.test.mjs` — test `tls rotate requires --yes, archives the old key, and changes the SPKI pin`
+- `tests/tls-admin-cli.test.mjs` — test `tls backup writes a 0600 key copy and refuses to overwrite without --yes`
+
 ## TOTP: raw-clock verification, replay-proof, encrypted at rest
 
 TOTP codes are verified against the **raw** clock (the phone's clock is the

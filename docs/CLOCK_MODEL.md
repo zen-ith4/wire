@@ -77,6 +77,36 @@ codes and links minted before shutdown expire on the effective timeline,
 extended by the downtime. Logins work immediately. When NTP later
 corrects the raw clock past `last_seen`, effective time joins it.
 
+### TLS certificates: raw wall clock, with a no-RTC floor (10.1)
+
+Certificate dates are not expiries the server decides for itself: they are
+claims clients verify against **their own** clocks. `utils/tlsSetup.js`
+therefore mints certificates from the **raw** wall clock (an allowlisted raw
+read), never from the effective clock, and the model above cannot rescue a
+bad RTC here. What it can do is refuse the obviously-unset case:
+
+- **Minting refuses when the raw clock is before `2026-01-01T00:00:00.000Z`**
+  (`TLS_CLOCK_FLOOR_ISO`). A machine with no working RTC boots at 1970 (or
+  the RTC's stale value); a certificate minted from that date is invalid for
+  every real client. The admin is told to set the OS clock first
+  (`date` / `timedatectl`), then run setup again. `TLS_ALLOW_BAD_CLOCK=1`
+  (admin CLI: `--allow-bad-clock`) is the explicit override for the rare
+  deliberate case.
+- **Reuse needs no sane clock.** An existing current certificate for the
+  requested IP is reused byte-for-byte, so a no-RTC reboot with valid files
+  still serves HTTPS. Only minting a new key or renewing a certificate
+  requires a clock above the floor.
+- `notBefore` is set `TLS_CERT_NOT_BEFORE_MARGIN_DAYS` = 1 day in the past so
+  a slightly-behind client clock does not see "not yet valid"; validity is
+  `TLS_CERT_VALIDITY_YEARS` = 10 years. Browsers check these dates; the SPKI
+  pin clients will use (roadmap 10.2) does not depend on them.
+- A clock set **far in the future** is treated as real time (only the lower
+  floor is enforced). Browsers break the same way for the server's own
+  connection, and the OS clock is the thing to fix; the server never sets it.
+
+See `docs/TLS_PINNING_DESIGN.md` for the certificate/key design and
+`tests/tls-stable-key.test.mjs` for the named tests.
+
 ### TOTP (07.2, not in this PR)
 
 TOTP validation must use the **RAW** clock, because the authenticator app
@@ -135,7 +165,9 @@ ISO strings in JS, `YYYY-MM-DD HH:MM:SS` in SQL).
   default stamp remains SQLite-time. The primary compared field
   (`legacy_last_login_at`) is effective-stamped from 07.1 on.
 - `utils/tlsSetup.js` certificate `notBefore`/`notAfter`: validity against
-  the *real* world clock (browsers verify against their own clock).
+  the *real* world clock (browsers verify against their own clock); minting
+  also refuses a clock before the no-RTC floor — see "TLS certificates"
+  above.
 - `controllers/wireguard.controller.js` handshake display: conversion of a
   kernel timestamp (`handshakeSec * 1000`) — external-device time.
 - `database/backup.js` backup *filenames* (`new Date()` default arg):

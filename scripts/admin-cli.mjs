@@ -12,6 +12,12 @@
 //   npm run admin -- invite revoke <id>
 //   npm run admin -- registration-mode get
 //   npm run admin -- registration-mode set <open|invite|closed>
+//   npm run admin -- tls fingerprint [--json]
+//   npm run admin -- tls backup --to <dir> [--yes]
+//   npm run admin -- tls rotate --yes [--ip <ip>] [--allow-bad-clock]
+//
+// The tls commands are the exception to "same DB as the app": they only read
+// and write tls/cert.pem + tls/key.pem and work without a database at all.
 //
 // Anyone who can run this already controls the server, so these commands
 // take no web password. Every change is recorded in admin_audit_log with
@@ -41,6 +47,7 @@ const fileService = require('../services/file.service');
 const registrationAdmin = require('../services/registrationAdmin.service');
 const { REGISTRATION_MODES } = require('../services/serverSettings.service');
 const { isEmailEnabled } = require('../services/email.service');
+const tlsSetup = require('../utils/tlsSetup');
 
 const MIN_PASSWORD_LENGTH = 12;
 const CLI_SOURCE = { source: 'cli' };
@@ -472,6 +479,149 @@ function cmdRegistrationModeSet(mode) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// TLS commands (roadmap 10.1). These never open the database and never need
+// the server running: they only read/write tls/cert.pem + tls/key.pem.
+// ---------------------------------------------------------------------------
+
+function tlsFingerprintText(info) {
+  const lines = [];
+  lines.push(`tls directory: ${info.tlsDir}`);
+  lines.push(`certificate:   ${info.certPath}`);
+  lines.push('');
+  lines.push('SPKI pin (SHA-256 of the public key - stable across certificate renewals;');
+  lines.push('this is the value the Electron client will pin in roadmap 10.2):');
+  lines.push(`  ${info.spki.base64}`);
+  lines.push(`  ${info.spki.hex}`);
+  lines.push('');
+  lines.push('Certificate SHA-256 (what a browser certificate dialog shows; changes on');
+  lines.push('every renewal even when the key - and the SPKI pin - stays the same):');
+  lines.push(`  ${info.certFingerprint}`);
+  lines.push('');
+  lines.push(`subject alternative names: ${info.subjectAltNames.map((s) => `${s.type}:${s.value}`).join(', ') || '(none)'}`);
+  lines.push(`valid: ${info.notBefore} .. ${info.notAfter}${info.expired ? '  (EXPIRED)' : ''}`);
+  if (info.notYetValid) {
+    lines.push('warning: the system clock is earlier than notBefore - the certificate itself is valid; set the OS clock');
+  }
+  lines.push(`private key: ${info.keyPath}${info.keyPresent ? '' : ' (MISSING)'}${info.keyMode !== null ? ` mode ${info.keyMode.toString(8).padStart(4, '0')}` : ''}`);
+  if (info.keyMatchesCert === false) lines.push('private key DOES NOT MATCH the certificate');
+  for (const warning of info.warnings) lines.push(`warning: ${warning}`);
+  return lines.join('\n');
+}
+
+function cmdTlsFingerprint(flags) {
+  let info;
+  try {
+    info = tlsSetup.inspectTls();
+  } catch (err) {
+    fail(err.message);
+  }
+
+  if (flags.json) {
+    console.log(JSON.stringify({
+      tlsDir: info.tlsDir,
+      certPath: info.certPath,
+      keyPath: info.keyPath,
+      spkiPin: info.spki.base64,
+      spkiPinHex: info.spki.hex,
+      certFingerprintSha256: info.certFingerprint,
+      subjectAltNames: info.subjectAltNames,
+      notBefore: info.notBefore,
+      notAfter: info.notAfter,
+      expired: info.expired,
+      notYetValid: info.notYetValid,
+      keyPresent: info.keyPresent,
+      keyMode: info.keyMode === null ? null : info.keyMode.toString(8),
+      keyMatchesCert: info.keyMatchesCert,
+      warnings: info.warnings,
+    }, null, 2));
+    return;
+  }
+
+  console.log(tlsFingerprintText(info));
+}
+
+function cmdTlsBackup(flags) {
+  if (!flags.to || flags.to === true) {
+    fail('tls backup needs --to <dir>.');
+  }
+
+  let result;
+  try {
+    result = tlsSetup.backupTls({ to: flags.to, yes: flags.yes === true });
+  } catch (err) {
+    fail(err.message);
+  }
+
+  console.log(`Copied the TLS files to: ${result.to}`);
+  console.log(`  ${result.certPath}`);
+  console.log(`  ${result.keyPath} (mode 0600)`);
+  for (const warning of result.warnings) console.log(`warning: ${warning}`);
+  console.log('');
+  console.log('SENSITIVE: key.pem is the server\'s private key. Anyone who has it can');
+  console.log('impersonate this server to every client until the key is rotated. Keep the');
+  console.log('backup on encrypted media and treat it like a password - it is not a');
+  console.log('"public certificate" file.');
+}
+
+async function cmdTlsRotate(flags) {
+  if (flags.yes !== true) {
+    console.error('tls rotate archives the current private key and certificate and generates a');
+    console.error('NEW key pair. Every client that has pinned the current SPKI fingerprint will');
+    console.error('have to pin the new one, and Caddy must be reloaded to serve the new files.');
+    console.error('This command does not restart Caddy or the server itself.');
+    fail('rotation needs --yes to confirm.');
+  }
+
+  let ip = typeof flags.ip === 'string' ? flags.ip : null;
+  let previous = null;
+  if (!ip) {
+    // Take the address the current certificate was issued for, so a plain
+    // `tls rotate --yes` keeps working for an installed server.
+    try {
+      previous = tlsSetup.inspectTls();
+      const ips = previous.subjectAltNames
+        .filter((s) => s.type === 'IP Address' && s.value !== '127.0.0.1');
+      ip = ips.length ? ips[0].value : null;
+    } catch (_err) {
+      ip = null;
+    }
+    if (!ip) fail('tls rotate needs --ip <ip> because there is no existing certificate to take the address from.');
+  }
+
+  let result;
+  try {
+    result = await tlsSetup.rotateTls(ip, {
+      yes: true,
+      allowClockOverride: flags['allow-bad-clock'] === true,
+    });
+  } catch (err) {
+    fail(err.message);
+  }
+
+  if (result.archiveDir) {
+    console.log(`Archived the previous key and certificate to: ${result.archiveDir}`);
+    for (const file of result.archived) console.log(`  ${file}`);
+  } else {
+    console.log('There was no previous key/certificate to archive.');
+  }
+  console.log('');
+  if (previous) {
+    console.log('Previous SPKI pin (NO LONGER VALID):');
+    console.log(`  ${previous.spki.base64}`);
+  }
+  console.log('New SPKI pin (pin this on every client that pinned the old key):');
+  console.log(`  ${result.spki.base64}`);
+  console.log(`  ${result.spki.hex}`);
+  console.log('');
+  console.log('New certificate SHA-256 (browser certificate dialogs):');
+  console.log(`  ${result.fingerprint}`);
+  console.log('');
+  console.log('WARNING: every pinned client must pin the new SPKI fingerprint again.');
+  console.log('Reload Caddy now so it serves the new files (for example');
+  console.log('"systemctl reload caddy"). This command did not restart anything.');
+}
+
 async function main() {
   const { positional, flags } = parseArgs(process.argv.slice(2));
   const [command, arg, arg2] = positional;
@@ -487,12 +637,24 @@ async function main() {
   clock status
   clock reset-last-seen --to <iso|now> --yes
   totp reset <username> --yes
+  tls fingerprint [--json]
+  tls backup --to <dir> [--yes]
+  tls rotate --yes [--ip <ip>] [--allow-bad-clock]
   invite create [--label <label>] [--max-uses <n>] [--expires <iso>]
   invite list
   invite revoke <id>
   registration-mode get
   registration-mode set <open|invite|closed>`);
     return;
+  }
+
+  // TLS commands work on plain files: no database, no running server, so they
+  // are handled before initDatabase() (which would create/open the DB).
+  if (command === 'tls') {
+    if (arg === 'fingerprint') return cmdTlsFingerprint(flags);
+    if (arg === 'backup') return cmdTlsBackup(flags);
+    if (arg === 'rotate') return cmdTlsRotate(flags);
+    fail('tls needs a subcommand: fingerprint [--json] | backup --to <dir> [--yes] | rotate --yes [--ip <ip>].');
   }
 
   initDatabase();

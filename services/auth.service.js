@@ -183,11 +183,34 @@ async function authenticateUser(username, credentials) {
   }
 
   /*
+   * Fail-closed 2FA (roadmap 07.2 Commit 1): an account with Email 2FA
+   * enabled must NEVER receive a session when its method cannot be
+   * performed. With email off there is no delivery path for the code, so
+   * login is refused with recovery guidance instead of silently skipping
+   * the second factor. (Accounts WITHOUT 2FA are unaffected: email-off
+   * deliberately has no dependency on email state — unverified emails do
+   * not block them, per the block below.)
+   */
+  if (!isEmailEnabled() && user.email_2fa_enabled === 1) {
+    return {
+      id: user.id,
+      username: user.username,
+      email: user.email,
+      email_verified: Boolean(user.email_verified),
+      is_admin: Boolean(user.is_admin),
+      accent_color: user.accent_color || null,
+      token: null,
+      twoFactorUnavailable: true,
+      error: 'Two-factor authentication is enabled for this account, but email delivery is disabled on this server, so the verification code cannot be sent. Sign-in is refused. Use your recovery codes, or ask an administrator to reset two-factor authentication (admin CLI: totp reset).'
+    };
+  }
+
+  /*
    * When the email subsystem is disabled, authentication must
    * have no dependency on email state at all. A stale
-   * "email_verified = 0" or "email_2fa_enabled = 1" left over
-   * from when email was enabled must never block or challenge
-   * login — the user goes straight to a normal JWT below.
+   * "email_verified = 0" left over from when email was enabled must never
+   * block login — accounts without 2FA go straight to a normal JWT below.
+   * (An enabled email_2fa_enabled is handled fail-closed above.)
    */
   if (isEmailEnabled()) {
 

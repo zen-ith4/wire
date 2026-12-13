@@ -15,6 +15,10 @@ const {
   enableEmail2FA,
   verifyEmail2FA,
   disableEmail2FA,
+  enableTotp,
+  confirmTotp,
+  disableTotp,
+  regenerateTotpRecoveryCodes,
   getPrivacy,
   updatePrivacy
 } = require('../controllers/settings.controller');
@@ -59,6 +63,30 @@ router.post(
   '/2fa/email/disable',
   authenticate,
   asyncHandler(disableEmail2FA)
+);
+
+router.post(
+  '/2fa/totp/enable',
+  authenticate,
+  asyncHandler(enableTotp)
+);
+
+router.post(
+  '/2fa/totp/confirm',
+  authenticate,
+  asyncHandler(confirmTotp)
+);
+
+router.post(
+  '/2fa/totp/disable',
+  authenticate,
+  asyncHandler(disableTotp)
+);
+
+router.post(
+  '/2fa/totp/recovery-codes/regenerate',
+  authenticate,
+  asyncHandler(regenerateTotpRecoveryCodes)
 );
 
 

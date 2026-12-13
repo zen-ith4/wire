@@ -610,6 +610,222 @@ function createEmail2FAController() {
 }
 
 
+
+// ============================================================
+// TOTP 2FA controller (roadmap 07.2)
+// ============================================================
+
+function clockDiffText(serverRawMs) {
+  if (!serverRawMs) return '';
+  const diffSec = Math.round((Number(serverRawMs) - Date.now()) / 1000);
+  if (Math.abs(diffSec) < 2) return 'Server clock matches your device clock.';
+  return diffSec > 0
+    ? `Server clock is about ${diffSec}s ahead of your device clock.`
+    : `Server clock is about ${-diffSec}s behind your device clock.`;
+}
+
+function createTotpController() {
+  const toggle = document.getElementById('totp-2fa-toggle');
+  if (!toggle) return null;
+
+  const setup = document.getElementById('totp-2fa-setup');
+  const manage = document.getElementById('totp-2fa-manage');
+  const enrollSection = document.getElementById('totp-enroll-section');
+  const recoverySection = document.getElementById('totp-recovery-section');
+  const currentPassword = document.getElementById('totp-current-password');
+  const beginBtn = document.getElementById('totp-enable-begin');
+  const confirmBtn = document.getElementById('totp-confirm-enable');
+  const confirmCode = document.getElementById('totp-confirm-code');
+  const qrImg = document.getElementById('totp-qr');
+  const secretEl = document.getElementById('totp-secret');
+  const clockDiffEl = document.getElementById('totp-clock-diff');
+  const managePassword = document.getElementById('totp-manage-password');
+  const manageCode = document.getElementById('totp-manage-code');
+  const regenBtn = document.getElementById('totp-regenerate-codes');
+  const disableBtn = document.getElementById('totp-disable-confirm');
+  const recoveryStatus = document.getElementById('totp-recovery-status');
+  const recoveryText = document.getElementById('totp-recovery-codes');
+  const copyBtn = document.getElementById('totp-recovery-copy');
+  const downloadBtn = document.getElementById('totp-recovery-download');
+  const errorElement = document.getElementById('totp-2fa-error');
+
+  const enabled = toggle.classList.contains('on');
+
+  function setError(message = '') {
+    if (errorElement) errorElement.textContent = message;
+  }
+
+  function closePanels() {
+    for (const el of [setup, manage, enrollSection, recoverySection]) {
+      if (el) el.style.display = 'none';
+    }
+    if (currentPassword) currentPassword.value = '';
+    if (confirmCode) confirmCode.value = '';
+    if (managePassword) managePassword.value = '';
+    if (manageCode) manageCode.value = '';
+    if (beginBtn) beginBtn.style.display = '';
+  }
+
+  function showRecoveryCodes(codes) {
+    // Re-query: a following renderSettings() rebuilds this DOM subtree.
+    const textEl = document.getElementById('totp-recovery-codes');
+    const sectionEl = document.getElementById('totp-recovery-section');
+    if (!textEl || !sectionEl) return;
+    textEl.value = codes.join('\n');
+    sectionEl.style.display = 'flex';
+  }
+
+  toggle.addEventListener('click', () => {
+    setError('');
+    closePanels();
+    if (enabled) {
+      if (manage) manage.style.display = 'flex';
+      managePassword?.focus();
+    } else {
+      if (setup) setup.style.display = 'flex';
+      currentPassword?.focus();
+    }
+  });
+
+  beginBtn?.addEventListener('click', async () => {
+    setError('');
+    const password = currentPassword?.value || '';
+    if (!password) {
+      setError('Current password is required');
+      currentPassword?.focus();
+      return;
+    }
+    beginBtn.disabled = true;
+    try {
+      window.dispatchEvent(new Event('wire:settings-stale'));
+      const data = await api('/api/settings/2fa/totp/enable', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ current_auth_key: await deriveOwnAuthKey(password) })
+      });
+      if (qrImg && data.qrDataUrl) {
+        qrImg.src = data.qrDataUrl;
+        qrImg.style.display = '';
+      }
+      if (secretEl) secretEl.textContent = data.secretBase32 || '';
+      if (clockDiffEl) clockDiffEl.textContent = clockDiffText(data.serverRawMs);
+      if (enrollSection) enrollSection.style.display = 'flex';
+      beginBtn.style.display = 'none';
+      confirmCode?.focus();
+    } catch (error) {
+      setError(error.message || 'Failed to start authenticator setup');
+    } finally {
+      beginBtn.disabled = false;
+    }
+  });
+
+  confirmBtn?.addEventListener('click', async () => {
+    setError('');
+    const code = confirmCode?.value.trim() || '';
+    if (!/^\d{6}$/.test(code)) {
+      setError('Enter the 6-digit code from your authenticator app');
+      confirmCode?.focus();
+      return;
+    }
+    confirmBtn.disabled = true;
+    try {
+      window.dispatchEvent(new Event('wire:settings-stale'));
+      const data = await api('/api/settings/2fa/totp/confirm', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code })
+      });
+      showToast('Authenticator enabled', 'success');
+      await renderSettings();
+      if (Array.isArray(data.recoveryCodes)) showRecoveryCodes(data.recoveryCodes);
+    } catch (error) {
+      setError(error.message || 'Invalid verification code');
+    } finally {
+      confirmBtn.disabled = false;
+    }
+  });
+
+  async function manageAction(url, doneMessage) {
+    setError('');
+    const password = managePassword?.value || '';
+    const code = manageCode?.value.trim() || '';
+    if (!password) {
+      setError('Current password is required');
+      managePassword?.focus();
+      return;
+    }
+    if (!code) {
+      setError('Enter your authenticator or recovery code');
+      manageCode?.focus();
+      return;
+    }
+    try {
+      window.dispatchEvent(new Event('wire:settings-stale'));
+      const data = await api(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          current_auth_key: await deriveOwnAuthKey(password),
+          code
+        })
+      });
+      showToast(doneMessage, 'success');
+      return data;
+    } catch (error) {
+      setError(error.message || 'Invalid verification code');
+      return null;
+    }
+  }
+
+  regenBtn?.addEventListener('click', async () => {
+    regenBtn.disabled = true;
+    try {
+      const data = await manageAction('/api/settings/2fa/totp/recovery-codes/regenerate', 'Recovery codes regenerated');
+      if (data && Array.isArray(data.recoveryCodes)) showRecoveryCodes(data.recoveryCodes);
+    } finally {
+      regenBtn.disabled = false;
+    }
+  });
+
+  disableBtn?.addEventListener('click', async () => {
+    disableBtn.disabled = true;
+    try {
+      const data = await manageAction('/api/settings/2fa/totp/disable', 'Authenticator disabled');
+      if (data) await renderSettings();
+    } catch {
+      // manageAction already reported the error.
+    } finally {
+      disableBtn.disabled = false;
+    }
+  });
+
+  copyBtn?.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(recoveryText?.value || '');
+      showToast('Recovery codes copied', 'success');
+    } catch {
+      recoveryText?.select();
+    }
+  });
+
+  downloadBtn?.addEventListener('click', () => {
+    const blob = new Blob([recoveryText?.value || ''], { type: 'text/plain' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'wire-recovery-codes.txt';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  });
+
+  if (recoveryStatus && enabled) {
+    const desc = document.getElementById('totp-2fa-description');
+    recoveryStatus.textContent = desc ? '' : '';
+  }
+
+  return { closePanels };
+}
+
 // ============================================================
 // Privacy
 //
@@ -740,6 +956,8 @@ function createPrivacyController() {
 
 export function bindSecuritySettings() {
   createEmail2FAController();
+
+  createTotpController();
 
   createPrivacyController();
 }

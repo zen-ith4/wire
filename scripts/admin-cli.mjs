@@ -31,6 +31,7 @@ const { validateNewFolderPath } = require('../utils/folderPolicy');
 const { recordAdminAction } = require('../services/adminAudit.service');
 const userService = require('../services/user.service');
 const { clockStatus, loadLastSeen, resetLastSeenInDb } = require('../utils/clock');
+const totpService = require('../services/totp.service');
 const fileService = require('../services/file.service');
 
 const MIN_PASSWORD_LENGTH = 12;
@@ -319,9 +320,26 @@ function cmdClockResetLastSeen(flags) {
   console.log(`last_seen reset from ${previous} to ${Math.floor(toMs)} (${new Date(toMs).toISOString()}). Restart the server after fixing the OS clock if it was stuck.`);
 }
 
+function cmdTotpReset(username, flags) {
+  if (flags.yes !== true) {
+    fail('totp reset needs --yes (it clears the account\'s TOTP and recovery codes).');
+  }
+  const user = findUserByName(username);
+  if (!user) fail(`No user named "${username}".`);
+  const result = totpService.resetTotpForUser(user.id);
+  recordAdminAction({
+    adminId: null,
+    action: 'totp_reset',
+    targetType: 'user',
+    targetId: user.id,
+    details: { ...CLI_SOURCE, username: user.username, was_totp: result.wasTotp, was_email_2fa: result.wasEmail },
+  });
+  console.log(`TOTP reset for "${user.username}": two-factor authentication cleared (sessions revoked). The user can sign in with their password and re-enroll.`);
+}
+
 async function main() {
   const { positional, flags } = parseArgs(process.argv.slice(2));
-  const [command, arg] = positional;
+  const [command, arg, arg2] = positional;
 
   if (!command || command === 'help') {
     console.log(`Usage: npm run admin -- <command>
@@ -332,7 +350,8 @@ async function main() {
   delete-user <username>
   add-folder <path> [--name <display name>]
   clock status
-  clock reset-last-seen --to <iso|now> --yes`);
+  clock reset-last-seen --to <iso|now> --yes
+  totp reset <username> --yes`);
     return;
   }
 
@@ -353,6 +372,10 @@ async function main() {
     case 'add-folder':
       if (!arg) fail('add-folder needs a path.');
       return cmdAddFolder(arg, typeof flags.name === 'string' ? flags.name : null);
+    case 'totp':
+      if (arg !== 'reset') fail('totp needs a subcommand: reset <username> --yes.');
+      if (!arg2) fail('totp reset needs a username.');
+      return cmdTotpReset(arg2, flags);
     case 'clock':
       if (arg === 'status') return cmdClockStatus();
       if (arg === 'reset-last-seen') return cmdClockResetLastSeen(flags);

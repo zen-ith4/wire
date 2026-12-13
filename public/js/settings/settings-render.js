@@ -1293,6 +1293,14 @@ function renderSecurity(security, privacy) {
       security?.email_2fa_enabled
     );
 
+  const totpEnabled =
+    Boolean(
+      security?.totp_enabled
+    );
+
+  const totpRecoveryRemaining =
+    Number(security?.totp_recovery_remaining) || 0;
+
   const showLastSeenEnabled =
     privacy?.show_last_seen !== false;
 
@@ -1356,6 +1364,208 @@ function renderSecurity(security, privacy) {
           Update password
 
         </button>
+
+      </div>
+
+
+      <div
+        class="settings-row settings-stack"
+       >
+
+        <div class="settings-row-between-wide">
+
+          <div>
+
+            <div class="settings-row-label">
+              Authenticator (TOTP)
+            </div>
+
+            <div
+              class="settings-row-sublabel"
+              id="totp-2fa-description">
+
+              Require a 6-digit code from your authenticator app when signing in${
+                totpEnabled
+                  ? ` (enabled${totpRecoveryRemaining ? `, ${totpRecoveryRemaining} recovery codes left` : ''})`
+                  : ''
+              }
+
+            </div>
+
+          </div>
+
+
+          <button
+            type="button"
+            class="switch${
+              totpEnabled
+                ? ' on'
+                : ''
+            }"
+            id="totp-2fa-toggle"
+            role="switch"
+            aria-checked="${totpEnabled}"
+            aria-label="Enable or disable authenticator two-factor authentication">
+
+            <span class="switch-thumb"></span>
+
+          </button>
+
+        </div>
+
+
+        <div class="settings-2fa-panel"
+          id="totp-2fa-setup"
+         >
+
+          <input
+            type="password"
+            id="totp-current-password"
+            placeholder="Current password"
+            autocomplete="current-password"
+          />
+
+          <button
+            type="button"
+            class="btn btn-primary btn-sm settings-self-start"
+            id="totp-enable-begin"
+           >
+
+            Set up authenticator
+
+          </button>
+
+
+          <div class="settings-2fa-panel-flush"
+            id="totp-enroll-section"
+           >
+
+            <img
+              id="totp-qr"
+              alt="Authenticator setup QR code"
+              width="240"
+              height="240"
+              style="display:none"
+            />
+
+            <div class="settings-row-sublabel">
+              Scan with your authenticator app, or enter this secret manually:
+            </div>
+
+            <div id="totp-secret" class="totp-secret-text"></div>
+
+            <div id="totp-clock-diff" class="settings-row-sublabel"></div>
+
+            <input
+              type="text"
+              id="totp-confirm-code"
+              inputmode="numeric"
+              autocomplete="one-time-code"
+              maxlength="6"
+              pattern="[0-9]{6}"
+              placeholder="6-digit code from your app"
+            />
+
+            <button
+              type="button"
+              class="btn btn-primary btn-sm settings-self-start"
+              id="totp-confirm-enable"
+             >
+
+              Verify and enable
+
+            </button>
+
+          </div>
+
+        </div>
+
+
+        <div class="settings-2fa-panel"
+          id="totp-2fa-manage"
+         >
+
+          <div class="settings-row-sublabel">
+            Recovery codes are single-use. Regenerating invalidates the old set.
+            <span id="totp-recovery-status"></span>
+          </div>
+
+          <input
+            type="password"
+            id="totp-manage-password"
+            placeholder="Current password"
+            autocomplete="current-password"
+          />
+
+          <input
+            type="text"
+            id="totp-manage-code"
+            inputmode="text"
+            autocomplete="one-time-code"
+            placeholder="Authenticator or recovery code"
+          />
+
+          <button
+            type="button"
+            class="btn btn-sm settings-self-start"
+            id="totp-regenerate-codes"
+           >
+
+            Regenerate recovery codes
+
+          </button>
+
+          <button
+            type="button"
+            class="btn btn-sm btn-danger settings-self-start"
+            id="totp-disable-confirm"
+           >
+
+            Disable authenticator
+
+          </button>
+
+        </div>
+
+
+        <div class="settings-2fa-panel"
+          id="totp-recovery-section"
+         >
+
+          <div class="settings-row-sublabel">
+            Save these recovery codes now — they are shown only once.
+          </div>
+
+          <textarea
+            id="totp-recovery-codes"
+            rows="5"
+            readonly
+          ></textarea>
+
+          <div class="u-inline-flex-gap8">
+            <button
+              type="button"
+              class="btn btn-sm"
+              id="totp-recovery-copy"
+            >
+              Copy codes
+            </button>
+            <button
+              type="button"
+              class="btn btn-sm"
+              id="totp-recovery-download"
+            >
+              Download codes
+            </button>
+          </div>
+
+        </div>
+
+
+        <div
+          id="totp-2fa-error"
+          class="field-error">
+        </div>
 
       </div>
 

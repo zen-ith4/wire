@@ -343,6 +343,13 @@ a byte-identical copy (classic script, no module loader), pinned by
 | Enclosing function | Sink | Class | Evidence |
 |---|---|---|---|
 | repaint | .innerHTML = | escaped (via builder) | RHS is a builder result; builder audited (see builder sinks in same file) |
+## public/js/settings/settings-security.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| showRecoveryCodes (heuristic attribution; true site is the TOTP enrollment QR assignment in createTotpController) | .src = | escaped (blob URL) | qrDataUrl is a server-generated SVG data URL (qrcode lib); assigned via property, not markup |
+| manageAction (heuristic attribution; true site is the recovery-codes download handler in createTotpController) | .href = | blob/media URL | href is a locally created object URL for the recovery-codes text download |
+
 ## public/js/settings/settings.js
 
 | Enclosing function | Sink | Class | Evidence |

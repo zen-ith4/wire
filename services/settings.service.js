@@ -6,13 +6,15 @@ const {
   verifyTwoFactorCode
 } = require('./email2fa.service');
 const { isEmailEnabled } = require('./email.service');
+const totpService = require('./totp.service');
 
 async function getSecuritySettings(userId) {
   const user = getDb()
     .prepare(`
       SELECT
         email_verified,
-        email_2fa_enabled
+        email_2fa_enabled,
+        totp_enabled
       FROM users
       WHERE id = ?
     `)
@@ -27,7 +29,9 @@ async function getSecuritySettings(userId) {
   return {
     email_enabled: isEmailEnabled(),
     email_verified: Boolean(user.email_verified),
-    email_2fa_enabled: Boolean(user.email_2fa_enabled)
+    email_2fa_enabled: Boolean(user.email_2fa_enabled),
+    totp_enabled: Boolean(user.totp_enabled),
+    totp_recovery_remaining: totpService.recoveryRemaining(userId)
   };
 }
 
@@ -63,7 +67,8 @@ async function beginEnableEmail2FA(userId, currentPassword) {
         email,
         password_hash,
         email_verified,
-        email_2fa_enabled
+        email_2fa_enabled,
+        totp_enabled
       FROM users
       WHERE id = ?
     `)
@@ -260,9 +265,99 @@ async function disableEmail2FA(
 }
 
 
+
+async function verifyPasswordForTotp(userId, currentAuthKey) {
+  if (!currentAuthKey) {
+    const error = new Error('Current password is required');
+    error.code = 'PASSWORD_REQUIRED';
+    throw error;
+  }
+  const user = getDb().prepare(`
+    SELECT id, username, password_hash, totp_enabled, email_2fa_enabled
+    FROM users WHERE id = ?
+  `).get(userId);
+  if (!user) {
+    const error = new Error('User not found');
+    error.code = 'USER_NOT_FOUND';
+    throw error;
+  }
+  const valid = await comparePassword(currentAuthKey, user.password_hash);
+  if (!valid) {
+    const error = new Error('Current password is incorrect');
+    error.code = 'INVALID_PASSWORD';
+    throw error;
+  }
+  return user;
+}
+
+async function beginTotpEnrollment(userId, currentAuthKey) {
+  const user = await verifyPasswordForTotp(userId, currentAuthKey);
+  if (user.totp_enabled) {
+    const error = new Error('TOTP is already enabled');
+    error.code = 'ALREADY_ENABLED';
+    throw error;
+  }
+  if (user.email_2fa_enabled) {
+    const error = new Error('Email 2FA is enabled for this account; disable it before enabling TOTP');
+    error.code = 'OTHER_METHOD_ENABLED';
+    throw error;
+  }
+  return totpService.beginEnrollment(user);
+}
+
+async function confirmTotpEnrollment(userId, code) {
+  try {
+    return totpService.confirmEnrollment(userId, code);
+  } catch (error) {
+    if (error.code === 'NO_PENDING') {
+      const wrapped = new Error('No pending TOTP enrollment');
+      wrapped.code = 'INVALID_CODE';
+      throw wrapped;
+    }
+    throw error;
+  }
+}
+
+async function disableTotp(userId, currentAuthKey, code) {
+  const user = await verifyPasswordForTotp(userId, currentAuthKey);
+  if (!user.totp_enabled) {
+    const error = new Error('TOTP is not enabled');
+    error.code = 'NOT_ENABLED';
+    throw error;
+  }
+  const verified = totpService.verifyTotpOrRecovery(userId, code);
+  if (!verified.success) {
+    const error = new Error('Invalid verification code');
+    error.code = verified.reason === 'SECRET_UNREADABLE' ? 'SECRET_UNREADABLE' : 'INVALID_CODE';
+    throw error;
+  }
+  totpService.disableTotp(userId);
+  return { success: true };
+}
+
+async function regenerateTotpRecoveryCodes(userId, currentAuthKey, code) {
+  const user = await verifyPasswordForTotp(userId, currentAuthKey);
+  if (!user.totp_enabled) {
+    const error = new Error('TOTP is not enabled');
+    error.code = 'NOT_ENABLED';
+    throw error;
+  }
+  const verified = totpService.verifyTotpOrRecovery(userId, code);
+  if (!verified.success) {
+    const error = new Error('Invalid verification code');
+    error.code = verified.reason === 'SECRET_UNREADABLE' ? 'SECRET_UNREADABLE' : 'INVALID_CODE';
+    throw error;
+  }
+  return totpService.regenerateRecoveryCodes(userId);
+}
+
 module.exports = {
   getSecuritySettings,
   beginEnableEmail2FA,
   confirmEnableEmail2FA,
-  disableEmail2FA
+  disableEmail2FA,
+  beginTotpEnrollment,
+  confirmTotpEnrollment,
+  disableTotp,
+  regenerateTotpRecoveryCodes
 };

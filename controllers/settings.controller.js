@@ -2,7 +2,11 @@ const {
   getSecuritySettings,
   beginEnableEmail2FA,
   confirmEnableEmail2FA,
-  disableEmail2FA: disableEmail2FAService
+  disableEmail2FA: disableEmail2FAService,
+  beginTotpEnrollment,
+  confirmTotpEnrollment,
+  disableTotp: disableTotpService,
+  regenerateTotpRecoveryCodes
 } = require('../services/settings.service');
 
 const {
@@ -278,11 +282,84 @@ async function updatePrivacy(req, res) {
 }
 
 
+
+function totpError(res, error) {
+  switch (error.code) {
+    case 'INVALID_PASSWORD':
+      return res.status(401).json({ error: 'Current password is incorrect' });
+    case 'PASSWORD_REQUIRED':
+      return res.status(400).json({ error: 'Current password is required' });
+    case 'ALREADY_ENABLED':
+      return res.status(400).json({ error: 'TOTP is already enabled' });
+    case 'OTHER_METHOD_ENABLED':
+      return res.status(400).json({ error: error.message });
+    case 'NOT_ENABLED':
+      return res.status(400).json({ error: 'TOTP is not enabled' });
+    case 'SECRET_UNREADABLE':
+      return res.status(503).json({ error: 'Two-factor authentication is unavailable. Ask an administrator to reset it (admin CLI: totp reset).' });
+    case 'INVALID_CODE':
+    default:
+      return res.status(400).json({ error: 'Invalid verification code' });
+  }
+}
+
+async function enableTotp(req, res) {
+  const currentPassword = readCurrentAuthKey(req, res);
+  if (!currentPassword) return;
+  try {
+    return res.json(await beginTotpEnrollment(req.user.id, currentPassword));
+  } catch (error) {
+    if (error.code) return totpError(res, error);
+    throw error;
+  }
+}
+
+async function confirmTotp(req, res) {
+  const code = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
+  if (!code) {
+    return res.status(400).json({ error: 'Enter the 6-digit verification code' });
+  }
+  try {
+    return res.json(await confirmTotpEnrollment(req.user.id, code));
+  } catch (error) {
+    if (error.code) return totpError(res, error);
+    throw error;
+  }
+}
+
+async function disableTotp(req, res) {
+  const currentPassword = readCurrentAuthKey(req, res);
+  if (!currentPassword) return;
+  const code = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
+  try {
+    return res.json(await disableTotpService(req.user.id, currentPassword, code));
+  } catch (error) {
+    if (error.code) return totpError(res, error);
+    throw error;
+  }
+}
+
+async function regenerateTotpRecoveryCodesHandler(req, res) {
+  const currentPassword = readCurrentAuthKey(req, res);
+  if (!currentPassword) return;
+  const code = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
+  try {
+    return res.json(await regenerateTotpRecoveryCodes(req.user.id, currentPassword, code));
+  } catch (error) {
+    if (error.code) return totpError(res, error);
+    throw error;
+  }
+}
+
 module.exports = {
   getSecurity,
   enableEmail2FA,
   verifyEmail2FA,
   disableEmail2FA,
+  enableTotp,
+  confirmTotp,
+  disableTotp,
+  regenerateTotpRecoveryCodes: regenerateTotpRecoveryCodesHandler,
   getPrivacy,
   updatePrivacy
 };

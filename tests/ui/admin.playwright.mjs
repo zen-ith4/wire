@@ -122,7 +122,13 @@ async function main() {
         }
         await shot(page, 'admin-nav-desktop');
         await openView(page, 'admin-users', '#new-username');
-        assert.ok((await page.locator('.card-title').first().textContent()).includes('Users'));
+        // Order-independent: main's server-clock card renders above the
+        // Users card, so assert the Users card opened rather than its
+        // position.
+        assert.ok(
+            (await page.locator('.card-title').allTextContents()).some((t) => t.includes('Users')),
+            'the Users card opened'
+        );
     });
 
     // ---------------------------------------------------------------- 2

@@ -241,6 +241,33 @@
         "docs/TLS_PINNING_DESIGN.md",
         "electron-client/README.md"
       ]
+    },
+    {
+      "fact": "CONNECTION_STRING_MAX_LENGTH",
+      "code": "utils/connectionString.js",
+      "regex": "MAX_CONNECTION_STRING_LENGTH = (\\d+);",
+      "docs": [
+        "docs/TLS_PINNING_DESIGN.md",
+        "electron-client/README.md"
+      ]
+    },
+    {
+      "fact": "SPKI_PIN_BODY_LENGTH",
+      "code": "utils/connectionString.js",
+      "regex": "PIN_BODY_LENGTH = (\\d+);",
+      "docs": [
+        "docs/TLS_PINNING_DESIGN.md",
+        "electron-client/README.md"
+      ]
+    },
+    {
+      "fact": "INVITE_CODE_LENGTH",
+      "code": "utils/connectionString.js",
+      "regex": "INVITE_CODE_LENGTH = (\\d+);",
+      "docs": [
+        "docs/TLS_PINNING_DESIGN.md",
+        "electron-client/README.md"
+      ]
     }
   ]
 }

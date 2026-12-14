@@ -41,6 +41,14 @@ const { clockStatus } = require('../utils/clock');
 const registrationAdmin = require('../services/registrationAdmin.service');
 const { REGISTRATION_MODES } = require('../services/serverSettings.service');
 
+// Roadmap 10.3: connection strings (address + SPKI pin + optional invite).
+const tlsSetup = require('../utils/tlsSetup');
+const {
+  buildConnectionString,
+  formatReadableSpkiPin,
+  normalizeConnectionOrigin,
+} = require('../utils/connectionString');
+
 // GET /api/admin/usernames/audit  (read-only)
 function usernameAudit(req, res) {
   return res.json(auditUsernames(getDb()));
@@ -681,6 +689,79 @@ function parseLinkBase(raw) {
   return trimmed;
 }
 
+function safeDetectTlsMode() {
+  try {
+    return tlsSetup.detectTlsMode();
+  } catch {
+    return { mode: 'unknown', selfSigned: false, warning: 'the TLS certificate could not be inspected' };
+  }
+}
+
+/**
+ * The origin clients use. PUBLIC_BASE_URL (or CLIENT_URL) wins because the
+ * server may be reached through Caddy on a different host/port; otherwise the
+ * request's own host is used. Validated with the same strict origin rules as
+ * the connection string, so a hostile Host header cannot inject a fragment.
+ */
+function publicOriginForRequest(req) {
+  const configured = process.env.PUBLIC_BASE_URL || process.env.CLIENT_URL;
+  const raw = configured
+    ? String(configured).trim().replace(/\/+$/, '')
+    : `${req.protocol}://${req.get('host')}`;
+  return normalizeConnectionOrigin(raw);
+}
+
+function buildConnectInfoForRequest(req) {
+  const origin = publicOriginForRequest(req);
+  const tlsMode = safeDetectTlsMode();
+  const pin = tlsMode.selfSigned && tlsMode.spki ? tlsMode.spki.base64 : null;
+  const connectionString = pin ? buildConnectionString({ origin, pin }) : origin;
+  const readable = pin ? formatReadableSpkiPin(pin) : null;
+  return {
+    origin,
+    mode: tlsMode.mode,
+    self_signed: !!tlsMode.selfSigned,
+    connection_string: connectionString,
+    // No secret here: the SPKI pin and certificate hash are public values.
+    pin: pin,
+    pin_readable: readable ? readable.lines : null,
+    pin_hex: readable ? readable.hex : null,
+    cert_sha256: tlsMode.certFingerprint || null,
+    warnings: tlsMode.warning ? [tlsMode.warning] : [],
+    source_of_truth: 'Run "npm run admin -- tls connection-string" on the server for the authoritative value.',
+  };
+}
+
+// GET /api/admin/connect — admin-only, read-only connection-string card.
+// The invite code is NEVER part of this response (it is shown once by POST
+// /api/admin/invites); the card is safe to display on screen.
+async function getConnectInfoHandler(req, res) {
+  let info;
+  try {
+    info = buildConnectInfoForRequest(req);
+  } catch (err) {
+    return res.status(400).json({
+      error: `cannot determine the public server origin: ${err.message} Set PUBLIC_BASE_URL.`,
+    });
+  }
+
+  let qrDataUrl = null;
+  try {
+    const QRCode = require('qrcode');
+    const svg = await QRCode.toString(info.connection_string, {
+      type: 'svg',
+      margin: 1,
+      width: 240,
+    });
+    qrDataUrl = `data:image/svg+xml;base64,${Buffer.from(svg, 'utf8').toString('base64')}`;
+  } catch {
+    // The string is still shown; the QR is a convenience only.
+    qrDataUrl = null;
+  }
+
+  return res.json({ ...info, qr_data_url: qrDataUrl });
+}
+
 async function createInviteHandler(req, res) {
   const body = req.body || {};
 
@@ -700,7 +781,34 @@ async function createInviteHandler(req, res) {
     });
 
     const linkBase = parseLinkBase(body.link_base);
-    const inviteLink = `${linkBase || ''}/#invite=${invite.code}`;
+    const tlsMode = safeDetectTlsMode();
+
+    // Roadmap 10.3: a self-signed deployment puts the SPKI pin in the invite
+    // link too, so the new member's first connection shows no warning. A
+    // domain (public-CA) deployment must NOT include a pin. The code stays in
+    // the fragment in both cases.
+    let inviteLink = `${linkBase || ''}/#invite=${invite.code}`;
+    let pin = null;
+    if (tlsMode.selfSigned && tlsMode.spki) {
+      let origin = linkBase;
+      if (!origin) {
+        try {
+          origin = publicOriginForRequest(req);
+        } catch {
+          origin = null;
+        }
+      }
+      if (origin && origin.startsWith('https://')) {
+        try {
+          pin = tlsMode.spki.base64;
+          inviteLink = buildConnectionString({ origin, pin, invite: invite.code });
+        } catch {
+          pin = null;
+          inviteLink = `${linkBase || ''}/#invite=${invite.code}`;
+        }
+      }
+    }
+    const readable = pin ? formatReadableSpkiPin(pin) : null;
 
     let qrDataUrl = null;
 
@@ -725,6 +833,9 @@ async function createInviteHandler(req, res) {
       // Shown once, never retrievable again.
       code: invite.code,
       invite_link: inviteLink,
+      self_signed: !!pin,
+      pin: pin,
+      pin_readable: readable ? readable.lines : null,
       qr_data_url: qrDataUrl,
     });
   } catch (err) {
@@ -835,6 +946,7 @@ module.exports = {
   grantPermission: grantPermissionHandler,
   revokePermission: revokePermissionHandler,
   listInvites: listInvitesHandler,
+  getConnectInfo: asyncHandler(getConnectInfoHandler),
   createInvite: asyncHandler(createInviteHandler),
   revokeInvite: revokeInviteHandler,
   getRegistration: getRegistrationHandler,

@@ -1,0 +1,204 @@
+{
+  "_comment": "Shared vectors for roadmap 10.3 connection strings. Both utils/connectionString.js and electron-client/connection-string.js must parse every valid case to exactly {origin,pin,invite} and rebuild the canonical string, and reject every invalid case with the listed error code. Keep pin values interchangeable so the readable fingerprint cross-check uses the same bytes.",
+  "pins": {
+    "a": "sha256/n4bQgYhMfWWaL+qgxVrQFaO/TxsrC4Is0V1sFbDwCgg=",
+    "b": "sha256/AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA="
+  },
+  "invites": {
+    "a": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "b": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+  },
+  "valid": [
+    {
+      "name": "pin only, apex host",
+      "input": "https://wire.example.com/#pin=sha256%2Fn4bQgYhMfWWaL%2BqgxVrQFaO%2FTxsrC4Is0V1sFbDwCgg%3D",
+      "origin": "https://wire.example.com",
+      "pin": "sha256/n4bQgYhMfWWaL+qgxVrQFaO/TxsrC4Is0V1sFbDwCgg=",
+      "invite": null,
+      "canonical": "https://wire.example.com/#pin=sha256%2Fn4bQgYhMfWWaL%2BqgxVrQFaO%2FTxsrC4Is0V1sFbDwCgg%3D"
+    },
+    {
+      "name": "pin and invite, explicit port",
+      "input": "https://wire.example.com:8443/#pin=sha256%2Fn4bQgYhMfWWaL%2BqgxVrQFaO%2FTxsrC4Is0V1sFbDwCgg%3D&invite=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "origin": "https://wire.example.com:8443",
+      "pin": "sha256/n4bQgYhMfWWaL+qgxVrQFaO/TxsrC4Is0V1sFbDwCgg=",
+      "invite": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "canonical": "https://wire.example.com:8443/#pin=sha256%2Fn4bQgYhMfWWaL%2BqgxVrQFaO%2FTxsrC4Is0V1sFbDwCgg%3D&invite=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    },
+    {
+      "name": "invite only (domain mode)",
+      "input": "https://chat.example.org/#invite=BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+      "origin": "https://chat.example.org",
+      "pin": null,
+      "invite": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+      "canonical": "https://chat.example.org/#invite=BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+    },
+    {
+      "name": "uppercase host and default port normalise",
+      "input": "HTTPS://Chat.Example.ORG:443/#invite=BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+      "origin": "https://chat.example.org",
+      "pin": null,
+      "invite": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+      "canonical": "https://chat.example.org/#invite=BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+    },
+    {
+      "name": "invite first, pin second (order is not part of the format)",
+      "input": "https://wire.example.com/#invite=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&pin=sha256%2Fn4bQgYhMfWWaL%2BqgxVrQFaO%2FTxsrC4Is0V1sFbDwCgg%3D",
+      "origin": "https://wire.example.com",
+      "pin": "sha256/n4bQgYhMfWWaL+qgxVrQFaO/TxsrC4Is0V1sFbDwCgg=",
+      "invite": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "canonical": "https://wire.example.com/#pin=sha256%2Fn4bQgYhMfWWaL%2BqgxVrQFaO%2FTxsrC4Is0V1sFbDwCgg%3D&invite=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    },
+    {
+      "name": "no slash before the fragment",
+      "input": "https://wire.example.com#pin=sha256%2Fn4bQgYhMfWWaL%2BqgxVrQFaO%2FTxsrC4Is0V1sFbDwCgg%3D",
+      "origin": "https://wire.example.com",
+      "pin": "sha256/n4bQgYhMfWWaL+qgxVrQFaO/TxsrC4Is0V1sFbDwCgg=",
+      "invite": null,
+      "canonical": "https://wire.example.com/#pin=sha256%2Fn4bQgYhMfWWaL%2BqgxVrQFaO%2FTxsrC4Is0V1sFbDwCgg%3D"
+    },
+    {
+      "name": "IPv6 literal with port",
+      "input": "https://[2001:db8::1]:8443/#pin=sha256%2Fn4bQgYhMfWWaL%2BqgxVrQFaO%2FTxsrC4Is0V1sFbDwCgg%3D",
+      "origin": "https://[2001:db8::1]:8443",
+      "pin": "sha256/n4bQgYhMfWWaL+qgxVrQFaO/TxsrC4Is0V1sFbDwCgg=",
+      "invite": null,
+      "canonical": "https://[2001:db8::1]:8443/#pin=sha256%2Fn4bQgYhMfWWaL%2BqgxVrQFaO%2FTxsrC4Is0V1sFbDwCgg%3D"
+    },
+    {
+      "name": "loopback http, invite only",
+      "input": "http://127.0.0.1:3000/#invite=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "origin": "http://127.0.0.1:3000",
+      "pin": null,
+      "invite": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "canonical": "http://127.0.0.1:3000/#invite=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    }
+  ],
+  "invalid": [
+    {
+      "name": "raw pin slash is not percent-encoded",
+      "input": "https://wire.example.com/#pin=sha256/n4bQgYhMfWWaL+qgxVrQFaO/TxsrC4Is0V1sFbDwCgg=",
+      "code": "ERR_PIN_ENCODING"
+    },
+    {
+      "name": "raw pin plus is not percent-encoded",
+      "input": "https://wire.example.com/#pin=sha256%2Fn4bQgYhMfWWaL+qgxVrQFaO%2FTxsrC4Is0V1sFbDwCgg%3D",
+      "code": "ERR_PIN_ENCODING"
+    },
+    {
+      "name": "lowercase percent escape spelling is not canonical",
+      "input": "https://wire.example.com/#pin=sha256%2fn4bQgYhMfWWaL%2BqgxVrQFaO%2FTxsrC4Is0V1sFbDwCgg%3D",
+      "code": "ERR_PIN_ENCODING"
+    },
+    {
+      "name": "duplicate pin",
+      "input": "https://wire.example.com/#pin=sha256%2Fn4bQgYhMfWWaL%2BqgxVrQFaO%2FTxsrC4Is0V1sFbDwCgg%3D&pin=sha256%2Fn4bQgYhMfWWaL%2BqgxVrQFaO%2FTxsrC4Is0V1sFbDwCgg%3D",
+      "code": "ERR_DUPLICATE_PARAM"
+    },
+    {
+      "name": "duplicate invite",
+      "input": "https://wire.example.com/#invite=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&invite=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "code": "ERR_DUPLICATE_PARAM"
+    },
+    {
+      "name": "unknown fragment key",
+      "input": "https://wire.example.com/#invite=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&mode=tofu",
+      "code": "ERR_UNKNOWN_PARAM"
+    },
+    {
+      "name": "pin over plain http on a non-loopback host",
+      "input": "http://wire.example.com/#pin=sha256%2Fn4bQgYhMfWWaL%2BqgxVrQFaO%2FTxsrC4Is0V1sFbDwCgg%3D",
+      "code": "ERR_ORIGIN_LOOPBACK_HTTP"
+    },
+    {
+      "name": "pin over loopback http",
+      "input": "http://127.0.0.1:3000/#pin=sha256%2Fn4bQgYhMfWWaL%2BqgxVrQFaO%2FTxsrC4Is0V1sFbDwCgg%3D",
+      "code": "ERR_PIN_REQUIRES_HTTPS"
+    },
+    {
+      "name": "pin with the wrong digest length",
+      "input": "https://wire.example.com/#pin=sha256%2Fshort",
+      "code": "ERR_PIN_INVALID"
+    },
+    {
+      "name": "pin with a space",
+      "input": "https://wire.example.com/#pin=sha256%2Fn4bQgYhMfWWaL%2BqgxVrQFaO%2FTxsrC4Is0V1sFbDwCgg%3D%20",
+      "code": "ERR_PIN_INVALID"
+    },
+    {
+      "name": "invite one character short",
+      "input": "https://wire.example.com/#invite=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "code": "ERR_INVITE_INVALID"
+    },
+    {
+      "name": "invite with an invalid base64url character",
+      "input": "https://wire.example.com/#invite=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA+A",
+      "code": "ERR_INVITE_INVALID"
+    },
+    {
+      "name": "userinfo",
+      "input": "https://user:pass@wire.example.com/#invite=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "code": "ERR_ORIGIN_USERINFO"
+    },
+    {
+      "name": "path beyond slash",
+      "input": "https://wire.example.com/chat/#pin=sha256%2Fn4bQgYhMfWWaL%2BqgxVrQFaO%2FTxsrC4Is0V1sFbDwCgg%3D",
+      "code": "ERR_ORIGIN_PATH"
+    },
+    {
+      "name": "query string",
+      "input": "https://wire.example.com/?x=1#invite=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "code": "ERR_ORIGIN_QUERY"
+    },
+    {
+      "name": "empty fragment",
+      "input": "https://wire.example.com/#",
+      "code": "ERR_FRAGMENT_EMPTY"
+    },
+    {
+      "name": "no fragment at all",
+      "input": "https://wire.example.com/",
+      "code": "ERR_FRAGMENT_EMPTY"
+    },
+    {
+      "name": "whitespace inside",
+      "input": "https://wire.example.com/#invite=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA A",
+      "code": "ERR_WHITESPACE"
+    },
+    {
+      "name": "control character",
+      "input": "https://wire.example.com/#invite=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n",
+      "code": "ERR_CONTROL_CHAR"
+    },
+    {
+      "name": "unsupported scheme",
+      "input": "ftp://wire.example.com/#invite=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "code": "ERR_ORIGIN_SCHEME"
+    },
+    {
+      "name": "fragment segment without equals",
+      "input": "https://wire.example.com/#invite",
+      "code": "ERR_FRAGMENT_SEGMENT"
+    },
+    {
+      "name": "empty pin value",
+      "input": "https://wire.example.com/#pin=",
+      "code": "ERR_PARAM_EMPTY"
+    },
+    {
+      "name": "over-long input",
+      "input": "https://wire.example.com/#invite=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&pad=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "code": "ERR_CONNECTION_STRING_LENGTH"
+    },
+    {
+      "name": "percent-encoded origin",
+      "input": "https://wire%2Eexample.com/#invite=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "code": "ERR_ORIGIN_ENCODED"
+    },
+    {
+      "name": "encoded # inside pin",
+      "input": "https://wire.example.com/#pin=sha256%2FAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA%23",
+      "code": "ERR_PIN_VALUE_HAS_FRAGMENT"
+    }
+  ]
+}

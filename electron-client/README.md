@@ -45,7 +45,7 @@ will show the connect screen, and you enter your dev server's address
 (e.g. `http://localhost:3000` if you're running the backend locally,
 or `http://192.168.1.x:3000` for a LAN box).
 
-## Bundled mode and certificate pinning (roadmap 10.2)
+## Bundled mode, certificate pinning and the connection string (roadmap 10.2/10.3)
 
 By default the app is a thin wrapper: it loads the web client from the
 server and relies on normal CA validation (no pinning, no
@@ -55,34 +55,63 @@ exactly one server origin over a dedicated per-server session. Bundled mode
 is the only mode that supports self-signed servers, and it does so with
 SPKI pinning:
 
-- The admin prints the server fingerprint with
-  `npm run admin -- tls fingerprint` (value form `sha256/...`).
-- The connect screen field **"Server fingerprint (SPKI pin, from the
-  admin)"** is optional. It is first checked on a throwaway non-persistent
-  session (random `wire-pin-probe:` partition name) and saved only if that
-  session actually sees the same key; saving a first/changed/removed pin
-  restarts the app once, and the UI says so.
+- **One input, plain address or connection string.** The connect screen takes
+  either an HTTPS origin or the string printed by the server:
+  `https://host[:port]/#pin=<percent-encoded sha256/<base64>>[&invite=<code>]`.
+  The pin body is 44 characters; an invite is 43 characters; the whole string
+  is at most 512 characters. The parser is strict (fragment-only parameters,
+  canonical pin encoding, no duplicate/unknown keys) and exists in both
+  `utils/connectionString.js` and `electron-client/connection-string.js`, tied
+  together by shared vectors plus a cross-check test. It is previewed on the
+  screen; main parses it again and is authoritative.
+- **Pin supplied**: it is first checked on a throwaway non-persistent session
+  (random `wire-pin-probe:` partition name) and saved only if that session
+  actually sees the same key. Saving a first/changed pin restarts the app
+  once, and the UI says so. A correct string therefore connects with no
+  certificate warning, and a wrong pin is a blocking mismatch with no accept
+  control.
+- **Pins are refused for a CA-valid server.** If Chromium's normal
+  verification says `net::OK`, a new/different supplied pin returns
+  `PIN_NOT_NEEDED` and nothing is stored: pinning a public-CA key would lock
+  the user out when the CA rotates it.
+- **First contact (TOFU) fallback**: with no pin and an untrusted
+  certificate, the screen shows the real SPKI as uppercase hex (8 groups of 8
+  on two lines), a first-contact warning, and instructions to compare it with
+  the admin through a second channel. The user ticks a checkbox and presses a
+  button; the confirmation is bound to the displayed pin, so a key that
+  changes in between is refused and the new value is shown. The recommended
+  path is still the connection string/pasted pin, and the screen says so.
+- **Invite secrecy**: an invite is handed across the one-time restart in an
+  in-memory environment variable (`WIRE_PENDING_INVITE`), consumed and
+  deleted at startup, and used once to load the bundled app with
+  `#invite=<code>`. It is never written to `server-config.json`, `pins.json`,
+  logs, window titles or errors, and never kept after first load.
 - The pin accepts the key even when the certificate is expired,
   not-yet-valid or not valid for the hostname; a **different** key is
-  refused outright, with no CA fallback and no "continue anyway" button.
-- A changed key shows the blocking state "Server identity changed — do not
-  enter your password" with the saved and presented fingerprints. The only
-  way forward is pasting the new fingerprint from the admin.
+  refused outright, with no CA fallback and no "continue anyway" button. A
+  changed key shows "Server identity changed — do not enter your password"
+  with both fingerprints; the only way forward is the new fingerprint from
+  the admin.
 - Pins live in `<userData>/pins.json` (`sha256/<44 base64>` per normalized
   origin; atomic writes; corrupt file means no pins); they are public data,
   not secrets. Each origin has ONE stable partition that never depends on
   the pin, so re-pinning cannot move or abandon localStorage/IndexedDB data.
-  Forgetting a saved server deletes its pin and saved URL, then restarts once
-  to flush the cached certificate decision; the origin's stored data is kept
-  in its stable partition (not orphaned) and is reused if the origin is
-  re-added.
+- **Forget** deletes the pin and saved URL and restarts once, but keeps the
+  origin's stable-partition data. **Forget and erase local data** is a
+  separate explicit action: after typing the server host it clears the pin,
+  config, that partition's storage/cache/service workers and that origin's
+  safeStorage unlock-key records, then restarts once. Other origins are
+  untouched. It is unrecoverable and the screen lists what is destroyed.
+- **AppImage relaunch**: applying a pin change relaunches with
+  `execPath: process.env.APPIMAGE` when set (arguments preserved), so an
+  AppImage does not silently become its extracted binary.
 - Every server-facing request in bundled mode goes through the pinned
   session: window `fetch`/XHR, socket.io over `wss`, media/voice and the
   main-process reachability/version probes. A different host on the same
   session still gets Chromium's normal verification.
 - Design and evidence: `docs/TLS_PINNING_DESIGN.md`,
   `electron-client/pin-decision.js`, `electron-client/pin-store.js`,
-  `electron-client/server-session.js`.
+  `electron-client/server-session.js`, `electron-client/connection-string.js`.
 
 ## Testing
 
@@ -102,15 +131,19 @@ sessions fail by design.
 
 The pinning acceptance suite runs a matrix of generated certificates (same
 key for valid/expired/not-yet-valid/wrong-IP, a different key for mismatch,
-a throwaway CA trusted via a temporary NSS database for the previously
-unpinned case) against local HTTPS + socket.io servers and asserts observable
-outcomes (HTTP `200`, socket.io namespace open over `wss`, blocking
-connect-screen states, default-mode certificate error, probe isolation,
-data survival across re-pin/first-pin/forget, old-key rejection after a
-re-pin). The whole suite runs under one `xvfb-run -a` so the relaunched app
-never touches the real display, and it checks for leftover processes. Last
-run: 2026-12-14 on Electron 45.4.1, 64/64 checks passed. Needs `openssl` and
-`certutil` for the CA-trust scenario.
+a throwaway CA trusted via a temporary NSS database) against local HTTPS +
+socket.io servers and asserts observable outcomes (HTTP `200`, socket.io
+namespace open over `wss`, blocking connect-screen states, default-mode
+certificate error, probe isolation, data survival across re-pin/first-pin/
+forget, old-key rejection after a re-pin). Roadmap 10.3 adds live scenarios
+for a first connection from a connection string, a wrong-pin string, a
+string carrying an invite (registration form prefilled, code not on disk),
+TOFU display/confirm/re-key race, `PIN_NOT_NEEDED` for a CA-valid server, and
+forget vs erase (erased markers gone, another origin's markers survive). The
+whole suite runs under one `xvfb-run -a` so the relaunched app never touches
+the real display, and it checks for leftover processes. Last run: 2026-12-14
+on Electron 45.4.1, 94/94 checks passed. Needs `openssl` and `certutil` for
+the CA-trust scenario.
 
 ## Building
 

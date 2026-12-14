@@ -1023,6 +1023,82 @@ async function copyToClipboard(text) {
   }
 }
 
+function renderConnectCard(info) {
+  const body = document.getElementById('connect-card-body');
+  if (!body || !info) return;
+  body.textContent = '';
+
+  const value = document.createElement('code');
+  value.id = 'connect-string';
+  value.className = 'admin-connect-string';
+  value.textContent = info.connection_string;
+  body.appendChild(value);
+
+  if (Array.isArray(info.pin_readable)) {
+    const label = document.createElement('div');
+    label.className = 'hint';
+    label.textContent = 'Server fingerprint — read it aloud or compare it through a second channel (someone substituting this page could show their own):';
+    body.appendChild(label);
+
+    const fingerprint = document.createElement('div');
+    fingerprint.id = 'connect-fingerprint';
+    for (const line of info.pin_readable) {
+      const row = document.createElement('code');
+      row.className = 'admin-connect-fingerprint-line';
+      row.textContent = line;
+      fingerprint.appendChild(row);
+    }
+    body.appendChild(fingerprint);
+  } else {
+    const note = document.createElement('p');
+    note.className = 'hint';
+    note.id = 'connect-fingerprint-none';
+    note.textContent = 'This server uses a publicly trusted certificate, so there is no fingerprint to compare.';
+    body.appendChild(note);
+  }
+
+  if (info.cert_sha256) {
+    const cert = document.createElement('div');
+    cert.className = 'hint';
+    cert.id = 'connect-cert-sha256';
+    cert.textContent = `Certificate SHA-256 (shown by browsers; changes on renewal): ${info.cert_sha256}`;
+    body.appendChild(cert);
+  }
+
+  for (const warning of Array.isArray(info.warnings) ? info.warnings : []) {
+    const warn = document.createElement('div');
+    warn.className = 'field-error';
+    warn.textContent = warning;
+    body.appendChild(warn);
+  }
+
+  const toolbar = document.createElement('div');
+  toolbar.className = 'toolbar';
+
+  const copy = document.createElement('button');
+  copy.className = 'btn btn-sm';
+  copy.id = 'copy-connect-string';
+  copy.textContent = 'Copy connection string';
+  copy.addEventListener('click', () => copyToClipboard(info.connection_string));
+  toolbar.appendChild(copy);
+  body.appendChild(toolbar);
+
+  if (info.qr_data_url) {
+    const qr = document.createElement('img');
+    qr.className = 'admin-invite-qr';
+    qr.id = 'connect-qr';
+    qr.alt = 'Connection string QR code';
+    qr.src = info.qr_data_url;
+    body.appendChild(qr);
+  }
+
+  const source = document.createElement('p');
+  source.className = 'hint';
+  source.id = 'connect-source-note';
+  source.textContent = info.source_of_truth;
+  body.appendChild(source);
+}
+
 export async function renderAdminRegistration() {
   const isCurrent = claimRender('admin-registration');
   if (!isCurrent()) return;
@@ -1032,10 +1108,17 @@ export async function renderAdminRegistration() {
 
   let status;
   let invites = [];
+  let connectInfo = null;
+  let connectError = null;
 
   try {
     status = await api('/api/admin/registration');
     invites = await api('/api/admin/invites').then((r) => r.invites || []);
+    try {
+      connectInfo = await api('/api/admin/connect');
+    } catch (e) {
+      connectError = e.message;
+    }
     if (!isCurrent()) return;
   } catch (e) {
     if (!isCurrent()) return;
@@ -1070,6 +1153,22 @@ export async function renderAdminRegistration() {
 
       <p class="hint" id="registration-mode-help">${escapeHtml(REGISTRATION_MODE_HELP[mode] || '')}</p>
       <div id="registration-mode-error" class="field-error"></div>
+    </div>
+
+    <div class="card" id="admin-connect-card">
+      <div class="card-head"><div class="card-title">${ICONS.link} Connect a desktop client</div></div>
+
+      <p class="hint">
+        Paste this into the Electron client's address field (or scan the QR
+        code). On a self-signed server it already contains the server
+        fingerprint, so the first connection shows no certificate warning.
+        Invite codes are separate: create one below and its link will carry
+        both the fingerprint and the invite.
+      </p>
+
+      <div id="connect-card-body">${connectError
+        ? emptyState(ICONS.alert, 'Connection string unavailable', connectError)
+        : loadingState()}</div>
     </div>
 
     <div class="card">
@@ -1128,6 +1227,8 @@ export async function renderAdminRegistration() {
         </table>
       </div>
     </div>`;
+
+  renderConnectCard(connectInfo);
 
   const modeSelect = document.getElementById('registration-mode');
   const modeHelp = document.getElementById('registration-mode-help');
@@ -1216,6 +1317,19 @@ export async function renderAdminRegistration() {
         linkLine.className = 'text-muted';
         linkLine.textContent = invite.invite_link;
         box.appendChild(linkLine);
+
+        if (Array.isArray(invite.pin_readable)) {
+          const pinLabel = document.createElement('div');
+          pinLabel.className = 'hint';
+          pinLabel.textContent = 'This invite link carries the server fingerprint:';
+          box.appendChild(pinLabel);
+          for (const line of invite.pin_readable) {
+            const row = document.createElement('code');
+            row.className = 'admin-connect-fingerprint-line';
+            row.textContent = line;
+            box.appendChild(row);
+          }
+        }
 
         const actions = document.createElement('div');
         actions.className = 'toolbar';

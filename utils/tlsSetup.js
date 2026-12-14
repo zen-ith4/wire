@@ -679,6 +679,79 @@ function inspectTls(opts = {}) {
 }
 
 /**
+ * Roadmap 10.3: decide whether this deployment uses a self-signed certificate
+ * (the mode where SPKI pinning is meaningful) or a public-CA/domain
+ * certificate (Caddy-managed; pinning it would turn a normal renewal into an
+ * outage, so no pin is advertised).
+ *
+ * The rule, documented in docs/TLS_PINNING_DESIGN.md:
+ *   - no tls/cert.pem file  -> "domain" (Caddy owns the certificate);
+ *   - cert.pem present, subject == issuer AND its own public key verifies the
+ *     signature -> "self-signed";
+ *   - any other readable cert.pem (a CA-issued certificate copied in) ->
+ *     "domain";
+ *   - unreadable/invalid cert -> "unknown" with the error, never guessed.
+ *
+ * Works without the private key; never reads or returns key material.
+ */
+function detectTlsMode(opts = {}) {
+  const dir = resolveTlsDir(opts);
+  const { certPath, keyPath } = tlsPaths(dir);
+  if (!fs.existsSync(certPath)) {
+    return {
+      mode: 'domain',
+      selfSigned: false,
+      tlsDir: dir,
+      certPath,
+      certFingerprint: null,
+      spki: null,
+      subjectAltNames: [],
+      warning: null,
+    };
+  }
+
+  let certPem;
+  let certInfo;
+  try {
+    certPem = fs.readFileSync(certPath, 'utf8');
+    certInfo = certificateInfo(certPem);
+  } catch (err) {
+    return {
+      mode: 'unknown',
+      selfSigned: false,
+      tlsDir: dir,
+      certPath,
+      certFingerprint: null,
+      spki: null,
+      subjectAltNames: [],
+      warning: `cannot read ${certPath}: ${err.message}`,
+    };
+  }
+
+  let selfSigned = false;
+  try {
+    selfSigned = certInfo.x509.subject === certInfo.x509.issuer &&
+      certInfo.x509.verify(certInfo.x509.publicKey) === true;
+  } catch {
+    selfSigned = false;
+  }
+
+  return {
+    mode: selfSigned ? 'self-signed' : 'domain',
+    selfSigned,
+    tlsDir: dir,
+    certPath,
+    keyPath,
+    certFingerprint: certInfo.fingerprint,
+    spki: certInfo.spki,
+    subjectAltNames: certInfo.subjectAltNames,
+    warning: keyPath && !fs.existsSync(keyPath)
+      ? `the private key ${keyPath} is missing`
+      : null,
+  };
+}
+
+/**
  * Copy cert.pem + key.pem into `to`. The private key is written 0600; the
  * copy refuses to overwrite existing files unless `yes` is true.
  */
@@ -813,6 +886,7 @@ module.exports = {
   spkiFingerprint,
   certificateInfo,
   inspectTls,
+  detectTlsMode,
   backupTls,
   rotateTls,
   writeCaddyfileForDomain,

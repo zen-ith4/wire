@@ -209,6 +209,66 @@ test('invite link: opens the register card prefilled, creates a working email-le
     assert.deepEqual(externalRequests, [], `no external requests in blackout, saw: ${externalRequests.join(', ')}`);
 });
 
+test('invite link with a pin parameter: whole fragment is stripped, invite prefilled, pin ignored', async () => {
+    await setModeThroughApi('invite');
+    const api = jsonClient(server.origin, adminToken);
+    const created = await api('/api/admin/invites', {
+        method: 'POST',
+        body: JSON.stringify({ label: 'pin+invite link', max_uses: 1, link_base: server.origin }),
+    });
+    assert.equal(created.status, 201, `${created.status} ${JSON.stringify(created.body)}`);
+    const code = created.body.code;
+    // Any well-formed pin works here: the web client must IGNORE it (pinning is
+    // an Electron-client feature) and must still strip the whole fragment.
+    const pin = 'sha256/n4bQgYhMfWWaL+qgxVrQFaO/TxsrC4Is0V1sFbDwCgg=';
+    const fragment = `#pin=${encodeURIComponent(pin)}&invite=${code}`;
+
+    const page = watch((await newUserPage({})).page);
+    await page.goto(`${server.origin}/${fragment}`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#auth-invite', { timeout: 30000 });
+
+    const prefilled = await page.$eval('#auth-invite', (el) => el.value);
+    assert.equal(prefilled, code, 'the invite is still extracted when pin comes first');
+    assert.equal(await page.evaluate(() => window.location.hash), '', 'pin+invite fragment is fully removed');
+    assert.equal(await page.evaluate(() => window.location.search), '', 'nothing is moved into the query');
+
+    // Nothing pin-related is sent to the server by the web client.
+    const sent = await page.evaluate(() => {
+        const entry = performance.getEntriesByType('resource').map((r) => r.name);
+        return entry.filter((name) => name.includes('pin=') || name.includes('sha256'));
+    });
+    assert.deepEqual(sent, [], `pin must not appear in any request: ${sent.join(', ')}`);
+    assert.deepEqual(externalRequests, [], `no external requests, saw: ${externalRequests.join(', ')}`);
+});
+
+test('admin panel: Connect card shows the domain-mode connection string and a local QR', async () => {
+    await openAdminPanel();
+    await adminPage.waitForSelector('#connect-string', { timeout: 30000 });
+
+    const info = await adminPage.evaluate(() => ({
+        string: document.getElementById('connect-string').textContent.trim(),
+        fingerprint: (document.getElementById('connect-fingerprint') || {}).textContent || '',
+        certSha: (document.getElementById('connect-cert-sha256') || {}).textContent || '',
+        noFingerprintNote: (document.getElementById('connect-fingerprint-none') || {}).textContent || '',
+        qr: document.getElementById('connect-qr').getAttribute('src') || '',
+        sourceNote: document.getElementById('connect-source-note').textContent.trim(),
+    }));
+
+    // Plain-HTTP test server has no TLS cert: domain mode, no pin in the string.
+    assert.equal(info.string, server.origin, 'domain mode string is the https origin');
+    assert.doesNotMatch(info.string, /pin=/, 'no pin for a CA/domain-mode server');
+    assert.equal(info.fingerprint, '', 'no readable fingerprint without a cert');
+    assert.match(info.noFingerprintNote, /publicly trusted certificate/i);
+    assert.ok(info.sourceNote.length > 0, 'the card says the CLI on the server is the source of truth');
+    assert.ok(
+        info.qr.startsWith('data:image/svg+xml') || info.qr.startsWith('data:image/png'),
+        `QR must be a local data URL, got ${info.qr.slice(0, 40)}`
+    );
+    // The card renders parsed values as text, never as markup.
+    const injected = await adminPage.evaluate(() => document.querySelectorAll('#connect-card-body img[src^="http"]').length);
+    assert.equal(injected, 0, 'the card must not load remote images');
+});
+
 test('closed mode: the register card says registration is closed and offers no form', async () => {
     await setModeThroughApi('closed');
 

@@ -30,6 +30,7 @@ const {
   grantPermission,
   revokePermission,
   listInvites,
+  getConnectInfo,
   createInvite,
   revokeInvite,
   getRegistration,
@@ -147,6 +148,13 @@ router.delete(
 router.get(
   '/invites',
   listInvites
+);
+
+// Roadmap 10.3: read-only connection string + QR card (admin-only). Never
+// contains an invite code.
+router.get(
+  '/connect',
+  getConnectInfo
 );
 
 // The response carries the plaintext code exactly once; it is never stored.

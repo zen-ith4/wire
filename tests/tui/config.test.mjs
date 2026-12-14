@@ -126,7 +126,7 @@ test('Config screen renders values, states and never the secret itself', async (
     'PORT=3003',
     'JWT_SECRET=CHANGE_ME',
     `SMTP_PASSWORD=${FILE_SECRET}`,
-    'USER_DATA_ROOT=./user-data',
+    'USER_DATA_ROOT=/srv/wire/user-data',
   ].join('\n');
   const env = {
     HOST: '127.0.0.1',
@@ -151,7 +151,7 @@ test('Config screen renders values, states and never the secret itself', async (
   assert.ok(frame.includes('/srv/wire/.env · exists'));
   assert.ok(frame.includes('HOST'));
   assert.ok(frame.includes('127.0.0.1'));
-  assert.ok(frame.includes('./user-data'));
+  assert.ok(frame.includes('/srv/wire/user-data'));
   assert.ok(frame.includes('JWT_SECRET=placeholder'));
   assert.ok(frame.includes('KDF_FAKE_SALT_SECRET=set'));
   assert.ok(frame.includes('2 secret warning(s)'), 'placeholder JWT_SECRET and file-only SMTP_PASSWORD are flagged');

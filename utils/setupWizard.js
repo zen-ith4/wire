@@ -1,21 +1,23 @@
 const readline = require('readline');
-const fs = require('fs');
 const path = require('path');
 const { Writable } = require('stream');
 
-const { hashPassword } = require('./password');
 const {
-  SECRET_KEYS,
-  ensureSecretEnvLines,
-  isUsableSecret
-} = require('./envSecrets');
-const {
-    deriveCredentialsNode,
-    newKdfSalt,
-    KDF_ITERATIONS
-} = require('./credentials');
+    isValidIPv4,
+    isValidEmail: emailLooksValid,
+    isValidDomain,
+    validateUsername,
+    validateEmail,
+    validatePort,
+    validatePassword,
+    configureTls,
+    applyEnvConfig,
+    openSetupDatabase,
+    findExistingAdmin,
+    createAdminUser,
+    removeAdminUser
+} = require('./setupFlow');
 const constants = require('../config/constants');
-const tlsSetup = require('./tlsSetup');
 
 const {
     createAndSendVerificationCode,
@@ -71,93 +73,16 @@ class SetupWizard {
     }
 
     updateEnvFile(config, filePath = envPath) {
-        let envContent = '';
-
-        if (fs.existsSync(filePath)) {
-            envContent = fs.readFileSync(
-                filePath,
-                'utf8'
-            );
-        }
-
-        const updates = {
-            SETUP_COMPLETED: 'true',
-            HOST: config.expressHost,
-            PUBLIC_HOST: config.publicHost,
-            PORT: config.port,
-            HTTPS_MODE: config.httpsMode,
-            DOMAIN: config.domain || '',
-            TLS_CERT_FINGERPRINT: config.tlsFingerprint || '',
-            // Enforced by default; an explicit CSP_ENFORCE=false in .env is
-            // the report-only opt-out (middleware/csp.js).
-            CSP_ENFORCE: 'true'
-        };
-
-        for (const [key, value] of Object.entries(updates)) {
-            const regex = new RegExp(
-                `^${key}=.*$`,
-                'm'
-            );
-
-            if (regex.test(envContent)) {
-                envContent = envContent.replace(
-                    regex,
-                    `${key}=${value}`
-                );
-            } else {
-                envContent += `\n${key}=${value}`;
-            }
-        }
-
-        // Generate random secrets for any key in SECRET_KEYS (JWT_SECRET,
-        // EMAIL_VERIFICATION_SECRET, KDF_FAKE_SALT_SECRET) that is missing,
-        // empty, quoted-empty, CHANGE_ME, too short or an example value. The
-        // list comes from envSecrets.js so the wizard can never forget a
-        // secret the pre-flight generates. A usable existing value is kept
-        // as written, and the key is never duplicated. A usable value
-        // already in process.env (for example one loaded before the file was
-        // edited) is reused so the file and the running process cannot end
-        // up with different secrets.
-        const fallbacks = {};
-
-        for (const secretKey of SECRET_KEYS) {
-            if (isUsableSecret(process.env[secretKey])) {
-                fallbacks[secretKey] = process.env[secretKey];
-            }
-        }
-
-        const secrets = ensureSecretEnvLines(envContent, { fallbacks });
-        envContent = secrets.content;
-
-        fs.writeFileSync(
-            filePath,
-            envContent.trim() + '\n'
-        );
-
-        // Apply immediately to the running process
-        process.env.SETUP_COMPLETED = 'true';
-        process.env.HOST = config.expressHost;
-        process.env.PUBLIC_HOST = config.publicHost;
-        process.env.PORT = config.port;
-        process.env.HTTPS_MODE = updates.HTTPS_MODE;
-        process.env.DOMAIN = updates.DOMAIN;
-        process.env.TLS_CERT_FINGERPRINT = updates.TLS_CERT_FINGERPRINT;
-        process.env.CSP_ENFORCE = updates.CSP_ENFORCE;
-        for (const secretKey of SECRET_KEYS) {
-            if (isUsableSecret(process.env[secretKey])) {
-                continue;
-            }
-
-            process.env[secretKey] = secrets.values[secretKey];
-        }
+        // Shared with the TUI Setup screen; see utils/setupFlow.js.
+        return applyEnvConfig(config, { filePath });
     }
 
     isValidIP(ip) {
-        return /^(\d{1,3}\.){3}\d{1,3}$/.test(ip);
+        return isValidIPv4(ip);
     }
 
     isValidEmail(email) {
-        return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+        return emailLooksValid(email);
     }
 
     /**
@@ -302,7 +227,7 @@ class SetupWizard {
 
                 domain = domain.trim().toLowerCase();
 
-                if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(domain)) {
+                if (!isValidDomain(domain)) {
                     console.log(
                         'Error: That doesn\'t look like a valid domain.\n'
                     );
@@ -355,13 +280,9 @@ class SetupWizard {
 
             port = port || defaultPort;
 
-            const numericPort = Number(port);
+            const checkedPort = validatePort(port, defaultPort);
 
-            if (
-                !Number.isInteger(numericPort) ||
-                numericPort < 1 ||
-                numericPort > 65535
-            ) {
+            if (!checkedPort.ok) {
                 console.log(
                     'Error: Invalid port number.\n'
                 );
@@ -369,7 +290,7 @@ class SetupWizard {
                 continue;
             }
 
-            port = String(numericPort);
+            port = checkedPort.value;
 
             break;
         }
@@ -418,17 +339,14 @@ class SetupWizard {
                 );
 
                 const tlsResult =
-                    await tlsSetup.generateSelfSignedCert(host);
+                    await configureTls({
+                        mode: 'self-signed',
+                        host,
+                        port
+                    });
 
-                tlsSetup.writeCaddyfileForSelfSigned(
-                    host,
-                    port,
-                    tlsResult.certPath,
-                    tlsResult.keyPath
-                );
-
-                tlsFingerprint = tlsResult.fingerprint;
-                httpsMode = 'self-signed';
+                tlsFingerprint = tlsResult.tlsFingerprint;
+                httpsMode = tlsResult.httpsMode;
                 expressHost = '127.0.0.1'; // Caddy fronts on the WireGuard IP, proxies here
 
                 console.log(
@@ -481,7 +399,14 @@ class SetupWizard {
                 'Caddy will request and renew the certificate itself - nothing else to do.\n'
             );
 
-            tlsSetup.writeCaddyfileForDomain(domain, port);
+            const tlsResult = await configureTls({
+                mode: 'domain',
+                domain,
+                port
+            });
+
+            httpsMode = tlsResult.httpsMode;
+            expressHost = tlsResult.expressHost;
         }
 
         // --------------------------------------------------------
@@ -495,16 +420,16 @@ class SetupWizard {
                 'Admin username: '
             );
 
-            username = username
-                .trim()
-                .toLowerCase();
+            const checked = validateUsername(username);
 
-            if (username.length < 3) {
+            if (!checked.ok) {
                 console.log(
                     'Error: Username must be at least 3 characters.'
                 );
 
                 username = '';
+            } else {
+                username = checked.value;
             }
         }
 
@@ -519,16 +444,16 @@ class SetupWizard {
                 'Admin email: '
             );
 
-            email = email
-                .trim()
-                .toLowerCase();
+            const checked = validateEmail(email);
 
-            if (!this.isValidEmail(email)) {
+            if (!checked.ok) {
                 console.log(
                     'Error: Invalid email address.\n'
                 );
 
                 email = '';
+            } else {
+                email = checked.value;
             }
         }
 
@@ -550,17 +475,14 @@ class SetupWizard {
                     true
                 );
 
-            if (password.length < 12) {
-                console.log(
-                    'Error: Password must be at least 12 characters.\n'
-                );
+            const checked = validatePassword(
+                password,
+                confirmPassword
+            );
 
-                continue;
-            }
-
-            if (password !== confirmPassword) {
+            if (!checked.ok) {
                 console.log(
-                    'Error: Passwords do not match. Try again.\n'
+                    `Error: ${checked.error}\n`
                 );
 
                 continue;
@@ -619,57 +541,23 @@ class SetupWizard {
 
         try {
             // ----------------------------------------------------
-            // 7. Hash Admin Password
+            // 7. Open Database
             // ----------------------------------------------------
-
-            // F12: store exactly what a browser would derive (PBKDF2 + HKDF,
-            // fresh salt) so the admin logs in like any other account.
-            const kdfSalt = newKdfSalt();
-
-            const { authKey } =
-                deriveCredentialsNode(
-                    password,
-                    kdfSalt,
-                    KDF_ITERATIONS
-                );
-
-            const hashedPassword =
-                await hashPassword(authKey);
-
-            // Remove plaintext password reference
-            password = null;
-
-            // ----------------------------------------------------
-            // 8. Open Database
-            // ----------------------------------------------------
-
-            const Database =
-                require('better-sqlite3');
 
             const dbPath =
                 process.env.DB_PATH ||
                 constants.DB_PATH ||
                 './data.db';
 
-            db = new Database(dbPath);
+            db = openSetupDatabase(dbPath);
 
             // ----------------------------------------------------
-            // 9. Create Admin User
+            // 8. Create Admin User
             // ----------------------------------------------------
-
-            // If email verification is enabled, the account
-            // starts unverified and must complete the OTP step.
-            //
-            // If email verification is disabled, the admin is
-            // immediately considered verified.
-            const emailVerified =
-                emailEnabled ? 0 : 1;
 
             // The site has exactly one admin. The wizard only creates the
             // first one; never a second (the unique index would refuse it).
-            const existingAdmin = db
-                .prepare('SELECT username FROM users WHERE is_admin = 1')
-                .get();
+            const existingAdmin = findExistingAdmin(db);
 
             if (existingAdmin) {
                 console.log(
@@ -685,56 +573,24 @@ class SetupWizard {
                 process.exit(1);
             }
 
-            const stmt = db.prepare(`
-                INSERT INTO users (
-                    username,
-                    email,
-                    password_hash,
-                    email_verified,
-                    is_admin,
-                    auth_scheme,
-                    kdf_salt,
-                    kdf_iterations
-                )
-                VALUES (?, ?, ?, ?, 1, 2, ?, ?)
-            `);
-
-            const result = stmt.run(
-                String(username).trim().toLowerCase(),
+            // F12: store exactly what a browser would derive (PBKDF2 + HKDF,
+            // fresh salt) so the admin logs in like any other account. If
+            // email verification is enabled the account starts unverified;
+            // otherwise it is immediately verified.
+            const user = await createAdminUser(db, {
+                username,
                 email,
-                hashedPassword,
-                emailVerified,
-                kdfSalt,
-                KDF_ITERATIONS
-            );
+                password,
+                emailEnabled
+            });
 
-            const userId =
-                Number(result.lastInsertRowid);
+            // Remove plaintext password reference
+            password = null;
 
-            // ----------------------------------------------------
-            // 10. Read Created Admin
-            // ----------------------------------------------------
-
-            const user = db.prepare(`
-                SELECT
-                    id,
-                    username,
-                    email,
-                    email_verified,
-                    is_admin,
-                    is_active
-                FROM users
-                WHERE id = ?
-            `).get(userId);
-
-            if (!user) {
-                throw new Error(
-                    'Failed to retrieve newly created admin user'
-                );
-            }
+            const userId = user.id;
 
             // ----------------------------------------------------
-            // 11. Email Verification
+            // 9. Email Verification
             // ----------------------------------------------------
 
             if (emailEnabled) {
@@ -744,10 +600,7 @@ class SetupWizard {
                 } catch (error) {
                     // Do not leave an unusable unverified admin
                     // account behind if email delivery fails.
-                    db.prepare(`
-                        DELETE FROM users
-                        WHERE id = ?
-                    `).run(userId);
+                    removeAdminUser(db, userId);
 
                     throw error;
                 }
@@ -765,17 +618,9 @@ class SetupWizard {
                         'Setup was not completed.'
                     );
 
-                    // Remove the incomplete admin account.
-                    db.prepare(`
-                        DELETE FROM users
-                        WHERE id = ?
-                    `).run(userId);
-
-                    // Remove the verification record too.
-                    db.prepare(`
-                        DELETE FROM email_verification_codes
-                        WHERE user_id = ?
-                    `).run(userId);
+                    // Remove the incomplete admin account and its
+                    // verification record.
+                    removeAdminUser(db, userId);
 
                     db.close();
                     db = null;
@@ -785,14 +630,14 @@ class SetupWizard {
             }
 
             // ----------------------------------------------------
-            // 12. Close Database
+            // 10. Close Database
             // ----------------------------------------------------
 
             db.close();
             db = null;
 
             // ----------------------------------------------------
-            // 13. Mark Setup as Completed
+            // 11. Mark Setup as Completed
             // ----------------------------------------------------
 
             // IMPORTANT:

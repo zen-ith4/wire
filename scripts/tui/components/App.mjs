@@ -141,6 +141,7 @@ export default function App({
   }
 
   const active = screens[tab] ?? screens[0] ?? { label: '—', render: () => null };
+  const hints = typeof active.hints === 'function' ? active.hints() : (active.hints ?? '');
   const captureValue = { capture, setCapture };
 
   return html`<${KeyCaptureContext.Provider} value=${captureValue}><Box flexDirection="column" height=${size.rows} width=${size.columns}>
@@ -176,7 +177,7 @@ export default function App({
     </Box>
 
     <Box borderStyle="single" borderTop=${true} borderTopColor=${p.border || undefined} paddingX=${1} justifyContent="space-between">
-      <Text dimColor=${Boolean(p.dim)}>${active.hints ?? ''}</Text>
+      <Text dimColor=${Boolean(p.dim)}>${hints}</Text>
       <Text dimColor=${Boolean(p.dim)}>? help · q quit</Text>
     </Box>
 
@@ -189,7 +190,7 @@ export default function App({
             <Text dimColor=${Boolean(p.dim)}>Logs: / search · f filter · p pause · j k PgUp PgDn g G · e export</Text>
             <Text dimColor=${Boolean(p.dim)}>Users: j k · c create · a set-admin · d delete · r refresh</Text>
             <Text dimColor=${Boolean(p.dim)}>Folders: a add · Clock: r reset (server stopped) · Audit: m details</Text>
-            <Text dimColor=${Boolean(p.dim)}>Setup: Enter next step · y/n confirms</Text>
+            <Text dimColor=${Boolean(p.dim)}>Setup: 1/2 choose · Enter next field · y apply · Esc restart</Text>
           </Box>
         </Box>`
       : null}

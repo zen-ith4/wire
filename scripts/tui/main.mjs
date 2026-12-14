@@ -31,6 +31,7 @@ import UsersScreen from './screens/Users.mjs';
 import FoldersScreen from './screens/Folders.mjs';
 import ClockScreen from './screens/Clock.mjs';
 import AuditScreen from './screens/Audit.mjs';
+import SetupScreen from './screens/Setup.mjs';
 
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -40,7 +41,7 @@ require('dotenv').config({ path: path.join(ROOT, '.env') });
 const { prepareFirstRunSecrets } = require(path.join(ROOT, 'utils', 'envSecrets.js'));
 prepareFirstRunSecrets();
 
-const setupPending = process.env.SETUP_COMPLETED !== 'true';
+const setup = { pending: process.env.SETUP_COMPLETED !== 'true' };
 
 const logStream = new LogStream({
   filePath: path.join(ROOT, 'logs', 'server.log'),
@@ -60,17 +61,28 @@ const LOGS_DIR = path.join(ROOT, 'logs');
 const { initDatabase } = require(path.join(ROOT, 'config', 'database.js'));
 const constants = require(path.join(ROOT, 'config', 'constants.js'));
 const { clockStatus } = require(path.join(ROOT, 'utils', 'clock.js'));
+const setupFlow = require(path.join(ROOT, 'utils', 'setupFlow.js'));
+const ensureDirectories = require(path.join(ROOT, 'utils', 'ensureDirectories.js'));
+const { completeFirstRunSetup } = require(path.join(ROOT, 'utils', 'envSecrets.js'));
+const { isEmailEnabled } = require(path.join(ROOT, 'services', 'email.service.js'));
+const {
+  createAndSendVerificationCode,
+  verifyEmailCode,
+} = require(path.join(ROOT, 'services', 'emailVerification.service.js'));
 
+let tuiDb = null;
 let services = {};
 let ops = null;
 try {
+  ensureDirectories();
   initDatabase();
+  tuiDb = require(path.join(ROOT, 'config', 'database.js')).getDb();
   services = {
     userService: require(path.join(ROOT, 'services', 'user.service.js')),
     fileService: require(path.join(ROOT, 'services', 'file.service.js')),
   };
   ops = createAdminOps({
-    db: require(path.join(ROOT, 'config', 'database.js')).getDb(),
+    db: tuiDb,
     userService: services.userService,
     fileService: services.fileService,
     audit: require(path.join(ROOT, 'services', 'adminAudit.service.js')),
@@ -82,6 +94,7 @@ try {
   // Setup has not completed yet (no schema): the admin screens say why.
   services = {};
   ops = null;
+  tuiDb = null;
 }
 
 if (!ops) ops = unavailableOps();
@@ -98,14 +111,52 @@ const overviewProvider = createOverviewProvider({
   clockStatus,
 });
 
-if (!setupPending) supervisor.start();
+// The Setup screen's non-interactive steps and the e-mail bits it needs
+// between creating the admin and writing SETUP_COMPLETED=true.
+const setupEmail = {
+  isEnabled: () => isEmailEnabled(),
+  sendCode: (user) => createAndSendVerificationCode(user),
+  verify: (userId, code) => verifyEmailCode(userId, code),
+};
+
+const setupDefaults = {
+  host: process.env.HOST || '10.10.0.7',
+  port: process.env.PORT || '3000',
+};
+
+let appHandle = null;
+
+function quit() {
+  supervisor.destroy();
+  logStream.stop();
+  process.exit(0);
+}
+
+// Setup wrote SETUP_COMPLETED=true and created the admin: stop presenting
+// the first-run state and let the supervisor take over, without restarting
+// the TUI.
+function onSetupComplete() {
+  setup.pending = false;
+
+  try {
+    completeFirstRunSetup();
+  } catch {
+    // The child reads the completed .env; this only ends the pre-flight
+    // allowance in this process.
+  }
+
+  if (!supervisor.running) supervisor.start();
+  appHandle?.rerender(buildTree());
+}
+
+if (!setup.pending) supervisor.start();
 
 const screens = [
   {
     key: 'overview',
     label: 'Overview',
     hints: 's start/stop · R restart · live state · clock · counts',
-    render: () => html`<${OverviewScreen} provider=${overviewProvider} supervisor=${supervisor} setupPending=${setupPending} />`,
+    render: () => html`<${OverviewScreen} provider=${overviewProvider} supervisor=${supervisor} setupPending=${setup.pending} />`,
   },
   {
     key: 'logs',
@@ -116,8 +167,17 @@ const screens = [
   {
     key: 'setup',
     label: 'Setup',
-    hints: setupPending ? 'first-run wizard' : 'setup already completed',
-    render: () => html`<Text dimColor>${setupPending ? 'Setup arrives in phase 4.' : 'Setup already completed.'}</Text>`,
+    hints: () => (setup.pending ? 'first-run wizard' : 'setup completed'),
+    render: () => (setup.pending
+      ? html`<${SetupScreen}
+          flow=${setupFlow}
+          db=${tuiDb}
+          email=${setupEmail}
+          envPath=${path.join(ROOT, '.env')}
+          defaults=${setupDefaults}
+          onComplete=${onSetupComplete}
+        />`
+      : html`<Text dimColor=${true}>Setup already completed. The server is supervised from Overview.</Text>`),
   },
   {
     key: 'users',
@@ -163,20 +223,18 @@ const screens = [
   },
 ];
 
+function buildTree() {
+  return html`<${App}
+    supervisor=${supervisor}
+    setupPending=${setup.pending}
+    screens=${screens}
+    onQuit=${quit}
+  />`;
+}
+
 export function launch() {
-  const app = render(
-    html`<${App}
-      supervisor=${supervisor}
-      setupPending=${setupPending}
-      screens=${screens}
-      onQuit=${() => {
-        supervisor.destroy();
-        logStream.stop();
-        process.exit(0);
-      }}
-    />`
-  );
-  return app;
+  appHandle = render(buildTree());
+  return appHandle;
 }
 
 // Importing this module starts the TUI (that is the point of both entry

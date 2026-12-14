@@ -34,6 +34,7 @@ import AuditScreen from './screens/Audit.mjs';
 import SetupScreen from './screens/Setup.mjs';
 import ChecksScreen from './screens/Checks.mjs';
 import TestsScreen from './screens/Tests.mjs';
+import ConfigScreen from './screens/Config.mjs';
 
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -202,8 +203,8 @@ const screens = [
   {
     key: 'config',
     label: 'Config',
-    hints: '.env diff · secret flags',
-    render: () => html`<Text dimColor>Config arrives in phase 6.</Text>`,
+    hints: '.env vs effective env · secret flags · r refresh',
+    render: () => html`<${ConfigScreen} filePath=${path.join(ROOT, '.env')} env=${process.env} />`,
   },
   {
     key: 'audit',

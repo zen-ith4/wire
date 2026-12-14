@@ -54,6 +54,21 @@ test('the shell renders header, tab bar and footer', async () => {
   assert.ok(frame.includes('running'), 'status pill shows running');
   assert.ok(frame.includes('127.0.0.1:3000'), 'host:port shown');
   assert.ok(frame.includes('? help · q quit'), 'footer hints present');
+  // The first nine tabs are labelled by their digit; the tenth is selected by
+  // 0 (there is no "10" key), so its prefix is 0 and never 10.
+  assert.ok(frame.includes('0Tests'), 'tenth tab is prefixed 0, not 10');
+  assert.ok(!frame.includes('10Tests'), 'no tab is labelled 10');
+  instance.unmount();
+});
+
+test('the seventh digit selects Config', async () => {
+  const instance = render(
+    React.createElement(App, { supervisor: fakeSupervisor('running'), screens: stubScreens() })
+  );
+  await flush();
+  instance.stdin.write('7');
+  await flush();
+  assert.ok((instance.lastFrame() ?? '').includes('Config body'));
   instance.unmount();
 });
 
@@ -65,6 +80,17 @@ test('a number key jumps straight to that tab', async () => {
   instance.stdin.write('4');
   await flush();
   assert.ok((instance.lastFrame() ?? '').includes('Users body'));
+  instance.unmount();
+});
+
+test('0 jumps to the tenth tab (Tests)', async () => {
+  const instance = render(
+    React.createElement(App, { supervisor: fakeSupervisor('running'), screens: stubScreens() })
+  );
+  await flush();
+  instance.stdin.write('0');
+  await flush();
+  assert.ok((instance.lastFrame() ?? '').includes('Tests body'));
   instance.unmount();
 });
 

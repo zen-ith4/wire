@@ -129,6 +129,13 @@ export default function App({
     // q and ? above must still work so the operator is never trapped.
     if (captureTabs) return;
 
+    // 1..9 are the first nine tabs; 0 is the tenth (Tests), so ten screens
+    // stay reachable by number as well as Tab/arrows.
+    if (input === '0' && screens.length >= 10) {
+      setTab(9);
+      return;
+    }
+
     const digit = Number(input);
     if (Number.isInteger(digit) && digit >= 1 && digit <= screens.length) {
       setTab(digit - 1);
@@ -172,7 +179,7 @@ export default function App({
           color=${index === tab ? (p.accent || undefined) : undefined}
           dimColor=${index !== tab && Boolean(p.dim)}
         >
-          ${index + 1} ${screen.label}
+          ${index < 9 ? index + 1 : 0} ${screen.label}
         </Text>
       </Box>`)}
     </Box>
@@ -190,7 +197,7 @@ export default function App({
       ? html`<Box position="absolute" width=${size.columns} height=${size.rows} justifyContent="center" alignItems="center">
           <Box borderStyle="round" borderColor=${p.accent || undefined} flexDirection="column" paddingX=${2} paddingY=${1}>
             <Text bold=${true} color=${p.accent || undefined}>Help</Text>
-            <Text dimColor=${Boolean(p.dim)}>1-9 tabs · Tab/arrows cycle · ? this panel · q quit</Text>
+            <Text dimColor=${Boolean(p.dim)}>1-9 + 0 tabs · Tab/arrows cycle · ? this panel · q quit</Text>
             <Text dimColor=${Boolean(p.dim)}>Overview: s start/stop · R restart</Text>
             <Text dimColor=${Boolean(p.dim)}>Logs: / search · f filter · p pause · j k PgUp PgDn g G · e export</Text>
             <Text dimColor=${Boolean(p.dim)}>Users: j k · c create · a set-admin · d delete · r refresh</Text>
@@ -198,6 +205,7 @@ export default function App({
             <Text dimColor=${Boolean(p.dim)}>Setup: 1/2 choose · Enter next field · y apply · Esc restart</Text>
             <Text dimColor=${Boolean(p.dim)}>Checks: r smoke · p prod SELECTs · s stop · c clear</Text>
             <Text dimColor=${Boolean(p.dim)}>Tests: a all · g groups · c crypto · d docs · s stop · r repeat</Text>
+            <Text dimColor=${Boolean(p.dim)}>Config: r refresh · j/k scroll (secrets are states only)</Text>
           </Box>
         </Box>`
       : null}

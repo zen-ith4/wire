@@ -72,6 +72,12 @@
       "code": "utils/clock.js",
       "regex": "CLOCK_AHEAD_WARN_MS = (\\d+);",
       "docs": ["docs/CLOCK_MODEL.md"]
+    },
+    {
+      "fact": "TUI_LOG_RING_CAPACITY",
+      "code": "scripts/tui/lib/logstream.mjs",
+      "regex": "DEFAULT_RING_CAPACITY = (\\d+);",
+      "docs": ["docs/TUI.md"]
     }
   ]
 }

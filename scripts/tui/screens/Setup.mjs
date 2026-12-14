@@ -54,7 +54,7 @@ export default function SetupScreen({
   onComplete = null,
 }) {
   const p = palette();
-  const { setCapture } = useKeyCapture();
+  const { setCapture, setCaptureTabs } = useKeyCapture();
 
   const [phase, setPhase] = useState('reach');
   const [config, setConfig] = useState({
@@ -77,10 +77,16 @@ export default function SetupScreen({
 
   // A field is being edited (or a create is in flight): the shell must not
   // interpret letters/digits as tab shortcuts while we own the keyboard.
+  // Choice phases only own digits/Tab, so q and ? keep working there.
   useEffect(() => {
-    setCapture(TEXT_PHASES.includes(phase) || phase === 'applying');
-    return () => setCapture(false);
-  }, [phase, setCapture]);
+    const textEntry = TEXT_PHASES.includes(phase) || phase === 'applying';
+    setCapture(textEntry);
+    setCaptureTabs(!textEntry);
+    return () => {
+      setCapture(false);
+      setCaptureTabs(false);
+    };
+  }, [phase, setCapture, setCaptureTabs]);
 
   function reset() {
     setPhase('reach');

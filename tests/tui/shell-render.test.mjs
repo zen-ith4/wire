@@ -11,6 +11,7 @@ import React from 'react';
 import { Text } from 'ink';
 import { render, cleanup } from 'ink-testing-library';
 import App from '../../scripts/tui/components/App.mjs';
+import { useKeyCapture } from '../../scripts/tui/lib/keyboard.mjs';
 
 after(() => cleanup());
 
@@ -171,5 +172,49 @@ test('a first-run supervisor shows the setup-required pill and does not claim a 
   const frame = instance.lastFrame() ?? '';
   assert.ok(frame.includes('setup required'));
   assert.ok(!frame.includes('127.0.0.1:3000'));
+  instance.unmount();
+});
+
+function ChoiceScreen() {
+  const { setCaptureTabs } = useKeyCapture();
+  React.useEffect(() => {
+    setCaptureTabs(true);
+    return () => setCaptureTabs(false);
+  }, [setCaptureTabs]);
+  return React.createElement(Text, null, 'Choice body');
+}
+
+test('captureTabs keeps digits on the screen while q and ? still reach the shell', async () => {
+  let quitCount = 0;
+  const screens = [
+    { key: 'overview', label: 'Overview', hints: '', render: () => React.createElement(Text, null, 'Overview body') },
+    { key: 'setup', label: 'Setup', hints: '', render: () => React.createElement(ChoiceScreen) },
+  ];
+  const instance = render(
+    React.createElement(App, {
+      supervisor: fakeSupervisor('stopped'),
+      screens,
+      onQuit: () => { quitCount += 1; },
+    })
+  );
+  await flush();
+  instance.stdin.write('2');
+  await flush();
+  assert.ok((instance.lastFrame() ?? '').includes('Choice body'));
+
+  instance.stdin.write('1');
+  await flush();
+  assert.ok((instance.lastFrame() ?? '').includes('Choice body'), 'digit stays with the screen');
+  assert.ok(!(instance.lastFrame() ?? '').includes('Overview body'));
+
+  instance.stdin.write('?');
+  await flush();
+  assert.ok((instance.lastFrame() ?? '').includes('Help'), 'q/? are not captured');
+
+  instance.stdin.write('?');
+  await flush();
+  instance.stdin.write('q');
+  await flush();
+  assert.equal(quitCount, 1, 'q still quits');
   instance.unmount();
 });

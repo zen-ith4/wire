@@ -32,6 +32,8 @@ import FoldersScreen from './screens/Folders.mjs';
 import ClockScreen from './screens/Clock.mjs';
 import AuditScreen from './screens/Audit.mjs';
 import SetupScreen from './screens/Setup.mjs';
+import ChecksScreen from './screens/Checks.mjs';
+import TestsScreen from './screens/Tests.mjs';
 
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -212,14 +214,14 @@ const screens = [
   {
     key: 'checks',
     label: 'Checks',
-    hints: 'smoke test · prod checks',
-    render: () => html`<Text dimColor>Checks arrive in phase 5.</Text>`,
+    hints: 'r smoke · p prod queries (read-only) · s stop · c clear',
+    render: () => html`<${ChecksScreen} root=${ROOT} db=${tuiDb} env=${process.env} />`,
   },
   {
     key: 'tests',
     label: 'Tests',
-    hints: 'npm test · groups · crypto · docs',
-    render: () => html`<Text dimColor>Tests arrive in phase 5.</Text>`,
+    hints: 'a all · g groups · c crypto · d docs · s stop · r repeat',
+    render: () => html`<${TestsScreen} root=${ROOT} env=${process.env} />`,
   },
 ];
 

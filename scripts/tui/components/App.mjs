@@ -68,6 +68,7 @@ export default function App({
   const [confirm, setConfirm] = useState(null);
   const [version, setVersion] = useState(0);
   const [capture, setCapture] = useState(false);
+  const [captureTabs, setCaptureTabs] = useState(false);
 
   useEffect(() => {
     if (typeof supervisor?.on !== 'function') return;
@@ -124,6 +125,10 @@ export default function App({
       return;
     }
 
+    // A choice screen (Setup's reach mode) owns digits and Tab/arrows, but
+    // q and ? above must still work so the operator is never trapped.
+    if (captureTabs) return;
+
     const digit = Number(input);
     if (Number.isInteger(digit) && digit >= 1 && digit <= screens.length) {
       setTab(digit - 1);
@@ -142,7 +147,7 @@ export default function App({
 
   const active = screens[tab] ?? screens[0] ?? { label: '—', render: () => null };
   const hints = typeof active.hints === 'function' ? active.hints() : (active.hints ?? '');
-  const captureValue = { capture, setCapture };
+  const captureValue = { capture, setCapture, captureTabs, setCaptureTabs };
 
   return html`<${KeyCaptureContext.Provider} value=${captureValue}><Box flexDirection="column" height=${size.rows} width=${size.columns}>
     <Box justifyContent="space-between" paddingX=${1}>
@@ -191,6 +196,8 @@ export default function App({
             <Text dimColor=${Boolean(p.dim)}>Users: j k · c create · a set-admin · d delete · r refresh</Text>
             <Text dimColor=${Boolean(p.dim)}>Folders: a add · Clock: r reset (server stopped) · Audit: m details</Text>
             <Text dimColor=${Boolean(p.dim)}>Setup: 1/2 choose · Enter next field · y apply · Esc restart</Text>
+            <Text dimColor=${Boolean(p.dim)}>Checks: r smoke · p prod SELECTs · s stop · c clear</Text>
+            <Text dimColor=${Boolean(p.dim)}>Tests: a all · g groups · c crypto · d docs · s stop · r repeat</Text>
           </Box>
         </Box>`
       : null}

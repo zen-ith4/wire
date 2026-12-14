@@ -770,6 +770,13 @@ const ALLOWLIST = [
   },
   {
     "file": "public/js/settings/admin.js",
+    "fn": "renderConnectCard",
+    "kind": "src",
+    "count": 1,
+    "reason": "constant: img.src is the server-generated data:image/svg+xml QR payload from the pinned qrcode dependency (local data URL, no remote URL, blackout-safe)"
+  },
+  {
+    "file": "public/js/settings/admin.js",
     "fn": "renderAdminUsers",
     "kind": "innerHTML",
     "count": 2,

@@ -43,6 +43,11 @@ const ELECTRON = path.join(__dirname, '..', 'node_modules', 'electron', 'dist', 
 const MAIN_JS = path.join(__dirname, '..', 'main.js');
 const { makeCertificates, makeCaTrustedServer } = require('./spki-certs.js');
 const { startPinServer } = require('./spki-server.js');
+const {
+  buildConnectionString,
+  formatReadableSpkiPin,
+  spkiPinFromReadableHex,
+} = require('../connection-string.js');
 
 const PINS_FILE = 'pins.json';
 const CONFIG_FILE = 'server-config.json';
@@ -414,16 +419,22 @@ async function waitForAppWindow(cdpPort, timeoutMs = 30000) {
   return target;
 }
 
-// Fill the connect screen and submit the real form (same code path a user
-// takes). Returns nothing; the caller observes the outcome.
+// Paste into the SINGLE connect input and submit the real form (same code path
+// a user takes). A non-empty pin is turned into the connection string an admin
+// would hand out, so this exercises the 10.3 input end to end.
 async function submitConnect(connectTarget, address, pin) {
+  const raw = pin
+    ? buildConnectionString({ origin: address, pin })
+    : address;
+  return submitRawConnect(connectTarget, raw);
+}
+
+async function submitRawConnect(connectTarget, rawInput) {
   const script = `(function(){
     const a = document.getElementById('address');
-    const p = document.getElementById('pin');
-    a.value = ${JSON.stringify(address)};
-    p.value = ${JSON.stringify(pin)};
+    a.value = ${JSON.stringify(rawInput)};
     document.getElementById('connect-form').requestSubmit();
-    return { pinHidden: p.hidden };
+    return { inputCount: document.querySelectorAll('#connect-form input[type="text"]').length };
   })()`;
   return evaluateOnTarget(connectTarget, script);
 }
@@ -432,17 +443,24 @@ function readConnectStateScript() {
   return `(function(){
     const err = document.querySelector('.status-line.error');
     const info = document.querySelector('.status-line.info');
+    const ok = document.querySelector('.status-line.ok');
     const block = document.getElementById('pin-block');
-    const pinField = document.getElementById('pin');
+    const pinValue = (e) => e.dataset && e.dataset.pin ? e.dataset.pin : e.textContent.trim();
     return {
       error: err ? err.textContent.trim() : '',
+      okText: ok ? ok.textContent.trim() : '',
       connecting: !!info,
-      pinFieldHidden: pinField ? pinField.hidden : null,
+      inputCount: document.querySelectorAll('#connect-form input[type="text"]').length,
+      pinFieldPresent: !!document.getElementById('pin'),
+      addressValue: (document.getElementById('address') || {}).value || '',
       blockHidden: block ? block.hidden : true,
       blockTitle: block && block.querySelector('.pin-block-title') ? block.querySelector('.pin-block-title').textContent.trim() : '',
-      pins: block ? Array.from(block.querySelectorAll('.pin-value')).map((e) => e.textContent.trim()) : [],
+      pins: block ? Array.from(block.querySelectorAll('.pin-value')).map(pinValue) : [],
       blockButtons: block ? block.querySelectorAll('button').length : 0,
       blockLinks: block ? block.querySelectorAll('a').length : 0,
+      blockCheckboxes: block ? block.querySelectorAll('input[type="checkbox"]').length : 0,
+      confirmButtonDisabled: block && document.getElementById('tofu-connect-btn')
+        ? document.getElementById('tofu-connect-btn').disabled : null,
       bodyText: document.body ? document.body.innerText : '',
     };
   })()`;
@@ -467,7 +485,10 @@ async function waitConnectOutcome({ cdpPort, connectTarget, timeoutMs = 25000 })
     }
     try {
       const state = await evaluateOnTarget(connectTarget, readConnectStateScript(), 5000);
-      if (state && state.error && !state.connecting) {
+      // First contact (TOFU) is a blocking state without a status-line error:
+      // the panel itself is the refusal, and it disappears only on confirm.
+      const tofuRefusal = state && !state.blockHidden && state.blockCheckboxes > 0;
+      if (state && ((state.error && !state.connecting) || tofuRefusal)) {
         return { kind: 'refused', state };
       }
     } catch {
@@ -520,6 +541,32 @@ async function waitForRestartAndApp(app, { timeoutMs = 60000 } = {}) {
 }
 
 // ---------------------------------------------------------------------------
+// Only the FIRST relaunch is spawned by `app.child`; later relaunches are
+// started by the already-relaunched process, which we do not own as a child.
+// After a forget/erase relaunch there is no saved endpoint, so the relaunched
+// connect screen carries the ?error= query that the old page does not have.
+async function waitForFreshConnectScreen(cdpPort, timeoutMs = 60000) {
+  const target = await waitForTarget(
+    cdpPort,
+    (t) => t.url.includes('/renderer/connect.html') && t.url.includes('error='),
+    timeoutMs,
+    'fresh connect screen after relaunch'
+  );
+  await waitForPageReady(target, 20000).catch(() => {});
+  return target;
+}
+
+async function waitForFreshAppTarget(cdpPort, timeoutMs = 60000) {
+  const target = await waitForTarget(
+    cdpPort,
+    (t) => t.url.startsWith('wire-bundled://app/'),
+    timeoutMs,
+    'fresh bundled app after relaunch'
+  );
+  await waitForPageReady(target, 20000).catch(() => {});
+  return target;
+}
+
 // Origin storage markers: prove a pin change / restart never moves or wipes
 // the stable partition's localStorage or IndexedDB.
 // ---------------------------------------------------------------------------
@@ -664,6 +711,191 @@ function readJsonFile(userData, name) {
   } catch {
     return null;
   }
+}
+
+/** Every file under dir whose raw bytes contain the (UTF-8) needle. */
+function filesContainingText(dir, needle) {
+  const hits = [];
+  const walk = (current) => {
+    let entries;
+    try { entries = fs.readdirSync(current, { withFileTypes: true }); } catch { return; }
+    for (const entry of entries) {
+      const full = path.join(current, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else {
+        try {
+          if (fs.readFileSync(full).includes(Buffer.from(needle))) hits.push(full);
+        } catch { /* unreadable: ignore */ }
+      }
+    }
+  };
+  walk(dir);
+  return hits;
+}
+
+/**
+ * Minimal HTTPS reverse proxy in front of a plain-HTTP Wire test server, so
+ * the bundled Electron client can reach the REAL app over https with the
+ * self-signed test certificate (like Caddy does in production).
+ */
+function startTlsProxy({ targetOrigin, cert, key, host = '127.0.0.1' }) {
+  const https = require('https');
+  const http = require('http');
+  const target = new URL(targetOrigin);
+  const forwardHeaders = (req) => {
+    const headers = { ...req.headers, host: target.host };
+    return headers;
+  };
+  const server = https.createServer({ cert, key }, (req, res) => {
+    const upstream = http.request(
+      { hostname: target.hostname, port: target.port, path: req.url, method: req.method, headers: forwardHeaders(req) },
+      (up) => {
+        res.writeHead(up.statusCode || 502, up.headers);
+        up.pipe(res);
+      }
+    );
+    upstream.on('error', () => {
+      try { res.writeHead(502, { 'content-type': 'text/plain' }); res.end('proxy error'); } catch { /* ignore */ }
+    });
+    req.pipe(upstream);
+  });
+  server.on('upgrade', (req, socket, head) => {
+    const upstream = http.request(
+      { hostname: target.hostname, port: target.port, path: req.url, method: req.method, headers: forwardHeaders(req) }
+    );
+    upstream.on('upgrade', (upRes, upSocket, upHead) => {
+      let response = `HTTP/1.1 ${upRes.statusCode} ${upRes.statusMessage}\r\n`;
+      for (const [name, value] of Object.entries(upRes.headers)) {
+        response += Array.isArray(value) ? value.map((v) => `${name}: ${v}\r\n`).join('') : `${name}: ${value}\r\n`;
+      }
+      response += '\r\n';
+      socket.write(response);
+      if (upHead && upHead.length) socket.write(upHead);
+      if (head && head.length) upSocket.write(head);
+      upSocket.pipe(socket);
+      socket.pipe(upSocket);
+      upSocket.on('error', () => socket.destroy());
+      socket.on('error', () => upSocket.destroy());
+    });
+    upstream.on('error', () => socket.destroy());
+    upstream.end();
+  });
+  return new Promise((resolve, reject) => {
+    server.on('error', reject);
+    server.listen(0, host, () => {
+      const port = server.address().port;
+      resolve({
+        port,
+        origin: 'https://' + host + ':' + port,
+        close: () => new Promise((done) => server.close(() => done())),
+      });
+    });
+  });
+}
+
+/**
+ * Real Wire server (temp DB/dirs) behind the HTTPS proxy, promoted admin, an
+ * invite created, and registration mode set to invite. Used by the live
+ * connection-string-with-invite scenario.
+ */
+async function startInviteServer({ cert, key }) {
+  const harness = await import('../../tests/_acceptance-harness.mjs');
+  const server = await harness.startRealServer({ csp: 'false' });
+  let proxy = null;
+  try {
+    proxy = await startTlsProxy({ targetOrigin: server.origin, cert, key });
+    const adminName = 'e2e-admin-' + Date.now().toString(36);
+    await harness.registerUser(server.origin, adminName);
+    const Database = require(path.join(__dirname, '..', '..', 'node_modules', 'better-sqlite3'));
+    const db = new Database(server.dbPath);
+    try {
+      db.prepare('UPDATE users SET is_admin = 1 WHERE username = ?').run(adminName);
+    } finally {
+      db.close();
+    }
+    const admin = await harness.restLogin(server.origin, adminName);
+    const setMode = await admin.api('/api/admin/registration', {
+      method: 'PUT',
+      body: JSON.stringify({ mode: 'invite' }),
+    });
+    if (setMode.status !== 200) throw new Error('set registration mode: ' + setMode.status + ' ' + JSON.stringify(setMode.body));
+    const created = await admin.api('/api/admin/invites', {
+      method: 'POST',
+      body: JSON.stringify({ label: 'e2e invite handoff', max_uses: 1, link_base: proxy.origin }),
+    });
+    if (created.status !== 201) throw new Error('create invite: ' + created.status + ' ' + JSON.stringify(created.body));
+    return {
+      server,
+      proxy,
+      origin: proxy.origin,
+      inviteCode: created.body.code,
+      close: async () => {
+        await proxy.close().catch(() => {});
+        await server.stop().catch(() => {});
+      },
+    };
+  } catch (err) {
+    if (proxy) await proxy.close().catch(() => {});
+    await server.stop().catch(() => {});
+    throw err;
+  }
+}
+
+/** Show the local connect screen from the loaded app (same IPC a menu item uses). */
+async function showConnectScreenFromApp(app, appTarget) {
+  const shown = await evaluateOnTarget(appTarget, 'window.electronAPI.showConnectScreen(), true', 10000);
+  if (!shown) throw new Error('showConnectScreen IPC was refused');
+  return waitForConnectScreen(app.cdpPort);
+}
+
+/** Tick the first-contact checkbox, then press the bound confirm button. */
+async function confirmTofu(target) {
+  const state = await evaluateOnTarget(
+    target,
+    `(function(){
+      const cb = document.getElementById('tofu-confirm-checkbox');
+      const btn = document.getElementById('tofu-connect-btn');
+      if (!cb || !btn) return { ok: false };
+      cb.click();
+      return { ok: true, disabledAfterCheck: btn.disabled };
+    })()`,
+    10000
+  );
+  if (!state || !state.ok) throw new Error('first-contact confirmation controls missing: ' + JSON.stringify(state));
+  await sleep(100);
+  const enabled = await evaluateOnTarget(
+    target,
+    'document.getElementById("tofu-connect-btn").disabled === false',
+    10000
+  );
+  if (!enabled) throw new Error('confirm button stayed disabled after ticking the checkbox');
+  await evaluateOnTarget(target, 'document.getElementById("tofu-connect-btn").click(), true', 10000);
+}
+
+async function waitForInvitePrefill(appTarget, timeoutMs = 60000) {
+  const deadline = Date.now() + timeoutMs;
+  let last = null;
+  while (Date.now() < deadline) {
+    try {
+      last = await evaluateOnTarget(
+        appTarget,
+        `(function(){
+          const el = document.getElementById('auth-invite');
+          return {
+            present: !!el,
+            value: el ? el.value : null,
+            hash: window.location.hash,
+            search: window.location.search,
+            body: document.body ? document.body.innerText.slice(0, 120) : '',
+          };
+        })()`,
+        8000
+      );
+      if (last && last.present) return last;
+    } catch { /* page may not be ready yet */ }
+    await sleep(250);
+  }
+  throw new Error('registration form with #auth-invite did not appear: ' + JSON.stringify(last));
 }
 
 // ---------------------------------------------------------------------------
@@ -834,17 +1066,26 @@ async function main() {
       const outcome = await waitConnectOutcome({ cdpPort: app.cdpPort, connectTarget: connect });
       const refused = outcome.kind === 'refused';
       const state = refused ? outcome.state : null;
-      const messageOk = refused && /administrator/i.test(state.error) && /fingerprint/i.test(state.error);
-      const noButtons = refused && state.blockButtons === 0 && state.blockLinks === 0;
-      observe('bundled no pin', 'bundled', 'refused, no accept button',
-        refused ? 'error="' + state.error.slice(0, 60) + '…" buttons=' + state.blockButtons : 'accepted (WRONG)',
-        refused && messageOk && noButtons);
+      const messageText = refused ? (state.error + ' ' + state.bodyText) : '';
+      const messageOk = refused && /administrator/i.test(messageText) && /fingerprint/i.test(messageText);
+      // Roadmap 10.3: with no pin, the fallback is an explicit first-contact
+      // (TOFU) confirmation BOUND to the displayed key - a checkbox plus one
+      // button, never a bare "accept anyway" control or a link.
+      const tofuBlock = refused && state.blockButtons === 1 && state.blockCheckboxes === 1 &&
+        state.blockLinks === 0 && /first contact/i.test(state.blockTitle) &&
+        state.confirmButtonDisabled === true;
+      observe('bundled no pin', 'bundled', 'refused; first-contact confirmation bound to displayed key',
+        refused ? 'title="' + state.blockTitle + '" buttons=' + state.blockButtons +
+          ' checkboxes=' + state.blockCheckboxes + ' disabled=' + state.confirmButtonDisabled : 'accepted (WRONG)',
+        refused && messageOk && tofuBlock);
       check('no pin: self-signed server is refused', refused, refused ? '' : 'app window appeared');
       check('no pin: error tells the user to ask the administrator for the fingerprint', messageOk,
         'error=' + (state && state.error));
-      check('no pin: no accept button/link anywhere in the block', noButtons,
-        state ? 'buttons=' + state.blockButtons + ' links=' + state.blockLinks : '');
-      check('no pin: no pin and no saved server were written',
+      check('no pin: first-contact fallback needs an explicit checkbox + confirm (no bare accept)',
+        tofuBlock, state ? 'title=' + state.blockTitle + ' buttons=' + state.blockButtons +
+          ' checkboxes=' + state.blockCheckboxes + ' links=' + state.blockLinks +
+          ' disabled=' + state.confirmButtonDisabled : '');
+      check('no pin: no pin and no saved server were written before confirmation',
         readJsonFile(userData, PINS_FILE) === null && readJsonFile(userData, CONFIG_FILE) === null,
         'pins=' + JSON.stringify(readJsonFile(userData, PINS_FILE)) +
           ' config=' + JSON.stringify(readJsonFile(userData, CONFIG_FILE)));
@@ -890,7 +1131,11 @@ async function main() {
       );
       defaultApp = await launchApp({ userData: defaultUserData, bundled: false });
       const defaultConnect = await waitForConnectScreen(defaultApp.cdpPort);
-      const pinHidden = await evaluateOnTarget(defaultConnect, 'document.getElementById("pin").hidden', 8000);
+      const defaultInputs = await evaluateOnTarget(
+        defaultConnect,
+        '({ count: document.querySelectorAll("#connect-form input[type=text]").length, pin: !!document.getElementById("pin") })',
+        8000
+      );
       const result = await evaluateOnTarget(
         defaultConnect,
         `window.wireClient.connect(${JSON.stringify(server.origin)}, '')`,
@@ -909,7 +1154,9 @@ async function main() {
       );
       check('control: default mode refuses the same server (certificate-class error)', certClass,
         JSON.stringify(result));
-      check('control: default mode never shows a fingerprint field', pinHidden === true, 'hidden=' + pinHidden);
+      check('control: default mode has ONE input and never a fingerprint field',
+        defaultInputs && defaultInputs.count === 1 && defaultInputs.pin === false,
+        JSON.stringify(defaultInputs));
       check('control: default mode does not save the server', readJsonFile(defaultUserData, CONFIG_FILE) === null,
         'config=' + JSON.stringify(readJsonFile(defaultUserData, CONFIG_FILE)));
       console.log('\n  CONTROL PAIR (side by side):');
@@ -1031,11 +1278,11 @@ async function main() {
   }
 
   // -----------------------------------------------------------------------
-  section('BUNDLED: FIRST pin of a previously unpinned (CA-trusted) origin keeps data');
+  section('BUNDLED: a supplied pin is REFUSED for a CA-trusted server (PIN_NOT_NEEDED)');
   // -----------------------------------------------------------------------
   let caFixture = null;
   {
-    const userData = userDataDir(RUN_ID + '-first-pin');
+    const userData = userDataDir(RUN_ID + '-ca-pin-not-needed');
     let server = null;
     let app = null;
     try {
@@ -1048,40 +1295,53 @@ async function main() {
       await submitConnect(connect, server.origin, '');
       const target = await waitForAppWindow(app.cdpPort, 30000).catch(() => null);
       const httpStatus = target ? await fetchApiStatus(target, server.origin) : null;
-      check('first pin: CA-trusted origin connects with NO pin stored', !!target && httpStatus === 200,
+      check('pin not needed: CA-trusted origin connects with NO pin stored', !!target && httpStatus === 200,
         'app=' + !!target + ' http=' + httpStatus);
-      check('first pin: nothing is pinned yet', readJsonFile(userData, PINS_FILE) === null,
+      check('pin not needed: nothing is pinned yet', readJsonFile(userData, PINS_FILE) === null,
         JSON.stringify(readJsonFile(userData, PINS_FILE)));
       await writeStorageMarkers(target);
-      const dirsBefore = partitionDirs(userData);
-      check('first pin: partition directory exists while unpinned', dirsBefore.length === 1,
-        JSON.stringify(dirsBefore));
       await stopApp(app);
       app = null;
 
-      // Simulate the user opening "Change server" (connect screen) and, for the
-      // first time, pinning the CA-trusted origin they already used.
+      // User opens the connect screen and pastes a connection string WITH a
+      // pin for the same CA-trusted origin. Roadmap 10.3 refuses to store it:
+      // the operator's next certificate renewal would otherwise lock them out.
       fs.rmSync(path.join(userData, CONFIG_FILE), { force: true });
       app = await launchApp({ userData, bundled: true, extraEnv: { HOME: caFixture.home } });
       connect = await waitForConnectScreen(app.cdpPort);
+      const pidsBefore = electronPidsForUserData(userData);
       await submitConnect(connect, server.origin, caFixture.pin);
-      const relaunched = await waitForRestartAndApp(app);
-      const markers = await readStorageMarkers(relaunched);
-      const dirsAfter = partitionDirs(userData);
-      const saved = readJsonFile(userData, PINS_FILE);
-      check('first pin: pasting the first fingerprint connects after one restart',
-        (await fetchApiStatus(relaunched, server.origin)) === 200);
-      check('first pin: pin is saved', saved && saved[server.origin] && saved[server.origin].spki === caFixture.pin,
-        JSON.stringify(saved));
-      check('first pin: localStorage + IndexedDB markers survive the first pin',
-        markersSurvived(markers), markerDetail(markers));
-      check('first pin: the partition directory is unchanged (storage never moved)',
-        JSON.stringify(dirsBefore) === JSON.stringify(dirsAfter),
-        'before=' + JSON.stringify(dirsBefore) + ' after=' + JSON.stringify(dirsAfter));
-      observe('first pin (CA-trusted)', 'bundled', 'unpinned connect -> first pin -> restart -> data survives',
-        'http=200 markers=' + (markersSurvived(markers) ? 'intact' : 'lost') +
-          ' partitions=' + (JSON.stringify(dirsBefore) === JSON.stringify(dirsAfter) ? 'same' : 'CHANGED'),
-        markersSurvived(markers) && JSON.stringify(dirsBefore) === JSON.stringify(dirsAfter));
+      const outcome = await waitConnectOutcome({ cdpPort: app.cdpPort, connectTarget: connect });
+      const refused = outcome.kind === 'refused';
+      const state = refused ? outcome.state : null;
+      const explains =
+        refused && /public CA/i.test(state.error) && /lock you out/i.test(state.error) && /fingerprint/i.test(state.error);
+      const pinnedNothing = readJsonFile(userData, PINS_FILE) === null;
+      const noConfig = readJsonFile(userData, CONFIG_FILE) === null;
+      await sleep(1200); // longer than the restart delay: a restart would have happened
+      const noRestart = app.child.exitCode === null && app.child.signalCode === null;
+      const samePids = JSON.stringify(electronPidsForUserData(userData)) === JSON.stringify(pidsBefore);
+      observe('pin not needed', 'bundled', 'CA-valid cert + supplied pin -> refused, nothing stored',
+        refused ? 'error="' + state.error.slice(0, 90) + '…" pins=' + JSON.stringify(readJsonFile(userData, PINS_FILE)) +
+          ' config=' + JSON.stringify(readJsonFile(userData, CONFIG_FILE)) : 'ACCEPTED (WRONG)',
+        refused && explains && pinnedNothing && noConfig && noRestart && samePids);
+      check('pin not needed: supplied pin is refused for a CA-trusted certificate', refused,
+        refused ? '' : 'the connection was accepted');
+      check('pin not needed: refusal explains CA rotation would lock the user out', explains,
+        'error=' + (state && state.error));
+      check('pin not needed: no pin stored', pinnedNothing, JSON.stringify(readJsonFile(userData, PINS_FILE)));
+      check('pin not needed: no server config stored', noConfig, JSON.stringify(readJsonFile(userData, CONFIG_FILE)));
+      check('pin not needed: no restart happened', noRestart && samePids,
+        'exit=' + app.child.exitCode + ' signal=' + app.child.signalCode + ' pidsSame=' + samePids);
+
+      // Plain address (no pin) still connects and the data is intact.
+      await submitConnect(connect, server.origin, '');
+      const after = await waitForAppWindow(app.cdpPort, 30000).catch(() => null);
+      const markers = after ? await readStorageMarkers(after) : null;
+      const httpAfter = after ? await fetchApiStatus(after, server.origin) : null;
+      check('pin not needed: plain address still connects', !!after && httpAfter === 200,
+        'app=' + !!after + ' http=' + httpAfter);
+      check('pin not needed: refusing the pin changed no local data', markersSurvived(markers), markerDetail(markers));
     } finally {
       await stopApp(app);
       await stopServer(server);
@@ -1210,6 +1470,308 @@ async function main() {
       await stopApp(app);
       await stopServer(first);
       await stopServer(second);
+    }
+  }
+
+  // -----------------------------------------------------------------------
+  section('BUNDLED 10.3: first connection from a connection string (no warning)');
+  // -----------------------------------------------------------------------
+  {
+    const server = await startServer(variants.valid);
+    let app = null;
+    try {
+      const userData = userDataDir(RUN_ID + '-cs-first');
+      app = await launchApp({ userData, bundled: true });
+      const connect = await waitForConnectScreen(app.cdpPort);
+      const raw = buildConnectionString({ origin: server.origin, pin: pins.valid });
+      await submitRawConnect(connect, raw);
+      const outcome = await waitConnectOutcome({ cdpPort: app.cdpPort, connectTarget: connect });
+      const accepted = outcome.kind === 'app';
+      const httpStatus = accepted ? await fetchApiStatus(outcome.target, server.origin) : null;
+      const socket = accepted ? await openSocketIo(outcome.target, server.origin) : null;
+      await sleep(300);
+      const socketSeen = server.socketConnections >= 1;
+      const savedPin = (readJsonFile(userData, PINS_FILE) || {})[server.origin];
+      observe('connection string first contact', 'bundled',
+        'no certificate warning, app loads, HTTP 200 + WSS open',
+        accepted ? 'http=' + httpStatus + ' wss=' + socket + ' sockets=' + server.socketConnections : 'refused: ' + JSON.stringify(outcome.state),
+        accepted && httpStatus === 200 && socket === 'namespace-open' && socketSeen);
+      check('connection string: first connection is accepted with no warning/block', accepted,
+        accepted ? '' : JSON.stringify(outcome.state));
+      check('connection string: app reaches HTTP /api/version', httpStatus === 200, 'status=' + httpStatus);
+      check('connection string: WSS opens', socket === 'namespace-open' && socketSeen, 'wss=' + socket);
+      check('connection string: the pin it carried is saved', !!savedPin && savedPin.spki === pins.valid,
+        JSON.stringify(savedPin));
+      check('connection string: the saved server is the plain origin (no fragment)',
+        (readJsonFile(userData, CONFIG_FILE) || {}).serverUrl === server.origin,
+        JSON.stringify(readJsonFile(userData, CONFIG_FILE)));
+    } finally {
+      await stopApp(app);
+      await stopServer(server);
+    }
+  }
+
+  // -----------------------------------------------------------------------
+  section('BUNDLED 10.3: wrong pin inside a connection string is refused');
+  // -----------------------------------------------------------------------
+  {
+    const server = await startServer(variants.valid);
+    let app = null;
+    try {
+      const userData = userDataDir(RUN_ID + '-cs-wrong-pin');
+      app = await launchApp({ userData, bundled: true });
+      const connect = await waitForConnectScreen(app.cdpPort);
+      const raw = buildConnectionString({ origin: server.origin, pin: pins.differentKey });
+      await submitRawConnect(connect, raw);
+      const outcome = await waitConnectOutcome({ cdpPort: app.cdpPort, connectTarget: connect });
+      const refused = outcome.kind === 'refused';
+      const state = refused ? outcome.state : null;
+      const titleOk = refused && /Server identity changed/i.test(state.blockTitle);
+      const presentedOk = refused && state.pins.includes(pins.valid);
+      const noAccept = refused && state.blockButtons === 0 && state.blockLinks === 0;
+      const messageOk = refused && /does not match the key/i.test(state.error);
+      observe('connection string wrong pin', 'bundled', 'refused, blocking state, nothing stored',
+        refused ? 'title="' + state.blockTitle + '" buttons=' + state.blockButtons : 'ACCEPTED (WRONG)',
+        refused && titleOk && presentedOk && noAccept && messageOk);
+      check('connection string wrong pin: refused', refused, refused ? '' : 'app window appeared');
+      check('connection string wrong pin: error names the mismatch', messageOk, 'error=' + (state && state.error));
+      check('connection string wrong pin: actual presented pin is shown', presentedOk,
+        'pins=' + JSON.stringify(state && state.pins));
+      check('connection string wrong pin: no accept control', noAccept,
+        'buttons=' + (state && state.blockButtons) + ' links=' + (state && state.blockLinks));
+      check('connection string wrong pin: no pin/config saved',
+        readJsonFile(userData, PINS_FILE) === null && readJsonFile(userData, CONFIG_FILE) === null,
+        'pins=' + JSON.stringify(readJsonFile(userData, PINS_FILE)) +
+          ' config=' + JSON.stringify(readJsonFile(userData, CONFIG_FILE)));
+      check('connection string wrong pin: no restart happened',
+        app.child.exitCode === null && app.child.signalCode === null,
+        'exit=' + app.child.exitCode);
+    } finally {
+      await stopApp(app);
+      await stopServer(server);
+    }
+  }
+
+  // -----------------------------------------------------------------------
+  section('BUNDLED 10.3: invite in a connection string prefills registration, never touches disk');
+  // -----------------------------------------------------------------------
+  {
+    let inviteServer = null;
+    let app = null;
+    try {
+      inviteServer = await startInviteServer({ cert: variants.valid.cert, key: variants.valid.key });
+      const userData = userDataDir(RUN_ID + '-cs-invite');
+      app = await launchApp({ userData, bundled: true });
+      const connect = await waitForConnectScreen(app.cdpPort);
+      const raw = buildConnectionString({
+        origin: inviteServer.origin,
+        pin: pins.valid,
+        invite: inviteServer.inviteCode,
+      });
+      await submitRawConnect(connect, raw);
+      const target = await waitForRestartAndApp(app);
+      const prefill = await waitForInvitePrefill(target, 90000);
+      const leakedFiles = filesContainingText(userData, inviteServer.inviteCode);
+      check('invite: registration form is prefilled from #invite=', prefill.value === inviteServer.inviteCode,
+        'value=' + JSON.stringify(prefill.value));
+      check('invite: the whole fragment is stripped from the app URL',
+        prefill.hash === '' && prefill.search === '',
+        'hash=' + JSON.stringify(prefill.hash) + ' search=' + JSON.stringify(prefill.search));
+      check('invite: the code is never written to any userData file', leakedFiles.length === 0,
+        'files=' + JSON.stringify(leakedFiles));
+      check('invite: only the plain origin is saved',
+        (readJsonFile(userData, CONFIG_FILE) || {}).serverUrl === inviteServer.origin,
+        JSON.stringify(readJsonFile(userData, CONFIG_FILE)));
+      observe('connection string invite', 'bundled',
+        'restart -> app -> invite prefilled, fragment stripped, code not on disk',
+        'prefilled=' + (prefill.value === inviteServer.inviteCode) + ' filesWithCode=' + leakedFiles.length,
+        prefill.value === inviteServer.inviteCode && leakedFiles.length === 0);
+    } finally {
+      await stopApp(app);
+      if (inviteServer) await inviteServer.close().catch(() => {});
+    }
+  }
+
+  // -----------------------------------------------------------------------
+  section('BUNDLED 10.3: first contact (TOFU) shows the real key, confirms bound, refuses a re-key');
+  // -----------------------------------------------------------------------
+  {
+    const server = await startServer(variants.valid);
+    let app = null;
+    try {
+      const userData = userDataDir(RUN_ID + '-tofu');
+      app = await launchApp({ userData, bundled: true });
+      const connect = await waitForConnectScreen(app.cdpPort);
+      await submitConnect(connect, server.origin, '');
+      const outcome = await waitConnectOutcome({ cdpPort: app.cdpPort, connectTarget: connect });
+      const refused = outcome.kind === 'refused';
+      const state = refused ? outcome.state : null;
+      const titleOk = refused && /first contact/i.test(state.blockTitle);
+      const shownPin = refused ? state.pins.find((p) => p.startsWith('sha256/')) : null;
+      const pinMatches = shownPin === pins.valid;
+      check('TOFU: untrusted first contact is blocked', refused, refused ? '' : 'app window appeared');
+      check('TOFU: the displayed fingerprint equals the real server SPKI', pinMatches,
+        'shown=' + shownPin + ' actual=' + pins.valid);
+      check('TOFU: the panel is an explicit checkbox + bound confirm, disabled until ticked',
+        refused && state.blockCheckboxes === 1 && state.blockButtons === 1 &&
+          state.confirmButtonDisabled === true,
+        'checkboxes=' + (state && state.blockCheckboxes) + ' buttons=' + (state && state.blockButtons) +
+          ' disabled=' + (state && state.confirmButtonDisabled));
+      check('TOFU: nothing saved before confirmation',
+        readJsonFile(userData, PINS_FILE) === null && readJsonFile(userData, CONFIG_FILE) === null,
+        'pins=' + JSON.stringify(readJsonFile(userData, PINS_FILE)));
+      observe('TOFU display', 'bundled', 'displayed pin == real SPKI; confirm disabled until checkbox',
+        'shown=' + (shownPin ? shownPin.slice(0, 18) + '…' : 'none') + ' title="' + (state && state.blockTitle) + '"',
+        refused && titleOk && pinMatches);
+
+      await confirmTofu(connect);
+      const target = await waitForRestartAndApp(app);
+      const httpStatus = await fetchApiStatus(target, server.origin);
+      const savedPin = (readJsonFile(userData, PINS_FILE) || {})[server.origin];
+      check('TOFU: confirmation stores the displayed pin and restarts into the app',
+        !!savedPin && savedPin.spki === pins.valid && httpStatus === 200,
+        'pin=' + JSON.stringify(savedPin) + ' http=' + httpStatus);
+      observe('TOFU confirmed', 'bundled', 'bound confirm -> restart -> app + HTTP 200',
+        'pin=' + (savedPin ? savedPin.spki.slice(0, 18) + '…' : 'none') + ' http=' + httpStatus,
+        !!savedPin && httpStatus === 200);
+    } finally {
+      await stopApp(app);
+      await stopServer(server);
+    }
+
+    // Re-key race: the key changes between display and confirmation.
+    const first = await startServer(variants.valid);
+    const port = first.port;
+    const origin = first.origin;
+    let second = null;
+    let raceApp = null;
+    try {
+      const userData = userDataDir(RUN_ID + '-tofu-rekey');
+      raceApp = await launchApp({ userData, bundled: true });
+      const connect = await waitForConnectScreen(raceApp.cdpPort);
+      await submitConnect(connect, origin, '');
+      const outcome = await waitConnectOutcome({ cdpPort: raceApp.cdpPort, connectTarget: connect });
+      if (outcome.kind !== 'refused') throw new Error('TOFU race: first contact was not blocked');
+      const displayed = outcome.state.pins.find((p) => p.startsWith('sha256/'));
+      check('TOFU race: first display shows key A', displayed === pins.valid, 'displayed=' + displayed);
+
+      await stopServer(first);
+      second = await startServer(variants.differentKey, { port, host: '127.0.0.1' });
+      await confirmTofu(connect);
+
+      let changedState = null;
+      await waitFor(async () => {
+        const st = await readConnectState(connect).catch(() => null);
+        if (st && /CHANGED/i.test(st.blockTitle)) { changedState = st; return true; }
+        return false;
+      }, 20000, 'TOFU changed-key refusal');
+      const showsNewKey = changedState && changedState.pins.includes(pins.differentKey);
+      const noAccept = changedState && changedState.blockButtons === 1 && changedState.blockCheckboxes === 1;
+      await sleep(1200); // restart delay would have fired by now
+      const noRestart = raceApp.child.exitCode === null && raceApp.child.signalCode === null;
+      check('TOFU race: a re-keyed server is refused and the NEW key is shown',
+        !!changedState && showsNewKey, 'title=' + (changedState && changedState.blockTitle) +
+          ' pins=' + JSON.stringify(changedState && changedState.pins));
+      check('TOFU race: nothing stored and no restart', noRestart &&
+        readJsonFile(userData, PINS_FILE) === null && readJsonFile(userData, CONFIG_FILE) === null &&
+        noAccept,
+        'exit=' + raceApp.child.exitCode + ' pins=' + JSON.stringify(readJsonFile(userData, PINS_FILE)) +
+          ' config=' + JSON.stringify(readJsonFile(userData, CONFIG_FILE)));
+      observe('TOFU re-key race', 'bundled', 'displayed A, presented B on confirm -> refused, B shown',
+        'title="' + (changedState && changedState.blockTitle) + '" newKeyShown=' + !!showsNewKey,
+        !!changedState && showsNewKey && noRestart);
+    } finally {
+      await stopApp(raceApp);
+      await stopServer(first);
+      await stopServer(second);
+    }
+  }
+
+  // -----------------------------------------------------------------------
+  section('BUNDLED 10.3: forget vs forget-and-erase (markers + unlock keys, other origin intact)');
+  // -----------------------------------------------------------------------
+  {
+    const serverA = await startServer(variants.valid);
+    const serverB = await startServer(variants.valid);
+    const originA = serverA.origin;
+    const originB = serverB.origin;
+    let app = null;
+    try {
+      const userData = userDataDir(RUN_ID + '-erase');
+      app = await launchApp({ userData, bundled: true });
+      let connect = await waitForConnectScreen(app.cdpPort);
+      await submitConnect(connect, originA, pins.valid);
+      let target = await waitForRestartAndApp(app);
+      await writeStorageMarkers(target);
+      // Seed remembered unlock keys for this origin and another origin.
+      const keyFile = path.join(userData, 'identity-unlock-keys.json');
+      fs.writeFileSync(keyFile, JSON.stringify({
+        [originA + '::user-a']: 'ciphertext-a',
+        [originB + '::user-b']: 'ciphertext-b',
+      }, null, 2));
+
+      // Switch to server B: forget A keeps A's storage, then connect B. This is
+      // the second relaunch, so wait for the relaunched page state instead of
+      // the original child process.
+      const connectFromApp = await showConnectScreenFromApp(app, target);
+      await evaluateOnTarget(connectFromApp, 'document.getElementById("forget-btn").click(), true', 10000);
+      connect = await waitForFreshConnectScreen(app.cdpPort);
+      await submitConnect(connect, originB, pins.valid);
+      target = await waitForFreshAppTarget(app.cdpPort);
+      await writeStorageMarkers(target);
+      const dirsBeforeErase = partitionDirs(userData);
+
+      // Erase B (the saved server) from the connect screen with typed host.
+      connect = await showConnectScreenFromApp(app, target);
+      await evaluateOnTarget(connect, 'document.getElementById("erase-btn").click(), true', 10000);
+      const typed = new URL(originB).hostname;
+      await evaluateOnTarget(
+        connect,
+        `(function(){
+          document.getElementById('erase-host').value = ${JSON.stringify(typed)};
+          document.getElementById('erase-confirm-btn').click();
+          return true;
+        })()`,
+        10000
+      );
+      const afterEraseConnect = await waitForFreshConnectScreen(app.cdpPort);
+      const pinsAfterErase = readJsonFile(userData, PINS_FILE);
+      const configAfterErase = readJsonFile(userData, CONFIG_FILE);
+      const keysAfterErase = readJsonFile(userData, 'identity-unlock-keys.json') || {};
+      const keysForA = Object.keys(keysAfterErase).filter((k) => k.startsWith(originA + '::'));
+      const keysForB = Object.keys(keysAfterErase).filter((k) => k.startsWith(originB + '::'));
+      check('erase: pin and server config removed', (pinsAfterErase || {})[originB] === undefined &&
+        configAfterErase === null, 'pins=' + JSON.stringify(pinsAfterErase) + ' config=' + JSON.stringify(configAfterErase));
+      check('erase: this origin unlock keys removed, other origin intact',
+        keysForA.length === 1 && keysForB.length === 0, JSON.stringify(keysAfterErase));
+      observe('erase action', 'bundled', 'typed host -> restart -> pin/config gone, B keys gone, A keys intact',
+        'keysA=' + keysForA.length + ' keysB=' + keysForB.length, keysForA.length === 1 && keysForB.length === 0);
+
+      // B's data is gone: reconnect B, markers must NOT survive.
+      await submitConnect(afterEraseConnect, originB, pins.valid);
+      target = await waitForFreshAppTarget(app.cdpPort);
+      const markersB = await readStorageMarkers(target);
+      check('erase: erased origin storage is gone (markers do not survive)', !markersSurvived(markersB),
+        markerDetail(markersB));
+
+      // A was only forgotten (not erased): reconnect A, its data must survive.
+      const connectAgain = await showConnectScreenFromApp(app, target);
+      await evaluateOnTarget(connectAgain, 'document.getElementById("forget-btn").click(), true', 10000);
+      connect = await waitForFreshConnectScreen(app.cdpPort);
+      await submitConnect(connect, originA, pins.valid);
+      target = await waitForFreshAppTarget(app.cdpPort);
+      const markersA = await readStorageMarkers(target);
+      check("erase: the other origin's data is untouched (forget kept it)", markersSurvived(markersA),
+        markerDetail(markersA));
+      const dirsAfter = partitionDirs(userData);
+      observe('erase vs forget', 'bundled', 'B erased (markers gone) while A markers survived',
+        'A=' + (markersSurvived(markersA) ? 'intact' : 'lost') + ' Bgone=' + !markersSurvived(markersB), markersSurvived(markersA));
+      check('erase: partition directories still include the preserved origin',
+        dirsAfter.length >= 1, 'before=' + JSON.stringify(dirsBeforeErase) + ' after=' + JSON.stringify(dirsAfter));
+    } finally {
+      await stopApp(app);
+      await stopServer(serverA);
+      await stopServer(serverB);
     }
   }
 }

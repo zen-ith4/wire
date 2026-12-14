@@ -269,16 +269,37 @@ once so Chromium's verification cache starts empty. That bundled-mode
 pinning is evidenced by the main-process wiring unit tests and by acceptance
 tests (real Electron under `xvfb-run -a`), not by the deterministic suites
 cited above: `electron-client/e2e/run-spki-pinning-test.js` (run on Electron
-45.4.1, 2026-12-14, 64/64 checks) covers accept/reject, the blocking
+45.4.1, 2026-12-14, 94/94 checks) covers accept/reject, the blocking
 mismatch state, probe isolation, data survival across re-pin/first-pin/
 forget, and the cache proof in both directions (old key rejected after a
 re-pin; previously rejected certificate accepted after pasting its pin).
 "Forget server" removes the pin and saved URL but keeps the origin's data in
-its stable partition; it is not a wipe. Full pinning claims belong to
-roadmap 10.4. Browsers still show their one-time warning for a self-signed
-certificate. Pinning does not replace E2EE and does not protect a client
-from a malicious server that legitimately holds the pinned key — see
-`docs/TLS_PINNING_DESIGN.md`.
+its stable partition; it is not a wipe. Browsers still show their one-time
+warning for a self-signed certificate. Pinning does not replace E2EE and does
+not protect a client from a malicious server that legitimately holds the
+pinned key — see `docs/TLS_PINNING_DESIGN.md`.
+
+Roadmap 10.3 adds the connection string and its limits. The string
+`https://host[:port]/#pin=<percent-encoded sha256/<base64>>[&invite=<code>]`
+is parsed strictly (fragment-only parameters, canonical pin encoding, no
+duplicate/unknown keys, control characters, internal whitespace or strings
+over 512 characters) by two copies (server and Electron) kept in agreement by
+shared vectors plus a cross-check test; the invite is a secret and no error
+message contains it. A supplied pin is **refused** with `PIN_NOT_NEEDED` when
+normal Chromium verification returns `net::OK`, because pinning a public-CA
+key would lock the user out on rotation. The first-contact fallback is
+explicitly the weaker path: it displays the server's real SPKI, warns that an
+active attacker can defeat a first-contact comparison, and binds the
+confirmation to the displayed key (a key that changes before confirmation is
+refused and the new value shown). An invite is transferred across the pin
+restart only in an in-memory environment variable, consumed once, and never
+written to config, pins, logs, titles or errors. "Forget and erase local
+data" is a separate action that clears this origin's stable-partition
+storage/cache/service workers and its safeStorage unlock-key records, while
+plain forget keeps the data; erase only happens after the host is typed. The
+whole-string/invite claims are unit-tested; the erase, TOFU and AppImage
+behaviour is unit-tested and also exercised live (acceptance evidence, not a
+deterministic guarantee). Full pinning claims remain roadmap 10.4.
 
 - `utils/tlsSetup.js` — symbol `generateSelfSignedCert`
 - `utils/tlsSetup.js` — symbol `spkiFingerprint`
@@ -300,8 +321,28 @@ from a malicious server that legitimately holds the pinned key — see
 - `electron-client/tests/main-pinning-wiring.test.mjs` — test `bundled: forgetting the server removes the pin/config and restarts to flush cached decisions`
 - `electron-client/tests/server-session.test.mjs` — test `pin probe session: enforces the candidate pin on a throwaway session and is torn down`
 - `electron-client/e2e/run-spki-pinning-test.js` — test `cache: localStorage + IndexedDB markers survive the re-pin`
-- `electron-client/e2e/run-spki-pinning-test.js` — test `first pin: localStorage + IndexedDB markers survive the first pin`
+- `electron-client/e2e/run-spki-pinning-test.js` — test `pin not needed: refusing the pin changed no local data`
 - `electron-client/e2e/run-spki-pinning-test.js` — test `forget: stored data is kept in its stable partition (not orphaned)`
+- `utils/connectionString.js` — symbol `parseConnectionString`
+- `utils/connectionString.js` — symbol `buildConnectionString`
+- `electron-client/connection-string.js` — symbol `parseServerInput`
+- `electron-client/main.js` — symbol `relaunchOptions`
+- `electron-client/main.js` — symbol `clearUnlockKeysForOrigin`
+- `tests/connection-string.test.mjs` — test `connection-string vectors: every valid case parses and rebuilds canonically`
+- `tests/connection-string.test.mjs` — test `connection-string vectors: every invalid case is rejected with its precise code`
+- `tests/connection-string.test.mjs` — test `connection-string: no invite value ever appears in an error message`
+- `tests/connection-string.test.mjs` — test `readable SPKI fingerprint: 8 uppercase hex groups over two lines, and it round-trips`
+- `tests/connection-string-crosscheck.test.mjs` — test `server and client parser agree on every valid vector`
+- `tests/tls-mode.test.mjs` — test `TLS mode: a CA-issued certificate in cert.pem is domain mode (no pin)`
+- `tests/admin-connect.test.mjs` — test `admin connect card: non-admin is refused and gets no connection data`
+- `tests/tls-connection-string-cli.test.mjs` — test `tls connection-string: domain mode (no cert.pem) yields the plain origin, no pin`
+- `tests/invites-ui-browser.test.mjs` — test `invite link with a pin parameter: whole fragment is stripped, invite prefilled, pin ignored`
+- `electron-client/tests/connection-string-client.test.mjs` — test `client connection-string copy matches the shared server vectors`
+- `electron-client/tests/connection-string-client.test.mjs` — test `bundled: a connection string with the wrong pin is refused and stores nothing`
+- `electron-client/tests/connection-string-client.test.mjs` — test `bundled: a pin is refused for a certificate the public CA system already trusts`
+- `electron-client/tests/connection-string-client.test.mjs` — test `bundled: an invite survives the pin restart only in memory and loads once as #invite=`
+- `electron-client/tests/connection-string-client.test.mjs` — test `bundled: erase wipes storage, pin/config and this origin only, then restarts once`
+- `electron-client/tests/connection-string-client.test.mjs` — test `AppImage: pin restart uses $APPIMAGE as execPath and keeps the args`
 
 ## TOTP: raw-clock verification, replay-proof, encrypted at rest
 

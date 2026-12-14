@@ -43,7 +43,15 @@ contextBridge.exposeInMainWorld('wireClient', Object.freeze({
 getSavedServer: () => ipcRenderer.invoke('server:get-saved'),
 getClientMode: () => ipcRenderer.invoke('server:client-mode'),
 forgetServer: () => ipcRenderer.invoke('server:forget'),
+eraseLocalData: (host) => ipcRenderer.invoke('server:erase-local-data', host),
 connect: (address, fingerprint) => ipcRenderer.invoke('server:connect', address, fingerprint),
+// Roadmap 10.3: client-side, strict parsing of the SINGLE connect input, for
+// the summary/invite hint only - main.js parses again and is authoritative.
+// Sandboxed preload: the parser/formatter live in main (one shared
+// implementation, `electron-client/connection-string.js`) and are reached over
+// synchronous IPC so the connect screen can keep rendering synchronously.
+parseConnectionInput: (raw) => ipcRenderer.sendSync('connection:parse', raw),
+formatReadableFingerprint: (pin) => ipcRenderer.sendSync('connection:format-fingerprint', pin),
 // E2E-only network diagnostic (roadmap 10.2 live suite). The main process
 // re-checks WIRE_E2E + bundled mode + the caller being the local connect
 // screen; the bridge is only exposed when main passed --wire-e2e, which never

@@ -37,6 +37,7 @@
       "server-session.js",
       "server-endpoint.js",
       "protocol-handler.js",
+      "connection-string.js",
       "public/**/*",
       "renderer/**/*",
       "build/icon.png",

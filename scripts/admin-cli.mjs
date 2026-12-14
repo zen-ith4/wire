@@ -13,6 +13,7 @@
 //   npm run admin -- registration-mode get
 //   npm run admin -- registration-mode set <open|invite|closed>
 //   npm run admin -- tls fingerprint [--json]
+//   npm run admin -- tls connection-string [--origin <https origin>] [--json]
 //   npm run admin -- tls backup --to <dir> [--yes]
 //   npm run admin -- tls rotate --yes [--ip <ip>] [--allow-bad-clock]
 //
@@ -48,6 +49,7 @@ const registrationAdmin = require('../services/registrationAdmin.service');
 const { REGISTRATION_MODES } = require('../services/serverSettings.service');
 const { isEmailEnabled } = require('../services/email.service');
 const tlsSetup = require('../utils/tlsSetup');
+const connectionString = require('../utils/connectionString');
 
 const MIN_PASSWORD_LENGTH = 12;
 const CLI_SOURCE = { source: 'cli' };
@@ -367,6 +369,18 @@ function requireAdminAccount() {
   return admin;
 }
 
+function publicOriginFromFlags(flags) {
+  const raw = typeof flags.origin === 'string' && flags.origin
+    ? flags.origin
+    : process.env.PUBLIC_BASE_URL || process.env.CLIENT_URL || null;
+  if (!raw) return null;
+  try {
+    return connectionString.normalizeConnectionOrigin(String(raw).trim().replace(/\/+$/, ''));
+  } catch (err) {
+    fail(`cannot use the public origin ${JSON.stringify(String(raw))}: ${err.message}`);
+  }
+}
+
 function cmdInviteCreate(flags) {
   const admin = requireAdminAccount();
 
@@ -388,6 +402,20 @@ function cmdInviteCreate(flags) {
 
   const label = typeof flags.label === 'string' && flags.label ? flags.label : null;
 
+  // Resolve the deployment mode and public origin BEFORE creating the invite:
+  // in self-signed mode a missing origin is a usage error, and it must not
+  // leave a freshly created (and already printed) invite behind.
+  let tlsMode = null;
+  try {
+    tlsMode = tlsSetup.detectTlsMode();
+  } catch (err) {
+    console.log(`warning: could not inspect the TLS certificate: ${err.message}`);
+  }
+  const origin = publicOriginFromFlags(flags);
+  if (tlsMode && tlsMode.selfSigned && !origin) {
+    fail('invite create: this server uses a self-signed certificate, so the invite link must include the server fingerprint and needs an origin. Pass --origin <https://host[:port]> (or set PUBLIC_BASE_URL).');
+  }
+
   let invite;
   try {
     invite = registrationAdmin.createInviteAsAdmin({
@@ -404,7 +432,27 @@ function cmdInviteCreate(flags) {
 
   console.log(`Created invite #${invite.id}${invite.label ? ` "${invite.label}"` : ''} (max uses ${invite.max_uses}, uses 0${invite.expires_at ? `, expires ${new Date(invite.expires_at).toISOString()}` : ''}).`);
   console.log(`  code: ${invite.code}`);
-  console.log(`  link: /#invite=${invite.code}`);
+
+  // Roadmap 10.3: on a self-signed deployment the invite link also carries the
+  // SPKI pin, so the new member's FIRST connection shows no certificate
+  // warning. On a domain (public-CA) deployment there is no pin to add.
+  let link;
+  if (tlsMode && tlsMode.selfSigned) {
+    link = connectionString.buildConnectionString({
+      origin,
+      pin: tlsMode.spki.base64,
+      invite: invite.code,
+    });
+  } else {
+    link = `${origin || ''}/#invite=${invite.code}`;
+  }
+  console.log(`  link: ${link}`);
+  if (tlsMode && tlsMode.selfSigned) {
+    const readable = connectionString.formatReadableSpkiPin(tlsMode.spki.base64);
+    console.log('  the link carries the server fingerprint, so Electron clients pin it on the first connection.');
+    console.log(`  server fingerprint: ${readable.lines[0]}`);
+    console.log(`                      ${readable.lines[1]}`);
+  }
   console.log('The code is shown ONLY once; only its SHA-256 hash is stored. Copy it now.');
 }
 
@@ -541,6 +589,78 @@ function cmdTlsFingerprint(flags) {
   console.log(tlsFingerprintText(info));
 }
 
+function cmdTlsConnectionString(flags) {
+  let mode;
+  try {
+    mode = tlsSetup.detectTlsMode();
+  } catch (err) {
+    fail(err.message);
+  }
+  if (mode.mode === 'unknown') {
+    fail(`cannot build a connection string: ${mode.warning || 'the certificate could not be read'}`);
+  }
+
+  const origin = publicOriginFromFlags(flags);
+  if (!origin) {
+    fail('tls connection-string needs --origin <https://host[:port]> (or PUBLIC_BASE_URL) because this machine cannot know the address clients use.');
+  }
+
+  const pin = mode.selfSigned ? mode.spki.base64 : null;
+  let value;
+  try {
+    value = pin ? connectionString.buildConnectionString({ origin, pin }) : origin;
+  } catch (err) {
+    fail(err.message);
+  }
+  const readable = pin ? connectionString.formatReadableSpkiPin(pin) : null;
+
+  if (flags.json) {
+    console.log(JSON.stringify({
+      tlsDir: mode.tlsDir,
+      mode: mode.mode,
+      selfSigned: mode.selfSigned,
+      origin,
+      connectionString: value,
+      spkiPin: pin,
+      spkiPinHex: pin ? readable.hex : null,
+      spkiPinReadable: pin ? readable.lines : null,
+      certFingerprintSha256: mode.certFingerprint,
+      subjectAltNames: mode.subjectAltNames,
+      warnings: mode.warning ? [mode.warning] : [],
+    }, null, 2));
+    return;
+  }
+
+  const lines = [];
+  lines.push('Connection string (not a secret - share it in person or by QR):');
+  lines.push(`  ${value}`);
+  if (pin) {
+    lines.push('  It contains the SPKI pin, so the Electron client expects no certificate warning');
+    lines.push('  on the first connection. Add an invite with "invite create".');
+    lines.push('');
+    lines.push('Readable server fingerprint (compare through a second channel - a');
+    lines.push('connection string delivered over a tampered channel defeats the pin):');
+    lines.push(`  ${readable.lines[0]}`);
+    lines.push(`  ${readable.lines[1]}`);
+  } else {
+    lines.push('  This deployment uses a publicly trusted certificate (domain mode), so there');
+    lines.push('  is no pin to advertise. Browsers and Electron verify it normally.');
+  }
+  lines.push('');
+  if (mode.certFingerprint) {
+    lines.push('Certificate SHA-256 (what a browser certificate dialog shows; changes on');
+    lines.push('every renewal even when the key - and the SPKI pin - stays the same):');
+    lines.push(`  ${mode.certFingerprint}`);
+    lines.push('');
+  } else {
+    lines.push('Certificate: not present in the TLS directory (Caddy-managed domain certificate).');
+    lines.push('');
+  }
+  lines.push(`mode: ${mode.mode}${mode.selfSigned ? ' (self-signed; pinning enabled)' : ' (public CA; no pin)'}`);
+  for (const warning of mode.warning ? [mode.warning] : []) lines.push(`warning: ${warning}`);
+  console.log(lines.join('\n'));
+}
+
 function cmdTlsBackup(flags) {
   if (!flags.to || flags.to === true) {
     fail('tls backup needs --to <dir>.');
@@ -638,6 +758,7 @@ async function main() {
   clock reset-last-seen --to <iso|now> --yes
   totp reset <username> --yes
   tls fingerprint [--json]
+  tls connection-string [--origin <https origin>] [--json]
   tls backup --to <dir> [--yes]
   tls rotate --yes [--ip <ip>] [--allow-bad-clock]
   invite create [--label <label>] [--max-uses <n>] [--expires <iso>]
@@ -652,9 +773,10 @@ async function main() {
   // are handled before initDatabase() (which would create/open the DB).
   if (command === 'tls') {
     if (arg === 'fingerprint') return cmdTlsFingerprint(flags);
+    if (arg === 'connection-string') return cmdTlsConnectionString(flags);
     if (arg === 'backup') return cmdTlsBackup(flags);
     if (arg === 'rotate') return cmdTlsRotate(flags);
-    fail('tls needs a subcommand: fingerprint [--json] | backup --to <dir> [--yes] | rotate --yes [--ip <ip>].');
+    fail('tls needs a subcommand: fingerprint [--json] | connection-string [--origin <https origin>] [--json] | backup --to <dir> [--yes] | rotate --yes [--ip <ip>].');
   }
 
   initDatabase();

@@ -121,7 +121,9 @@ const mockElectron = {
                   data: auto.certificatePem,
                   fingerprint: 'mock-fingerprint',
                 },
-                verificationResult: auto.verificationResult || 'OK',
+                verificationResult:
+                  auto.verificationResult ||
+                  (auto.trustedByDefault ? 'net::OK' : 'net::ERR_CERT_AUTHORITY_INVALID'),
                 errorCode: auto.errorCode || 0,
               }, (result) => { verifyResult = result; });
             }
@@ -186,6 +188,9 @@ const mockElectron = {
         },
         clearStorageData: async () => {
           sess.clearStorageDataCalls = (sess.clearStorageDataCalls || 0) + 1;
+        },
+        clearCache: async () => {
+          sess.clearCacheCalls = (sess.clearCacheCalls || 0) + 1;
         },
         protocol: {
           handle: (scheme, handler) => {

@@ -232,6 +232,15 @@
         "docs/TLS_PINNING_DESIGN.md",
         "electron-client/README.md"
       ]
+    },
+    {
+      "fact": "PIN_PROBE_PARTITION_PREFIX",
+      "code": "electron-client/server-session.js",
+      "regex": "PIN_PROBE_PARTITION_PREFIX = '([^']+)';",
+      "docs": [
+        "docs/TLS_PINNING_DESIGN.md",
+        "electron-client/README.md"
+      ]
     }
   ]
 }

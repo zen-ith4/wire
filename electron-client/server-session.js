@@ -17,6 +17,14 @@
  *   reject  -> callback(-2)   (hard failure, no CA fallback)
  *   default -> callback(-3)   (use Chromium's verification result)
  *
+ * The session partition is STABLE per server origin (partitionNameForServer),
+ * independent of the pin: re-pinning or forgetting a server must never move or
+ * abandon localStorage/IndexedDB (peer-trust pins, account KDF parameters,
+ * sender keys, tokens). A changed pin is probed on a throwaway non-persistent
+ * session, and the app restarts once after the pin is saved so Chromium's
+ * certificate-verification cache (unclearable per session) cannot survive the
+ * change. See docs/TLS_PINNING_DESIGN.md.
+ *
  * The default session NEVER gets a verify proc: default (server-loaded) mode
  * keeps strict, normal CA validation and ignores any stored pin.
  */
@@ -28,6 +36,7 @@ const { isPermissionAllowed } = require('./security-policy.js');
 const {
   ACTION_ACCEPT,
   ACTION_REJECT,
+  PIN_SOURCE_MANUAL,
   spkiPinFromCertificatePem,
   decidePin,
 } = require('./pin-decision.js');
@@ -43,31 +52,65 @@ function partitionNameForServer(serverOrigin) {
   return `persist:wire-server:${hash}`;
 }
 
+/** Prefix for throwaway, non-persistent pin-probe sessions. */
+const PIN_PROBE_PARTITION_PREFIX = 'wire-pin-probe:';
+
 /**
- * Partition name for an origin bound to one pinned key.
+ * Random, non-persistent partition name for one certificate-pin probe.
  *
- * Chromium caches certificate verification results per session and exposes no
- * API to clear that cache. To make a re-pin / forget provably invalidate those
- * cached decisions, the partition (session) is derived from the SPKI pin that
- * applies to the connection, not just from the origin:
+ * There is deliberately no "persist:" prefix: Electron keeps this session in
+ * memory only, so probing a candidate pin cannot write cookies/storage/cache
+ * to disk and cannot touch the server's real (stable, persistent) partition.
+ * A fresh random name per attempt also means one probe can never reuse a
+ * Chromium verification decision cached by an earlier probe.
  *
- *   - no pin          -> the stable per-server partition (unchanged)
- *   - pin A           -> "<stable>:p<hash(A)>"
- *   - pin B           -> "<stable>:p<hash(B)>"  (fresh session, empty cache)
- *
- * The old session may still remember that it accepted key A, but nothing ever
- * selects it again once the pin is B. This also makes the partition stable
- * across restarts, because the pin is persisted.
- *
- * @param {string} serverOrigin - Normalized bare origin
- * @param {{spki?: string}|null} [pin]
- * @returns {string}
+ * @returns {string} e.g. "wire-pin-probe:9f0c…"
  */
-function partitionForOrigin(serverOrigin, pin) {
-  const base = partitionNameForServer(serverOrigin);
-  if (!pin || typeof pin.spki !== 'string' || !pin.spki) return base;
-  const suffix = crypto.createHash('sha256').update(pin.spki).digest('hex').slice(0, 16);
-  return `${base}:p${suffix}`;
+function pinProbePartitionName() {
+  return PIN_PROBE_PARTITION_PREFIX + crypto.randomBytes(16).toString('hex');
+}
+
+/**
+ * Create a throwaway session that verifies the server exactly as if
+ * `candidatePin` were the saved pin.
+ *
+ * Used by the connect flow to check a pasted/new fingerprint BEFORE the pin is
+ * stored: only a probe that sees the candidate key as the presented SPKI may
+ * lead to saving the pin. The probe never runs on the real server session, so
+ * a wrong pin leaves the stored pin and the real session's cache untouched.
+ *
+ * @param {string} serverOrigin
+ * @param {string} candidatePin - Validated sha256/<base64> SPKI pin
+ * @param {{onVerification?: (info: object) => void}} [opts]
+ * @returns {{session: Electron.Session, partition: string, destroy: () => Promise<void>}}
+ */
+function createPinProbeSession(serverOrigin, candidatePin, opts = {}) {
+  if (typeof candidatePin !== 'string' || !candidatePin) {
+    throw new Error('a candidate pin is required for a pin probe session');
+  }
+  const { session } = require('electron');
+  const partition = pinProbePartitionName();
+  const ses = session.fromPartition(partition);
+  const candidateStore = {
+    get(origin) {
+      if (origin !== serverOrigin) return null;
+      return { spki: candidatePin, pinnedAt: null, source: PIN_SOURCE_MANUAL };
+    },
+  };
+  installCertificatePinning(ses, serverOrigin, {
+    pinStore: candidateStore,
+    onVerification: opts.onVerification || null,
+  });
+  const destroy = async () => {
+    try {
+      if (typeof ses.setCertificateVerifyProc === 'function') ses.setCertificateVerifyProc(null);
+      if (typeof ses.closeAllConnections === 'function') await ses.closeAllConnections();
+      if (typeof ses.clearStorageData === 'function') await ses.clearStorageData();
+    } catch {
+      // in-memory session is discarded when the process exits; best effort only
+    }
+  };
+  return { session: ses, partition, destroy };
 }
 
 /**
@@ -246,15 +289,15 @@ function reinstallCertificatePinning(serverOrigin) {
 }
 
 /**
- * Force every session this origin has ever used to drop pooled/keep-alive
- * sockets (and in-flight requests) and re-read the live pin state.
+ * Drop pooled/keep-alive sockets (and in-flight requests) on the server's
+ * stable session and re-install the verify proc so the next connection reads
+ * the live pin store.
  *
  * Note that certificate verification results are cached by Chromium's network
- * service and there is no API to clear that cache. The real guarantee comes
- * from partitionForOrigin(): a session is bound to one pinned key, so after a
- * re-pin or forget the next connection uses a fresh partition and can never
- * reuse a cached decision from the old key's session. Closing connections here
- * additionally cuts any still-open sockets on the old partitions.
+ * service and there is no API to clear that cache. Closing connections alone
+ * is therefore NOT the guarantee for a pin change: main.js restarts the app
+ * once after a pin is saved/removed, which discards the network service's
+ * in-memory cache. This helper only cuts sockets and refreshes the proc.
  *
  * @param {string} serverOrigin
  */
@@ -277,19 +320,19 @@ async function resetCertificateTrustForSession(serverOrigin) {
 /**
  * Get the session for a server origin (creates if needed).
  * Uses the default session for server-loaded mode (no partition).
- * In bundled mode, returns a partitioned session bound to `pin` when provided.
+ * In bundled mode, returns the STABLE per-server partition. The partition is
+ * independent of any pin on purpose: a pin change must never move storage.
  *
  * @param {string} serverOrigin - The server origin
  * @param {boolean} isBundledMode - Whether we're in bundled mode
- * @param {{spki?: string}|null} [pin] - The pin in force for this connection
  * @returns {Electron.Session}
  */
-function getServerSession(serverOrigin, isBundledMode, pin = null) {
+function getServerSession(serverOrigin, isBundledMode) {
   const { session } = require('electron');
   if (!isBundledMode) {
     return session.defaultSession;
   }
-  return session.fromPartition(partitionForOrigin(serverOrigin, pin));
+  return session.fromPartition(partitionNameForServer(serverOrigin));
 }
 
 /**
@@ -302,7 +345,8 @@ function clearSessionRegistry() {
 
 module.exports = {
   partitionNameForServer,
-  partitionForOrigin,
+  pinProbePartitionName,
+  createPinProbeSession,
   configureServerSession,
   installCertificatePinning,
   reinstallCertificatePinning,

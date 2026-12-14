@@ -122,6 +122,16 @@ async function attemptConnect(address, { isAutoAttempt } = {}) {
   const result = await window.wireClient.connect(address, pinInput.value);
 
   if (result.success) {
+    if (result.restarting) {
+      // A new/changed fingerprint was saved. The main process restarts once so
+      // Chromium cannot reuse a cached verification decision; origin storage
+      // stays in place. Keep the form disabled until the process exits.
+      renderStatus(
+        result.message || 'Fingerprint saved. Wire will restart once to apply it.',
+        'ok'
+      );
+      return;
+    }
     // main process now reloads the app for this server — nothing further to
     // render here.
     renderStatus('Connected. Loading Wire…', 'ok');
@@ -211,11 +221,22 @@ form.addEventListener('submit', (event) => {
 });
 
 forgetBtn.addEventListener('click', async () => {
-  await window.wireClient.forgetServer();
+  const result = await window.wireClient.forgetServer();
   addressInput.value = '';
   pinInput.value = '';
   forgetBtn.hidden = true;
   clearPinBlock();
+  if (result && result.restarting) {
+    // The pin was removed and a cached certificate decision may still exist in
+    // this process; main restarts once. Storage for the stable origin partition
+    // is kept (not orphaned), so re-adding the same server reuses it.
+    renderStatus(
+      result.message || 'Server forgotten. Wire will restart once to apply the change.',
+      'ok'
+    );
+    setBusy(true, 'Restarting…');
+    return;
+  }
   renderStatus(null);
   if (!pinInput.hidden) pinInput.focus();
   else addressInput.focus();

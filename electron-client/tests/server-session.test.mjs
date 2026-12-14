@@ -90,43 +90,36 @@ test('partitionName: invalid or disallowed addresses are rejected as the normali
 });
 
 // ---------------------------------------------------------------------------
-// 1.1b Pin-bound partition — the certificate-verification cache guarantee
+// 1.1b Stable partition + throwaway pin-probe sessions
 // ---------------------------------------------------------------------------
 //
-// Chromium caches certificate verification results per session and exposes no
-// API to clear that cache. A session is therefore bound to the SPKI pin in
-// force, so a re-pin or forget selects a fresh session and can never reuse a
-// cached decision made for the old key.
+// The partition MUST be stable per server origin, independent of the pin:
+// re-pinning must never move or abandon the origin's localStorage/IndexedDB
+// (peer-trust pins, account KDF parameters, sender keys, tokens). A changed
+// pin is probed on a throwaway non-persistent session and the app restarts
+// once after saving it, which clears Chromium's per-process verification cache
+// without moving storage.
 
-test('partitionForOrigin: no pin keeps the stable per-server partition', () => {
-  const { partitionForOrigin } = require('../server-session.js');
-  assert.equal(partitionForOrigin('https://wire.example.com', null), partitionNameForServer('https://wire.example.com'));
-  assert.equal(partitionForOrigin('https://wire.example.com', { spki: '' }), partitionNameForServer('https://wire.example.com'));
-});
-
-test('partitionForOrigin: the same pin always maps to the same partition', () => {
-  const { partitionForOrigin } = require('../server-session.js');
-  const pinA = 'sha256/' + Buffer.alloc(32, 0x11).toString('base64');
-  assert.equal(
-    partitionForOrigin('https://wire.example.com', { spki: pinA }),
-    partitionForOrigin('https://wire.example.com', { spki: pinA })
-  );
-  // Stable across "restarts" (pure function of origin + persisted pin).
-  assert.match(partitionForOrigin('https://wire.example.com', { spki: pinA }), /:p[0-9a-f]{16}$/);
-});
-
-test('partitionForOrigin: a different pin selects a different, fresh partition', () => {
-  const { partitionForOrigin } = require('../server-session.js');
-  const pinA = 'sha256/' + Buffer.alloc(32, 0x11).toString('base64');
-  const pinB = 'sha256/' + Buffer.alloc(32, 0x22).toString('base64');
+test('stable partition: pin state never changes the partition name', () => {
   const base = partitionNameForServer('https://wire.example.com');
-  const partA = partitionForOrigin('https://wire.example.com', { spki: pinA });
-  const partB = partitionForOrigin('https://wire.example.com', { spki: pinB });
-  assert.notEqual(partA, partB, 'a re-pin MUST move to a new session (empty verify cache)');
-  assert.notEqual(partA, base);
-  assert.notEqual(partB, base);
-  // Different origins with the same key never share storage either.
-  assert.notEqual(partA, partitionForOrigin('https://other.example.com', { spki: pinA }));
+  // The derivation takes the origin only; there is deliberately no pin
+  // argument at all, so no pin change can select a different partition.
+  assert.equal(partitionNameForServer('https://wire.example.com'), base);
+  assert.doesNotMatch(base, /:p[0-9a-f]{16}$/);
+  assert.equal(
+    partitionNameForServer('https://other.example.com') === base,
+    false,
+    'different origins still get different partitions'
+  );
+});
+
+test('pin probe partition: non-persistent and unique per attempt', () => {
+  const { pinProbePartitionName } = require('../server-session.js');
+  const a = pinProbePartitionName();
+  const b = pinProbePartitionName();
+  assert.match(a, /^wire-pin-probe:[0-9a-f]{32}$/);
+  assert.doesNotMatch(a, /^persist:/, 'a probe must never write persistent storage');
+  assert.notEqual(a, b, 'each probe attempt must use a fresh session (fresh verify cache)');
 });
 
 // ---------------------------------------------------------------------------
@@ -313,4 +306,62 @@ test('pinning: pinned host with an unparseable certificate rejects (-2)', () => 
 test('pinning: reinstallCertificatePinning is a no-op without a registered session', () => {
   clearSessionRegistry();
   assert.equal(reinstallCertificatePinning(PIN_ORIGIN), false);
+});
+
+test('pin probe session: enforces the candidate pin on a throwaway session and is torn down', async () => {
+  const electronResolve = require.resolve('electron', { paths: [ELECTRON_CLIENT] });
+  const partitions = [];
+  const sessions = new Map();
+  const fakeElectron = {
+    session: {
+      fromPartition(name) {
+        partitions.push(name);
+        const ses = {
+          partitionName: name,
+          verifyProc: null,
+          setCertificateVerifyProc(proc) { this.verifyProc = proc; },
+          async closeAllConnections() { this.closed = true; },
+          async clearStorageData() { this.cleared = true; },
+        };
+        sessions.set(name, ses);
+        return ses;
+      },
+    },
+  };
+  const prev = require.cache[electronResolve];
+  require.cache[electronResolve] = { id: electronResolve, filename: electronResolve, loaded: true, exports: fakeElectron };
+  try {
+    delete require.cache[require.resolve('../server-session.js')];
+    const { createPinProbeSession } = require('../server-session.js');
+    const probe = createPinProbeSession(PIN_ORIGIN, CERT_PIN);
+    assert.match(probe.partition, /^wire-pin-probe:/);
+    assert.doesNotMatch(probe.partition, /^persist:/);
+    assert.equal(partitions.length, 1, 'exactly one throwaway session is created');
+    const ses = sessions.get(probe.partition);
+    assert.equal(typeof ses.verifyProc, 'function');
+
+    let accepted = null;
+    ses.verifyProc(certRequest(), (r) => { accepted = r; });
+    assert.equal(accepted, 0, 'candidate pin matching the presented key is accepted');
+
+    // A candidate pin that is not the presented key is a hard reject.
+    let rejected = null;
+    const probe2 = createPinProbeSession(PIN_ORIGIN, 'sha256/' + Buffer.alloc(32, 0x44).toString('base64'));
+    const ses2 = sessions.get(probe2.partition);
+    ses2.verifyProc(certRequest(), (r) => { rejected = r; });
+    assert.equal(rejected, -2, 'mismatching candidate is rejected, no CA fallback');
+
+    await probe.destroy();
+    assert.equal(ses.closed, true);
+    assert.equal(ses.cleared, true);
+    assert.equal(ses.verifyProc, null);
+
+    await probe2.destroy();
+    assert.equal(ses2.closed, true);
+    assert.equal(ses2.cleared, true);
+  } finally {
+    if (prev) require.cache[electronResolve] = prev;
+    else delete require.cache[electronResolve];
+    delete require.cache[require.resolve('../server-session.js')];
+  }
 });

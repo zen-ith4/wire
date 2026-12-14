@@ -9,7 +9,10 @@
 'use strict';
 
 const crypto = require('crypto');
+const fs = require('fs');
+const os = require('os');
 const path = require('path');
+const { execFileSync } = require('child_process');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 // The repo root owns the server-side TLS tooling and the selfsigned dependency.
@@ -108,4 +111,72 @@ async function makeCertificates() {
   };
 }
 
-module.exports = { makeCertificates };
+/**
+ * A server certificate issued by a throwaway CA that is trusted by a throwaway
+ * Chromium NSS certificate database (HOME/<home>/.pki/nssdb).
+ *
+ * Used ONLY to create the "previously connected without a pin" state for the
+ * first-pin data-survival test: a CA-trusted server can be reached by normal
+ * Chromium validation, exactly like a publicly-trusted production server.
+ * Requires the openssl and certutil CLIs (standard on Linux CI images).
+ */
+async function makeCaTrustedServer({ baseDir } = {}) {
+  const dir = fs.mkdtempSync(path.join(baseDir || os.tmpdir(), 'wire-ca-'));
+  const home = path.join(dir, 'home');
+  const nssdb = path.join(home, '.pki', 'nssdb');
+  fs.mkdirSync(nssdb, { recursive: true });
+  const pem = (name) => path.join(dir, name);
+  const run = (cmd, args) => execFileSync(cmd, args, { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
+
+  fs.writeFileSync(pem('ca.cnf'), [
+    '[req]',
+    'distinguished_name=dn',
+    'x509_extensions=v3_ca',
+    'prompt=no',
+    '[dn]',
+    'CN=Wire E2E Throwaway CA',
+    '[v3_ca]',
+    'basicConstraints=critical,CA:TRUE',
+    'keyUsage=critical,keyCertSign,cRLSign',
+    'subjectKeyIdentifier=hash',
+    '',
+  ].join('\n'));
+  fs.writeFileSync(pem('server.cnf'), [
+    '[req]',
+    'distinguished_name=dn',
+    'req_extensions=req_ext',
+    'prompt=no',
+    '[dn]',
+    'CN=127.0.0.1',
+    '[req_ext]',
+    'subjectAltName=IP:127.0.0.1',
+    'extendedKeyUsage=serverAuth',
+    '',
+  ].join('\n'));
+
+  run('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '30',
+    '-keyout', pem('ca.key'), '-out', pem('ca.pem'), '-config', pem('ca.cnf')]);
+  run('openssl', ['req', '-newkey', 'rsa:2048', '-nodes',
+    '-keyout', pem('server.key'), '-out', pem('server.csr'), '-config', pem('server.cnf')]);
+  run('openssl', ['x509', '-req', '-in', pem('server.csr'), '-CA', pem('ca.pem'),
+    '-CAkey', pem('ca.key'), '-CAcreateserial', '-days', '30',
+    '-out', pem('server.pem'), '-extfile', pem('server.cnf'), '-extensions', 'req_ext']);
+  run('certutil', ['-N', '-d', 'sql:' + nssdb, '--empty-password']);
+  run('certutil', ['-A', '-n', 'wire-e2e-ca', '-t', 'C,,', '-i', pem('ca.pem'), '-d', 'sql:' + nssdb]);
+
+  const cert = fs.readFileSync(pem('server.pem'), 'utf8');
+  const key = fs.readFileSync(pem('server.key'), 'utf8');
+  const caPem = fs.readFileSync(pem('ca.pem'), 'utf8');
+  const pin = tlsSetup.spkiFingerprint(cert).base64;
+  return {
+    cert,
+    key,
+    caPem,
+    pin,
+    home,
+    dir,
+    cleanup() { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ } },
+  };
+}
+
+module.exports = { makeCertificates, makeCaTrustedServer };

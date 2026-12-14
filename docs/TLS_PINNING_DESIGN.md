@@ -147,8 +147,10 @@ a re-run, a certificate renewal, or an IP change.
   installs **no** certificate verify proc on `session.defaultSession`,
   ignores any stored pin, and shows no fingerprint field
   (`electron-client/tests/main-pinning-wiring.test.mjs`, "bundled: correct
-  pin connects, is persisted, and pins only the server session"; live
-  control pair in `electron-client/e2e/run-spki-pinning-test.js`).
+  pin connects (after one restart), is persisted, and probes on a
+  throwaway session" and "default: a stored pin is ignored (strict CA
+  validation)"; live control pair in
+  `electron-client/e2e/run-spki-pinning-test.js`).
 - A self-signed server therefore works **only** in bundled mode with a pin.
   In default mode the connect screen explains that the standard client
   requires a public CA.
@@ -168,7 +170,20 @@ a re-run, a certificate renewal, or an IP change.
   anything".
 - Pins are **public data**, not secrets: they are a hash of a public key and
   are meant to be read out by the admin and pasted by users.
-- Forgetting a saved server (`server:forget`) removes its pin as well.
+- Each server origin has exactly ONE stable per-origin partition
+  (`partitionNameForServer()` in `electron-client/server-session.js`),
+  independent of its pin. A pin change never selects a different partition,
+  so the origin's localStorage, IndexedDB (peer-trust pins, account KDF
+  parameters, group sender keys, device keys, message history) and cookies
+  stay in place.
+- Forgetting a saved server (`server:forget`) removes its pin and saved
+  server URL, and restarts once so no cached certificate decision outlives
+  the removed pin. The origin's partition storage is deliberately **kept,
+  never wiped and never orphaned**: re-adding the same origin reuses the
+  same stable partition. This is covered live by
+  `electron-client/e2e/run-spki-pinning-test.js` ("forget: stored data is
+  kept in its stable partition (not orphaned)" and "forget: re-adding the
+  same origin reuses the kept data").
 
 ### Enforcement
 
@@ -205,8 +220,10 @@ a re-run, a certificate renewal, or an IP change.
 ### First pin, mismatch and re-pin (10.2 minimal UX)
 
 - The connect screen has an optional **"Server fingerprint (SPKI pin, from
-  the admin)"** field. If supplied and it matches the presented key, it is
-  saved and the app connects.
+  the admin)"** field. A supplied pin is first checked on a throwaway
+  non-persistent session; only if that session actually sees the same SPKI
+  is the pin saved. Saving a first/changed/removed pin restarts the app once
+  to apply it (see below), and the UI says so in one line.
 - If the certificate fails normal validation and no pin is stored/supplied,
   the client refuses with a clear message telling the user to ask the admin
   for the server fingerprint. The error may show the presented fingerprint,
@@ -224,46 +241,90 @@ a re-run, a certificate renewal, or an IP change.
 
 Chromium's network service caches certificate verification results, and
 Electron exposes no API to clear that cache (`ses.clearCache()` is the HTTP
-cache; `ses.closeAllConnections()` only closes sockets). 10.2 therefore binds
-each per-server session (partition) to the SPKI pin in force
-(`partitionForOrigin()` in `electron-client/server-session.js`):
+cache; `ses.closeAllConnections()` only closes sockets). Two mechanisms make
+a pin change safe without ever moving per-origin storage
+(`electron-client/server-session.js`):
 
-- no pin -> the stable per-server partition;
-- pin A -> `<partition>:p<hash(A)>`; pin B -> a different partition.
+1. **Probe on a throwaway session.** A supplied/changed pin is never applied
+   directly to the real per-server session. Instead a fresh, non-persistent
+   session (random `wire-pin-probe:` name, no `persist:` prefix, so it has no
+   storage of its own) is created for the attempt, the candidate pin is
+   installed on it, and the server is probed through it. The pin is stored
+   only if that probe sees the candidate SPKI (`createPinProbeSession()` and
+   the `server:connect` probe in `electron-client/main.js`). A wrong pasted
+   pin therefore cannot touch the stored pin, the saved server URL, the real
+   session's cache or the origin's data; the throwaway session is reverted,
+   its connections closed and its storage cleared.
+2. **Restart after the pin actually changes.** Saving a first pin,
+   re-pinning, or forgetting a server schedules one `app.relaunch()` with the
+   identical command line (the same bundled-mode/user-data/remote-debugging
+   arguments) followed by `app.exit(0)`. A new Electron process has a new
+   network service and therefore an empty certificate-verification cache;
+   the relaunched app auto-connects with the saved pin. The UI states that
+   the app restarts once.
 
-After a re-pin or a forget, the next connection uses a fresh session with an
-empty verification cache, so a cached accept or reject for the old key can
-never leak into the new trust state. The old partition's sockets are also
-closed by `resetCertificateTrustForSession()`. The live acceptance suite
-proves this end to end: a server is restarted with a new key on the same
-origin, the old key is rejected (startup shows the blocking screen with both
-pins), forgetting removes the pin, and only the pasted new pin connects.
+Observed on Electron 45.4.1 (live acceptance run 2026-12-14): Chromium's
+certificate-verification cache does **not** survive the process restart. A
+key that was accepted by the previous process is refused after a restart once
+the saved pin changed ("cache: the OLD key is rejected after re-pinning to the
+new key (cache flush proven)"), while the same process could not be relied on
+to forget it — which is exactly why the restart is the guarantee rather than
+`ses.closeAllConnections()`. The partition is never chosen by the pin, so a
+pin change cannot abandon the origin's data. The live acceptance suite proves
+the whole loop with real Electron: a server is restarted with a new key on
+the same origin, the old key is rejected on the blocking screen, pasting the
+new pin restarts and connects, localStorage + IndexedDB markers survive, and
+the partition directory name is unchanged. It also proves the reverse direction (a
+previously rejected certificate is accepted after pasting its pin), that the
+old key is rejected again after being re-keyed back, that a wrong pasted pin
+causes no restart and no data change, and that "forget server" keeps the
+origin's data in its stable partition.
 
 ### Acceptance tests (not part of `npm test`)
 
-`electron-client/e2e/run-spki-pinning-test.js` runs real Electron under
-`xvfb-run -a` against local HTTPS + socket.io servers with generated
-certificates (same key for valid/expired/not-yet-valid/wrong-IP, a second
-key for the mismatch case), and covers:
+`electron-client/e2e/run-spki-pinning-test.js` re-executes itself under ONE
+`xvfb-run -a` (so the throwaway X server outlives the Electron process across
+`app.relaunch()`; the real display is never used) and runs real Electron
+against local HTTPS + socket.io servers with generated certificates (same key
+for valid/expired/not-yet-valid/wrong-IP, a second key for the mismatch case,
+plus a throwaway CA trusted via a temporary NSS database for the
+previously-unpinned case), and covers:
 
 - correct key accepted: HTTP `200` and socket.io namespace open over `wss`;
 - correct key with an expired, not-yet-valid or wrong-IP certificate
   accepted (the pin decides, not the dates/name);
 - different key: blocking state with both pins, no accept control, re-pin by
-  pasting the presented pin;
+  pasting the presented pin, then the one-time restart connects;
+- previously rejected certificate accepted after pasting its correct pin;
 - self-signed with no pin: refused, nothing saved;
 - control pair: the same server connects in bundled mode with the pin and is
   refused in default mode even with the pin file present
   (`net::ERR_CERT_AUTHORITY_INVALID`);
 - an unpinned second origin on the pinned session's session gets normal
   Chromium verification;
-- restart/cache proof after a server key change, including forget removing
-  the pin.
+- probe isolation: a syntactically valid but wrong pasted pin is refused,
+  causes no restart and no new Electron process, leaves `pins.json` and the
+  saved URL untouched, and the origin's storage is still intact afterwards;
+- data survives a re-pin: localStorage + IndexedDB markers (including the
+  peer-trust DB/store shape) are written, the server is re-keyed, the
+  blocking screen is passed by pasting the new pin, the app restarts, and
+  both markers are still present with the partition directory name unchanged;
+- data survives a FIRST pin of a previously unpinned, CA-trusted origin;
+- "forget server": pin/config removed and one restart, but the origin's data
+  is kept and is reused when the same origin is re-added;
+- cache proof both ways: the old key is rejected after re-pinning to the new
+  key (and again after re-keying the server back to the old key), while the
+  app data keeps working;
+- every Electron process the suite spawns is tracked by its throwaway
+  user-data dir; the runner prints "process check: electron pids for this run
+  = 0".
 
-Run: `cd electron-client && npm run test:e2e:pinning`. Last run: 2026-12-14
-on Electron 45.4.1 (real Electron under xvfb), 43/43 checks passed. This is
-an acceptance suite, not a deterministic unit test: it is cited as
-acceptance evidence only, with the Electron version and date above.
+Run: `cd electron-client && npm run test:e2e:pinning`. Last full run:
+2026-12-14 on Electron 45.4.1 (real Electron under `xvfb-run -a`), 64/64
+checks passed, 0 leftover Electron processes. This is an acceptance suite,
+not a deterministic unit test: it is cited as acceptance evidence only, with
+the Electron version and date above. It needs `openssl` and `certutil` for the
+CA-trust scenario.
 
 ## Roadmap after 10.2
 
@@ -293,6 +354,6 @@ acceptance evidence only, with the Electron version and date above.
   server clock model.
 - `electron-client/pin-decision.js` - pure pin format/decision logic.
 - `electron-client/pin-store.js` - `pins.json` store (atomic, validated).
-- `electron-client/server-session.js` - per-server sessions, verify proc
-  installation, pin-bound partitions.
+- `electron-client/server-session.js` - stable per-server partitions,
+  verify-proc installation, throwaway probe sessions.
 - `GUIDE.md` - what browser and bundled desktop users see.

@@ -26,8 +26,12 @@ const mockElectron = {
     whenReady: promiseResolve,
     disableHardwareAcceleration: noop,
     quit: noop,
-    exit: noop,
-    relaunch: noop,
+    // Recorded process-lifecycle calls: a saved/changed/removed pin restarts
+    // the app once to discard Chromium's per-process verification cache.
+    exitCalls: [],
+    relaunchCalls: [],
+    exit: function exit(code) { this.exitCalls.push(code); },
+    relaunch: function relaunch(opts) { this.relaunchCalls.push(opts); },
     on: noop,
     once: noop,
     removeListener: noop,
@@ -179,6 +183,9 @@ const mockElectron = {
         },
         closeAllConnections: async () => {
           sess.closeAllConnectionsCalls = (sess.closeAllConnectionsCalls || 0) + 1;
+        },
+        clearStorageData: async () => {
+          sess.clearStorageDataCalls = (sess.clearStorageDataCalls || 0) + 1;
         },
         protocol: {
           handle: (scheme, handler) => {

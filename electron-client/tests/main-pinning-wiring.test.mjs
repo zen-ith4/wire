@@ -4,21 +4,27 @@
 // certificate verification through the installed per-session verify proc
 // (tests/__mock_electron.cjs net._autoVerify). This covers what the live
 // acceptance suite cannot cheaply cover exhaustively:
+//   * the partition is STABLE per server (pin changes never move storage),
+//   * a supplied/changed pin is probed on a throwaway NON-persistent session,
+//   * the pin is stored and the app restarts once only after a successful
+//     candidate probe; a failed probe stores nothing and never restarts,
 //   * the proc is installed on every configured bundled per-server session
-//     and NEVER on the default session,
-//   * probes run on the server's own session,
-//   * the pin persists, a mismatch is a hard block, and re-pinning only works
-//     by pasting the fingerprint the server actually presents,
+//     and NEVER on the default session; probes run on the server's session,
+//   * a mismatch is a hard block and re-pinning only works by pasting the
+//     fingerprint the server actually presents,
 //   * the startup path shows the blocking connect screen on a key change,
-//   * forgetting a server removes its pin and resets the session's trust.
+//   * forgetting a server removes its pin and restarts so cached certificate
+//     decisions cannot outlive the removed pin (storage is kept).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import crypto from 'node:crypto';
 import { pathToFileURL } from 'node:url';
+
+// Keep the one-time restart immediate in unit tests.
+process.env.WIRE_PIN_RELAUNCH_DELAY_MS = '0';
 
 const require = createRequire(import.meta.url);
 const CLIENT_ROOT = path.resolve(import.meta.dirname, '..');
@@ -26,7 +32,7 @@ const REPO_ROOT = path.resolve(CLIENT_ROOT, '..');
 const MOCK_ELECTRON_PATH = path.join(import.meta.dirname, '__mock_electron.cjs');
 const mockElectron = require(MOCK_ELECTRON_PATH);
 
-const { partitionNameForServer, partitionForOrigin, clearSessionRegistry } = require('../server-session.js');
+const { partitionNameForServer, clearSessionRegistry } = require('../server-session.js');
 const { spkiPinFromCertificatePem } = require('../pin-decision.js');
 const { generateSelfSignedCert } = require(path.join(REPO_ROOT, 'utils', 'tlsSetup.js'));
 
@@ -96,6 +102,8 @@ async function settle(times = 20) {
   for (let i = 0; i < times; i++) {
     await new Promise((r) => setImmediate(r));
   }
+  // Let the (0 ms in tests) pin-change restart timer run.
+  await new Promise((r) => setTimeout(r, 10));
 }
 
 async function loadMain({ bundled, userData, autoVerify = null }) {
@@ -108,6 +116,8 @@ async function loadMain({ bundled, userData, autoVerify = null }) {
   mockElectron.session.resetSessions();
   mockElectron.net.requests.length = 0;
   mockElectron.net._autoVerify = autoVerify;
+  mockElectron.app.relaunchCalls.length = 0;
+  mockElectron.app.exitCalls.length = 0;
   clearSessionRegistry();
   mockElectron.app.getPath = () => userData;
   try {
@@ -143,14 +153,19 @@ function requestsFor(requestPath) {
   });
 }
 
+function probePartitions() {
+  return [...mockElectron.session._fromPartitionData.sessions.keys()].filter((name) =>
+    name.startsWith('wire-pin-probe:')
+  );
+}
+
 // ---------------------------------------------------------------------------
-// Bundled mode: the pin is enforced on the per-server session
+// Bundled mode: candidate probes, storage-stable partitions, one-time restart
 // ---------------------------------------------------------------------------
 
-test('bundled: correct pin connects, is persisted, and pins only the server session', async () => {
+test('bundled: correct pin connects (after one restart), is persisted, and probes on a throwaway session', async () => {
   const userData = freshUserData();
   try {
-    mockElectron.session.resetSessions();
     await loadMain({ bundled: true, userData });
     mockElectron.net._autoVerify = { certificatePem: CERT_A.pem, hostname: '127.0.0.1' };
 
@@ -159,6 +174,8 @@ test('bundled: correct pin connects, is persisted, and pins only the server sess
 
     assert.equal(res.success, true, JSON.stringify(res));
     assert.equal(res.pinned, true);
+    assert.equal(res.restarting, true, 'a saved fingerprint must restart the app once');
+    assert.match(res.message, /restart/i);
 
     // Persisted under the normalized origin, SPKI format, public source.
     const pins = readPins(userData);
@@ -166,32 +183,76 @@ test('bundled: correct pin connects, is persisted, and pins only the server sess
     assert.equal(pins[ORIGIN].source, 'manual');
     assert.match(pins[ORIGIN].pinnedAt, /^\d{4}-\d{2}-\d{2}T/);
 
-    // The bundled window is now loading the app for the new endpoint.
+    // One restart, with the original command line preserved.
+    assert.equal(mockElectron.app.relaunchCalls.length, 1, 'exactly one relaunch');
+    assert.deepEqual(mockElectron.app.relaunchCalls[0].args, ['--wire-bundled-client']);
+    assert.equal(mockElectron.app.exitCalls.length, 1);
+    assert.equal(mockElectron.app.exitCalls[0], 0);
+
+    // The probe ran on a throwaway NON-persistent partition, not on the real
+    // (stable) server partition. That is what keeps a wrong pin from touching
+    // the real session's cache or storage.
+    const probes = probePartitions();
+    assert.equal(probes.length, 1, 'exactly one probe session');
+    assert.doesNotMatch(probes[0], /^persist:/, 'probe sessions must never persist');
+    for (const opts of mockElectron.net.requests) {
+      assert.ok(opts && opts.session, 'every bundled probe must carry a session');
+      assert.equal(opts.session.partitionName, probes[0], 'the candidate probe uses the throwaway session');
+    }
+    assert.equal(
+      mockElectron.session._fromPartitionData.sessions.has(PARTITION),
+      false,
+      'a candidate probe must not touch the real server partition'
+    );
+    assert.equal(
+      mockElectron.session._fromPartitionData.sessions.get(probes[0]).clearStorageDataCalls,
+      1,
+      'the throwaway probe session is flushed'
+    );
+
+    // No app window is loaded in this process: the restart does that.
+    const wins = mockElectron.BrowserWindow.instances;
+    const appWindow = wins[wins.length - 1];
+    assert.equal(appWindow.loadURLCalls.length, 0, 'the app must not load before the restart');
+
+    // Verify proc only on the throwaway probe session (then reverted), never
+    // the default session and never the stable partition during this attempt.
+    assert.ok(!verifyProcSessions().includes('default'), 'default session must never get a verify proc');
+    assert.ok(!verifyProcSessions().includes(PARTITION));
+  } finally {
+    fs.rmSync(userData, { recursive: true, force: true });
+    fs.rmSync(CERT_A.dir, { recursive: true, force: true });
+  }
+});
+
+test('bundled: pasting the already-saved pin connects without a restart', async () => {
+  const userData = freshUserData({ pins: { [ORIGIN]: pinEntry(CERT_A.pin) } });
+  try {
+    await loadMain({ bundled: true, userData });
+    mockElectron.net._autoVerify = { certificatePem: CERT_A.pem, hostname: '127.0.0.1' };
+
+    const res = await connectHandler()(CONNECT_EVENT, ORIGIN, CERT_A.pin);
+    await settle();
+
+    assert.equal(res.success, true, JSON.stringify(res));
+    assert.equal(res.restarting, false);
+    assert.equal(mockElectron.app.relaunchCalls.length, 0, 'no pin change -> no restart');
+    assert.equal(readPins(userData)[ORIGIN].spki, CERT_A.pin);
+
+    // The app window is loaded on the STABLE partition.
     const wins = mockElectron.BrowserWindow.instances;
     const appWindow = wins[wins.length - 1];
     assert.ok(
-      (appWindow.opts.webPreferences.additionalArguments || []).includes('--wire-server-endpoint=' + ORIGIN)
+      (appWindow.opts.webPreferences.additionalArguments || []).includes(
+        '--wire-server-endpoint=' + ORIGIN
+      )
     );
-
-    // BOTH probes (reachability on '/', version on '/api/version') and the app
-    // window run on the server's partitioned session — a session bound to the
-    // pinned key (partitionForOrigin), never the base name and never default.
-    const PIN_PARTITION = partitionForOrigin(ORIGIN, { spki: CERT_A.pin });
-    assert.notEqual(PIN_PARTITION, PARTITION, 'a pinned connection must use a pin-bound partition');
-    const probeRequests = mockElectron.net.requests.filter((opts) => opts && opts.session);
-    assert.ok(probeRequests.length >= 2, 'both probes must carry a session');
-    for (const opts of probeRequests) {
-      assert.equal(opts.session.partitionName, PIN_PARTITION, 'probe ' + (opts.url || opts.href) + ' session=' + opts.session.partitionName);
-    }
-    assert.ok(requestsFor('/api/version').every((opts) => opts.session === undefined || opts.session.partitionName === PIN_PARTITION));
-
-    // Verify proc installed on the per-server session, never the default one,
-    // and never on a session that is not bound to the pin in force.
-    const sessions = verifyProcSessions();
-    assert.ok(sessions.length >= 1, 'a verify proc must be installed');
-    assert.ok(sessions.every((name) => name === PIN_PARTITION), 'verify proc only on ' + PIN_PARTITION + ', got ' + JSON.stringify(sessions));
-    assert.ok(!sessions.includes('default'), 'default session must never get a verify proc');
-    assert.ok(!sessions.includes(PARTITION), 'the base (pin-free) partition must not be configured for a pinned connect');
+    assert.ok(
+      requestsFor('/api/version').every(
+        (opts) => opts.session === undefined || opts.session.partitionName === PARTITION
+      )
+    );
+    assert.ok(!verifyProcSessions().includes('default'));
   } finally {
     fs.rmSync(userData, { recursive: true, force: true });
     fs.rmSync(CERT_A.dir, { recursive: true, force: true });
@@ -217,6 +278,12 @@ test('bundled: self-signed server with no pin is refused with no accept path', a
     assert.equal(res.storedPin, null);
     assert.equal(res.presentedPin, CERT_A.pin, 'the refusal may show the presented pin');
     assert.equal(readPins(userData), null, 'nothing may be pinned without a pasted pin');
+    assert.equal(mockElectron.app.relaunchCalls.length, 0);
+
+    // With no candidate pin the probe runs on the real, STABLE session.
+    const probeRequests = mockElectron.net.requests.filter((opts) => opts && opts.session);
+    assert.ok(probeRequests.length >= 1);
+    assert.ok(probeRequests.every((opts) => opts.session.partitionName === PARTITION));
   } finally {
     fs.rmSync(userData, { recursive: true, force: true });
     fs.rmSync(CERT_A.dir, { recursive: true, force: true });
@@ -238,6 +305,7 @@ test('bundled: changed key blocks with both pins and saves nothing', async () =>
     assert.equal(res.storedPin, CERT_A.pin);
     assert.equal(res.presentedPin, CERT_B.pin);
     assert.equal(readPins(userData)[ORIGIN].spki, CERT_A.pin, 'the old pin must stay in place until re-pinned');
+    assert.equal(mockElectron.app.relaunchCalls.length, 0);
 
     // No bundled app window was created for the new key: the user cannot get
     // into the app by any path except pasting the new fingerprint.
@@ -250,7 +318,7 @@ test('bundled: changed key blocks with both pins and saves nothing', async () =>
   }
 });
 
-test('bundled: pasting the presented pin re-pins and connects', async () => {
+test('bundled: pasting the presented pin re-pins, restarts, and keeps the stable partition', async () => {
   const userData = freshUserData({ pins: { [ORIGIN]: pinEntry(CERT_A.pin) } });
   try {
     await loadMain({ bundled: true, userData });
@@ -259,6 +327,7 @@ test('bundled: pasting the presented pin re-pins and connects', async () => {
     const blocked = await connectHandler()(CONNECT_EVENT, ORIGIN, '');
     await settle();
     assert.equal(blocked.code, 'PIN_MISMATCH');
+    assert.equal(readPins(userData)[ORIGIN].spki, CERT_A.pin);
 
     // The admin gave the user the new fingerprint (CERT_B); pasting it is the
     // only way forward, and it must equal the key the server presents.
@@ -267,16 +336,31 @@ test('bundled: pasting the presented pin re-pins and connects', async () => {
 
     assert.equal(res.success, true, JSON.stringify(res));
     assert.equal(res.pinned, true);
+    assert.equal(res.restarting, true);
     const pins = readPins(userData);
     assert.equal(pins[ORIGIN].spki, CERT_B.pin, 'the pin is replaced, not added');
     assert.equal(Object.keys(pins).length, 1);
+    assert.equal(mockElectron.app.relaunchCalls.length, 1, 'a changed pin restarts once to flush the cache');
+    assert.deepEqual(mockElectron.app.relaunchCalls[0].args, ['--wire-bundled-client']);
+
+    // The candidate probe used a throwaway session; the real partition is only
+    // ever the stable one (the app window is loaded after the restart), never
+    // a partition derived from a pin.
+    assert.ok(mockElectron.session._fromPartitionData.sessions.has(PARTITION));
+    assert.ok(probePartitions().length >= 1);
+    for (const name of mockElectron.session._fromPartitionData.sessions.keys()) {
+      assert.ok(
+        name === PARTITION || name.startsWith('wire-pin-probe:'),
+        'no pin-derived partition may exist: ' + name
+      );
+    }
   } finally {
     fs.rmSync(userData, { recursive: true, force: true });
     fs.rmSync(CERT_B.dir, { recursive: true, force: true });
   }
 });
 
-test('bundled: a pasted pin that does not match the presented key is rejected and not saved', async () => {
+test('bundled: a pasted pin that does not match the presented key is rejected, not saved, no restart', async () => {
   const userData = freshUserData({ pins: { [ORIGIN]: pinEntry(CERT_A.pin) } });
   try {
     await loadMain({ bundled: true, userData });
@@ -290,9 +374,44 @@ test('bundled: a pasted pin that does not match the presented key is rejected an
     assert.equal(res.presentedPin, CERT_B.pin);
     assert.match(res.error, /does not match the key/i);
     assert.equal(readPins(userData)[ORIGIN].spki, CERT_A.pin, 'a typo must never replace the saved pin');
+    assert.equal(mockElectron.app.relaunchCalls.length, 0, 'a failed probe must never restart');
+    assert.equal(mockElectron.app.exitCalls.length, 0);
+
+    // Probe isolation: the wrong candidate never configured/touched the real
+    // server partition, so its cache and storage are exactly as they were.
+    assert.equal(mockElectron.session._fromPartitionData.sessions.has(PARTITION), false);
+    assert.ok(probePartitions().length >= 1);
+    for (const partition of probePartitions()) {
+      assert.equal(
+        mockElectron.session._fromPartitionData.sessions.get(partition).clearStorageDataCalls,
+        1,
+        'the failed probe session is flushed'
+      );
+    }
   } finally {
     fs.rmSync(userData, { recursive: true, force: true });
-    fs.rmSync(CERT_B.dir, { recursive: true, force: true });
+    fs.rmSync(CERT_C.dir, { recursive: true, force: true });
+  }
+});
+
+test('bundled: two candidate attempts use different throwaway sessions', async () => {
+  const userData = freshUserData({ pins: { [ORIGIN]: pinEntry(CERT_A.pin) } });
+  try {
+    await loadMain({ bundled: true, userData });
+    mockElectron.net._autoVerify = { certificatePem: CERT_B.pem, hostname: '127.0.0.1' };
+
+    await connectHandler()(CONNECT_EVENT, ORIGIN, CERT_C.pin);
+    await settle(5);
+    await connectHandler()(CONNECT_EVENT, ORIGIN, CERT_A.pin);
+    await settle(5);
+
+    const probes = probePartitions();
+    assert.equal(probes.length, 2);
+    assert.notEqual(probes[0], probes[1], 'each attempt gets a fresh session (fresh verify cache)');
+    assert.ok(probes.every((name) => !name.startsWith('persist:')));
+  } finally {
+    fs.rmSync(userData, { recursive: true, force: true });
+    fs.rmSync(CERT_A.dir, { recursive: true, force: true });
   }
 });
 
@@ -331,6 +450,7 @@ test('default: pinned request is refused as unsupported and installs no verify p
     assert.equal(res.success, false);
     assert.equal(res.code, 'PIN_UNSUPPORTED');
     assert.equal(verifyProcSessions().length, 0, 'default mode must never install a verify proc');
+    assert.equal(mockElectron.app.relaunchCalls.length, 0);
   } finally {
     fs.rmSync(userData, { recursive: true, force: true });
     fs.rmSync(CERT_A.dir, { recursive: true, force: true });
@@ -390,13 +510,45 @@ test('bundled startup: a changed key shows the blocking connect screen, not the 
     assert.equal(query.code, 'PIN_MISMATCH');
     assert.equal(query.storedPin, CERT_A.pin);
     assert.equal(query.presentedPin, CERT_B.pin);
+
+    // Startup uses the STABLE partition: pin changes never move storage.
+    assert.ok(mockElectron.session._fromPartitionData.sessions.has(PARTITION));
+    assert.equal(mockElectron.session._fromPartitionData.sessions.has(PARTITION + ':p' + CERT_A.pin.slice(7, 23)), false);
   } finally {
     fs.rmSync(userData, { recursive: true, force: true });
     fs.rmSync(CERT_B.dir, { recursive: true, force: true });
   }
 });
 
-test('bundled: forgetting the server removes the pin and resets the session trust', async () => {
+test('bundled startup: pins are read live on the stable session, never on default', async () => {
+  const userData = freshUserData({
+    serverUrl: ORIGIN,
+    pins: { [ORIGIN]: pinEntry(CERT_A.pin) },
+  });
+  try {
+    await loadMain({
+      bundled: true,
+      userData,
+      autoVerify: { certificatePem: CERT_A.pem, hostname: '127.0.0.1' },
+    });
+    await settle(40);
+    assert.ok(
+      mockElectron.session._fromPartitionData.sessions.has(PARTITION),
+      'the app window/session uses the stable partition'
+    );
+    assert.ok(!verifyProcSessions().includes('default'));
+    // The window's session has the verify proc installed.
+    assert.ok(
+      mockElectron.session._fromPartitionData.sessions.get(PARTITION).verifyProc,
+      'the stable session must enforce the pin'
+    );
+  } finally {
+    fs.rmSync(userData, { recursive: true, force: true });
+    fs.rmSync(CERT_A.dir, { recursive: true, force: true });
+  }
+});
+
+test('bundled: forgetting the server removes the pin/config and restarts to flush cached decisions', async () => {
   const userData = freshUserData();
   try {
     await loadMain({ bundled: true, userData });
@@ -405,24 +557,34 @@ test('bundled: forgetting the server removes the pin and resets the session trus
     await settle();
     assert.equal(connected.success, true, JSON.stringify(connected));
     assert.ok(readPins(userData)[ORIGIN]);
+    await settle();
+    mockElectron.app.relaunchCalls.length = 0;
+    mockElectron.app.exitCalls.length = 0;
 
-    const PINNED_PARTITION = partitionForOrigin(ORIGIN, { spki: CERT_A.pin });
-    const ses = mockElectron.session._fromPartitionData.sessions.get(PINNED_PARTITION);
+    // Simulate the restarted app's startup so the stable session exists.
+    await loadMain({ bundled: true, userData, autoVerify: { certificatePem: CERT_A.pem, hostname: '127.0.0.1' } });
+    await settle(40);
+    const ses = mockElectron.session._fromPartitionData.sessions.get(PARTITION);
+    assert.ok(ses, 'stable partition configured at startup');
     mockElectron.session._verifyProcCalls.length = 0;
 
     const forget = mockElectron.ipcMain.handlers.get('server:forget');
     const result = await forget(CONNECT_EVENT);
     await settle();
 
-    assert.equal(result, true);
+    assert.equal(result.forgotten, true);
+    assert.equal(result.restarting, true, 'removing a pin must restart to flush the cache');
+    assert.match(result.message, /restart/i);
     assert.equal(readPins(userData)[ORIGIN], undefined, 'the pin must be gone');
     assert.equal(fs.existsSync(path.join(userData, 'server-config.json')), false);
-    assert.equal(ses.closeAllConnectionsCalls >= 1, true, 'in-flight/trust caches must be reset');
+    assert.equal(ses.closeAllConnectionsCalls >= 1, true, 'in-flight sockets must be closed');
     assert.ok(
-      mockElectron.session._verifyProcCalls.some((c) => c.session === PINNED_PARTITION),
+      mockElectron.session._verifyProcCalls.some((c) => c.session === PARTITION),
       'the verify proc must be re-installed after reset'
     );
     assert.ok(!mockElectron.session._verifyProcCalls.some((c) => c.session === 'default'));
+    assert.equal(mockElectron.app.relaunchCalls.length, 1, 'exactly one restart');
+    assert.equal(mockElectron.app.exitCalls.length, 1);
   } finally {
     fs.rmSync(userData, { recursive: true, force: true });
     fs.rmSync(CERT_A.dir, { recursive: true, force: true });

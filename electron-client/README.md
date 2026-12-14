@@ -58,8 +58,10 @@ SPKI pinning:
 - The admin prints the server fingerprint with
   `npm run admin -- tls fingerprint` (value form `sha256/...`).
 - The connect screen field **"Server fingerprint (SPKI pin, from the
-  admin)"** is optional. When supplied it is saved (only if it matches the
-  key the server actually presents) and the app connects.
+  admin)"** is optional. It is first checked on a throwaway non-persistent
+  session (random `wire-pin-probe:` partition name) and saved only if that
+  session actually sees the same key; saving a first/changed/removed pin
+  restarts the app once, and the UI says so.
 - The pin accepts the key even when the certificate is expired,
   not-yet-valid or not valid for the hostname; a **different** key is
   refused outright, with no CA fallback and no "continue anyway" button.
@@ -68,7 +70,12 @@ SPKI pinning:
   way forward is pasting the new fingerprint from the admin.
 - Pins live in `<userData>/pins.json` (`sha256/<44 base64>` per normalized
   origin; atomic writes; corrupt file means no pins); they are public data,
-  not secrets. Forgetting a saved server also deletes its pin.
+  not secrets. Each origin has ONE stable partition that never depends on
+  the pin, so re-pinning cannot move or abandon localStorage/IndexedDB data.
+  Forgetting a saved server deletes its pin and saved URL, then restarts once
+  to flush the cached certificate decision; the origin's stored data is kept
+  in its stable partition (not orphaned) and is reused if the origin is
+  re-added.
 - Every server-facing request in bundled mode goes through the pinned
   session: window `fetch`/XHR, socket.io over `wss`, media/voice and the
   main-process reachability/version probes. A different host on the same
@@ -94,11 +101,16 @@ including the safeStorage/keyring checks, use the throwaway-keyring wrapper
 sessions fail by design.
 
 The pinning acceptance suite runs a matrix of generated certificates (same
-key for valid/expired/not-yet-valid/wrong-IP, a different key for mismatch)
-against local HTTPS + socket.io servers and asserts observable outcomes (HTTP
-`200`, socket.io namespace open over `wss`, blocking connect-screen states,
-default-mode certificate error, re-pin/cache proof). Last run: 2026-12-14 on
-Electron 45.4.1, 43/43 checks passed.
+key for valid/expired/not-yet-valid/wrong-IP, a different key for mismatch,
+a throwaway CA trusted via a temporary NSS database for the previously
+unpinned case) against local HTTPS + socket.io servers and asserts observable
+outcomes (HTTP `200`, socket.io namespace open over `wss`, blocking
+connect-screen states, default-mode certificate error, probe isolation,
+data survival across re-pin/first-pin/forget, old-key rejection after a
+re-pin). The whole suite runs under one `xvfb-run -a` so the relaunched app
+never touches the real display, and it checks for leftover processes. Last
+run: 2026-12-14 on Electron 45.4.1, 64/64 checks passed. Needs `openssl` and
+`certutil` for the CA-trust scenario.
 
 ## Building
 

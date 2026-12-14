@@ -36,7 +36,7 @@ const { buildCsp } = require('./csp');
 const { validateServerEndpoint } = require('./server-endpoint');
 const {
   partitionNameForServer,
-  partitionForOrigin,
+  createPinProbeSession,
   configureServerSession,
   getServerSession,
   resetCertificateTrustForSession,
@@ -44,6 +44,7 @@ const {
 } = require('./server-session.js');
 const { createPinStore } = require('./pin-store');
 const {
+  ACTION_ACCEPT,
   ACTION_REJECT,
   isValidSpkiPin,
   normalizeOrigin,
@@ -140,28 +141,20 @@ function clearConfig() {
 const PINS_PATH = path.join(app.getPath('userData'), 'pins.json');
 const PIN_STORE = createPinStore({ filePath: PINS_PATH });
 
-// The pin the current connect attempt expects for an origin. A fingerprint
-// pasted on the connect screen describes what the user was told to trust NOW;
-// it takes precedence over the stored pin for the duration of one probe, so
-// re-pinning after a key change works without ever accepting the old key.
-const pinAttemptOverride = new Map();
+// A saved/changed fingerprint is applied by restarting the process once: the
+// session partition is stable per server (storage must never move), and
+// Chromium caches certificate-verification results per session with no API to
+// clear them, so only a fresh process guarantees the cache is gone. Delay long
+// enough for the renderer to paint its "Wire will restart" notice.
+const PIN_RELAUNCH_DELAY_MS = (() => {
+  const raw = Number(process.env.WIRE_PIN_RELAUNCH_DELAY_MS);
+  return Number.isFinite(raw) && raw >= 0 ? raw : 1200;
+})();
 
-/**
- * Pin source for the verify proc: attempt override first, then the saved pin.
- * The proc reads this live, so re-pinning never needs a new closure.
- */
-const pinSourceForVerification = {
-  get(origin) {
-    if (pinAttemptOverride.has(origin)) {
-      return {
-        spki: pinAttemptOverride.get(origin),
-        pinnedAt: null,
-        source: 'manual',
-      };
-    }
-    return PIN_STORE.get(origin);
-  },
-};
+// Preserve this process's exact command line (app entry + switches such as
+// --wire-bundled-client and --user-data-dir) across the one-time restart that
+// applies a fingerprint change.
+const RELAUNCH_ARGS = process.argv.slice(1);
 
 // Last certificate verification seen per origin during the current process
 // run: the presented pin is what lets the UI explain a refusal and lets the
@@ -191,21 +184,18 @@ function recordCertificateVerification(info) {
 }
 
 function pinningOptions() {
-  return { pinStore: pinSourceForVerification, onVerification: recordCertificateVerification };
+  return { pinStore: PIN_STORE, onVerification: recordCertificateVerification };
 }
 
-/** The pin that applies to a new connection for this origin right now. */
-function effectivePinFor(serverOrigin) {
-  if (pinAttemptOverride.has(serverOrigin)) {
-    return { spki: pinAttemptOverride.get(serverOrigin) };
-  }
-  return PIN_STORE.get(serverOrigin);
-}
-
-/** The session bundled-mode probes and windows use for one server origin. */
-function bundledSessionFor(serverOrigin, pin = effectivePinFor(serverOrigin)) {
-  const partition = partitionForOrigin(serverOrigin, pin);
-  const ses = getServerSession(serverOrigin, true, pin);
+/**
+ * The session bundled-mode probes and windows use for one server origin.
+ *
+ * The partition is ALWAYS the stable per-origin partition, never derived from
+ * the pin: a pin change must not move the origin's localStorage/IndexedDB.
+ */
+function bundledSessionFor(serverOrigin) {
+  const partition = partitionNameForServer(serverOrigin);
+  const ses = getServerSession(serverOrigin, true);
   configureServerSession(ses, serverOrigin, app.isPackaged, {
     ...pinningOptions(),
     partition,
@@ -213,9 +203,9 @@ function bundledSessionFor(serverOrigin, pin = effectivePinFor(serverOrigin)) {
   return ses;
 }
 
-/** The partition the bundled app window for this origin must use. */
+/** The partition the bundled app window for this origin must use (stable). */
 function bundledPartitionFor(serverOrigin) {
-  return partitionForOrigin(serverOrigin, PIN_STORE.get(serverOrigin));
+  return partitionNameForServer(serverOrigin);
 }
 
 /** The session a probe for `serverOrigin` must run on (null = default). */
@@ -223,8 +213,34 @@ function probeSessionFor(serverOrigin) {
   return BUNDLED_MODE ? bundledSessionFor(serverOrigin) : null;
 }
 
-function clearAttemptOverride(origin) {
-  pinAttemptOverride.delete(origin);
+let pinRelaunchScheduled = false;
+
+/**
+ * Restart the app once so a saved/removed fingerprint takes effect.
+ *
+ * Chromium caches certificate-verification decisions in the network service
+ * for the lifetime of the session/session process and Electron has no API to
+ * clear that cache. Restarting is the only way to guarantee that neither an
+ * old accepted key nor a cached rejection can influence the next connection,
+ * while the STABLE partition keeps every byte of origin storage intact.
+ *
+ * The relaunch keeps the current command line (app entry + switches such as
+ * --wire-bundled-client and --user-data-dir) via app.relaunch()'s default.
+ */
+function scheduleRelaunchToApplyPin(message) {
+  if (!pinRelaunchScheduled) {
+    pinRelaunchScheduled = true;
+    setTimeout(() => {
+      try {
+        app.relaunch({ args: RELAUNCH_ARGS });
+      } catch {
+        // If relaunch fails the user can simply start the app again; the pin
+        // is already safely persisted.
+      }
+      app.exit(0);
+    }, PIN_RELAUNCH_DELAY_MS);
+  }
+  return { restarting: true, message };
 }
 
 function clearVerificationRecord(origin) {
@@ -820,9 +836,10 @@ function bundledAppOrigin() {
 async function startBundledWindow(endpoint) {
   currentServerOrigin = endpoint;
 
-  // Create the partition for this server. The partition is bound to the
-  // pinned key (see partitionForOrigin) so a re-pin can never reuse cached
-  // certificate-verification decisions from the old key's session.
+  // The partition is STABLE per server origin, never derived from the pin:
+  // saving a new fingerprint must not move or abandon the origin's storage
+  // (peer-trust pins, KDF parameters, sender keys, tokens). Cache flushing
+  // after a pin change is done by restarting the process once.
   const partition = bundledPartitionFor(endpoint);
   const ses = session.fromPartition(partition);
 
@@ -1177,9 +1194,11 @@ ipcMain.handle('server:forget', async (event) => {
   clearConfig();
   // Forgetting a server also forgets its pin: the next connection to it must
   // be verified from scratch (normal CA validation, or a freshly pasted pin).
+  // The origin's storage is deliberately NOT wiped: the partition is stable
+  // and only becomes reachable again by connecting to the same origin, so it
+  // is not orphaned; see docs/TLS_PINNING_DESIGN.md "Data on forget".
   for (const origin of origins) {
     try {
-      clearAttemptOverride(origin);
       clearVerificationRecord(origin);
       PIN_STORE.remove(origin);
       if (BUNDLED_MODE) await resetCertificateTrustForSession(origin);
@@ -1187,7 +1206,15 @@ ipcMain.handle('server:forget', async (event) => {
       // forgetting must still succeed if the pin file cannot be written
     }
   }
-  return true;
+  if (!BUNDLED_MODE) return { forgotten: true, restarting: false };
+  // A cached accepted/rejected certificate decision must not outlive the
+  // removed pin either: restart once (storage stays in place).
+  return {
+    forgotten: true,
+    ...scheduleRelaunchToApplyPin(
+      'Server forgotten. Wire will restart once to apply the change.'
+    ),
+  };
 });
 
 ipcMain.handle('server:connect', async (event, rawAddress, rawPin) => {
@@ -1239,70 +1266,94 @@ ipcMain.handle('server:connect', async (event, rawAddress, rawPin) => {
     return { success: false, error: err.message };
   }
 
-  // A pasted pin describes what the user was told the server is NOW; use it
-  // instead of the stored pin for this attempt only, then always clear it.
-  // The attempt pin must be in force BEFORE the probe session is selected,
-  // because the session/partition is bound to the pin (partitionForOrigin):
-  // a corrected pin therefore probes on a fresh session with no cached
-  // rejection from the wrong pin's session.
+  // A pasted fingerprint is only a CANDIDATE. It is checked on a throwaway,
+  // non-persistent session (createPinProbeSession), never on the server's real
+  // session: a wrong candidate must leave the stored pin, the real session's
+  // verification cache and the origin's storage completely untouched.
+  const storedBefore = PIN_STORE.has(origin) ? PIN_STORE.get(origin).spki : null;
+  const pinChanged = !!suppliedPin && suppliedPin !== storedBefore;
+
   clearVerificationRecord(origin);
-  if (suppliedPin) pinAttemptOverride.set(origin, suppliedPin);
-  else clearAttemptOverride(origin);
-  const probeSession = probeSessionFor(origin);
-
-  let failure = null;
+  let probe = null;
+  let probeSession = null;
   try {
-    await testServerReachable(normalized, undefined, probeSession ? { session: probeSession } : {});
-  } catch (err) {
-    failure = classifyConnectFailure(origin, err);
-  }
-  const observed = lastVerificationByOrigin.get(origin) || null;
-  clearAttemptOverride(origin);
-
-  if (suppliedPin && !failure) {
-    // Probe succeeded. Only save the pasted pin if it really is the key the
-    // server presented for this origin; a typo must never become a saved pin.
-    if (observed && observed.presentedPin && observed.presentedPin !== suppliedPin) {
-      return {
-        success: false,
-        code: 'PIN_MISMATCH',
-        error:
-          'The fingerprint you pasted does not match the key this server ' +
-          'presented. Check it with your administrator and try again.',
-        storedPin: PIN_STORE.has(origin) ? PIN_STORE.get(origin).spki : null,
-        presentedPin: observed.presentedPin,
-      };
+    if (suppliedPin) {
+      probe = createPinProbeSession(origin, suppliedPin, {
+        onVerification: recordCertificateVerification,
+      });
+      probeSession = probe.session;
+    } else {
+      // No candidate: probe on the real session, which enforces the saved pin
+      // (or Chromium's normal verification when nothing is pinned).
+      probeSession = probeSessionFor(origin);
     }
-    if (!observed || !observed.presentedPin) {
-      return {
-        success: false,
-        code: 'PIN_VERIFICATION_UNAVAILABLE',
-        error:
-          'The server fingerprint could not be checked for this server. ' +
-          'Use an https:// address and try again.',
-        storedPin: PIN_STORE.has(origin) ? PIN_STORE.get(origin).spki : null,
-        presentedPin: null,
-      };
+
+    let failure = null;
+    try {
+      await testServerReachable(
+        normalized,
+        undefined,
+        probeSession ? { session: probeSession } : {}
+      );
+    } catch (err) {
+      failure = classifyConnectFailure(origin, err);
     }
+    const observed = lastVerificationByOrigin.get(origin) || null;
+
+    if (suppliedPin) {
+      if (!observed || !observed.presentedPin) {
+        if (failure && failure.code === 'UNREACHABLE') {
+          return { success: false, ...failure };
+        }
+        return {
+          success: false,
+          code: 'PIN_VERIFICATION_UNAVAILABLE',
+          error:
+            'The server fingerprint could not be checked for this server. ' +
+            'Use an https:// address and try again.',
+          storedPin: storedBefore,
+          presentedPin: null,
+        };
+      }
+      // The pasted pin must be exactly the key the server presented, and the
+      // candidate probe must actually have accepted it. A typo never becomes
+      // a saved pin.
+      if (observed.presentedPin !== suppliedPin) {
+        return {
+          success: false,
+          code: 'PIN_MISMATCH',
+          error:
+            'The fingerprint you pasted does not match the key this server ' +
+            'presented. Check it with your administrator and try again.',
+          storedPin: storedBefore,
+          presentedPin: observed.presentedPin,
+        };
+      }
+      if (!observed.decision || observed.decision.action !== ACTION_ACCEPT) {
+        return {
+          success: false,
+          code: 'PIN_MISMATCH',
+          error:
+            'The server fingerprint could not be verified. Check it with your ' +
+            'administrator and try again.',
+          storedPin: storedBefore,
+          presentedPin: observed.presentedPin,
+        };
+      }
+      if (failure) {
+        // The key matched but the probe still failed (e.g. server down).
+        return { success: false, ...failure };
+      }
+    } else if (failure) {
+      return { success: false, ...failure };
+    }
+  } finally {
+    if (probe) await probe.destroy();
   }
 
-  if (failure) {
-    if (failure.code === 'PIN_MISMATCH' && suppliedPin) {
-      failure = {
-        ...failure,
-        error:
-          'The fingerprint you pasted does not match the key this server ' +
-          'presented. Check it with your administrator and try again.',
-      };
-    }
-    return { success: false, ...failure };
-  }
-
-  let pinnedNow = false;
-  if (suppliedPin) {
+  if (pinChanged) {
     try {
       PIN_STORE.set(origin, suppliedPin);
-      pinnedNow = true;
     } catch (err) {
       return {
         success: false,
@@ -1310,6 +1361,18 @@ ipcMain.handle('server:connect', async (event, rawAddress, rawPin) => {
         error: err.message || 'Could not save the server fingerprint.',
       };
     }
+    saveConfig(normalized);
+    // Do NOT load the app in this process: restart once so Chromium's cached
+    // verification decisions (old key / cached rejection) cannot survive the
+    // pin change. Storage stays in place because the partition is stable.
+    return {
+      success: true,
+      pinned: true,
+      url: normalized,
+      ...scheduleRelaunchToApplyPin(
+        'Fingerprint saved. Wire will restart once to apply it.'
+      ),
+    };
   }
 
   saveConfig(normalized);
@@ -1320,7 +1383,7 @@ ipcMain.handle('server:connect', async (event, rawAddress, rawPin) => {
   } else {
     loadRemoteServer(normalized);
   }
-  return { success: true, url: normalized, pinned: pinnedNow };
+  return { success: true, url: normalized, pinned: false, restarting: false };
 });
 
 // ---------------------------------------------------------------------------

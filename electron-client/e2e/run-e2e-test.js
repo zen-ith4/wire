@@ -9,7 +9,10 @@
 //   C. cross-origin redirect on the first-connect version check is not
 //      followed by net.request (the cross-target server must stay silent)
 //
-// Usage:  xvfb-run -a node e2e/run-e2e-test.js
+// Usage:  npm run test:e2e            (Electron is ALWAYS wrapped in xvfb-run,
+//                                      so no window can appear on the real display;
+//                                      WIRE_E2E_USE_REAL_DISPLAY=1 is a debug-only
+//                                      opt-out for a throwaway machine)
 // Exit:   0 = every assertion passed, 1 = at least one failed.
 
 'use strict';
@@ -284,9 +287,11 @@ async function waitForServer(serverOut, port) {
 }
 
 function electronCommand(electronArgs) {
-  // Headless Linux (CI/container): no DISPLAY, so wrap in xvfb-run. On a
-  // desktop session or Windows/macOS, launch Electron directly.
-  if (process.env.DISPLAY) {
+  // ALWAYS run Electron under a throwaway X server, even on a developer
+  // desktop. An Electron window must never appear on the user's real display
+  // during tests. The explicit opt-out exists for debugging on a throwaway
+  // machine only; CI and normal runs must not set it.
+  if (process.env.WIRE_E2E_USE_REAL_DISPLAY === '1') {
     return { cmd: ELECTRON, args: electronArgs };
   }
   return { cmd: 'xvfb-run', args: ['-a', '--', ELECTRON, ...electronArgs] };

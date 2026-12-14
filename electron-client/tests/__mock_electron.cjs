@@ -26,8 +26,12 @@ const mockElectron = {
     whenReady: promiseResolve,
     disableHardwareAcceleration: noop,
     quit: noop,
-    exit: noop,
-    relaunch: noop,
+    // Recorded process-lifecycle calls: a saved/changed/removed pin restarts
+    // the app once to discard Chromium's per-process verification cache.
+    exitCalls: [],
+    relaunchCalls: [],
+    exit: function exit(code) { this.exitCalls.push(code); },
+    relaunch: function relaunch(opts) { this.relaunchCalls.push(opts); },
     on: noop,
     once: noop,
     removeListener: noop,
@@ -93,7 +97,14 @@ const mockElectron = {
     listenerCount: () => 0,
   },
   net: {
-    request: () => {
+    // Test knobs for the certificate-pinning wiring tests:
+    //  - requests: every ClientRequestConstructorOptions passed to net.request
+    //  - autoVerify: when set, the mock plays back certificate verification
+    //    through the session's installed verify proc before answering.
+    requests: [],
+    _autoVerify: null,
+    request: (options) => {
+      mockElectron.net.requests.push(options);
       const handlers = {};
       const req = {
         on: (ev, cb) => { handlers[ev] = cb; return req; },
@@ -101,6 +112,35 @@ const mockElectron = {
         followRedirect: noop,
         end: () => {
           setImmediate(() => {
+            const auto = mockElectron.net._autoVerify;
+            let verifyResult = null;
+            if (auto && options && options.session && typeof options.session.verifyProc === 'function') {
+              options.session.verifyProc({
+                hostname: auto.hostname,
+                certificate: {
+                  data: auto.certificatePem,
+                  fingerprint: 'mock-fingerprint',
+                },
+                verificationResult: auto.verificationResult || 'OK',
+                errorCode: auto.errorCode || 0,
+              }, (result) => { verifyResult = result; });
+            }
+            const defaultRejects = !!(auto && auto.defaultRejects);
+            const rejected =
+              verifyResult === -2 ||
+              (verifyResult === -3 && defaultRejects) ||
+              (verifyResult === null && defaultRejects);
+            if (rejected) {
+              if (handlers.error) {
+                const err = new Error('certificate verification failed');
+                err.code = auto && auto.errorCodeString
+                  ? auto.errorCodeString
+                  : 'net::ERR_CERT_AUTHORITY_INVALID';
+                err.errno = -202;
+                handlers.error(err);
+              }
+              return;
+            }
             const res = {
               statusCode: 200,
               on: (ev, cb) => { if (ev === 'end') setImmediate(cb); return res; },
@@ -122,14 +162,31 @@ const mockElectron = {
     defaultSession: {
       setPermissionRequestHandler: noop,
       setPermissionCheckHandler: noop,
+      setCertificateVerifyProc: (proc) => {
+        mockElectron.session._verifyProcCalls.push({ session: 'default', proc });
+      },
+      closeAllConnections: async () => {},
       protocol: { handle: noop, handlers: new Map() },
     },
     setPermissionRequestHandler: noop,
     setPermissionCheckHandler: noop,
     fromPartition: (name) => {
+      // Real Electron returns the same Session object for the same partition.
+      const existing = mockElectron.session._fromPartitionData.sessions.get(name);
+      if (existing) return existing;
       const sess = {
         setPermissionRequestHandler: noop,
         setPermissionCheckHandler: noop,
+        setCertificateVerifyProc: (proc) => {
+          sess.verifyProc = proc;
+          mockElectron.session._verifyProcCalls.push({ session: name, proc });
+        },
+        closeAllConnections: async () => {
+          sess.closeAllConnectionsCalls = (sess.closeAllConnectionsCalls || 0) + 1;
+        },
+        clearStorageData: async () => {
+          sess.clearStorageDataCalls = (sess.clearStorageDataCalls || 0) + 1;
+        },
         protocol: {
           handle: (scheme, handler) => {
             sess.protocol.handlers.set(scheme, handler);
@@ -152,6 +209,15 @@ const mockElectron = {
       handlers: new Map(),
       readyPromises: new Map(),
       readyResolvers: new Map(),
+    },
+    /** Every setCertificateVerifyProc call: {session, proc}. */
+    _verifyProcCalls: [],
+    resetSessions() {
+      this._verifyProcCalls.length = 0;
+      this._fromPartitionData.sessions.clear();
+      this._fromPartitionData.handlers.clear();
+      this._fromPartitionData.readyPromises.clear();
+      this._fromPartitionData.readyResolvers.clear();
     },
   },
 };

@@ -256,12 +256,28 @@ allows. The admin CLI (`tls fingerprint`, `tls backup`, `tls rotate`) works
 without a database or a running server; rotation archives the old key and
 certificate and never restarts anything.
 
-Honest limits: this does **not** add certificate pinning to any client yet.
-The Electron client has no `certificate-error` handler and no
-`setCertificateVerifyProc` (10.2 adds SPKI pinning); browsers still show
-their one-time warning for a self-signed certificate. Pinning, when it
-arrives, does not replace E2EE and does not protect a client from a
-malicious server that legitimately holds the pinned key — see
+Honest limits: this does **not** add certificate pinning to any client on its
+own. The default (server-loaded) Electron client has no `certificate-error`
+handler and no `setCertificateVerifyProc` and still relies on normal CA
+validation; bundled mode (roadmap 10.2) adds SPKI pinning for self-signed
+servers on per-server sessions only. Each server origin keeps ONE stable
+session partition regardless of its pin, so re-pinning never moves or
+abandons localStorage/IndexedDB data. A supplied or changed pin is first
+probed on a throwaway non-persistent session and stored only if that probe
+sees the same key; after a first pin, a re-pin or a forget the app restarts
+once so Chromium's verification cache starts empty. That bundled-mode
+pinning is evidenced by the main-process wiring unit tests and by acceptance
+tests (real Electron under `xvfb-run -a`), not by the deterministic suites
+cited above: `electron-client/e2e/run-spki-pinning-test.js` (run on Electron
+45.4.1, 2026-12-14, 64/64 checks) covers accept/reject, the blocking
+mismatch state, probe isolation, data survival across re-pin/first-pin/
+forget, and the cache proof in both directions (old key rejected after a
+re-pin; previously rejected certificate accepted after pasting its pin).
+"Forget server" removes the pin and saved URL but keeps the origin's data in
+its stable partition; it is not a wipe. Full pinning claims belong to
+roadmap 10.4. Browsers still show their one-time warning for a self-signed
+certificate. Pinning does not replace E2EE and does not protect a client
+from a malicious server that legitimately holds the pinned key — see
 `docs/TLS_PINNING_DESIGN.md`.
 
 - `utils/tlsSetup.js` — symbol `generateSelfSignedCert`
@@ -278,6 +294,14 @@ malicious server that legitimately holds the pinned key — see
 - `tests/tls-admin-cli.test.mjs` — test `tls fingerprint --json prints both fingerprints and works without a database`
 - `tests/tls-admin-cli.test.mjs` — test `tls rotate requires --yes, archives the old key, and changes the SPKI pin`
 - `tests/tls-admin-cli.test.mjs` — test `tls backup writes a 0600 key copy and refuses to overwrite without --yes`
+- `electron-client/server-session.js` — symbol `createPinProbeSession`
+- `electron-client/main.js` — symbol `scheduleRelaunchToApplyPin`
+- `electron-client/tests/main-pinning-wiring.test.mjs` — test `bundled: a pasted pin that does not match the presented key is rejected, not saved, no restart`
+- `electron-client/tests/main-pinning-wiring.test.mjs` — test `bundled: forgetting the server removes the pin/config and restarts to flush cached decisions`
+- `electron-client/tests/server-session.test.mjs` — test `pin probe session: enforces the candidate pin on a throwaway session and is torn down`
+- `electron-client/e2e/run-spki-pinning-test.js` — test `cache: localStorage + IndexedDB markers survive the re-pin`
+- `electron-client/e2e/run-spki-pinning-test.js` — test `first pin: localStorage + IndexedDB markers survive the first pin`
+- `electron-client/e2e/run-spki-pinning-test.js` — test `forget: stored data is kept in its stable partition (not orphaned)`
 
 ## TOTP: raw-clock verification, replay-proof, encrypted at rest
 
@@ -332,8 +356,10 @@ recovery/admin reset.
 ## Electron: two servers, one install
 
 Two bundled servers use different persistent session partitions, so localStorage
-and IndexedDB are isolated. `server:forget` removes only the server config; it is
-not a wipe of either partition.
+and IndexedDB are isolated. A server's partition is derived from its origin
+only, never from its pin (`partitionNameForServer`). `server:forget` removes
+the saved server URL and its pin, then restarts once; it is not a wipe of the
+partition, and re-adding the same origin reuses the kept data.
 
 - `electron-client/server-session.js` — symbol `partitionNameForServer`
 - `electron-client/server-session.js` — symbol `configureServerSession`

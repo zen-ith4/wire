@@ -205,6 +205,42 @@
         "docs/TLS_PINNING_DESIGN.md",
         "docs/CLOCK_MODEL.md"
       ]
+    },
+    {
+      "fact": "SPKI_PIN_PREFIX",
+      "code": "electron-client/pin-decision.js",
+      "regex": "SPKI_PIN_PREFIX = '([^']+)';",
+      "docs": [
+        "docs/TLS_PINNING_DESIGN.md",
+        "electron-client/README.md"
+      ]
+    },
+    {
+      "fact": "PINS_FILE_NAME",
+      "code": "electron-client/pin-store.js",
+      "regex": "PINS_FILE_NAME = '([^']+)';",
+      "docs": [
+        "docs/TLS_PINNING_DESIGN.md",
+        "electron-client/README.md"
+      ]
+    },
+    {
+      "fact": "Electron version",
+      "code": "electron-client/package.json",
+      "regex": "\"electron\": \"\\^?([0-9.]+)\"",
+      "docs": [
+        "docs/TLS_PINNING_DESIGN.md",
+        "electron-client/README.md"
+      ]
+    },
+    {
+      "fact": "PIN_PROBE_PARTITION_PREFIX",
+      "code": "electron-client/server-session.js",
+      "regex": "PIN_PROBE_PARTITION_PREFIX = '([^']+)';",
+      "docs": [
+        "docs/TLS_PINNING_DESIGN.md",
+        "electron-client/README.md"
+      ]
     }
   ]
 }

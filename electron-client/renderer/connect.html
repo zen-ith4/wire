@@ -38,10 +38,34 @@
           autocapitalize="off"
           spellcheck="false"
         />
+        <!--
+          Optional SPKI pin (bundled client only; hidden by connect.js in the
+          server-loaded client, which has no pinning). This is a plain input,
+          never a button: there is no "accept anyway" affordance.
+        -->
+        <input
+          type="text"
+          id="pin"
+          name="pin"
+          placeholder="Server fingerprint (SPKI pin) — optional"
+          autocomplete="off"
+          autocorrect="off"
+          autocapitalize="off"
+          spellcheck="false"
+          hidden
+        />
+        <p class="field-hint" id="pin-hint" hidden>
+          The fingerprint your administrator gave you, e.g.
+          sha256/AbCd…=. Leave empty for servers with a public CA certificate.
+        </p>
         <button type="submit" class="btn btn-primary" id="connect-btn">
           <span id="connect-btn-label">Connect</span>
         </button>
       </form>
+
+      <!-- Blocking states (saved-vs-presented fingerprint, no fingerprint yet).
+           Rendered by connect.js; intentionally contains no "accept" control. -->
+      <div id="pin-block" class="pin-block" hidden></div>
 
       <div id="status-area" class="status-area"></div>
 

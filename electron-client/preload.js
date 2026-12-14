@@ -14,7 +14,22 @@ const WIRE_HOST_ARG_PREFIX = '--wire-server-endpoint=';
 const wireHostArg = (process.argv || []).find((a) => a.startsWith(WIRE_HOST_ARG_PREFIX));
 if (wireHostArg && window.location.protocol === 'wire-bundled:') {
   const serverEndpoint = wireHostArg.slice(WIRE_HOST_ARG_PREFIX.length);
-  contextBridge.exposeInMainWorld('wireHost', Object.freeze({ serverEndpoint }));
+  const e2eEnabled = (process.argv || []).includes('--wire-e2e');
+  contextBridge.exposeInMainWorld(
+    'wireHost',
+    Object.freeze({
+      serverEndpoint,
+      // E2E-only network diagnostic (roadmap 10.2 live suite). Never exposed
+      // in a packaged build: main only passes --wire-e2e when WIRE_E2E=1 and
+      // the app is unpackaged, and the IPC handler re-checks both.
+      ...(e2eEnabled
+        ? {
+            e2eProbeUrl: (url, serverOrigin) =>
+              ipcRenderer.invoke('e2e:probe-url', url, serverOrigin),
+          }
+        : {}),
+    })
+  );
 }
 
 // Only expose the connect-screen API when we're actually on the local
@@ -23,11 +38,23 @@ if (wireHostArg && window.location.protocol === 'wire-bundled:') {
 // main.js's per-window preload wiring — but this is a defense-in-depth
 // check), the remote page gets no privileged API at all.
 if (window.location.protocol === 'file:') {
-contextBridge.exposeInMainWorld('wireClient', {
+const e2eEnabled = (process.argv || []).includes('--wire-e2e');
+contextBridge.exposeInMainWorld('wireClient', Object.freeze({
 getSavedServer: () => ipcRenderer.invoke('server:get-saved'),
+getClientMode: () => ipcRenderer.invoke('server:client-mode'),
 forgetServer: () => ipcRenderer.invoke('server:forget'),
-connect: (address) => ipcRenderer.invoke('server:connect', address),
-});
+connect: (address, fingerprint) => ipcRenderer.invoke('server:connect', address, fingerprint),
+// E2E-only network diagnostic (roadmap 10.2 live suite). The main process
+// re-checks WIRE_E2E + bundled mode + the caller being the local connect
+// screen; the bridge is only exposed when main passed --wire-e2e, which never
+// happens in a packaged build.
+...(e2eEnabled
+  ? {
+      e2eProbeUrl: (url, serverOrigin) =>
+        ipcRenderer.invoke('e2e:probe-url', url, serverOrigin),
+    }
+  : {}),
+}));
 } else {
 // The remote Wire server's own pages (loaded via loadURL in main.js).
 // A narrow, origin-scoped API used only to cache the E2EE identity's

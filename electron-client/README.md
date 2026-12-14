@@ -45,6 +45,61 @@ will show the connect screen, and you enter your dev server's address
 (e.g. `http://localhost:3000` if you're running the backend locally,
 or `http://192.168.1.x:3000` for a LAN box).
 
+## Bundled mode and certificate pinning (roadmap 10.2)
+
+By default the app is a thin wrapper: it loads the web client from the
+server and relies on normal CA validation (no pinning, no
+`certificate-error` override). Started with `--wire-bundled-client`, the app
+instead serves its own packaged client (`wire-bundled://app`) and talks to
+exactly one server origin over a dedicated per-server session. Bundled mode
+is the only mode that supports self-signed servers, and it does so with
+SPKI pinning:
+
+- The admin prints the server fingerprint with
+  `npm run admin -- tls fingerprint` (value form `sha256/...`).
+- The connect screen field **"Server fingerprint (SPKI pin, from the
+  admin)"** is optional. When supplied it is saved (only if it matches the
+  key the server actually presents) and the app connects.
+- The pin accepts the key even when the certificate is expired,
+  not-yet-valid or not valid for the hostname; a **different** key is
+  refused outright, with no CA fallback and no "continue anyway" button.
+- A changed key shows the blocking state "Server identity changed — do not
+  enter your password" with the saved and presented fingerprints. The only
+  way forward is pasting the new fingerprint from the admin.
+- Pins live in `<userData>/pins.json` (`sha256/<44 base64>` per normalized
+  origin; atomic writes; corrupt file means no pins); they are public data,
+  not secrets. Forgetting a saved server also deletes its pin.
+- Every server-facing request in bundled mode goes through the pinned
+  session: window `fetch`/XHR, socket.io over `wss`, media/voice and the
+  main-process reachability/version probes. A different host on the same
+  session still gets Chromium's normal verification.
+- Design and evidence: `docs/TLS_PINNING_DESIGN.md`,
+  `electron-client/pin-decision.js`, `electron-client/pin-store.js`,
+  `electron-client/server-session.js`.
+
+## Testing
+
+```bash
+cd electron-client
+npm test                  # unit tests (node --test), no Electron GUI
+npm run test:e2e          # full real-Electron E2E suite (forced xvfb)
+npm run test:e2e:pinning  # SPKI-pinning acceptance suite (forced xvfb)
+```
+
+`npm run test:e2e` and `npm run test:e2e:pinning` always run Electron under
+`xvfb-run -a`; they never open a window on the real display (the only opt-out
+is `WIRE_E2E_USE_REAL_DISPLAY=1`, which must not be used). For the full suite
+including the safeStorage/keyring checks, use the throwaway-keyring wrapper
+(`e2e/run-with-keyring.sh 1`) — without a keyring the identity/keyring
+sessions fail by design.
+
+The pinning acceptance suite runs a matrix of generated certificates (same
+key for valid/expired/not-yet-valid/wrong-IP, a different key for mismatch)
+against local HTTPS + socket.io servers and asserts observable outcomes (HTTP
+`200`, socket.io namespace open over `wss`, blocking connect-screen states,
+default-mode certificate error, re-pin/cache proof). Last run: 2026-12-14 on
+Electron 45.4.1, 43/43 checks passed.
+
 ## Building
 
 ```bash

@@ -256,11 +256,18 @@ allows. The admin CLI (`tls fingerprint`, `tls backup`, `tls rotate`) works
 without a database or a running server; rotation archives the old key and
 certificate and never restarts anything.
 
-Honest limits: this does **not** add certificate pinning to any client yet.
-The Electron client has no `certificate-error` handler and no
-`setCertificateVerifyProc` (10.2 adds SPKI pinning); browsers still show
-their one-time warning for a self-signed certificate. Pinning, when it
-arrives, does not replace E2EE and does not protect a client from a
+Honest limits: this does **not** add certificate pinning to any client on its
+own. The default (server-loaded) Electron client has no `certificate-error`
+handler and no `setCertificateVerifyProc` and still relies on normal CA
+validation; bundled mode (roadmap 10.2) adds SPKI pinning for self-signed
+servers on per-server sessions only. That bundled-mode pinning is evidenced
+by acceptance tests, not by the deterministic suites cited above:
+`electron-client/e2e/run-spki-pinning-test.js` (run on Electron 45.4.1,
+2026-12-14) covers accept/reject, the blocking mismatch state and the
+re-pin/cache proof; `electron-client/tests/main-pinning-wiring.test.mjs`
+covers the main-process wiring. Full pinning claims belong to roadmap 10.4.
+Browsers still show their one-time warning for a self-signed certificate.
+Pinning does not replace E2EE and does not protect a client from a
 malicious server that legitimately holds the pinned key — see
 `docs/TLS_PINNING_DESIGN.md`.
 

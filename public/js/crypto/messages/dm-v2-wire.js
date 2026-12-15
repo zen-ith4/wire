@@ -18,6 +18,7 @@ import { getCurrentIdentity } from '../identity-service.js';
 import { bytesToBase64, base64ToBytes } from '../keys/peer-trust.js';
 import {
     DM_V2_VERSION,
+    DM_V3_VERSION,
     DM_V2_IV_LENGTH,
     deriveDmV2Key,
     senderKeyFingerprint,
@@ -25,7 +26,14 @@ import {
     decryptDmV2,
     encryptDmAttachmentV2,
     decryptDmAttachmentV2,
-    validateDmV2Envelope
+    encryptDmV3,
+    encryptDmAttachmentV3,
+    decryptDmV3,
+    decryptDmAttachmentV3,
+    validateDmV2Envelope,
+    validateDmV3Envelope,
+    isDmV3KnownScheme,
+    DmV3Error
 } from './dm-v2.js';
 
 /* =========================================================
@@ -50,6 +58,17 @@ export const DM_V2_REPLAY_PER_CONV_MAX = 2000;
  * conversation's entries are dropped wholesale.
  */
 export const DM_V2_REPLAY_MAX_CONVERSATIONS = 50;
+
+/**
+ * Roadmap 12.1: revision store bounds, mirroring the replay store. One entry
+ * is `{"text|<senderFpB64>|<msgIdHex>":revision}` — a few dozen bytes of
+ * JSON; 2000 per conversation is ~100-200 KB against the ~5 MB origin
+ * budget, and FIFO eviction keeps an attacker-controlled message count
+ * from growing the store without bound (a rolled-back row older than the
+ * window is accepted again — see docs/DM_ENVELOPE_V3.md).
+ */
+export const DM_V3_REVISION_PER_CONV_MAX = 2000;
+export const DM_V3_REVISION_MAX_CONVERSATIONS = 50;
 
 /**
  * The server rejects DM `content` above this many characters
@@ -80,6 +99,8 @@ export function assertDmV2ContentFits(contentChars) {
 // v2 = keyed by the AAD-bound iv. The old `wire.dm.v2.replay` key holds
 // msgId -> row entries and must never be misread as iv -> row entries.
 const REPLAY_STORAGE_KEY = 'wire.dm.v2.replay.v2';
+// v3 revisions: kind|senderFp|msgIdHex -> highest accepted revision.
+const REVISION_STORAGE_KEY = 'wire.dm.v3.revisions.v1';
 
 /* =========================================================
  * Errors
@@ -262,6 +283,95 @@ export function classifyDmV2Iv(peerId, iv, rowId) {
 }
 
 /* =========================================================
+ * v3 revision store (roadmap 12.1)
+ *
+ * Device-local high-water marks per (conversation, kind, senderFp, msgId),
+ * same keying/bounds/tolerance as the IV replay store above. Kind is part
+ * of the key: a caption and its metadata share one msgId, so without it
+ * the second envelope of the same message would look like an
+ * equal-revision fork. Corrupt storage reads as empty and never throws.
+ * ========================================================= */
+
+function msgIdHex(msgIdBytes) {
+    let hex = '';
+    for (const byte of msgIdBytes) hex += byte.toString(16).padStart(2, '0');
+    return hex;
+}
+
+function revisionEntryKey(kind, senderFpB64, msgIdBytes) {
+    return `${kind}|${senderFpB64}|${msgIdHex(msgIdBytes)}`;
+}
+
+function readRevisionStore() {
+    try {
+        const raw = localStorage.getItem(REVISION_STORAGE_KEY);
+        const obj = raw ? JSON.parse(raw) : {};
+        return obj && typeof obj === 'object' && !Array.isArray(obj) ? obj : {};
+    } catch {
+        return {};
+    }
+}
+
+function revisionScopeEntries(store, scope) {
+    const entries = store[scope];
+    return entries && typeof entries === 'object' && !Array.isArray(entries) ? entries : null;
+}
+
+/**
+ * Accept-or-throw for one opened v3 payload. `sameRowReopen` is the replay
+ * verdict for this open ('same-row' when the IV was already recorded for
+ * this very row): an equal revision is accepted only then, so a page
+ * reload re-reading the same row never flags itself, while an equal
+ * revision under a fresh IV (a fork) or any lower revision is stale.
+ * Records nothing; call recordDmV3Revision after every check has passed.
+ */
+export function checkDmV3Revision(peerId, kind, senderFpB64, msgIdBytes, revision, sameRowReopen) {
+    const store = readRevisionStore();
+    const entries = revisionScopeEntries(store, scopeKey(peerId));
+    const raw = entries ? entries[revisionEntryKey(kind, senderFpB64, msgIdBytes)] : undefined;
+    const stored = Number.isInteger(raw) && raw >= 0 ? raw : undefined;
+    if (stored === undefined) return;
+    if (revision > stored) return;
+    if (revision === stored && sameRowReopen) return;
+    const err = new Error('Stale v3 revision: this device has already seen a newer revision of this message.');
+    err.code = 'DM_V3_STALE_REVISION';
+    throw err;
+}
+
+/** Record a successfully opened revision. FIFO eviction mirrors the replay store. */
+export function recordDmV3Revision(peerId, kind, senderFpB64, msgIdBytes, revision) {
+    const store = readRevisionStore();
+    const k = scopeKey(peerId);
+    let entries = revisionScopeEntries(store, k);
+    if (!entries) {
+        entries = {};
+        store[k] = entries;
+    }
+    const key = revisionEntryKey(kind, senderFpB64, msgIdBytes);
+    delete entries[key];
+    entries[key] = revision;
+
+    const names = Object.keys(entries);
+    while (names.length > DM_V3_REVISION_PER_CONV_MAX) {
+        delete entries[names.shift()];
+    }
+    const scopes = Object.keys(store);
+    while (scopes.length > DM_V3_REVISION_MAX_CONVERSATIONS) {
+        const oldest = scopes.shift();
+        if (oldest !== k) delete store[oldest];
+        else break;
+    }
+    writeJsonStore(REVISION_STORAGE_KEY, store);
+}
+
+function v3MsgIdEqual(a, b) {
+    if (!a || !b || a.length !== b.length) return false;
+    let diff = 0;
+    for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
+    return diff === 0;
+}
+
+/* =========================================================
  * Peer keys, through the gate
  *
  * Every key below comes from keys/peer-key-gate.js and none is fetched here. It is
@@ -433,9 +543,158 @@ export async function buildDmV2AttachmentMetaContent({ plaintext, senderId, reci
     return { envelope, msgId, content, contentChars: content.length };
 }
 
+/**
+ * Encrypt one DM text message as a v3 envelope (roadmap 12.1). Mirrors
+ * buildDmV2Content through the peer gate, but no production send path
+ * calls this yet (12.2 switches senders; a static test pins that).
+ *
+ * @returns {Promise<{envelope: object, msgIdBytes: Uint8Array, revision: number, content: string, contentChars: number}>}
+ */
+export async function buildDmV3Content({ plaintext, senderId, recipientId, replyToId = 0, msgIdBytes = null, revision = 0 } = {}) {
+    const identity = getCurrentIdentity();
+    if (!identity || !identity.privateKey) {
+        throw new Error('Identity is not unlocked');
+    }
+
+    const senderFp = await senderKeyFingerprint(base64ToBytes(identity.publicKey));
+    const peerPublicKey = await peerKeyToEncryptTo(recipientId);
+    const key = await deriveDmV2Key(senderId, recipientId, identity.privateKey, peerPublicKey);
+
+    const { envelope, msgIdBytes: mintedMsgId, revision: usedRevision } = await encryptDmV3({
+        plaintext,
+        fromUserId: senderId,
+        toUserId: recipientId,
+        senderKeyFp: senderFp,
+        key,
+        replyToId,
+        msgIdBytes,
+        revision
+    });
+
+    const content = JSON.stringify(envelope);
+    assertDmV2ContentFits(content.length);
+
+    return { envelope, msgIdBytes: mintedMsgId, revision: usedRevision, content, contentChars: content.length };
+}
+
+/**
+ * Encrypt one attachment-meta JSON string as a v3 envelope. Same gate and
+ * derivation as buildDmV2AttachmentMetaContent; not called by production
+ * send paths in 12.1.
+ */
+export async function buildDmV3AttachmentMetaContent({ plaintext, senderId, recipientId, replyToId = 0, msgIdBytes = null, revision = 0 } = {}) {
+    const identity = getCurrentIdentity();
+    if (!identity || !identity.privateKey) {
+        throw new Error('Identity is not unlocked');
+    }
+
+    const senderFp = await senderKeyFingerprint(base64ToBytes(identity.publicKey));
+    const peerPublicKey = await peerKeyToEncryptTo(recipientId);
+    const key = await deriveDmV2Key(senderId, recipientId, identity.privateKey, peerPublicKey);
+
+    const { envelope, msgIdBytes: mintedMsgId, revision: usedRevision } = await encryptDmAttachmentV3({
+        plaintext,
+        fromUserId: senderId,
+        toUserId: recipientId,
+        senderKeyFp: senderFp,
+        key,
+        replyToId,
+        msgIdBytes,
+        revision
+    });
+
+    const content = JSON.stringify(envelope);
+    return { envelope, msgIdBytes: mintedMsgId, revision: usedRevision, content, contentChars: content.length };
+}
+
 /* =========================================================
  * Receive
  * ========================================================= */
+
+/**
+ * Open a received v3 envelope. Receiver rules in docs/DM_ENVELOPE_V3.md,
+ * in order: shape, known scheme (pre-derivation), IV replay, sender-key
+ * selection, GCM open, payload parse (inside decrypt), revision rule,
+ * caption/meta msgId binding. The revision store is updated only after
+ * every check has passed.
+ */
+async function openDmV3Payload({ payload, peerId, ownUserId, replyToId = 0, rowId = null, attachment = false, expectedMsgIdBytes = null } = {}) {
+    const validated = validateDmV3Envelope(payload);
+
+    if (!isDmV3KnownScheme(validated.keyMaterial)) {
+        throw new DmV3Error('DM_V3_UNSUPPORTED', 'Unsupported v3 key scheme');
+    }
+
+    const verdict = classifyDmV2Iv(peerId, validated.iv, rowId);
+    if (verdict === DM_V2_IV_REPLAY) {
+        const err = new Error(
+            'Dropped as a replay: this iv already arrived on a different message.'
+        );
+        err.code = 'DM_V2_REPLAY';
+        err.iv = validated.iv;
+        throw err;
+    }
+
+    const sender = await selectSenderKey(validated, peerId, ownUserId);
+
+    const peerPublicKeys = Number(validated.senderId) === Number(ownUserId)
+        ? await Promise.all((await peerKeysToDecryptWith(peerId)).map((k) => importX25519(k.publicKey)))
+        : [sender.imported];
+
+    const kind = attachment ? 'meta' : 'text';
+    let failure = null;
+
+    for (const peerPublicKey of peerPublicKeys) {
+        const key = await deriveDmV2Key(
+            validated.senderId,
+            validated.recipientId,
+            getCurrentIdentity().privateKey,
+            peerPublicKey
+        );
+
+        try {
+            const opened = attachment
+                ? await decryptDmAttachmentV3({
+                    envelope: payload,
+                    senderKeyFp: base64ToBytes(sender.fingerprint),
+                    key,
+                    replyToId
+                })
+                : await decryptDmV3({
+                    envelope: payload,
+                    senderKeyFp: base64ToBytes(sender.fingerprint),
+                    key,
+                    replyToId
+                });
+
+            checkDmV3Revision(
+                peerId, kind, validated.senderFp, opened.msgIdBytes, opened.revision, verdict === DM_V2_IV_SAME_ROW,
+            );
+
+            if (attachment && expectedMsgIdBytes && !v3MsgIdEqual(opened.msgIdBytes, expectedMsgIdBytes)) {
+                const err = new Error('Caption and attachment metadata belong to different messages.');
+                err.code = 'DM_V3_BINDING_MISMATCH';
+                throw err;
+            }
+
+            recordDmV3Revision(peerId, kind, validated.senderFp, opened.msgIdBytes, opened.revision);
+
+            return {
+                plaintext: opened.plaintext,
+                msgId: null,
+                msgIdBytes: opened.msgIdBytes,
+                revision: opened.revision,
+                replay: verdict,
+                version: DM_V3_VERSION,
+            };
+        } catch (e) {
+            if (e?.code === 'DM_V3_STALE_REVISION' || e?.code === 'DM_V3_BINDING_MISMATCH') throw e;
+            failure = e;
+        }
+    }
+
+    throw failure ?? new Error('No usable peer key for this message');
+}
 
 /**
  * Open a received v2 envelope.
@@ -451,7 +710,10 @@ export async function buildDmV2AttachmentMetaContent({ plaintext, senderId, reci
  * @param {number} [o.rowId] the stored row's id, for replay accounting
  * @returns {Promise<{plaintext: string, msgId: string, replay: string}>}
  */
-async function openDmV2Payload({ payload, peerId, ownUserId, replyToId = 0, rowId = null, attachment = false } = {}) {
+async function openDmV2Payload({ payload, peerId, ownUserId, replyToId = 0, rowId = null, attachment = false, expectedMsgIdBytes = null } = {}) {
+    if (envelopeVersion(payload) === DM_V3_VERSION) {
+        return openDmV3Payload({ payload, peerId, ownUserId, replyToId, rowId, attachment, expectedMsgIdBytes });
+    }
     const validated = validateDmV2Envelope(payload);
 
     // 1. replay check, before any key derivation. The key is the AAD-bound iv,
@@ -555,4 +817,8 @@ export function envelopeVersion(payload) {
 
 export function isDmV2Envelope(payload) {
     return envelopeVersion(payload) === DM_V2_VERSION;
+}
+
+export function isDmV3Envelope(payload) {
+    return envelopeVersion(payload) === DM_V3_VERSION;
 }

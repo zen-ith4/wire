@@ -1,18 +1,25 @@
-# Recovery Key design (roadmap 11.1 — format and crypto module only)
+# Recovery Key design (roadmap 11.1 format/module; 11.2 enrolment)
 
-Status: **11.1 implemented as a client-side crypto module plus this spec and
-tests. Nothing is wired in.** There is no server table, no endpoint, no UI,
-and no import from login/settings/app code; only tests import the module. No
-user-facing security claim is made yet (see `docs/SECURITY_CLAIMS.md` — the
-Recovery Key is deliberately absent there until a later stage wires it in).
+Status: **11.1 (format + crypto module) and 11.2 (enrolment: server table,
+authenticated status/set/replace/remove endpoints, client service, and
+Settings UI) are implemented.** Recovery login — proving the key to the
+server to regain access after a forgotten password — is **11.3 and is not
+built**: nothing here lets anyone log in with a Recovery Key yet, and no
+claim says otherwise (see `docs/SECURITY_CLAIMS.md`, "Recovery Key (11.2
+enrolment)" — three narrow claims, each with a named test).
 
-## What is NOT built yet
+## What is still NOT built (11.3 owns these)
 
-- No server storage of `recoveryAuthKey` hashes, no recovery record table
-  (that is 11.2).
-- No enrolment/recovery UI, no login integration, no password-reset flow.
+- No recovery start/verify endpoints, no recovery ticket, no
+  unauthenticated recovery limiter/guard namespace, no login-page recovery
+  UI, no password-reset flow, and no admin reset of a Recovery Key.
+- No QR code for the Recovery Key at any stage (roadmap rule 8: the only
+  QR in the product is the server-generated TOTP enrolment QR; there is no
+  client QR library). The key text is shown once, with copy and a
+  text-file download in Settings.
 - No change to existing identity wrappers, DM/group envelopes, AAD of
-  existing messages, existing HKDF labels, or any schema.
+  existing messages, or existing HKDF labels, and no schema change beyond
+  the one additive `recovery_keys` table below.
 - Container entry types 2 and 3 are **reserved only** (see below).
 
 ## Recovery Key
@@ -36,13 +43,19 @@ Recovery Key is deliberately absent there until a later stage wires it in).
   pin a swapped-groups vector that is rejected; no stronger claim is made.
 - Parsing is strict and constant-structure. Input is normalised by removing
   hyphens and whitespace and upper-casing (case-insensitive input; `I`/`L`/`O`
-  aliases are **not** mapped — they are bad characters). Three distinct
+  aliases are **not** mapped — they are bad characters). Normalisation is
+  **ASCII-only** (11.2 follow-up): only ASCII hyphen-minus/whitespace are
+  stripped and only ASCII letters are upper-cased, so a non-ASCII character
+  whose Unicode uppercase lands in the alphabet (e.g. U+017F, which
+  uppercases to `S`) is rejected with `ERR_RECOVERY_KEY_CHARACTER` instead
+  of being folded into a valid character. Three distinct
   typed errors, all raised before any server call could happen:
   - `ERR_RECOVERY_KEY_LENGTH` — normalised length is not 55 characters;
   - `ERR_RECOVERY_KEY_CHARACTER` — a character outside the Crockford alphabet;
   - `ERR_RECOVERY_KEY_CHECKSUM` — CRC mismatch or non-canonical final
     character (non-zero padding bits).
-- The QR payload (when UI exists) is exactly this text form.
+- There is no QR form of the key (rule 8 above). The enrolment flow
+  displays exactly this text form once and offers copy/download of it.
 
 ## Key derivation
 
@@ -53,8 +66,9 @@ two domain-separated infos, 32-byte outputs:
 - wrap: info `Wire-Recovery-Wrap-v1` (`RECOVERY_WRAP_INFO_LABEL`) →
   `recoveryWrapKey`, used only client-side as the AES-256-GCM container key.
 - auth: info `Wire-Recovery-Auth-v1` (`RECOVERY_AUTH_INFO_LABEL`) →
-  `recoveryAuthKey`. A later stage will send this to the server, which
-  stores only its SHA-256. Knowing the auth output reveals nothing usable
+  `recoveryAuthKey`. The enrolment service sends this (base64) to the
+  server, which stores only its SHA-256 (see Enrolment below). Knowing
+  the auth output reveals nothing usable
   as the wrap key (distinct HKDF infos; tested).
 
 ## Container (the wrapped plaintext)
@@ -103,7 +117,7 @@ AAD := encodeFields(
        )
 ```
 
-Output record (what a later table will store next to the public key):
+Output record (what the `recovery_keys` table stores next to the public key):
 `{ version: 1, iv: base64, ciphertext: base64 }`, plain JSON values.
 
 ## Wrap and unwrap
@@ -114,11 +128,16 @@ Module: `public/js/crypto/recovery-key.js`, reusing `encryptBytes` /
 `credentials.js`.
 
 - `wrapRecoveryContainer({ recoveryKeyBytes, userId, identityPublicKey,
-  identityPrivateKeyPkcs8, iv?, extraEntries? })` — first derives the public
+  identityPrivateKeyPkcs8, extraEntries? })` — first derives the public
   key from the PKCS#8 bytes and refuses if it does not equal the supplied
   identity public key (never creates an unusable record). Builds the
   container (type 1 MUST-UNDERSTAND, plus any caller entries), derives the
-  wrap key, encrypts, and returns the record.
+  wrap key, encrypts with a fresh random IV, and returns the record. The
+  production function **does not accept an `iv`** (11.2 follow-up; a passed
+  `iv` property is ignored). The deterministic-IV path exists only as the
+  clearly test-named `wrapRecoveryContainerWithDeterministicIvForTests`,
+  for known-answer vectors; a static test fails if any app file under
+  `public/js` references it.
 - `unwrapRecoveryKey({ recoveryKey, record, userId, identityPublicKey })`
   accepts the key as 32 bytes or text, and returns secret material **only**
   after all of: text/bytes parse OK, record shape OK, AES-GCM verifies
@@ -128,7 +147,10 @@ Module: `public/js/crypto/recovery-key.js`, reusing `encryptBytes` /
   X25519 private key and export the public half, as in
   `publicKeyFromPkcs8` in `public/js/crypto/credential-migration.js`).
   Returns `{ containerVersion, entries, identityPrivateKeyPkcs8 }` with no
-  partial material on any failure.
+  partial material on any failure. **Two buffers, same secret:** the type-1
+  entry's `entries[].data` and the separate `identityPrivateKeyPkcs8` are
+  two distinct copies of the same PKCS#8 bytes — callers must zero both
+  (the 11.2 enrolment service does, on every path).
 - Error taxonomy: text parsing errors are distinct (above). All unwrap
   crypto/record failures — wrong key, wrong user, wrong public key, wrong
   version, tampered IV/ciphertext/AAD fields, truncated record — collapse
@@ -148,6 +170,177 @@ callers should zero key bytes they no longer need). Nothing secret is ever
 written to logs, error messages, `localStorage`/`sessionStorage`, or
 IndexedDB by this module.
 
+## Enrolment (11.2)
+
+### Server table
+
+One additive table, created in `ensureCredentialSchema`
+(`database/credentialSchema.js`, the same home as the migration-ticket and
+key-rotation tables, so `runMigrations` alone on an older database creates
+it before its triggers):
+
+```sql
+CREATE TABLE IF NOT EXISTS recovery_keys (
+  user_id INTEGER PRIMARY KEY,
+  version INTEGER NOT NULL CHECK (version = 1),
+  iv TEXT NOT NULL CHECK (length(iv) = 16),
+  ciphertext TEXT NOT NULL CHECK (length(ciphertext) >= 24 AND length(ciphertext) <= 1368),
+  public_key TEXT NOT NULL CHECK (length(public_key) = 44),
+  recovery_auth_hash TEXT NOT NULL CHECK (
+    length(recovery_auth_hash) = 64
+    AND recovery_auth_hash NOT GLOB '*[^0-9a-f]*'
+  ),
+  created_at TEXT NOT NULL,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+-- plus triggers (credentialSchema style):
+--   trg_recovery_keys_version_monotonic      (version never decreases)
+--   trg_recovery_keys_public_key_write_once  (bound identity key never changes)
+```
+
+`iv` is the base64 of the 12-byte IV; `ciphertext` is bounded at 1024
+decoded bytes (the service constant `RECOVERY_CIPHERTEXT_MAX_BYTES` in
+`services/recoveryKey.service.js`; the CHECK length is its base64 size) —
+a v1 container with its single 48-byte PKCS#8 entry is 77 bytes on the
+wire, so the bound leaves headroom without letting the column grow.
+`public_key` is the base64 identity public key the record is bound to.
+`recovery_auth_hash` is the lowercase hex SHA-256 of the raw 32-byte
+`recoveryAuthKey` — the codebase hash style (cf. `hashRecoveryCode` in
+`services/totp.service.js`). `created_at` is written from the effective
+clock (`effectiveSqlTimestamp` in `utils/clock.js`). **There is no secret
+column**: the server never stores the Recovery Key or either derived key.
+
+### Endpoints (all authenticated, all behind `recoveryKeySettingsRateLimiter`)
+
+`recoveryKeySettingsRateLimiter` (`middleware/rateLimiter.js`) is a new
+limiter in its own counter namespace: 10 requests per 10 minutes per user
+(`userOrIpKey`), applied to all three routes after `authenticate` in
+`routes/me.routes.js`. A restricted password-change token never reaches
+these handlers (`authenticate` rejects non-session token types).
+
+| Route | Success | Errors |
+|---|---|---|
+| `GET /api/me/recovery-key` | `200 {enabled, createdAt, version}` — and nothing else (`createdAt`/`version` are `null` when disabled) | `401` unauthenticated |
+| `PUT /api/me/recovery-key` | `200 {success:true, enabled:true, createdAt, version}` | shape/auth/validation below |
+| `DELETE /api/me/recovery-key` | `200 {success:true, enabled:false}` (idempotent after proof) | shape/auth below |
+
+PUT body: `{current_auth_key, code?, recovery_auth_key, record:{version,
+iv, ciphertext}, identity_public_key}`. `recovery_auth_key` must be strict
+canonical base64 of exactly 32 bytes; `record.version` must be 1, `iv`
+strict base64 of 12 bytes, `ciphertext` strict canonical base64 decoding
+to 17..1024 bytes; `identity_public_key` strict base64 of 32 bytes equal
+(constant-time) to the stored `identity_keys.public_key`. Malformed
+payloads are `400` with code `invalid_request`; a malformed
+`current_auth_key` is `400` "Current password is required"; a raw
+`current_password` field is `400 raw_password_rejected`. On success the
+hash and record are written in **one transaction** (single upsert), so a
+replace atomically invalidates the previous Recovery Key's auth hash.
+
+Account-shape gate for PUT/DELETE (the only reachable states are
+`(auth_scheme, identity version)` pairs):
+
+| Shape | Result |
+|---|---|
+| `(1, none)` and `(1, v1)` | `409 migrate_first` — log in again to upgrade |
+| `(2, none)` | `409 no_identity` |
+| `(2, v1)` (unreachable by construction) | `409 identity_v1`, refused defensively |
+| `(2, v2)` | proceeds |
+| `must_change_password = 1` (any shape) | `403 password_change_required` |
+
+### Password/2FA proof, guard and limiter reuse
+
+PUT/DELETE follow the disable-2FA convention exactly
+(`verifyPasswordForTotp` + `verifyTotpOrRecovery` in
+`services/settings.service.js` / `services/totp.service.js`):
+
+- `current_auth_key` is bcrypt-verified like `changePassword`
+  (`401` on mismatch). A wrong password does **not** count on the guard —
+  that is the disable-2FA semantics (the guard counts code failures;
+  password guessing is bounded by bcrypt and the new limiter).
+- When `totp_enabled`, `code` (TOTP **or** a TOTP recovery code) is
+  verified through **`verifyTotpOrRecovery` unchanged**, so failures
+  count on the shared `totp_login_guard` row: missing/wrong codes count,
+  5 failures in 15 minutes lock with `429`, a success clears the guard,
+  replayed steps are refused, and a recovery code used here is consumed.
+  The sharing is intentional and identical to disable/regenerate:
+  hammering this endpoint locks login 2FA too, and vice versa.
+  `SECRET_UNREADABLE` maps to the same `503` text as TOTP settings.
+- Email-2FA-only accounts have no single-request code convention to reuse
+  (disable-E-mail-2FA is password-only), so they take the password-only
+  branch. Only `totp_enabled` accounts present a code.
+
+Audit findings (what exists, what was reused, what was not):
+`recordAdminAction` (`services/adminAudit.service.js`) writes the
+**admin** audit trail (`admin_audit_log`, readable only behind
+`adminOnly`), strips secret-looking detail keys, and must run inside the
+change's transaction. It has one non-admin precedent
+(`invite_register` with `adminId: null` from registration, which presents
+as a server/CLI action in the admin list). 11.2 writes **no** audit row
+for enrol/replace/remove: recording a user's own action there would
+mislabel the actor (the caller is not an admin, and a `null` admin reads
+as a CLI action). No other user-level audit log exists (TOTP
+enable/disable and password change write none either; the closest
+neighbour, `identity_key_rotations`, logs rotations only). Options saved
+for 11.3, where a successful recovery must be audited: (a) a new
+user security-events table (a schema change beyond 11.2's one table),
+(b) `recordAdminAction` with `adminId: null` and an action/target-type
+that makes the actor explicit despite the admin-trail presentation, or
+(c) extending `admin_audit_log` with actor columns (also a schema change).
+
+### Lifecycle
+
+- **Identity rotation deletes the record in the same transaction**
+  (`rotateIdentityKey` in `controllers/me.controller.js`): the UPDATE of
+  `identity_keys`, the `identity_key_rotations` INSERT and the
+  `recovery_keys` DELETE commit or roll back together (pinned by a
+  trigger-injected failure test).
+- **Password change leaves the record valid**: the AAD binds user id +
+  identity public key, and the auth hash is over the Recovery Key — neither
+  depends on the password (see `changeCredentialsV2` in
+  `services/user.service.js`, untouched).
+- **Account deletion cascades** via the FK `ON DELETE CASCADE`.
+
+### What the server stores and never receives
+
+Stored: the wrapped record (version/iv/ciphertext), the bound identity
+public key, `SHA-256(recoveryAuthKey)`, `created_at`. Never received (and
+never logged — a test captures server logs around a full enrolment):
+the Recovery Key text or bytes, and the HKDF wrap key. Only
+`recovery_auth_key` (base64 of the 32-byte auth output) and the wrapped
+record travel in the PUT body, pinned by a real-browser network-capture
+test that records every fetch URL/body during set-up and searches for
+the key and wrap key in base64, base64url and hex forms.
+
+### Client service and UI
+
+`public/js/crypto/recovery-service.js` is the **only** app importer of
+`recovery-key.js` (static tests pin the single importer and that no app
+code references the deterministic-IV test export). Set-up/replace:
+derive `current_auth_key` from the typed password; fetch the server
+identity record and unwrap it with the password to raw PKCS#8 (the
+`prepareCredentialChange` pattern), requiring wrapper v2; derive the
+public key from the PKCS#8 (`publicKeyBytesFromPkcs8`) and require it to
+match the server record; generate the key, `wrapRecoveryContainer`, then
+**round-trip self-check** (`unwrapRecoveryKey` must return the identical
+PKCS#8) before the key is shown or sent. The Settings UI then shows the
+key once (copy + text download, no QR), requires retyping 3 randomly
+chosen groups correctly, and only then PUTs. All service-owned buffers —
+including **both** unwrap return copies — are zeroed best-effort; key
+material never touches storage or logs, and the displayed key is cleared
+from the page on save/cancel/close.
+
+Settings → Security shows `Recovery Key: not set` or
+`Recovery Key: set on <date>`, with Set up/Replace/Remove behind a
+password (+2FA code when enabled) panel, and a one-line reason with the
+buttons disabled when enrolment is impossible (scheme 1, v1 wrapper, no
+identity yet; a forced password change is refused by the server with
+`password_change_required`). The first-identity offer appears once after
+the first identity creation (hooked in `initializeIdentity` in
+`public/js/core/auth.js`, fire-and-forget after `onSuccess` so it can
+never block login; also set when a migration creates the first identity),
+is skippable, and is remembered per user+server in localStorage
+(`wire.recovery-key.offer-dismissed.v1`, no secret material).
+
 ## Tests
 
 `tests/recovery-key.test.mjs` with literal vectors in
@@ -156,6 +349,20 @@ test (Node `crypto`: `hkdfSync`, `createCipheriv`, plus spec-level
 reimplementations of the CRC, base32, container and AAD framings) must
 reproduce the fixture bytes from the spec alone, and the module must match
 the fixture. Negative matrix, container rules, two-generates-differ, and
-1000-wrap IV-uniqueness sanity are covered there, plus a static test that
-no file under `public/js` imports the module (keeps "not wired" honest
-until 11.2).
+1000-wrap IV-uniqueness sanity are covered there, plus static tests that
+`recovery-service.js` is the only app importer of the module and that no
+app code imports the deterministic-IV test export.
+
+11.2 adds: `tests/recovery-service.test.mjs` (mocked fetch/identity:
+happy path and exact PUT shape, pubkey-mismatch abort, corrupted-record
+self-check refusal, wrong-password and `migrate_first` failures, retype
+groups, buffer zeroing, storage scan), `tests/recovery-key-server.test.mjs`
+(real server: status shape, replace-invalidates-hash, DELETE, all four
+account shapes + forced-change/restricted token, wrong password,
+TOTP happy path, guard counting to `429 LOCKED`, strict validation
+matrix incl. the 1024-byte bound, password-change-keeps-record,
+rotation-deletes + rollback injection, cascade, limiter, secret-free
+logs), and `tests/recovery-key-ui-browser.test.mjs` (real Chromium:
+first-identity offer once + skip, Settings set-up with typo-blocking
+retype, reload status-only, replace/remove, the 2FA variant, storage
+scan after the flow, and the full network capture).

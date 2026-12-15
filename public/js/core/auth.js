@@ -628,6 +628,12 @@ export async function initializeIdentity(
         )
       : identity;
 
+  // Roadmap 11.2: if no identity existed before a successful migration,
+  // the migration just created the first one. The Recovery Key offer
+  // (below, after onSuccess) keys off first-ever creation only.
+  let firstIdentityCreated =
+    migrated && !identity.exists;
+
   let result;
 
   if (!identityNow.exists) {
@@ -639,6 +645,8 @@ export async function initializeIdentity(
       password,
       token
     );
+
+    firstIdentityCreated = true;
 
     console.log(
       '[Identity] Identity created successfully'
@@ -675,6 +683,29 @@ export async function initializeIdentity(
     typeof onSuccess === 'function'
   ) {
     await onSuccess();
+  }
+
+  // Roadmap 11.2: after the FIRST identity creation, offer Recovery Key
+  // setup once. Fire-and-forget, after onSuccess has mounted the app:
+  // the offer must never block or fail login/onboarding, and a retry
+  // that lands on the restore branch does not re-offer.
+  if (firstIdentityCreated) {
+    void (async () => {
+      try {
+        const {
+          offerRecoveryKeySetup
+        } = await import(
+          '../settings/settings-security.js'
+        );
+
+        await offerRecoveryKeySetup();
+      } catch (error) {
+        console.warn(
+          '[Identity] Recovery Key offer failed:',
+          error?.message || error
+        );
+      }
+    })();
   }
 }
 
@@ -2068,8 +2099,11 @@ async function renderAuthCard(
                 <p class="hint auth-email-hint">
                   This server has email turned off, so an address is
                   optional. Without one there is no email-based password
-                  recovery, and an admin password reset cannot restore
-                  your encrypted keys or message history.
+                  recovery. An administrator cannot reset your password
+                  or restore your encrypted keys and message history.
+                  After you sign up, set up a Recovery Key in Settings
+                  (Security) — it is shown once, and without it there is
+                  no way back in if you forget your password.
                 </p>
               `
           }

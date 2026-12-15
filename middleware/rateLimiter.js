@@ -649,6 +649,24 @@ const totpSettingsRateLimiter =
     message: 'Too many two-factor authentication attempts, please try again later'
   });
 
+// Recovery Key enrolment endpoints (roadmap 11.2: GET/PUT/DELETE
+// /api/me/recovery-key). Authenticated, and PUT/DELETE additionally
+// re-prove the password (+ TOTP code when enabled), so this is not an
+// unauthenticated surface — it bounds per-user password/code guessing
+// and accidental hammering, like totpSettingsRateLimiter above. It is a
+// SEPARATE limiter (own counter namespace) so recovery-key attempts do
+// not consume the TOTP-settings budget. Code-failure lockout is separate:
+// PUT/DELETE reuse the shared account guard via
+// services/totp.service.js:verifyTotpOrRecovery, exactly like
+// disable/regenerate 2FA.
+const recoveryKeySettingsRateLimiter =
+  createRateLimiter({
+    windowMs: 10 * 60 * 1000,
+    max: 10,
+    keyFn: req => `recovery-key-settings:${userOrIpKey(req)}`,
+    message: 'Too many requests, please try again later'
+  });
+
 // Replacing an identity key pair is rare and security-critical.
 const identityRotateRateLimiter =
   createRateLimiter({
@@ -681,6 +699,7 @@ module.exports = {
   authConfigRateLimiter,
   migrateCredentialsRateLimiter,
   totpSettingsRateLimiter,
+  recoveryKeySettingsRateLimiter,
   loginRateLimiter,
   registerRateLimiter,
   verifyEmailRateLimiter,

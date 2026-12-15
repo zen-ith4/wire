@@ -30,6 +30,18 @@ import {
 
 import { registerActions } from '../ui/actions.js';
 
+import {
+  fetchRecoveryKeyStatus,
+  beginRecoveryEnrolment,
+  submitRecoveryKeyEnrolment,
+  removeRecoveryKey,
+  disposeRecoveryEnrolment,
+  pickRecoveryKeyCheckGroups,
+  verifyRecoveryKeyCheckGroups,
+  isRecoveryOfferDismissed,
+  dismissRecoveryOffer,
+} from '../crypto/recovery-service.js';
+
 
 // ============================================================
 // Password
@@ -951,6 +963,486 @@ function createPrivacyController() {
 
 
 // ============================================================
+// Recovery Key (roadmap 11.2)
+// ============================================================
+//
+// The enrolment flow (password -> one-time key display -> retype 3
+// groups -> save) is shared between the Settings panel and the
+// first-identity offer via createRecoveryEnrolmentFlow. All dynamic
+// text reaches the DOM via textContent/value only. The key is displayed
+// exactly once in a readonly textarea (copy/download offered) and is
+// cleared from the page on save, cancel or close;
+// disposeRecoveryEnrolment drops the service-side strings.
+
+function recoveryFlowErrorMessage(error) {
+  switch (error?.code) {
+    case 'migrate_first':
+      return 'Sign out and sign in again to upgrade this account first.';
+    case 'no_identity':
+      return 'Set up your encryption identity first.';
+    case 'identity_v1':
+    case 'identity_format':
+      return 'Your encryption identity uses an older format. Sign out and sign in again to upgrade.';
+    case 'identity_unlock_failed':
+      return 'Could not unlock your identity key with that password.';
+    case 'password_required':
+      return 'Current password is required';
+    default:
+      return error?.message || 'Recovery Key setup failed';
+  }
+}
+
+function createRecoveryEnrolmentFlow(refs) {
+  let pending = null;
+  let checkInputs = [];
+
+  function setError(message = '') {
+    if (refs.errorEl) refs.errorEl.textContent = message;
+  }
+
+  function clearKeyDisplay() {
+    if (refs.keyTextEl) refs.keyTextEl.value = '';
+    if (refs.checksEl) {
+      while (refs.checksEl.firstChild) refs.checksEl.removeChild(refs.checksEl.firstChild);
+    }
+    checkInputs = [];
+    if (pending) {
+      disposeRecoveryEnrolment(pending);
+      pending = null;
+    }
+  }
+
+  function reset() {
+    clearKeyDisplay();
+    setError('');
+    if (refs.passwordEl) refs.passwordEl.value = '';
+    if (refs.showPanelEl) refs.showPanelEl.style.display = 'none';
+    if (refs.authPanelEl) refs.authPanelEl.style.display = 'flex';
+  }
+
+  async function begin() {
+    setError('');
+    const password = refs.passwordEl?.value || '';
+    if (!password) {
+      setError('Current password is required');
+      refs.passwordEl?.focus();
+      return false;
+    }
+    const user = getCurrentUser();
+    const token = getToken();
+    if (!user?.id || !token) {
+      setError('Sign in again first.');
+      return false;
+    }
+    if (refs.beginBtnEl) refs.beginBtnEl.disabled = true;
+    try {
+      pending = await beginRecoveryEnrolment({ password, token, userId: user.id });
+      if (refs.passwordEl) refs.passwordEl.value = '';
+      refs.keyTextEl.value = pending.keyText;
+      while (refs.checksEl.firstChild) refs.checksEl.removeChild(refs.checksEl.firstChild);
+      checkInputs = [];
+      for (const sel of pickRecoveryKeyCheckGroups(pending.keyText)) {
+        const wrap = document.createElement('div');
+        const label = document.createElement('div');
+        label.className = 'settings-row-sublabel';
+        label.textContent = `Retype ${sel.label} from the key above`;
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.autocomplete = 'off';
+        input.setAttribute('aria-label', `Retype ${sel.label}`);
+        wrap.appendChild(label);
+        wrap.appendChild(input);
+        refs.checksEl.appendChild(wrap);
+        checkInputs.push({ index: sel.index, input });
+      }
+      if (refs.authPanelEl) refs.authPanelEl.style.display = 'none';
+      if (refs.showPanelEl) refs.showPanelEl.style.display = 'flex';
+      return true;
+    } catch (error) {
+      setError(recoveryFlowErrorMessage(error));
+      return false;
+    } finally {
+      if (refs.beginBtnEl) refs.beginBtnEl.disabled = false;
+    }
+  }
+
+  async function confirm() {
+    setError('');
+    if (!pending) {
+      setError('Show the Recovery Key first.');
+      return false;
+    }
+    const selections = checkInputs.map(({ index, input }) => ({ index, value: input.value }));
+    if (!verifyRecoveryKeyCheckGroups(pending.keyText, selections)) {
+      setError('Those groups do not match the Recovery Key above. Check them and try again.');
+      return false;
+    }
+    if (refs.confirmBtnEl) refs.confirmBtnEl.disabled = true;
+    try {
+      await submitRecoveryKeyEnrolment(pending, {
+        token: getToken(),
+        code: refs.codeEl?.value || '',
+      });
+      clearKeyDisplay();
+      if (refs.onSaved) await refs.onSaved();
+      return true;
+    } catch (error) {
+      setError(error?.message || 'Could not save the Recovery Key');
+      return false;
+    } finally {
+      if (refs.confirmBtnEl) refs.confirmBtnEl.disabled = false;
+    }
+  }
+
+  refs.copyBtnEl?.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(refs.keyTextEl?.value || '');
+      showToast('Recovery Key copied', 'success');
+    } catch {
+      refs.keyTextEl?.select();
+    }
+  });
+
+  refs.downloadBtnEl?.addEventListener('click', () => {
+    const blob = new Blob([refs.keyTextEl?.value || ''], { type: 'text/plain' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'wire-recovery-key.txt';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  });
+
+  refs.beginBtnEl?.addEventListener('click', () => { void begin(); });
+  refs.confirmBtnEl?.addEventListener('click', () => { void confirm(); });
+  refs.cancelBtnEl?.addEventListener('click', () => {
+    reset();
+    if (refs.onCancel) refs.onCancel();
+  });
+
+  return { begin, confirm, reset, clearKeyDisplay, setError };
+}
+
+function createRecoveryKeyController() {
+  const setupBtn = document.getElementById('recovery-key-setup-btn');
+  if (!setupBtn) return null;
+
+  const statusEl = document.getElementById('recovery-key-status');
+  const reasonEl = document.getElementById('recovery-key-reason');
+  const removeBtn = document.getElementById('recovery-key-remove-btn');
+  const panel = document.getElementById('recovery-key-panel');
+  const passwordEl = document.getElementById('recovery-key-password');
+  const codeEl = document.getElementById('recovery-key-code');
+  const authPanelEl = document.getElementById('recovery-key-auth-panel');
+  const showPanelEl = document.getElementById('recovery-key-show-panel');
+  const beginBtn = document.getElementById('recovery-key-begin');
+  const removeConfirmBtn = document.getElementById('recovery-key-remove-confirm');
+  const errorEl = document.getElementById('recovery-key-error');
+
+  let enabled = false;
+
+  // Initial hidden states are set from JS (no inline style attributes in
+  // the template — CSP static test forbids them); loadStatus()/openPanel()
+  // own them from here on.
+  if (reasonEl) reasonEl.style.display = 'none';
+  if (removeBtn) removeBtn.style.display = 'none';
+  if (codeEl) codeEl.style.display = 'none';
+  if (removeConfirmBtn) removeConfirmBtn.style.display = 'none';
+
+  function totpOn() {
+    return Boolean(document.getElementById('totp-2fa-toggle')?.classList.contains('on'));
+  }
+
+  function applyCodeVisibility() {
+    if (codeEl) codeEl.style.display = totpOn() ? '' : 'none';
+  }
+
+  function closePanel() {
+    flow.reset();
+    if (panel) panel.style.display = 'none';
+    if (passwordEl) passwordEl.value = '';
+    if (codeEl) codeEl.value = '';
+  }
+
+  const flow = createRecoveryEnrolmentFlow({
+    passwordEl,
+    codeEl,
+    errorEl,
+    authPanelEl,
+    showPanelEl,
+    keyTextEl: document.getElementById('recovery-key-text'),
+    checksEl: document.getElementById('recovery-key-checks'),
+    copyBtnEl: document.getElementById('recovery-key-copy'),
+    downloadBtnEl: document.getElementById('recovery-key-download'),
+    beginBtnEl: beginBtn,
+    confirmBtnEl: document.getElementById('recovery-key-confirm'),
+    cancelBtnEl: document.getElementById('recovery-key-cancel'),
+    onSaved: async () => {
+      showToast('Recovery Key saved', 'success');
+      closePanel();
+      await loadStatus();
+    },
+    onCancel: () => closePanel(),
+  });
+
+  function setError(message = '') {
+    if (errorEl) errorEl.textContent = message;
+  }
+
+  function openPanel(mode) {
+    flow.reset();
+    setError('');
+    if (passwordEl) passwordEl.value = '';
+    if (codeEl) codeEl.value = '';
+    applyCodeVisibility();
+    if (beginBtn) beginBtn.style.display = mode === 'setup' ? '' : 'none';
+    if (removeConfirmBtn) removeConfirmBtn.style.display = mode === 'remove' ? '' : 'none';
+    if (panel) panel.style.display = 'flex';
+    passwordEl?.focus();
+  }
+
+  setupBtn.addEventListener('click', () => openPanel('setup'));
+  removeBtn?.addEventListener('click', () => openPanel('remove'));
+
+  removeConfirmBtn?.addEventListener('click', async () => {
+    setError('');
+    const password = passwordEl?.value || '';
+    if (!password) {
+      setError('Current password is required');
+      passwordEl?.focus();
+      return;
+    }
+    removeConfirmBtn.disabled = true;
+    try {
+      await removeRecoveryKey({
+        password,
+        token: getToken(),
+        code: codeEl?.value || '',
+      });
+      if (passwordEl) passwordEl.value = '';
+      showToast('Recovery Key removed', 'success');
+      closePanel();
+      await loadStatus();
+    } catch (error) {
+      setError(error?.message || 'Could not remove the Recovery Key');
+    } finally {
+      removeConfirmBtn.disabled = false;
+    }
+  });
+
+  async function loadStatus() {
+    try {
+      const token = getToken();
+      if (!token) throw new Error('no token');
+      const [status, kdf, identity] = await Promise.all([
+        fetchRecoveryKeyStatus(token),
+        api('/api/me/kdf-params'),
+        api('/api/me/identity-key'),
+      ]);
+      enabled = Boolean(status.enabled);
+      if (statusEl) {
+        statusEl.textContent = enabled
+          ? `Recovery Key: set on ${String(status.createdAt || '').slice(0, 10)}`
+          : 'Recovery Key: not set';
+      }
+      let reason = '';
+      if (kdf?.scheme !== 2) {
+        reason = 'Sign out and sign in again to upgrade this account first.';
+      } else if (!identity?.exists) {
+        reason = 'Set up your encryption identity first.';
+      } else if (identity.version !== 2) {
+        reason = 'Your encryption identity uses an older format; sign out and sign in again to upgrade.';
+      }
+      if (reasonEl) {
+        reasonEl.textContent = reason;
+        reasonEl.style.display = reason ? '' : 'none';
+      }
+      setupBtn.textContent = enabled ? 'Replace Recovery Key' : 'Set up Recovery Key';
+      setupBtn.disabled = Boolean(reason);
+      if (removeBtn) {
+        removeBtn.style.display = enabled ? '' : 'none';
+        removeBtn.disabled = !enabled || Boolean(reason);
+      }
+    } catch {
+      if (statusEl) statusEl.textContent = 'Recovery Key: status unavailable';
+      setupBtn.disabled = true;
+      if (removeBtn) removeBtn.disabled = true;
+    }
+  }
+
+  void loadStatus();
+
+  return { closePanel, loadStatus };
+}
+
+// First-identity offer (roadmap 11.2): shown once after the first
+// identity creation (hooked from core/auth.js initializeIdentity),
+// skippable, and never blocking login. Dismissal is remembered per
+// user+server in localStorage (no secret material). All dynamic text
+// is set via textContent/value.
+export async function offerRecoveryKeySetup() {
+  const user = getCurrentUser();
+  const token = getToken();
+  if (!user?.id || !token) return;
+  if (isRecoveryOfferDismissed(user.id)) return;
+  if (document.getElementById('recovery-key-offer')) return;
+
+  try {
+    const [status, kdf] = await Promise.all([
+      fetchRecoveryKeyStatus(token),
+      api('/api/me/kdf-params'),
+    ]);
+    if (status.enabled) {
+      dismissRecoveryOffer(user.id);
+      return;
+    }
+    if (kdf?.scheme !== 2) return;
+  } catch {
+    return;
+  }
+
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text != null) node.textContent = text;
+    return node;
+  }
+
+  // Non-blocking by design: an in-flow banner at the top of the app's
+  // main column (pushes content down, covers nothing), never a modal
+  // overlay — the offer must not block login or any other onboarding.
+  const root = el('div', 'recovery-key-offer');
+  root.id = 'recovery-key-offer';
+  const card = root;
+
+  const intro = el('div');
+  card.appendChild(intro);
+  intro.appendChild(el('h2', null, 'Set up a Recovery Key'));
+  intro.appendChild(el('p', null,
+    'If you forget your password, a Recovery Key is the way back into your encrypted history. Accounts without an email address have no other way back in.'));
+  intro.appendChild(el('p', null,
+    'The key is shown only once. Anyone who has this key plus a copy of the server data can read everything your identity key can read, so keep it offline somewhere safe. If you lose both your password and this key, your encrypted history is lost. The server cannot recover it for you, and it does not restore history encrypted to identity keys you have rotated away.'));
+  const introActions = el('div', 'confirm-modal-actions');
+  const setupIntroBtn = el('button', 'btn btn-primary btn-sm', 'Set up Recovery Key');
+  setupIntroBtn.type = 'button';
+  setupIntroBtn.id = 'recovery-key-offer-setup';
+  const skipBtn = el('button', 'btn btn-sm', 'Not now');
+  skipBtn.type = 'button';
+  skipBtn.id = 'recovery-key-offer-skip';
+  introActions.appendChild(setupIntroBtn);
+  introActions.appendChild(skipBtn);
+  intro.appendChild(introActions);
+
+  const setupPanel = el('div', 'settings-2fa-panel-flush');
+  setupPanel.id = 'recovery-key-offer-panel';
+  card.appendChild(setupPanel);
+
+  const codeEl = el('input');
+  codeEl.type = 'text';
+  codeEl.id = 'recovery-key-offer-code';
+  codeEl.inputMode = 'numeric';
+  codeEl.autocomplete = 'one-time-code';
+  codeEl.placeholder = 'Authenticator or recovery code';
+  codeEl.style.display = 'none';
+  setupPanel.appendChild(codeEl);
+  void api('/api/settings/security').then((s) => {
+    if (s?.totp_enabled) codeEl.style.display = '';
+  }).catch(() => {});
+
+  const authPanel = el('div', 'settings-2fa-panel-flush');
+  authPanel.id = 'recovery-key-offer-auth';
+  authPanel.style.display = 'flex';
+  const passwordEl = el('input');
+  passwordEl.type = 'password';
+  passwordEl.id = 'recovery-key-offer-password';
+  passwordEl.placeholder = 'Current password';
+  passwordEl.autocomplete = 'current-password';
+  const beginBtn = el('button', 'btn btn-primary btn-sm settings-self-start', 'Continue');
+  beginBtn.type = 'button';
+  beginBtn.id = 'recovery-key-offer-begin';
+  authPanel.appendChild(passwordEl);
+  authPanel.appendChild(beginBtn);
+  setupPanel.appendChild(authPanel);
+
+  const showPanel = el('div', 'settings-2fa-panel-flush');
+  showPanel.id = 'recovery-key-offer-show';
+  showPanel.appendChild(el('div', 'settings-row-sublabel',
+    'Save this Recovery Key now. It will not be shown again. Keep it offline somewhere safe: anyone who has it plus a copy of the server data can read everything your identity key can read.'));
+  const keyTextEl = el('textarea');
+  keyTextEl.id = 'recovery-key-offer-text';
+  keyTextEl.rows = 3;
+  keyTextEl.readOnly = true;
+  showPanel.appendChild(keyTextEl);
+  const copyRow = el('div', 'settings-row-between-wide');
+  const copyBtn = el('button', 'btn btn-sm', 'Copy');
+  copyBtn.type = 'button';
+  copyBtn.id = 'recovery-key-offer-copy';
+  const downloadBtn = el('button', 'btn btn-sm', 'Download');
+  downloadBtn.type = 'button';
+  downloadBtn.id = 'recovery-key-offer-download';
+  copyRow.appendChild(copyBtn);
+  copyRow.appendChild(downloadBtn);
+  showPanel.appendChild(copyRow);
+  const checksEl = el('div');
+  checksEl.id = 'recovery-key-offer-checks';
+  showPanel.appendChild(checksEl);
+  const confirmRow = el('div', 'settings-row-between-wide');
+  const confirmBtn = el('button', 'btn btn-primary btn-sm', 'Save Recovery Key');
+  confirmBtn.type = 'button';
+  confirmBtn.id = 'recovery-key-offer-confirm';
+  const cancelBtn = el('button', 'btn btn-sm', 'Cancel');
+  cancelBtn.type = 'button';
+  cancelBtn.id = 'recovery-key-offer-cancel';
+  confirmRow.appendChild(confirmBtn);
+  confirmRow.appendChild(cancelBtn);
+  showPanel.appendChild(confirmRow);
+  setupPanel.appendChild(showPanel);
+
+  const errorEl = el('div', 'field-error');
+  errorEl.id = 'recovery-key-offer-error';
+  setupPanel.appendChild(errorEl);
+
+  const flow = createRecoveryEnrolmentFlow({
+    passwordEl,
+    codeEl,
+    errorEl,
+    authPanelEl: authPanel,
+    showPanelEl: showPanel,
+    keyTextEl,
+    checksEl,
+    copyBtnEl: copyBtn,
+    downloadBtnEl: downloadBtn,
+    beginBtnEl: beginBtn,
+    confirmBtnEl: confirmBtn,
+    cancelBtnEl: cancelBtn,
+    onSaved: async () => {
+      dismissRecoveryOffer(user.id);
+      root.remove();
+      showToast('Recovery Key saved', 'success');
+    },
+  });
+
+  skipBtn.addEventListener('click', () => {
+    dismissRecoveryOffer(user.id);
+    flow.clearKeyDisplay();
+    root.remove();
+  });
+
+  setupIntroBtn.addEventListener('click', () => {
+    intro.style.display = 'none';
+    setupPanel.style.display = 'flex';
+    passwordEl.focus();
+  });
+
+  const mainColumn = document.querySelector('.main');
+  if (mainColumn) {
+    mainColumn.insertBefore(root, mainColumn.firstChild);
+  } else {
+    document.body.appendChild(root);
+  }
+}
+
+// ============================================================
 // Public binder
 // ============================================================
 
@@ -958,6 +1450,8 @@ export function bindSecuritySettings() {
   createEmail2FAController();
 
   createTotpController();
+
+  createRecoveryKeyController();
 
   createPrivacyController();
 }

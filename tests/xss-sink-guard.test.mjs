@@ -963,6 +963,13 @@ const ALLOWLIST = [
     "kind": "href",
     "count": 1,
     "reason": "blob/media URL: recovery-codes download anchor href is a locally created object URL (heuristically attributed to manageAction, the preceding function)"
+  },
+  {
+    "file": "public/js/settings/settings-security.js",
+    "fn": "confirm",
+    "kind": "href",
+    "count": 1,
+    "reason": "blob/media URL: Recovery Key download anchor href is a locally created object URL for the one-time key text file (heuristically attributed to confirm, the preceding function)"
   }
 ];
 

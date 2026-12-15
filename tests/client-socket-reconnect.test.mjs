@@ -80,7 +80,7 @@ mock.module(jsPath('core/auth.js'), {
     },
 });
 mock.module(jsPath('core/server.js'), {
-    namedExports: { getServerEndpoint: () => serverUrl },
+    namedExports: { getServerEndpoint: () => serverUrl, resolveServerUrl: (url) => url },
 });
 mock.module(jsPath('core/api.js'), {
     namedExports: {

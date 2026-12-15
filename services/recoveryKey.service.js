@@ -1,0 +1,181 @@
+// services/recoveryKey.service.js
+//
+// Roadmap 11.2: server side of Recovery Key enrolment (the recovery_keys
+// table in database/credentialSchema.js). The server stores ONLY:
+//   - the client's wrapped record (version/iv/ciphertext, base64),
+//   - the identity public key the record is bound to, and
+//   - recovery_auth_hash = SHA-256 hex of the 32-byte recoveryAuthKey
+//     (the codebase hash style — see hashRecoveryCode in
+//     services/totp.service.js).
+// It never receives the Recovery Key itself or the wrap key derived from
+// it; nothing secret is logged anywhere in this module.
+//
+// Recovery login (start/verify, tickets) is roadmap 11.3 and deliberately
+// absent here: this service only enrols, reports status, replaces and
+// removes the record.
+
+const crypto = require('crypto');
+const { getDb } = require('../config/database');
+
+const RECOVERY_RECORD_VERSION = 1;
+const RECOVERY_AUTH_KEY_BYTES = 32;
+const RECOVERY_IV_BYTES = 12;
+const RECOVERY_PUBLIC_KEY_BYTES = 32;
+// Decoded-ciphertext bound, mirrored by the CHECK in credentialSchema.js
+// (1368 base64 chars). A v1 container with its single X25519 PKCS#8 entry
+// is 61 plaintext bytes + 16 tag bytes = 77 bytes; 1024 leaves generous
+// headroom for reserved-entry growth while keeping the column bounded.
+const RECOVERY_CIPHERTEXT_MAX_BYTES = 1024;
+const RECOVERY_CIPHERTEXT_MIN_BYTES = 17; // at least 1 plaintext byte + GCM tag
+
+const STRICT_BASE64_RE = /^[A-Za-z0-9+/]+={0,2}$/;
+
+// Strict canonical base64: correct alphabet, padding only at the end, and
+// decoding then re-encoding reproduces the input exactly (so non-canonical
+// trailing bits / missing padding / whitespace are all refused). Returns a
+// Buffer, or null when invalid or not exactly `expectedBytes` (when given).
+function strictBase64ToBuffer(value, expectedBytes) {
+  if (
+    typeof value !== 'string' ||
+    value.length === 0 ||
+    value.length % 4 !== 0 ||
+    !STRICT_BASE64_RE.test(value)
+  ) {
+    return null;
+  }
+  let buf;
+  try {
+    buf = Buffer.from(value, 'base64');
+  } catch {
+    return null;
+  }
+  if (buf.toString('base64') !== value) {
+    return null;
+  }
+  if (expectedBytes !== undefined && buf.length !== expectedBytes) {
+    return null;
+  }
+  return buf;
+}
+
+function isValidRecoveryAuthKey(value) {
+  return strictBase64ToBuffer(value, RECOVERY_AUTH_KEY_BYTES) !== null;
+}
+
+function isValidRecoveryPublicKey(value) {
+  return strictBase64ToBuffer(value, RECOVERY_PUBLIC_KEY_BYTES) !== null;
+}
+
+// Validates {version, iv, ciphertext} and returns the normalized record to
+// store, or null. The record itself is opaque to the server (it cannot
+// decrypt it); this bounds its shape only.
+function validateRecoveryRecord(record) {
+  if (!record || typeof record !== 'object' || Array.isArray(record)) {
+    return null;
+  }
+  const { version, iv, ciphertext } = record;
+  if (version !== RECOVERY_RECORD_VERSION) {
+    return null;
+  }
+  if (!strictBase64ToBuffer(iv, RECOVERY_IV_BYTES)) {
+    return null;
+  }
+  const ct = strictBase64ToBuffer(ciphertext);
+  if (
+    !ct ||
+    ct.length < RECOVERY_CIPHERTEXT_MIN_BYTES ||
+    ct.length > RECOVERY_CIPHERTEXT_MAX_BYTES
+  ) {
+    return null;
+  }
+  return { version, iv, ciphertext };
+}
+
+// SHA-256 hex of the raw 32 recoveryAuthKey bytes (codebase hash style).
+function hashRecoveryAuthKey(recoveryAuthKeyB64) {
+  const bytes = strictBase64ToBuffer(recoveryAuthKeyB64, RECOVERY_AUTH_KEY_BYTES);
+  if (!bytes) {
+    return null;
+  }
+  return crypto.createHash('sha256').update(bytes).digest('hex');
+}
+
+function getRecoveryKeyRow(userId) {
+  return getDb()
+    .prepare(
+      'SELECT user_id, version, iv, ciphertext, public_key, recovery_auth_hash, created_at FROM recovery_keys WHERE user_id = ?'
+    )
+    .get(userId);
+}
+
+// Status exposed to the account owner: enabled/createdAt/version ONLY —
+// never the record, the hash, or the public key.
+function getRecoveryKeyStatus(userId) {
+  const row = getDb()
+    .prepare('SELECT version, created_at FROM recovery_keys WHERE user_id = ?')
+    .get(userId);
+  if (!row) {
+    return { enabled: false, createdAt: null, version: null };
+  }
+  return { enabled: true, createdAt: row.created_at, version: row.version };
+}
+
+// Stores (or replaces) the record in ONE transaction. A replace overwrites
+// recovery_auth_hash in the same statement, so the previous Recovery
+// Key's auth hash stops being valid atomically with the new record.
+// `createdAt` is the effective-clock SQL timestamp (utils/clock.js).
+function upsertRecoveryKey(userId, { record, publicKey, recoveryAuthHash, createdAt }) {
+  const db = getDb();
+  const run = db.transaction(() => {
+    db.prepare(`
+      INSERT INTO recovery_keys (user_id, version, iv, ciphertext, public_key, recovery_auth_hash, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(user_id) DO UPDATE SET
+        version = excluded.version,
+        iv = excluded.iv,
+        ciphertext = excluded.ciphertext,
+        public_key = excluded.public_key,
+        recovery_auth_hash = excluded.recovery_auth_hash,
+        created_at = excluded.created_at
+    `).run(
+      userId,
+      record.version,
+      record.iv,
+      record.ciphertext,
+      publicKey,
+      recoveryAuthHash,
+      createdAt
+    );
+  });
+  run();
+  return { enabled: true, createdAt, version: record.version };
+}
+
+function deleteRecoveryKeyRow(db, userId) {
+  return db
+    .prepare('DELETE FROM recovery_keys WHERE user_id = ?')
+    .run(userId).changes;
+}
+
+function deleteRecoveryKey(userId) {
+  return deleteRecoveryKeyRow(getDb(), userId) > 0;
+}
+
+module.exports = {
+  RECOVERY_RECORD_VERSION,
+  RECOVERY_AUTH_KEY_BYTES,
+  RECOVERY_IV_BYTES,
+  RECOVERY_PUBLIC_KEY_BYTES,
+  RECOVERY_CIPHERTEXT_MAX_BYTES,
+  RECOVERY_CIPHERTEXT_MIN_BYTES,
+  strictBase64ToBuffer,
+  isValidRecoveryAuthKey,
+  isValidRecoveryPublicKey,
+  validateRecoveryRecord,
+  hashRecoveryAuthKey,
+  getRecoveryKeyRow,
+  getRecoveryKeyStatus,
+  upsertRecoveryKey,
+  deleteRecoveryKey,
+  deleteRecoveryKeyRow,
+};

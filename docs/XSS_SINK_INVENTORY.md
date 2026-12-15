@@ -27,7 +27,7 @@ Classification vocabulary:
 - `blob/media URL` — `.href`/`.src` assigned only a `URL.createObjectURL`
   blob URL or a same-origin media-token URL, never user text.
 
-Summary counts (post-fix): blob/media URL: 28, constant: 42, constant (at callers): 1, constant (bundled data): 3, constant (test-only): 4, escaped: 66, escaped (at producers): 1, escaped (blob URL): 7, escaped (via builder): 25.
+Summary counts (post-fix): blob/media URL: 29, constant: 42, constant (at callers): 1, constant (bundled data): 3, constant (test-only): 4, escaped: 66, escaped (at producers): 1, escaped (blob URL): 7, escaped (via builder): 25.
 
 Trusted-parameter re-audit (follow-up, 2026-12-12): the first classification
 pass missed sinks where a *data* value flows into a parameter a builder
@@ -357,6 +357,7 @@ a byte-identical copy (classic script, no module loader), pinned by
 |---|---|---|---|
 | showRecoveryCodes (heuristic attribution; true site is the TOTP enrollment QR assignment in createTotpController) | .src = | escaped (blob URL) | qrDataUrl is a server-generated SVG data URL (qrcode lib); assigned via property, not markup |
 | manageAction (heuristic attribution; true site is the recovery-codes download handler in createTotpController) | .href = | blob/media URL | href is a locally created object URL for the recovery-codes text download |
+| confirm (heuristic attribution; true site is the Recovery Key download handler in createRecoveryEnrolmentFlow) | .href = | blob/media URL | href is a locally created object URL for the one-time Recovery Key text download; never user/server text |
 
 ## public/js/settings/settings.js
 

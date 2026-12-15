@@ -4,13 +4,16 @@ const router = express.Router();
 const { authenticate, authenticatePasswordChange } = require('../middleware/authenticate');
 const { avatarMediaAuth } = require('../middleware/mediaAuth');
 const { asyncHandler } = require('../middleware/asyncHandler');
-const { pushTokenLimiter, identityRotateRateLimiter, identityHistoryRateLimiter } = require('../middleware/rateLimiter');
+const { pushTokenLimiter, identityRotateRateLimiter, identityHistoryRateLimiter, recoveryKeySettingsRateLimiter } = require('../middleware/rateLimiter');
 
 const {
     getIdentityKey,
     saveIdentityKey,
     rotateIdentityKey,
-    getIdentityKeyHistory
+    getIdentityKeyHistory,
+    getRecoveryKey,
+    setRecoveryKey,
+    removeRecoveryKey
 } = require('../controllers/me.controller');
 
 const {
@@ -135,6 +138,32 @@ router.get(
     authenticate,
     identityHistoryRateLimiter,
     getIdentityKeyHistory
+);
+
+// Roadmap 11.2: Recovery Key enrolment status/set/replace/remove. All
+// three sit behind the dedicated recoveryKeySettingsRateLimiter (its own
+// counter namespace) in addition to authenticate; PUT/DELETE re-prove the
+// password (+ TOTP code when enabled) in the handler. Literal segment
+// before the generic /:userId below.
+router.get(
+    '/recovery-key',
+    authenticate,
+    recoveryKeySettingsRateLimiter,
+    getRecoveryKey
+);
+
+router.put(
+    '/recovery-key',
+    authenticate,
+    recoveryKeySettingsRateLimiter,
+    asyncHandler(setRecoveryKey)
+);
+
+router.delete(
+    '/recovery-key',
+    authenticate,
+    recoveryKeySettingsRateLimiter,
+    asyncHandler(removeRecoveryKey)
 );
 
 router.post(

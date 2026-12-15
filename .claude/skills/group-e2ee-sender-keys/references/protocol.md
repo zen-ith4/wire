@@ -18,6 +18,9 @@ Used for every AAD, every HMAC input and every signed byte string. Each field is
 | Sender Key enc | `HKDF(root, salt=32 zeros, info)` -> AES-256-GCM, non-extractable | `Wire-GroupKey-enc-v2` |
 | Sender Key id | `HKDF(root, salt=32 zeros, info)` -> HMAC-SHA256 key | `Wire-GroupKey-id-v2` |
 | Message signature | ECDSA P-256 / SHA-256, raw r\|\|s (64 B), public key raw uncompressed (65 B, `0x04\|\|X\|\|Y`) | `wire-group-msg-sig/v1` |
+| Recovery wrap (11.2) | `HKDF-SHA256(RecoveryKey32, 32-zero salt, info)` -> AES-256-GCM over the WRC1 container (identity PKCS#8 entry); client-only derive | `Wire-Recovery-Wrap-v1` |
+| Recovery auth (11.2) | same HKDF, other info -> 32 B sent to server; stored only as SHA-256 hex | `Wire-Recovery-Auth-v1` |
+| Recovery AAD (11.2) | `encodeFields("Wire-Recovery-Key-v1", version=1, userId, identityPublicKeyBytes)` | `Wire-Recovery-Key-v1` |
 
 Since roadmap 12.2 every outgoing DM text, reply, edit, attachment metadata and caption is v3; v2 is still received and accepted until 12.3. All four HKDF infos for DM/group must stay pairwise distinct and none a prefix of another (`tests/dm-v2.test.mjs` — test `the four HKDF infos are distinct and none is a prefix of another`). The server never sees the password: only `authKey` is sent (bcrypt-hashed server-side). The client pins "this account uses scheme 2" per server+username so a hostile server cannot downgrade it to a raw-password login. Client policy: minimum password length 12.
 
@@ -57,6 +60,7 @@ IndexedDB `wire-group-crypto` (version 3): `sender-keys` (key `senderKeyId`; fie
 - `group_kdm_receipts(kdm_id, device_id, delivered_at, PK(kdm_id, device_id))`, FK cascade.
 - `group_devices(user_id, device_id, created_at, last_seen_at, PK(user_id, device_id))` registry (cap default 20 ids/user, grace 5, 20 new/hour past grace, 90-day TTL; env `GROUP_DEVICE_CAP`, `_NEW_PER_HOUR`, `_GRACE`, `_TTL_DAYS`).
 - `group_messages(id, group_id, sender_id, content, created_at, attachment_*, attachment_iv, is_voice_message, reply_to_id)`; `reply_to_id` has no FK so "original deleted" can render.
+- `recovery_keys(user_id PK, version CHECK=1, iv, ciphertext, public_key, recovery_auth_hash, created_at)` (11.2, in `database/credentialSchema.js`); FK cascade; deleted in the same transaction as identity rotation; one row per user; stores only SHA-256(recoveryAuthKey) + the wrapped record — never the Recovery Key or wrap key.
 
 ## REST (`routes/groups.routes.js`)
 Gated by `requireGroupProtocol` (`X-Wire-Group-Proto >= 2`, else `426 {code:"update_required", min_group_protocol}`): message list/send, `GET /limits`, group attachment upload/download, and all three KDM endpoints. Group management (create, members, rename, roles) is not gated.
@@ -65,6 +69,8 @@ Gated by `requireGroupProtocol` (`X-Wire-Group-Proto >= 2`, else `426 {code:"upd
 - `POST /api/groups/kdms/ack {ids, device_id}` scoped to `to_user_id = caller`.
 - Add member: owner/admin only; add at the group's current max epoch; if anyone was added -> `key_epoch + 1` for all; emit `group:membership-changed {type:'added', ...}`.
 - Remove/leave: owner can't be removed by an admin; last owner can't leave while others remain (succession exists); delete member, purge their KDMs (`purgeKdmsForUser`), evict their sockets from `group:<id>` (`socketsLeave`); if none remain delete group; else bump epoch and emit to remaining + removed user.
+
+Recovery enrolment (`routes/me.routes.js`, 11.2): `GET|PUT|DELETE /api/me/recovery-key` behind `authenticate` + `recoveryKeySettingsRateLimiter` (own namespace, 10/10min/user). PUT/DELETE re-prove the password and, when TOTP is enabled, a code via the shared `verifyTotpOrRecovery` guard (same lockout as disable-2FA). Enrolment is `(scheme 2, identity v2, no forced change)` only; the server stores SHA-256(recoveryAuthKey) + the wrapped record and never receives the key or wrap key. No recovery login yet (11.3).
 
 ## Sockets (content events go to `user:<id>` rooms)
 `group:new-message`, `group:message-deleted`, `group:reaction-update`, `group:membership-changed`, `group:kdm-delivered`, `group:updated`, plus ephemeral typing events in room `group:<id>`.

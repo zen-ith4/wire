@@ -584,7 +584,8 @@ states the consequence instead of hiding it: there is no email-based password
 recovery and no admin password reset at all — admins can create accounts
 (temporary password + forced change) and reset 2FA, but a lost password
 cannot be recovered by an admin, and encrypted keys/message history stay
-tied to the password until the Recovery Key stage (roadmap 11, not built). Email 2FA on such an account
+tied to the password. Recovery Key enrolment exists (roadmap 11.2, next
+section) but recovery login does not yet (roadmap 11.3). Email 2FA on such an account
 is refused with a documented message rather than silently skipped. With
 `EMAIL_ENABLED=true`, email stays required everywhere it was.
 
@@ -594,6 +595,30 @@ is refused with a documented message rather than silently skipped. With
 - `tests/credentials/invites.test.mjs` — test `email-optional: TOTP can be enrolled by an account with no email`
 - `tests/credentials/invites.test.mjs` — test `email-optional: Email 2FA is refused for an email-less account with the documented message`
 - `tests/credentials/invites.test.mjs` — test `email ON: email stays required for registration and admin-created accounts`
+
+## Recovery Key (11.2 enrolment only)
+
+Enrolment stores, per account, only the SHA-256 of the 32-byte
+`recoveryAuthKey` plus the wrapped identity record (version/iv/ciphertext)
+bound to the identity public key. The server never receives the Recovery
+Key itself or the HKDF wrap key derived from it; only `recoveryAuthKey`
+(base64) and the wrapped record travel in the enrolment request.
+Replacing the record atomically replaces the stored auth hash, so the
+previous Recovery Key's auth output no longer matches. Rotating the
+identity key deletes the recovery record in the same transaction as the
+rotation. By design, anyone holding the Recovery Key plus a copy of the
+server data can read whatever the identity key can read, and losing both
+the password and the key loses the encrypted history — the server cannot
+recover either. **Enrolment only**: there is deliberately no claim here
+that logging in with a Recovery Key works; recovery start/verify is
+roadmap 11.3 and is not built.
+
+- `services/recoveryKey.service.js` — symbol `hashRecoveryAuthKey`
+- `tests/recovery-key-ui-browser.test.mjs` — test `recovery network capture: full set-up sends neither key nor wrap key in any form`
+- `tests/recovery-key-server.test.mjs` — test `recovery server: logs contain no recovery secret material`
+- `tests/recovery-key-server.test.mjs` — test `recovery server: replace changes the stored auth hash (old key invalidated)`
+- `tests/recovery-key-server.test.mjs` — test `recovery server: identity rotation deletes the recovery record`
+- `tests/recovery-key-server.test.mjs` — test `recovery server: rotation rollback leaves identity and recovery record untouched`
 
 ## What is not protected
 

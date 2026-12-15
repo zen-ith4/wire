@@ -14,10 +14,29 @@
 import { api } from '../core/api.js';
 import { getCurrentUser } from '../core/auth.js';
 import { escapeHtml, showToast } from '../core/utils.js';
+import { ICONS } from '../icons.js';
 import { avatarHtml } from '../ui/avatar.js';
 import { AVATAR_MAX_BYTES, validateImageFile } from '../ui/image-validation.js';
 import { showConfirm } from '../ui/confirm.js';
 import { openDialog } from '../files/dialog.js';
+
+// Open settings dialogs registered for live role/membership refreshes. Each
+// client keeps its own module instance, so this is per tab/device; group.js
+// calls refreshOpenGroupSettings() after a group:membership-changed event
+// reloads that group's members (badges and own-role controls update without
+// reopening the dialog).
+const openSettingsDialogs = new Set();
+
+export function refreshOpenGroupSettings(groupId) {
+    const id = Number(groupId);
+    for (const entry of [...openSettingsDialogs]) {
+        if (!entry.panel.isConnected) {
+            openSettingsDialogs.delete(entry);
+            continue;
+        }
+        if (entry.groupId === id) entry.refresh();
+    }
+}
 
 // showConfirm() renders #confirm-modal, a plain element in the page. Group
 // settings live in a native modal <dialog> (files/dialog.js -> showModal()),
@@ -68,8 +87,6 @@ export async function openGroupSettings(groupId, {
         allUsers = [];
     }
 
-    const membership = getMembership(groupId);
-    const canManage = membership && isElevated(membership.role);
     const meId = Number(getCurrentUser()?.id);
 
     // The dialog owns this draft; the list and thread catch up from the
@@ -78,11 +95,94 @@ export async function openGroupSettings(groupId, {
     let currentAvatarPath = getGroup(groupId)?.avatar_path || '';
     let renaming = false;
     let nameDraft = '';
+    let transferTarget = null;
+    let transferDraft = '';
 
-    const { panel, close } = openDialog({ label: 'Group settings', className: 'grp-dialog' });
+    let liveEntry = null;
+    const { panel, close } = openDialog({
+        label: 'Group settings',
+        className: 'grp-dialog',
+        onClose: () => { if (liveEntry) openSettingsDialogs.delete(liveEntry); },
+    });
     panel.classList.add('grp-dialog-panel');
 
     const KNOWN_ROLES = new Set(['owner', 'admin', 'member']);
+
+    function myRole() {
+        return getMembership(groupId)?.role || '';
+    }
+
+    function canManageNow() {
+        return isElevated(myRole());
+    }
+
+    function closeMemberMenus() {
+        panel.querySelectorAll('[data-member-menu]').forEach((menu) => {
+            if (menu.hidden) return;
+            menu.hidden = true;
+            const trigger = panel.querySelector(`[data-member-actions="${Number(menu.dataset.memberMenu)}"]`);
+            if (trigger) trigger.setAttribute('aria-expanded', 'false');
+        });
+    }
+
+    // Outside click closes any open member menu. Delegated on the panel once
+    // (renderPanel replaces innerHTML, not the panel element).
+    panel.addEventListener('click', (e) => {
+        if (e.target.closest?.('[data-member-menu], [data-member-actions]')) return;
+        closeMemberMenus();
+    });
+
+    // Mirror the server's role rules (groups.controller.js): promote,
+    // demote and transfer are owner-only. Removal stays the existing
+    // visible Remove button so the role-specific overflow menu only holds
+    // actions for an owner acting on someone else's row.
+    function memberActionsFor(member) {
+        const uid = Number(member.user_id);
+        if (!Number.isInteger(uid) || uid <= 0 || uid === meId) return [];
+        if (myRole() !== 'owner') return [];
+        const targetRole = member.role;
+        const actions = [];
+        if (targetRole === 'member') {
+            actions.push({ key: 'promote', label: 'Make admin' });
+        } else if (targetRole === 'admin') {
+            actions.push({ key: 'demote', label: 'Remove admin' });
+        }
+        if (targetRole === 'member' || targetRole === 'admin') {
+            actions.push({ key: 'transfer', label: 'Transfer ownership' });
+        }
+        return actions;
+    }
+
+    // Existing canRemove semantics (groups.controller.js / group.js): owner
+    // removes anyone except self; admin removes plain members only.
+    function canRemoveMember(member) {
+        const uid = Number(member.user_id);
+        if (!Number.isInteger(uid) || uid <= 0 || uid === meId) return false;
+        const actorRole = myRole();
+        if (actorRole === 'owner') return member.role === 'member' || member.role === 'admin';
+        if (actorRole === 'admin') return member.role === 'member';
+        return false;
+    }
+
+    function transferConfirmHtml() {
+        if (!transferTarget) return '';
+        return `
+            <div class="grp-transfer-confirm" role="group" aria-labelledby="grp-transfer-title">
+                <h3 class="grp-dialog-title" id="grp-transfer-title">Transfer ownership</h3>
+                <p class="grp-transfer-help">
+                    Make <strong>${escapeHtml(transferTarget.username)}</strong> the group owner? You will become an admin.
+                    Type <strong>${escapeHtml(currentName)}</strong> to confirm.
+                </p>
+                <label class="grp-picker-label" for="grp-transfer-input">Group name</label>
+                <input type="text" id="grp-transfer-input" class="input grp-name-input" autocomplete="off" value="${escapeHtml(transferDraft)}" aria-describedby="grp-transfer-error">
+                <div class="grp-field-error" id="grp-transfer-error" role="alert" hidden>Type the group name to confirm.</div>
+                <div class="grp-rename-actions">
+                    <button type="button" class="btn btn-ghost" id="grp-transfer-cancel">Cancel</button>
+                    <button type="button" class="btn btn-danger" id="grp-transfer-confirm">Transfer ownership</button>
+                </div>
+            </div>
+        `;
+    }
 
     function renameFormHtml() {
         return `
@@ -105,6 +205,17 @@ export async function openGroupSettings(groupId, {
         const members = getMembers();
         const memberIds = new Set(members.map((m) => Number(m.user_id)));
         const addable = allUsers.filter((u) => !memberIds.has(Number(u.id)));
+        const canManage = canManageNow();
+
+        // A live role change (e.g. this owner's own transfer landed before
+        // the POST response) must not leave a stale transfer prompt open.
+        if (transferTarget) {
+            const stillMember = members.some((m) => Number(m.user_id) === Number(transferTarget.userId));
+            if (myRole() !== 'owner' || !stillMember) {
+                transferTarget = null;
+                transferDraft = '';
+            }
+        }
 
         panel.innerHTML = `
             <div class="grp-settings-header">
@@ -122,21 +233,34 @@ export async function openGroupSettings(groupId, {
                         : ''}
                 </div>
             </div>
+            ${transferTarget ? transferConfirmHtml() : ''}
             <h3 class="grp-dialog-title">Group members <span class="grp-dialog-sub">${members.length}</span></h3>
             <div class="member-list grp-member-list">
                 ${members
-                    .map((m) => `
+                    .map((m) => {
+                        const uid = Number(m.user_id);
+                        const actions = memberActionsFor(m);
+                        const menuId = `grp-member-menu-${uid}`;
+                        const removable = canRemoveMember(m);
+                        return `
                         <div class="member-row grp-member-row">
                             ${avatarHtml(m.user_id, m.username, 'conv-avatar', false, true)}
                             <div class="grp-member-main">
-                                <div class="grp-member-name">${escapeHtml(m.username)}${Number(m.user_id) === meId ? ' <span class="grp-you">you</span>' : ''}</div>
+                                <div class="grp-member-name">${escapeHtml(m.username)}${uid === meId ? ' <span class="grp-you">you</span>' : ''}</div>
                             </div>
                             <span class="grp-member-role grp-role-badge grp-role-${KNOWN_ROLES.has(m.role) ? m.role : 'other'}">${escapeHtml(m.role)}</span>
-                            ${canManage && m.role !== 'owner'
-                                ? `<button type="button" class="btn btn-ghost btn-sm grp-remove-btn" data-remove-user="${Number(m.user_id)}" aria-label="Remove ${escapeHtml(m.username)}">Remove</button>`
+                            ${actions.length ? `
+                                <button type="button" class="btn btn-ghost btn-icon grp-member-actions-btn" data-member-actions="${uid}" aria-label="More actions for ${escapeHtml(m.username)}" aria-haspopup="menu" aria-expanded="false" aria-controls="${menuId}" title="More actions">${ICONS.more}</button>
+                                <div class="grp-member-menu" id="${menuId}" role="menu" data-member-menu="${uid}" aria-label="Actions for ${escapeHtml(m.username)}" hidden>
+                                    ${actions.map((action) => `<button type="button" class="grp-member-menu-item${action.danger ? ' is-danger' : ''}" role="menuitem" data-member-action="${action.key}" data-user-id="${uid}">${action.label}</button>`).join('')}
+                                </div>`
+                            : ''}
+                            ${removable
+                                ? `<button type="button" class="btn btn-ghost btn-sm grp-remove-btn" data-remove-user="${uid}" aria-label="Remove ${escapeHtml(m.username)}">Remove</button>`
                                 : ''}
                         </div>
-                    `)
+                    `;
+                    })
                     .join('')}
             </div>
             ${canManage
@@ -289,9 +413,137 @@ export async function openGroupSettings(groupId, {
             });
         }
 
+        panel.querySelectorAll('[data-member-actions]').forEach((trigger) => {
+            const userId = Number(trigger.dataset.memberActions);
+            const menu = panel.querySelector(`[data-member-menu="${Number(userId)}"]`);
+            if (!menu) return;
+
+            trigger.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const opening = menu.hidden;
+                closeMemberMenus();
+                if (opening) {
+                    menu.hidden = false;
+                    trigger.setAttribute('aria-expanded', 'true');
+                    menu.querySelector('.grp-member-menu-item')?.focus();
+                }
+            });
+
+            menu.addEventListener('keydown', (e) => {
+                if (e.key !== 'Escape') return;
+                e.preventDefault();
+                e.stopPropagation();
+                closeMemberMenus();
+                trigger.focus();
+            });
+
+            menu.querySelectorAll('[data-member-action]').forEach((item) => {
+                item.addEventListener('click', async () => {
+                    const action = item.dataset.memberAction;
+                    closeMemberMenus();
+                    const member = getMembers().find((m) => Number(m.user_id) === userId);
+                    if (!member) return;
+
+                    if (action === 'transfer') {
+                        transferTarget = {
+                            userId: Number(member.user_id),
+                            username: String(member.username ?? ''),
+                        };
+                        transferDraft = '';
+                        renderPanel();
+                        panel.querySelector('#grp-transfer-input')?.focus();
+                        return;
+                    }
+
+                    if (action !== 'promote' && action !== 'demote') return;
+
+                    item.disabled = true;
+                    try {
+                        await api(`/api/groups/${groupId}/admins/${userId}`, {
+                            method: action === 'promote' ? 'POST' : 'DELETE',
+                        });
+                        await loadMembers(groupId);
+                        renderMemberBar();
+                        renderPanel();
+                    } catch (e) {
+                        item.disabled = false;
+                        showToast(e.message, 'error');
+                    }
+                });
+            });
+        });
+
+        const transferInput = panel.querySelector('#grp-transfer-input');
+        if (transferInput && transferTarget) {
+            const transferErr = panel.querySelector('#grp-transfer-error');
+            const transferCancel = panel.querySelector('#grp-transfer-cancel');
+            const transferConfirm = panel.querySelector('#grp-transfer-confirm');
+
+            const clearTransferError = () => {
+                if (transferInput.value.trim()) {
+                    transferErr.hidden = true;
+                    transferInput.classList.remove('has-error');
+                }
+            };
+
+            transferInput.addEventListener('input', () => {
+                transferDraft = transferInput.value;
+                clearTransferError();
+            });
+
+            transferInput.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    transferConfirm.click();
+                } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    transferTarget = null;
+                    transferDraft = '';
+                    renderPanel();
+                }
+            });
+
+            transferCancel.addEventListener('click', () => {
+                transferTarget = null;
+                transferDraft = '';
+                renderPanel();
+            });
+
+            transferConfirm.addEventListener('click', async () => {
+                const typed = transferInput.value.trim();
+                if (typed !== currentName) {
+                    transferErr.hidden = false;
+                    transferInput.classList.add('has-error');
+                    transferInput.focus();
+                    return;
+                }
+                const target = transferTarget;
+                if (!target) return;
+                transferConfirm.disabled = true;
+                transferConfirm.textContent = 'Transferring…';
+                try {
+                    await api(`/api/groups/${groupId}/transfer-ownership`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ userId: Number(target.userId) }),
+                    });
+                    transferTarget = null;
+                    transferDraft = '';
+                    showToast('Ownership transferred', 'success');
+                    await loadMembers(groupId);
+                    renderMemberBar();
+                    renderPanel();
+                } catch (e) {
+                    transferConfirm.disabled = false;
+                    transferConfirm.textContent = 'Transfer ownership';
+                    showToast(e.message, 'error');
+                }
+            });
+        }
+
         panel.querySelectorAll('[data-remove-user]').forEach((btn) => {
             btn.addEventListener('click', async () => {
-                const userId = btn.dataset.removeUser;
+                const userId = Number(btn.dataset.removeUser);
                 const confirmed = await confirmInDialog(panel, 'Remove this member from the group?', { title: 'Remove member' });
                 if (!confirmed) return;
                 try {
@@ -359,5 +611,7 @@ export async function openGroupSettings(groupId, {
         });
     }
 
+    liveEntry = { groupId: Number(groupId), panel, refresh: () => renderPanel() };
+    openSettingsDialogs.add(liveEntry);
     renderPanel();
 }

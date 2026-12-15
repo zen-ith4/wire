@@ -109,7 +109,7 @@ a byte-identical copy (classic script, no module loader), pinned by
 
 | Enclosing function | Sink | Class | Evidence |
 |---|---|---|---|
-| renderPanel | .innerHTML = | escaped | group name, avatar_path and rename input value via escapeHtml; avatar markup via groupAvatarHtml builder (escaped); usernames/roles via escapeHtml; ids Number() |
+| renderPanel | .innerHTML = | escaped | group name, avatar_path, rename/transfer input values and transfer target username via escapeHtml; avatar markup via groupAvatarHtml builder (escaped); usernames/roles and member actions via escapeHtml; ids Number(); action labels are internal constants |
 
 `public/js/chat/group-avatar.js` (`groupAvatarHtml`) has no HTML sink of its own: it returns a builder string whose class/title/data attributes and initials are all escaped and whose group id is `Number()`; callers insert it into their already-inventoried `.innerHTML` sinks.
 ## public/js/chat/group.js

@@ -37,7 +37,10 @@ import {
 import { ICONS } from '../icons.js';
 import { avatarHtml, invalidateGroupAvatar } from '../ui/avatar.js';
 import { openDialog } from '../files/dialog.js';
-import { openGroupSettings as openGroupSettingsDialog } from './group-settings.js';
+import {
+    openGroupSettings as openGroupSettingsDialog,
+    refreshOpenGroupSettings,
+} from './group-settings.js';
 import { groupAvatarHtml } from './group-avatar.js';
 import { newChatFabHtml, bindNewChatFab } from '../ui/new-chat-fab.js';
 import { isUserOnline } from './presence.js';
@@ -1453,6 +1456,17 @@ export async function handleGroupMembershipChanged(payload) {
     }
 
     if (group_id === activeGroupId) renderMemberBar();
+
+    // Keep my cached list role in step when the event changed it (e.g. I
+    // was promoted/demoted or someone transferred ownership to me), then
+    // refresh an open settings dialog with the new roster/roles/controls.
+    const mine = myMembership(group_id);
+    const listed = groupsList.find((g) => g.id === group_id);
+    if (mine && listed && listed.role !== mine.role) {
+        listed.role = mine.role;
+        if (document.getElementById('group-list')) paintGroupList();
+    }
+    refreshOpenGroupSettings(group_id);
 
     // Any membership change bumps the group's key epoch on the server
     // (add AND remove). Rotate + redistribute to the CURRENT member list

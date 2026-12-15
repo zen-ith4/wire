@@ -183,6 +183,7 @@
 }
 .grp-member-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   padding: calc(9px * var(--wire-density-scale)) calc(12px * var(--wire-density-scale));
@@ -208,6 +209,63 @@
 
 .grp-remove-btn { flex-shrink: 0; color: rgb(var(--red)); }
 .grp-remove-btn:hover { background: rgba(var(--red), .12); }
+.grp-member-actions-btn { flex-shrink: 0; color: var(--muted); }
+.grp-member-actions-btn:hover { color: var(--text); }
+.grp-member-menu {
+  flex: 0 0 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 2px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--ink2);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .22);
+}
+.grp-member-menu[hidden] { display: none; }
+.grp-member-menu-item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 10px;
+  border: none;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--text);
+  font-family: inherit;
+  font-size: calc(13px * var(--wire-font-scale));
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--ease-fast);
+}
+.grp-member-menu-item:hover,
+.grp-member-menu-item:focus-visible { background: var(--hover); outline: none; }
+.grp-member-menu-item:disabled { opacity: .6; cursor: default; }
+.grp-member-menu-item.is-danger { color: var(--error-text); }
+
+/* ---- typed-name transfer ownership confirmation ---- */
+.grp-transfer-confirm {
+  margin-bottom: calc(16px * var(--wire-density-scale));
+  padding: calc(12px * var(--wire-density-scale));
+  border: 1px solid rgba(var(--red), .35);
+  border-radius: var(--radius);
+  background: rgba(var(--red), .06);
+}
+.grp-transfer-confirm .grp-dialog-title {
+  margin: 0 0 6px;
+  font-size: calc(15px * var(--wire-font-scale));
+}
+.grp-transfer-help {
+  margin: 0 0 10px;
+  font-size: calc(12.5px * var(--wire-font-scale));
+  color: var(--muted);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.grp-transfer-help strong { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
 
 /* ---- add-member section + footer ---- */
 .grp-section { margin-bottom: calc(14px * var(--wire-density-scale)); }

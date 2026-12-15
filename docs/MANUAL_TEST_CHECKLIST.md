@@ -195,6 +195,24 @@ Print this list and check off each step on each target platform.
 
 ---
 
+## 12. Group management: roles and ownership (R1.2)
+
+| Step | Expected |
+|------|----------|
+| Owner opens group settings and clicks the per-member menu on a plain member | Menu offers Make admin and Transfer ownership; the existing Remove button is still visible in the row |
+| Owner clicks Make admin | That member becomes admin in the dialog; the second client with the same group open shows the admin badge and admin controls (Add people, Rename, Change photo) without a reload |
+| Owner clicks Remove admin on an admin | That member becomes a plain member in both clients; the second client's open dialog loses admin controls and sees no role menu |
+| Owner clicks Transfer ownership on a member | Typed-name confirmation appears in the dialog with the escaped group name; no request is sent until the name matches exactly |
+| Type a wrong name and confirm | Inline `role="alert"` error, input marked invalid, no request sent, roles unchanged |
+| Type the exact group name and confirm (or press Enter) | Success toast "Ownership transferred"; old owner becomes admin and target becomes owner in both open dialogs without a reload; the new owner sees the role menu on other members |
+| Admin opens a member's row | No Make admin / Remove admin / Transfer ownership menu; Remove is offered on plain members only, never on the owner or another admin |
+| Plain member opens group settings | No Add people, Rename, Change photo, role menu, or Remove controls; Leave group remains available |
+| Force role/ownership endpoints from a non-owner account | 403 "Only the group owner can do this" (`POST/DELETE /api/groups/:id/admins/:userId`, `POST /api/groups/:id/transfer-ownership`) |
+
+☐ Chrome ☐ Firefox ☐ Safari ☐ APK ☐ Electron
+
+---
+
 ## Sign-off
 
 | Platform | Tester | Date | All checks passed? |

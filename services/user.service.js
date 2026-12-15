@@ -652,24 +652,6 @@ function getStorageUsage(userId) {
 }
 
 
-async function updatePassword(userId, newPassword) {
-
-  const hash = await hashPassword(newPassword);
-
-  return getDb()
-    .prepare(`
-      UPDATE users
-      SET password_hash = ?,
-          token_version = token_version + 1
-      WHERE id = ?
-    `)
-    .run(
-      hash,
-      userId
-    );
-}
-
-
 /*
  * Change the account password and re-encrypt the
  * existing E2EE identity atomically.
@@ -1092,7 +1074,6 @@ module.exports = {
 
   updateAvatar,
   updateBanner,
-  updatePassword,
   changeCredentialsV2,
 
   getStorageUsage,

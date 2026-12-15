@@ -163,13 +163,18 @@ limiting.
 ## credentialMigration does not bump token_version
 
 The legacy-to-scheme-2 credential migration never touches `users.token_version`.
-The reachable bump is `changeCredentialsV2`; `updatePassword` is exported but
-unused.
+The reachable bump is `changeCredentialsV2`. There is no other exported
+password-hash writer that bypasses identity re-wrapping: roadmap 11-pre-A
+removed the dead `updatePassword` helper (it hashed a raw password and
+bumped `token_version` without re-wrapping the identity — wiring it up
+would have bricked scheme-2 E2EE), and a guard test pins the remaining
+writers (`createAdmin`, `createUser`, `changeCredentialsV2`) as the only
+exported ones.
 
 - `services/credentialMigration.service.js` — symbol `migrateCredentials`
 - `services/user.service.js` — symbol `changeCredentialsV2`
-- `services/user.service.js` — symbol `updatePassword`
-- `controllers/me.controller.js` — symbol `updateUserPassword`
+- `tests/password-writer-guard.test.mjs` — test `guard: updatePassword is gone from services/user.service.js`
+- `tests/password-writer-guard.test.mjs` — test `guard: the only exported password_hash writers are createAdmin, createUser, changeCredentialsV2`
 - `tests/credentials/f12-server-legacy.test.mjs` — test `migration leaves token_version unchanged and the pre-migration session token still valid`
 
 ## Fake salts: independent secret, never the JWT secret
@@ -510,8 +515,10 @@ account, not what that account can do afterwards.
 have no address (stored as `NULL`, never `''`). Such an account is fully usable:
 sign-in, TOTP enrolment, and every username-addressed feature. The register card
 states the consequence instead of hiding it: there is no email-based password
-recovery, and an admin password reset cannot restore encrypted keys or message
-history (no Recovery Key exists yet — roadmap 11). Email 2FA on such an account
+recovery and no admin password reset at all — admins can create accounts
+(temporary password + forced change) and reset 2FA, but a lost password
+cannot be recovered by an admin, and encrypted keys/message history stay
+tied to the password until the Recovery Key stage (roadmap 11, not built). Email 2FA on such an account
 is refused with a documented message rather than silently skipped. With
 `EMAIL_ENABLED=true`, email stays required everywhere it was.
 

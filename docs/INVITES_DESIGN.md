@@ -175,9 +175,11 @@ explains the consequences in one sentence, and the account is immediately
 usable (no verification step).
 
 The honest consequences, shown at registration and in this document:
-**there is no email-based password recovery anywhere in this tree**, and an
-admin password reset cannot restore end-to-end-encrypted keys or message
-history (there is no Recovery Key yet — that is roadmap 11).
+**there is no email-based password recovery anywhere in this tree and no
+admin password reset at all** — admins can create accounts (temporary
+password + forced change) and reset 2FA, but a lost password cannot be
+recovered by an admin, and end-to-end-encrypted keys/message history stay
+tied to the password (there is no Recovery Key yet — that is roadmap 11).
 
 - `tests/credentials/invites.test.mjs` — test `email-optional: an account without an email registers, signs in and stores NULL`
 - `tests/credentials/invites.test.mjs` — test `email-optional: the admin user list shows the missing email as null`
@@ -197,9 +199,10 @@ than silently skipped.
 
 ## Not built
 
-- No email-based password recovery, and no self-service reset of any kind.
-- No Recovery Key (roadmap 11), so an admin password reset cannot restore
-  history for any account — with or without an email.
+- No email-based password recovery, no self-service reset of any kind, and
+  no admin password reset (admins create accounts and can reset 2FA only).
+- No Recovery Key (roadmap 11), so a lost password means lost access for any
+  account — with or without an email — until that stage exists.
 - Invites cannot be edited, only revoked; there is no per-invite usage history.
 - The QR/link base URL is supplied by the admin's browser origin; a deployment
   behind a path prefix or a proxy origin should pass the intended public origin

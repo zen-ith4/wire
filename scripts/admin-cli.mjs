@@ -36,20 +36,50 @@ const require = createRequire(import.meta.url);
 
 require('dotenv').config({ path: path.resolve(path.dirname(new URL(import.meta.url).pathname), '..', '.env') });
 
-const { initDatabase, getDb } = require('../config/database');
-const { KDF_ITERATIONS, newKdfSalt, deriveCredentialsNode } = require('../utils/credentials');
-const { hashPassword } = require('../utils/password');
-const { validateNewFolderPath } = require('../utils/folderPolicy');
-const { recordAdminAction } = require('../services/adminAudit.service');
-const userService = require('../services/user.service');
-const { clockStatus, loadLastSeen, resetLastSeenInDb } = require('../utils/clock');
-const totpService = require('../services/totp.service');
-const fileService = require('../services/file.service');
-const registrationAdmin = require('../services/registrationAdmin.service');
-const { REGISTRATION_MODES } = require('../services/serverSettings.service');
-const { isEmailEnabled } = require('../services/email.service');
 const tlsSetup = require('../utils/tlsSetup');
 const connectionString = require('../utils/connectionString');
+
+// Roadmap 10.4: the database/service modules are loaded LAZILY, only for
+// non-tls commands (see loadServiceModules in main()). They transitively
+// require config/constants.js, which fatals at import time when application
+// secrets are missing — so importing them at the top made every `tls ...`
+// command die with the KDF_FAKE_SALT_SECRET fatal even though tls commands
+// touch only tls/cert.pem + tls/key.pem and need no database or secrets.
+// Server startup validation is unchanged: the server entry point still
+// imports config/constants directly. tlsSetup/connectionString import no
+// application config, so the tls path stays importable with no .env at all.
+let initDatabase;
+let getDb;
+let KDF_ITERATIONS;
+let newKdfSalt;
+let deriveCredentialsNode;
+let hashPassword;
+let validateNewFolderPath;
+let recordAdminAction;
+let userService;
+let clockStatus;
+let loadLastSeen;
+let resetLastSeenInDb;
+let totpService;
+let fileService;
+let registrationAdmin;
+let REGISTRATION_MODES;
+let isEmailEnabled;
+
+function loadServiceModules() {
+  ({ initDatabase, getDb } = require('../config/database'));
+  ({ KDF_ITERATIONS, newKdfSalt, deriveCredentialsNode } = require('../utils/credentials'));
+  ({ hashPassword } = require('../utils/password'));
+  ({ validateNewFolderPath } = require('../utils/folderPolicy'));
+  ({ recordAdminAction } = require('../services/adminAudit.service'));
+  userService = require('../services/user.service');
+  ({ clockStatus, loadLastSeen, resetLastSeenInDb } = require('../utils/clock'));
+  totpService = require('../services/totp.service');
+  fileService = require('../services/file.service');
+  registrationAdmin = require('../services/registrationAdmin.service');
+  ({ REGISTRATION_MODES } = require('../services/serverSettings.service'));
+  ({ isEmailEnabled } = require('../services/email.service'));
+}
 
 const MIN_PASSWORD_LENGTH = 12;
 const CLI_SOURCE = { source: 'cli' };
@@ -779,6 +809,9 @@ async function main() {
     fail('tls needs a subcommand: fingerprint [--json] | connection-string [--origin <https origin>] [--json] | backup --to <dir> [--yes] | rotate --yes [--ip <ip>].');
   }
 
+  // Everything below this point needs the database (and therefore the full
+  // application config, including its startup secret checks).
+  loadServiceModules();
   initDatabase();
 
   switch (command) {

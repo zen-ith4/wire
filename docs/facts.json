@@ -104,7 +104,8 @@
       "code": "services/totp.service.js",
       "regex": "TOTP_DIGITS = (\\d+);",
       "docs": [
-        "docs/TOTP_DESIGN.md"
+        "docs/TOTP_DESIGN.md",
+        "docs/SECURITY_CLAIMS.md"
       ]
     },
     {
@@ -112,7 +113,8 @@
       "code": "services/totp.service.js",
       "regex": "TOTP_WINDOW_STEPS = (\\d+);",
       "docs": [
-        "docs/TOTP_DESIGN.md"
+        "docs/TOTP_DESIGN.md",
+        "docs/SECURITY_CLAIMS.md"
       ]
     },
     {
@@ -144,7 +146,8 @@
       "code": "services/totp.service.js",
       "regex": "TOTP_MAX_ATTEMPTS = (\\d+);",
       "docs": [
-        "docs/TOTP_DESIGN.md"
+        "docs/TOTP_DESIGN.md",
+        "docs/SECURITY_CLAIMS.md"
       ]
     },
     {
@@ -152,7 +155,8 @@
       "code": "services/invite.service.js",
       "regex": "INVITE_CODE_BYTES = (\\d+);",
       "docs": [
-        "docs/INVITES_DESIGN.md"
+        "docs/INVITES_DESIGN.md",
+        "docs/SECURITY_CLAIMS.md"
       ]
     },
     {
@@ -185,7 +189,8 @@
       "regex": "TLS_CERT_VALIDITY_YEARS = (\\d+);",
       "docs": [
         "docs/TLS_PINNING_DESIGN.md",
-        "docs/CLOCK_MODEL.md"
+        "docs/CLOCK_MODEL.md",
+        "docs/SECURITY_CLAIMS.md"
       ]
     },
     {
@@ -194,7 +199,8 @@
       "regex": "TLS_CERT_NOT_BEFORE_MARGIN_DAYS = (\\d+);",
       "docs": [
         "docs/TLS_PINNING_DESIGN.md",
-        "docs/CLOCK_MODEL.md"
+        "docs/CLOCK_MODEL.md",
+        "docs/SECURITY_CLAIMS.md"
       ]
     },
     {
@@ -203,7 +209,8 @@
       "regex": "TLS_CLOCK_FLOOR_ISO = '([^']+)';",
       "docs": [
         "docs/TLS_PINNING_DESIGN.md",
-        "docs/CLOCK_MODEL.md"
+        "docs/CLOCK_MODEL.md",
+        "docs/SECURITY_CLAIMS.md"
       ]
     },
     {
@@ -230,7 +237,8 @@
       "regex": "\"electron\": \"\\^?([0-9.]+)\"",
       "docs": [
         "docs/TLS_PINNING_DESIGN.md",
-        "electron-client/README.md"
+        "electron-client/README.md",
+        "docs/SECURITY_CLAIMS.md"
       ]
     },
     {
@@ -248,7 +256,8 @@
       "regex": "MAX_CONNECTION_STRING_LENGTH = (\\d+);",
       "docs": [
         "docs/TLS_PINNING_DESIGN.md",
-        "electron-client/README.md"
+        "electron-client/README.md",
+        "docs/SECURITY_CLAIMS.md"
       ]
     },
     {

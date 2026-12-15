@@ -256,28 +256,61 @@ allows. The admin CLI (`tls fingerprint`, `tls backup`, `tls rotate`) works
 without a database or a running server; rotation archives the old key and
 certificate and never restarts anything.
 
-Honest limits: this does **not** add certificate pinning to any client on its
-own. The default (server-loaded) Electron client has no `certificate-error`
-handler and no `setCertificateVerifyProc` and still relies on normal CA
-validation; bundled mode (roadmap 10.2) adds SPKI pinning for self-signed
-servers on per-server sessions only. Each server origin keeps ONE stable
-session partition regardless of its pin, so re-pinning never moves or
-abandons localStorage/IndexedDB data. A supplied or changed pin is first
-probed on a throwaway non-persistent session and stored only if that probe
-sees the same key; after a first pin, a re-pin or a forget the app restarts
-once so Chromium's verification cache starts empty. That bundled-mode
-pinning is evidenced by the main-process wiring unit tests and by acceptance
-tests (real Electron under `xvfb-run -a`), not by the deterministic suites
-cited above: `electron-client/e2e/run-spki-pinning-test.js` (run on Electron
-45.4.1, 2026-12-14, 94/94 checks) covers accept/reject, the blocking
-mismatch state, probe isolation, data survival across re-pin/first-pin/
-forget, and the cache proof in both directions (old key rejected after a
-re-pin; previously rejected certificate accepted after pasting its pin).
-"Forget server" removes the pin and saved URL but keeps the origin's data in
-its stable partition; it is not a wipe. Browsers still show their one-time
-warning for a self-signed certificate. Pinning does not replace E2EE and does
-not protect a client from a malicious server that legitimately holds the
-pinned key — see `docs/TLS_PINNING_DESIGN.md`.
+Scope, stated plainly (roadmap 10.4 pass):
+
+- **Pinning exists only in the bundled Electron client.** The default-mode
+  Electron client loads the server URL directly (`loadRemoteServer` in
+  `electron-client/main.js` calls `loadURL(serverUrl)`), installs no
+  certificate verify proc and no pinning, ignores any stored pin, and rejects
+  a self-signed server under normal CA validation. A supplied pin in default
+  mode is refused as unsupported; it is never silently honoured.
+- **The web client has no pinning at all.** A browser cannot pin, and the web
+  client ignores a `pin=` fragment parameter (it still strips the fragment
+  and honours `invite=`); the server supplies the web code, so a malicious
+  server operator can serve different JavaScript to every web client and to
+  default-mode Electron. Only a client whose code arrives out-of-band (the
+  bundled Electron client) is outside that boundary.
+- **Mobile (Capacitor/APK) is out of scope for roadmaps 10.1–10.4.** No mobile
+  pinning claim is made anywhere in this document.
+- **A pin secures the channel; it does not replace E2EE.** Message content
+  stays protected by E2EE whether or not a pin exists. Conversely,
+  `authKey` is itself a login credential — a scheme-2 account logs in with
+  the derived `authKey` alone — so on an unpinned channel a MITM who
+  impersonates the server can capture and replay that credential material.
+  Pinning stops that impersonation for the bundled client; it does not make a
+  malicious server that legitimately holds the pinned key harmless, and it
+  does not protect a client whose own machine is compromised.
+- **TOFU is only as safe as the out-of-band comparison.** The first-contact
+  screen binds confirmation to the displayed key, but on a first connection an
+  active attacker can present their own key; if the user confirms without
+  comparing against the server's `tls fingerprint` value over a second
+  channel, the attacker's key is what gets pinned. The connection string is
+  the recommended path precisely because it carries the expected key.
+- **Forget ≠ erase.** "Forget server" removes pin and saved URL and keeps the
+  origin's local data in its stable partition (it is not a wipe); only
+  "Forget and erase local data" removes that data.
+- **Self-signed identity lifetime.** Certificates are valid 10 years and the
+  key is stable across re-issue; the identity changes only on explicit
+  rotation (`npm run admin -- tls rotate --yes`), after which every pinned
+  client must pin the new SPKI again.
+
+Mechanics behind those limits: each server origin keeps ONE stable session
+partition regardless of its pin, so re-pinning never moves or abandons
+localStorage/IndexedDB data. A supplied or changed pin is first probed on a
+throwaway non-persistent session and stored only if that probe sees the same
+key; after a first pin, a re-pin or a forget the app restarts once so
+Chromium's verification cache starts empty. That bundled-mode pinning is
+evidenced by the main-process wiring unit tests and by acceptance tests (real
+Electron under `xvfb-run -a`), not by the deterministic suites cited above:
+`electron-client/e2e/run-spki-pinning-test.js` (run on Electron 45.4.1,
+2026-12-15, 94/94 checks) covers accept/reject, the blocking mismatch state,
+probe isolation, data survival across re-pin/first-pin/forget, and the cache
+proof in both directions (old key rejected after a re-pin; previously
+rejected certificate accepted after pasting its pin). Browsers still show
+their one-time warning for a self-signed certificate; comparing its
+Certificate SHA-256 with the server's `tls fingerprint` output is the only
+check a browser user has, and it covers only that browser profile — see
+`docs/TLS_PINNING_DESIGN.md`.
 
 Roadmap 10.3 adds the connection string and its limits. The string
 `https://host[:port]/#pin=<percent-encoded sha256/<base64>>[&invite=<code>]`
@@ -299,7 +332,8 @@ storage/cache/service workers and its safeStorage unlock-key records, while
 plain forget keeps the data; erase only happens after the host is typed. The
 whole-string/invite claims are unit-tested; the erase, TOFU and AppImage
 behaviour is unit-tested and also exercised live (acceptance evidence, not a
-deterministic guarantee). Full pinning claims remain roadmap 10.4.
+deterministic guarantee). Roadmap 10.4 changed no behaviour; it is this
+claims pass plus the `GUIDE.md` rewrite.
 
 - `utils/tlsSetup.js` — symbol `generateSelfSignedCert`
 - `utils/tlsSetup.js` — symbol `spkiFingerprint`
@@ -313,12 +347,20 @@ deterministic guarantee). Full pinning claims remain roadmap 10.4.
 - `tests/tls-stable-key.test.mjs` — test `TLS_ALLOW_BAD_CLOCK=1 is the documented wizard override for the clock floor`
 - `tests/tls-stable-key.test.mjs` — test `atomic writes + modes: a fault after the key temp file leaves the live files untouched`
 - `tests/tls-admin-cli.test.mjs` — test `tls fingerprint --json prints both fingerprints and works without a database`
+- `tests/tls-admin-cli.test.mjs` — test `tls fingerprint works with no application secrets and no .env (roadmap 10.4 lazy imports)`
 - `tests/tls-admin-cli.test.mjs` — test `tls rotate requires --yes, archives the old key, and changes the SPKI pin`
 - `tests/tls-admin-cli.test.mjs` — test `tls backup writes a 0600 key copy and refuses to overwrite without --yes`
 - `electron-client/server-session.js` — symbol `createPinProbeSession`
 - `electron-client/main.js` — symbol `scheduleRelaunchToApplyPin`
 - `electron-client/tests/main-pinning-wiring.test.mjs` — test `bundled: a pasted pin that does not match the presented key is rejected, not saved, no restart`
 - `electron-client/tests/main-pinning-wiring.test.mjs` — test `bundled: forgetting the server removes the pin/config and restarts to flush cached decisions`
+- `electron-client/main.js` — symbol `loadRemoteServer`
+- `electron-client/tests/main-pinning-wiring.test.mjs` — test `default: pinned request is refused as unsupported and installs no verify proc`
+- `electron-client/tests/main-pinning-wiring.test.mjs` — test `default: a stored pin is ignored (strict CA validation)`
+- `tests/credentials/f12-browser-login.test.mjs` — test `second login of the upgraded account: authKey only, no migration, same identity; downgrade is refused`
+- `electron-client/tests/connection-string-client.test.mjs` — test `bundled TOFU: confirming the displayed pin stores it and restarts once`
+- `electron-client/tests/connection-string-client.test.mjs` — test `bundled TOFU: a server that re-keys between display and confirmation is refused`
+- `electron-client/tests/connection-string-client.test.mjs` — test `bundled: plain forget keeps storage and other-origin unlock keys (regression)`
 - `electron-client/tests/server-session.test.mjs` — test `pin probe session: enforces the candidate pin on a throwaway session and is torn down`
 - `electron-client/e2e/run-spki-pinning-test.js` — test `cache: localStorage + IndexedDB markers survive the re-pin`
 - `electron-client/e2e/run-spki-pinning-test.js` — test `pin not needed: refusing the pin changed no local data`
@@ -360,7 +402,7 @@ SHA-256 hashes, so a sequential/guessed id can never address a challenge.
 Account failure counting requires a real, unexpired challenge — i.e. proof
 of the password — so unauthenticated junk requests naming a victim's user id
 cannot lock the victim out; the per-IP verify limiter is the control for that
-path. Real failures are counted in a 15-minute window; five lock the account
+path. Real failures are counted in a 15-minute window; 5 lock the account
 (effective clock) and one failure after an expired window restarts the count
 instead of re-locking. The password-checked disable/regenerate path counts
 against the same guard and returns `LOCKED`, and the settings TOTP endpoints
@@ -411,8 +453,9 @@ partition, and re-adding the same origin reuses the kept data.
 - `electron-client/e2e/run-e2e-test.js` — test `partitionF:A-token-still-there`
 
 Limits: this covers localStorage and IndexedDB only; cookies were not
-investigated. Forget-is-not-a-wipe is a deliberate design gap, not a claim that
-forget erases data.
+investigated. Forget keeping the partition's data is deliberate, not a claim
+that forget erases data; removal is the separate typed-host "Forget and erase
+local data" action claimed in the TLS section above.
 
 ## Registration invites: hash-only codes, one transaction, one refusal
 
@@ -482,6 +525,9 @@ is refused with a documented message rather than silently skipped. With
 ## What is not protected
 
 Metadata, a compromised endpoint, a server that serves modified client
-JavaScript, TOFU first contact, deletion/omission/reordering, post-compromise
-security and per-message forward secrecy are out of scope. The historical
-document records the longer argument; the current limits are unchanged.
+JavaScript (to web clients and default-mode Electron), an uncompared TOFU
+first contact, deletion/omission/reordering, post-compromise security and
+per-message forward secrecy are out of scope, as is any mobile
+(Capacitor/APK) pinning claim. The historical document records the longer
+argument; `docs/TLS_PINNING_DESIGN.md` tabulates, per adversary, exactly what
+a pin does and does not change.

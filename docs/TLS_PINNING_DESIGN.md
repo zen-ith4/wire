@@ -1,11 +1,24 @@
 # TLS pinning design (roadmap 10.1 - 10.4)
 
-Status: roadmap 10.1 (stable key + admin fingerprints), 10.2 (Electron SPKI
-pinning, bundled mode only) and 10.3 (connection string, readable
-fingerprints, first-contact comparison, refusal to pin a CA-valid server,
-forget vs erase, AppImage relaunch) are in the tree. 10.4 (claims pass and
-the GUIDE rewrite) is not. Sections marked **NOT YET BUILT** are design
-intent, not shipped behaviour.
+Status by stage (all implemented; roadmap 10.4 changed no behaviour):
+
+- **10.1 implemented** — stable self-signed key, two labelled fingerprints,
+  `tls fingerprint` / `tls backup` / `tls rotate` admin commands, clock
+  floor. See "What roadmap 10.1 delivers".
+- **10.2 implemented** — SPKI pinning in the bundled Electron client only,
+  throwaway-session probe, stable per-origin partition, one restart per pin
+  change. See "What roadmap 10.2 delivers".
+- **10.3 implemented** — connection string (address + pin + optional invite),
+  readable fingerprints, TOFU fallback bound to the displayed key,
+  `PIN_NOT_NEEDED` for CA-valid servers, forget vs forget-and-erase,
+  AppImage-safe relaunch. See "What roadmap 10.3 delivers".
+- **10.4 implemented (docs only)** — this document states behaviour as
+  shipped, `docs/SECURITY_CLAIMS.md` carries the named-test claims, and
+  `GUIDE.md` describes the warning per deployment mode/client. No behaviour,
+  wire-format, crypto or schema change.
+
+Anything below that reads as a future plan is labelled as such where it
+survives; the code is authoritative where the two ever disagree.
 
 ## Current state (verified, not assumed)
 
@@ -86,8 +99,8 @@ a re-run, a certificate renewal, or an IP change.
   cannot present a different certificate/key for the same address without
   the client noticing, so the attacker cannot serve its own client code in
   place of the pinned one.
-- **Bundled Electron client** (10.2 pinning exists; the remaining bundled
-  parity work is roadmap 10.3/10.4): client code arrives out-of-band, so a
+- **Bundled Electron client** (SPKI pinning implemented in 10.2, connection
+  strings/TOFU/erase added in 10.3): client code arrives out-of-band, so a
   malicious server cannot inject code. The remaining server-facing surface is
   the token, metadata and the login-credential material (including
   `authKey`, which is itself a login credential). A pin stops an attacker
@@ -220,7 +233,12 @@ a re-run, a certificate renewal, or an IP change.
   (`electron-client/tests/no-certificate-bypass.test.mjs`, "no certificate
   bypass: electron-client source is clean" scans the package source).
 
-### First pin, mismatch and re-pin (10.2 minimal UX)
+### First pin, mismatch and re-pin (10.2 UX, superseded by 10.3)
+
+> The separate "Server fingerprint" field described here was replaced in
+> 10.3 by the single connection-string input (see "Electron connect screen"
+> under 10.3). The mechanics below — probe before storing, blocking mismatch
+> state, one restart — are unchanged; only the input surface moved.
 
 - The connect screen has an optional **"Server fingerprint (SPKI pin, from
   the admin)"** field. A supplied pin is first checked on a throwaway
@@ -334,7 +352,7 @@ previously-unpinned case), and covers:
   = 0".
 
 Run: `cd electron-client && npm run test:e2e:pinning`. Last full run:
-2026-12-14 on Electron 45.4.1 (real Electron under `xvfb-run -a`), 94/94
+2026-12-15 on Electron 45.4.1 (real Electron under `xvfb-run -a`), 94/94
 checks passed, 0 leftover Electron processes. This is an acceptance suite,
 not a deterministic unit test: it is cited as acceptance evidence only, with
 the Electron version and date above. It needs `openssl` and `certutil` for the
@@ -482,12 +500,50 @@ cannot pin. There is no wordlist and no new dependency;
 - Live: the acceptance suite below; the real-output table is printed by the
   runner.
 
-## Roadmap after 10.3
+## What roadmap 10.4 delivers (docs and claims only)
 
-- **10.4 Claims and documentation for the pinned client** - **NOT YET
-  BUILT**. `docs/SECURITY_CLAIMS.md` gets the bundled-mode pinning claims in
-  10.4; the evidence above is acceptance-test evidence with the caveats
-  stated, not a formal security proof.
+- **Implemented, no behaviour change.** `docs/SECURITY_CLAIMS.md` states the
+  pinning limits explicitly (bundled-only pinning; no web pinning; mobile out
+  of scope; channel vs E2EE; `authKey` as a replayable login credential; TOFU
+  comparison caveat; malicious-server code serving to web/default clients;
+  forget vs erase; 10-year stable-key rotation), each backed by a named test.
+- **`GUIDE.md` rewritten per mode**: domain mode needs nothing; a self-signed
+  browser warning must be met with an out-of-band Certificate SHA-256
+  comparison (`tls fingerprint`), covering only that browser profile; the
+  bundled client should use the connection string, with the TOFU screen
+  compared against `tls fingerprint`. The previous wording that called the
+  non-CA connection "not actually unsafe" is gone.
+- The adversary table below and the manual verification checklist at the end
+  of this document are new. The live-suite evidence cited here remains
+  acceptance evidence with its caveats, not a formal security proof.
+
+## Who can see or do what
+
+One row per actor; every cell is either backed by a claim in
+`docs/SECURITY_CLAIMS.md` / the tests it names, or marked **not protected**.
+
+| Actor | Web browser (no pinning possible) | Default Electron (strict CA, no pinning) | Bundled Electron, pin stored | Bundled Electron, TOFU first contact |
+|---|---|---|---|---|
+| Passive network observer | Sees metadata (endpoints, timing, sizes); content is TLS-encrypted and message content is E2EE. **Not protected:** metadata. | Same as web. **Not protected:** metadata. | Same. The pin and any invite travel in the URL fragment, never on the wire. **Not protected:** metadata. | Same as bundled pinned. **Not protected:** metadata. |
+| Active MITM, client has no pin | On a self-signed server the browser warning is click-through: an uncompared proceed lets the MITM present its own certificate, serve its own JavaScript and capture login material including `authKey`. In domain mode CA validation stops substitution. | Normal CA validation: a substituted self-signed certificate is rejected; domain-mode substitution needs a publicly trusted certificate for the name. | n/a — this column is the pinned case below. | Can present its own key on the very first connection. If the user confirms without comparing against `tls fingerprint` out-of-band, the MITM's key is pinned (**not protected** against an uncompared TOFU). With a real comparison, detected. |
+| Active MITM vs a pinned client | n/a (browsers cannot pin; see row above). | n/a (no pins in default mode). | Cannot impersonate the server: a different SPKI is a hard reject (`-2`, no CA fallback), and bundled code arrives out-of-band, so no code substitution either. Can still block/DoS the connection. **Not protected:** availability. | After pinning, same as the pinned column. The bound confirmation refuses a key that changed between display and confirm. |
+| Malicious server operator | Serves the web client's code: can ship malicious JavaScript that exfiltrates keys. **Not protected.** | Loads the web client from the server (`loadURL(serverUrl)`), so malicious code serving applies here too. **Not protected.** | Cannot inject code (bundled out-of-band), but legitimately holds the pinned key: sees tokens/metadata and the login credential material sent to it, and can refuse service. Cannot read E2EE content as written code. Pinning does not help here. | Same as bundled pinned once connected. |
+| Administrator | Issues fingerprints, connection strings and invites; `tls rotate --yes` changes the server identity and breaks every existing pin until clients re-pin. Trusted by design; a malicious admin is the server operator row above. | Same. | Same. The admin Connect card never contains an invite code or private key material. | Same. |
+
+## Manual verification (maintainer checklist, added in 10.4)
+
+Not automated; do these on a real machine before relying on pinning:
+
+- Run the live acceptance suite: `cd electron-client && npm run
+  test:e2e:pinning` under `xvfb-run -a` (it spawns its own throwaway
+  display). Expect the `94/94` table and `pgrep check: 0`.
+- Test a **real AppImage** end to end: first-connect with a connection
+  string, confirm the one restart after pin storage actually relaunches the
+  AppImage (this is only mock-tested so far), and confirm a wrong pin and a
+  re-keyed server are refused.
+- Record your server's pin: `npm run admin -- tls fingerprint`, and back up
+  the key material with `npm run admin -- tls backup --to <dir>`; store the
+  backup somewhere the server itself cannot reach.
 
 ## Open items (to be verified, not assumed)
 

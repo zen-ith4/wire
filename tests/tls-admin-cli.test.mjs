@@ -39,7 +39,8 @@ function cliEnv(dir) {
     NODE_ENV: 'development',
     DB_PATH: path.join(dir, 'db', 'never-opened.db'),
     WIRE_TLS_DIR: path.join(dir, 'tls'),
-    // config/constants.js is loaded by admin-cli's top-level requires.
+    // Non-tls commands load config/constants.js (and its secret checks);
+    // tls commands must not need any of these (roadmap 10.4 lazy imports).
     JWT_SECRET: 'j'.repeat(48),
     KDF_FAKE_SALT_SECRET: 'k'.repeat(48),
     TOTP_ENC_KEY: 't'.repeat(48),
@@ -203,4 +204,26 @@ test('tls without a subcommand lists the subcommands and exits non-zero', () => 
   const result = runCli(cliEnv(dir), ['tls']);
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /tls needs a subcommand/);
+});
+
+test('tls fingerprint works with no application secrets and no .env (roadmap 10.4 lazy imports)', async () => {
+  const dir = tmpDir('wire-tls-nosecrets-');
+  const made = await material(dir);
+  // No JWT/KDF/TOTP/email secrets at all, and a cwd with no .env in it. The
+  // CLI loads .env from the repo root, so also prove the point with the
+  // secret variables stripped from the environment entirely.
+  const env = cliEnv(dir);
+  for (const key of ['JWT_SECRET', 'KDF_FAKE_SALT_SECRET', 'TOTP_ENC_KEY', 'EMAIL_VERIFICATION_SECRET']) {
+    delete env[key];
+  }
+  const result = spawnSync(process.execPath, [CLI, 'tls', 'fingerprint', '--json'], {
+    cwd: dir,
+    env,
+    encoding: 'utf8',
+    timeout: 120000,
+  });
+  assert.equal(result.status, 0, `stdout: ${result.stdout} stderr: ${result.stderr}`);
+  assert.equal(result.stderr.includes('KDF_FAKE_SALT_SECRET'), false, 'tls commands must not hit the server secret checks');
+  const parsed = JSON.parse(result.stdout);
+  assert.equal(parsed.spkiPin, made.spki.base64);
 });

@@ -181,12 +181,17 @@ const RELAUNCH_ARGS = process.argv.slice(1);
  * In an AppImage, process.execPath points at Electron's inner binary inside the
  * read-only mount, which is gone once we exit; `app.relaunch({ args })` then
  * never comes back. appimage runtime exports the outer .AppImage path as
- * $APPIMAGE, so relaunch through that when it is set. Plain installs keep the
- * default execPath. Tested in electron-client/tests/appimage-relaunch.test.mjs.
+ * $APPIMAGE, so a PACKAGED app relaunches through that when it is set.
+ *
+ * Roadmap 10.5: the $APPIMAGE override applies only when packaged. An
+ * unpackaged dev run (`electron .`) that happens to inherit APPIMAGE from a
+ * parent AppImage session must relaunch its own Electron binary, never the
+ * parent's AppImage. `isPackaged` is injectable for unit tests.
+ * Tested in electron-client/tests/connection-string-client.test.mjs.
  */
-function relaunchOptions() {
+function relaunchOptions(isPackaged = app.isPackaged) {
   const options = { args: RELAUNCH_ARGS };
-  if (process.env.APPIMAGE) options.execPath = process.env.APPIMAGE;
+  if (isPackaged && process.env.APPIMAGE) options.execPath = process.env.APPIMAGE;
   return options;
 }
 
@@ -194,10 +199,8 @@ function relaunchOptions() {
  * Command line for a plain menu/relaunch-banner restart. Unlike the pin flow
  * this does not need to preserve a pending invite (there is none).
  */
-function plainRelaunchOptions() {
-  const options = { args: RELAUNCH_ARGS };
-  if (process.env.APPIMAGE) options.execPath = process.env.APPIMAGE;
-  return options;
+function plainRelaunchOptions(isPackaged = app.isPackaged) {
+  return relaunchOptions(isPackaged);
 }
 
 // Last certificate verification seen per origin during the current process

@@ -630,6 +630,7 @@ test('AppImage: pin restart uses $APPIMAGE as execPath and keeps the args', asyn
   const userData = freshUserData();
   const appImage = path.join(os.tmpdir(), 'Wire-10.3-x86_64.AppImage');
   process.env.APPIMAGE = appImage;
+  mockElectron.app.isPackaged = true;
   try {
     await loadMain({ userData });
     mockElectron.net._autoVerify = { certificatePem: CERT_A.pem, hostname: '127.0.0.1' };
@@ -643,6 +644,7 @@ test('AppImage: pin restart uses $APPIMAGE as execPath and keeps the args', asyn
     assert.equal(mockElectron.app.relaunchCalls[0].execPath, appImage);
     assert.deepEqual(mockElectron.app.relaunchCalls[0].args, ['--wire-bundled-client']);
   } finally {
+    mockElectron.app.isPackaged = false;
     delete process.env.APPIMAGE;
     fs.rmSync(userData, { recursive: true, force: true });
   }
@@ -652,6 +654,7 @@ test('AppImage: the plain app:relaunch path also relaunches through $APPIMAGE', 
   const userData = freshUserData({ serverUrl: ORIGIN, pins: { [ORIGIN]: pinEntry(CERT_A.pin) } });
   const appImage = path.join(os.tmpdir(), 'Wire-10.3-x86_64.AppImage');
   process.env.APPIMAGE = appImage;
+  mockElectron.app.isPackaged = true;
   try {
     await loadMain({ userData, autoVerify: { certificatePem: CERT_A.pem, hostname: '127.0.0.1' } });
     await settle(40);
@@ -659,14 +662,39 @@ test('AppImage: the plain app:relaunch path also relaunches through $APPIMAGE', 
     assert.equal(mockElectron.app.relaunchCalls[0].execPath, appImage);
     assert.deepEqual(mockElectron.app.relaunchCalls[0].args, ['--wire-bundled-client']);
   } finally {
+    mockElectron.app.isPackaged = false;
     delete process.env.APPIMAGE;
     fs.rmSync(userData, { recursive: true, force: true });
   }
 });
 
-test('non-AppImage: relaunch options do not override execPath', async () => {
+test('AppImage: unpackaged run ignores an inherited $APPIMAGE (no execPath override)', async () => {
+  const userData = freshUserData();
+  const appImage = path.join(os.tmpdir(), 'Wire-10.3-x86_64.AppImage');
+  process.env.APPIMAGE = appImage;
+  mockElectron.app.isPackaged = false;
+  try {
+    await loadMain({ userData });
+    mockElectron.net._autoVerify = { certificatePem: CERT_A.pem, hostname: '127.0.0.1' };
+    const connectionString = buildConnectionString({ origin: ORIGIN, pin: CERT_A.pin });
+
+    const res = await connectHandler()(CONNECT_EVENT, connectionString);
+    await settle();
+
+    assert.equal(res.success, true, JSON.stringify(res));
+    assert.equal(mockElectron.app.relaunchCalls.length, 1);
+    assert.equal(mockElectron.app.relaunchCalls[0].execPath, undefined, 'an inherited $APPIMAGE must never hijack an unpackaged relaunch');
+    assert.deepEqual(mockElectron.app.relaunchCalls[0].args, ['--wire-bundled-client']);
+  } finally {
+    delete process.env.APPIMAGE;
+    fs.rmSync(userData, { recursive: true, force: true });
+  }
+});
+
+test('non-AppImage: packaged relaunch without $APPIMAGE does not override execPath', async () => {
   const userData = freshUserData();
   delete process.env.APPIMAGE;
+  mockElectron.app.isPackaged = true;
   try {
     await loadMain({ userData });
     mockElectron.net._autoVerify = { certificatePem: CERT_A.pem, hostname: '127.0.0.1' };
@@ -677,6 +705,7 @@ test('non-AppImage: relaunch options do not override execPath', async () => {
     assert.equal(mockElectron.app.relaunchCalls[0].execPath, undefined);
     assert.deepEqual(mockElectron.app.relaunchCalls[0].args, ['--wire-bundled-client']);
   } finally {
+    mockElectron.app.isPackaged = false;
     fs.rmSync(userData, { recursive: true, force: true });
   }
 });

@@ -209,12 +209,15 @@ test('tls without a subcommand lists the subcommands and exits non-zero', () => 
 test('tls fingerprint works with no application secrets and no .env (roadmap 10.4 lazy imports)', async () => {
   const dir = tmpDir('wire-tls-nosecrets-');
   const made = await material(dir);
-  // No JWT/KDF/TOTP/email secrets at all, and a cwd with no .env in it. The
-  // CLI loads .env from the repo root, so also prove the point with the
-  // secret variables stripped from the environment entirely.
+  // No usable JWT/KDF/TOTP/email secrets, and a cwd with no .env in it. The
+  // CLI loads <repo>/.env with dotenv, which does not override keys already
+  // present in process.env — so set them to the EMPTY STRING (roadmap 10.5):
+  // deleting them would let a developer machine's real .env silently refill
+  // them and the test could never fail there. Empty is present-but-invalid:
+  // if the lazy imports regress, config/constants fatals on these.
   const env = cliEnv(dir);
   for (const key of ['JWT_SECRET', 'KDF_FAKE_SALT_SECRET', 'TOTP_ENC_KEY', 'EMAIL_VERIFICATION_SECRET']) {
-    delete env[key];
+    env[key] = '';
   }
   const result = spawnSync(process.execPath, [CLI, 'tls', 'fingerprint', '--json'], {
     cwd: dir,

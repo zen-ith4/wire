@@ -1376,6 +1376,8 @@ if (typeof document !== 'undefined') document.addEventListener('click', async (e
 const groupSettingsDeps = {
     pickerHtml,
     wirePicker,
+    getGroup: (groupId) => groupsList.find((g) => g.id === groupId),
+    groupAvatarHtml,
     getMembers: () => activeGroupMembers,
     getMembership: myMembership,
     isElevated,

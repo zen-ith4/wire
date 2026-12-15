@@ -102,6 +102,32 @@
   color: var(--muted2);
 }
 
+/* ---- settings header (avatar, name, rename) ---- */
+.grp-settings-header {
+  display: flex;
+  align-items: center;
+  gap: calc(12px * var(--wire-density-scale));
+  margin-bottom: calc(16px * var(--wire-density-scale));
+}
+.grp-settings-avatar {
+  width: 48px;
+  height: 48px;
+  font-size: calc(18px * var(--wire-font-scale));
+}
+.grp-settings-head { flex: 1; min-width: 0; }
+.grp-settings-head .grp-dialog-title {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.grp-rename-start { flex-shrink: 0; }
+.grp-rename-field { margin-bottom: 0; }
+.grp-rename-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 10px;
+}
+
 .grp-dialog-actions {
   display: flex;
   justify-content: flex-end;

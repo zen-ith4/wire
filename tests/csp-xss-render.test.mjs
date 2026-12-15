@@ -399,6 +399,37 @@ test('group UI: Send / Emoji / Manage / + New work via delegated listeners', asy
     panel.remove();
 });
 
+test('group rename UI: hostile name and editor render inertly; empty name warns without a request', async () => {
+    const content = document.getElementById('content-area');
+    content.querySelector('[data-action="group-settings"]').click();
+    await settle(20);
+    const panel = lastDialog.panel;
+    assertNoActiveAttrs(panel, 'group settings header');
+    const title = panel.querySelector('#grp-settings-name');
+    assert.equal(title.textContent, HOSTILE_GROUP_NAME);
+    assert.equal(panel.querySelectorAll('script,img,iframe').length, 0);
+
+    const start = panel.querySelector('#grp-rename-start');
+    assert.ok(start, 'owner must get the rename control');
+    start.click();
+    const input = panel.querySelector('#grp-rename-input');
+    assert.ok(input, 'rename editor must open');
+    assert.equal(input.value, HOSTILE_GROUP_NAME);
+    assert.equal(panel.querySelectorAll('script,img,iframe').length, 0);
+    assertNoActiveAttrs(panel, 'rename editor');
+
+    // Empty submit shows the role="alert" error and sends no PATCH.
+    input.value = '   ';
+    input.dispatchEvent(new window.Event('input'));
+    panel.querySelector('#grp-rename-save').click();
+    await settle();
+    const err = panel.querySelector('#grp-rename-error');
+    assert.equal(err.getAttribute('role'), 'alert');
+    assert.equal(err.hidden, false);
+    assert.equal(apiCalls.filter((c) => c.method === 'PATCH').length, 0, 'empty name must not send a PATCH');
+    panel.remove();
+});
+
 test('thread UI: Reply and Delete buttons work via delegation and pass exact ids', async () => {
     const content = document.getElementById('content-area');
     const msg = content.querySelector('.chat-msg[data-msg-id="11"]');

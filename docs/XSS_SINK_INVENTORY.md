@@ -109,7 +109,7 @@ a byte-identical copy (classic script, no module loader), pinned by
 
 | Enclosing function | Sink | Class | Evidence |
 |---|---|---|---|
-| renderPanel | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
+| renderPanel | .innerHTML = | escaped | group name and rename input value via escapeHtml; usernames/roles via escapeHtml; ids Number() |
 ## public/js/chat/group.js
 
 | Enclosing function | Sink | Class | Evidence |

@@ -49,6 +49,8 @@ export async function confirmInDialog(panel, message, opts) {
 export async function openGroupSettings(groupId, {
     pickerHtml,
     wirePicker,
+    getGroup,
+    groupAvatarHtml,
     getMembers,
     getMembership,
     isElevated,
@@ -69,10 +71,33 @@ export async function openGroupSettings(groupId, {
     const canManage = membership && isElevated(membership.role);
     const meId = Number(getCurrentUser()?.id);
 
+    // The dialog owns this draft; the list and thread catch up from the
+    // server's group:updated event (handleGroupUpdated in group.js).
+    let currentName = getGroup(groupId)?.name || 'Group';
+    let renaming = false;
+    let nameDraft = '';
+
     const { panel, close } = openDialog({ label: 'Group settings', className: 'grp-dialog' });
     panel.classList.add('grp-dialog-panel');
 
     const KNOWN_ROLES = new Set(['owner', 'admin', 'member']);
+
+    function renameFormHtml() {
+        return `
+            <div class="grp-field grp-rename-field">
+                <div class="grp-field-head">
+                    <label class="grp-picker-label" for="grp-rename-input">Group name</label>
+                    <span class="grp-char-count" id="grp-rename-count">${nameDraft.length}/100</span>
+                </div>
+                <input type="text" id="grp-rename-input" class="input grp-name-input" maxlength="100" autocomplete="off" value="${escapeHtml(nameDraft)}" aria-describedby="grp-rename-error">
+                <div class="grp-field-error" id="grp-rename-error" role="alert" hidden>Give your group a name.</div>
+                <div class="grp-rename-actions">
+                    <button type="button" class="btn btn-ghost" id="grp-rename-cancel">Cancel</button>
+                    <button type="button" class="btn btn-primary" id="grp-rename-save">Save</button>
+                </div>
+            </div>
+        `;
+    }
 
     function renderPanel() {
         const members = getMembers();
@@ -80,6 +105,17 @@ export async function openGroupSettings(groupId, {
         const addable = allUsers.filter((u) => !memberIds.has(Number(u.id)));
 
         panel.innerHTML = `
+            <div class="grp-settings-header">
+                ${groupAvatarHtml({ name: currentName }, 'conv-avatar grp-settings-avatar')}
+                <div class="grp-settings-head">
+                    ${renaming
+                        ? renameFormHtml()
+                        : `<h3 class="grp-dialog-title" id="grp-settings-name">${escapeHtml(currentName)}</h3>`}
+                </div>
+                ${canManage && !renaming
+                    ? '<button type="button" class="btn btn-ghost btn-sm grp-rename-start" id="grp-rename-start">Rename</button>'
+                    : ''}
+            </div>
             <h3 class="grp-dialog-title">Group members <span class="grp-dialog-sub">${members.length}</span></h3>
             <div class="member-list grp-member-list">
                 ${members
@@ -113,6 +149,80 @@ export async function openGroupSettings(groupId, {
         `;
 
         panel.querySelector('#group-settings-close').addEventListener('click', close);
+
+        const renameStart = panel.querySelector('#grp-rename-start');
+        if (renameStart) {
+            renameStart.addEventListener('click', () => {
+                renaming = true;
+                nameDraft = currentName;
+                renderPanel();
+                const input = panel.querySelector('#grp-rename-input');
+                input.focus();
+                input.select();
+            });
+        }
+
+        const renameInput = panel.querySelector('#grp-rename-input');
+        if (renameInput) {
+            const countEl = panel.querySelector('#grp-rename-count');
+            const errEl = panel.querySelector('#grp-rename-error');
+            const saveBtn = panel.querySelector('#grp-rename-save');
+
+            renameInput.addEventListener('input', () => {
+                countEl.textContent = `${renameInput.value.length}/100`;
+                if (renameInput.value.trim()) {
+                    errEl.hidden = true;
+                    renameInput.classList.remove('has-error');
+                }
+            });
+
+            renameInput.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    saveBtn.click();
+                } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    renaming = false;
+                    renderPanel();
+                }
+            });
+
+            panel.querySelector('#grp-rename-cancel').addEventListener('click', () => {
+                renaming = false;
+                renderPanel();
+            });
+
+            saveBtn.addEventListener('click', async () => {
+                const name = renameInput.value.trim();
+                if (!name) {
+                    errEl.hidden = false;
+                    renameInput.classList.add('has-error');
+                    renameInput.focus();
+                    return;
+                }
+                if (name === currentName) {
+                    renaming = false;
+                    renderPanel();
+                    return;
+                }
+                saveBtn.disabled = true;
+                saveBtn.textContent = 'Saving…';
+                try {
+                    const saved = await api(`/api/groups/${groupId}`, {
+                        method: 'PATCH',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ name }),
+                    });
+                    currentName = saved?.name || name;
+                    renaming = false;
+                    renderPanel();
+                } catch (e) {
+                    saveBtn.disabled = false;
+                    saveBtn.textContent = 'Save';
+                    showToast(e.message, 'error');
+                }
+            });
+        }
 
         panel.querySelectorAll('[data-remove-user]').forEach((btn) => {
             btn.addEventListener('click', async () => {

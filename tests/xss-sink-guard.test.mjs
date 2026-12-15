@@ -255,7 +255,7 @@ const ALLOWLIST = [
     "fn": "renderPanel",
     "kind": "innerHTML",
     "count": 1,
-    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence)"
+    "reason": "escaped: group name and rename input value via escapeHtml; usernames/roles via escapeHtml; ids Number()"
   },
   {
     "file": "public/js/chat/group.js",

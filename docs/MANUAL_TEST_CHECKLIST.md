@@ -177,6 +177,20 @@ Print this list and check off each step on each target platform.
 
 ---
 
+## 11. Group management: rename (R1.1)
+
+| Step | Expected |
+|------|----------|
+| Owner or admin opens a group → settings dialog | Header shows avatar, group name and a Rename button |
+| Click Rename, edit the name | Live `x/100` counter; Save calls `PATCH /api/groups/:id` |
+| Save a new name | Dialog header updates; other members' chat header and group list update without reload |
+| Submit a blank name | `role="alert"` error "Give your group a name."; no request sent |
+| Member (not owner/admin) opens group settings | No Rename control; a forced `PATCH` returns 403 "Only the owner or an admin can rename the group" |
+
+☐ Chrome ☐ Firefox ☐ Safari ☐ APK ☐ Electron
+
+---
+
 ## Sign-off
 
 | Platform | Tester | Date | All checks passed? |

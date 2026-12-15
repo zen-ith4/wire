@@ -214,6 +214,17 @@ Print this list and check off each step on each target platform.
 | Unrelated membership change while a role/transfer/remove/leave/avatar/add action is in flight | The pending control stays disabled ("Transferring…", "Uploading…", "Adding…", "Leaving…") through the refresh; re-clicking sends no duplicate request |
 | A role/transfer/remove/leave/avatar/add request fails | Error toast; the control is usable again afterwards and a retry works |
 
+## 13. Group management: delete group (R1.3)
+
+| Step | Expected |
+|------|----------|
+| Owner opens group settings | A "Danger zone" section with a "Delete group" button appears above the footer |
+| Admin or plain member opens group settings | No danger zone and no delete control at all |
+| Force `DELETE /api/groups/:id` from a non-owner account | 403 "Only the group owner can delete the group"; the group survives |
+| Owner clicks Delete group | Typed-name confirmation appears in the dialog prompting for the exact group name; no request is sent until it matches |
+| Type a wrong name and confirm (or press Escape) | Inline `role="alert"` error for a wrong name; Escape closes the prompt; neither sends a request |
+| Type the exact name and confirm (or press Enter) | Exactly one DELETE; the owner's dialog closes; every member's client closes any open settings dialog for the group, drops the open thread, forgets the group's sender keys, shows the "Group deleted" toast and returns to the group list without a reload |
+
 ☐ Chrome ☐ Firefox ☐ Safari ☐ APK ☐ Electron
 
 ---

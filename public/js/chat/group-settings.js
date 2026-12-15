@@ -124,6 +124,8 @@ export async function openGroupSettings(groupId, {
     let nameDraft = '';
     let transferTarget = null;
     let transferDraft = '';
+    let deleting = false;
+    let deleteDraft = '';
 
     let liveEntry = null;
     const { dialog, panel, close } = openDialog({
@@ -147,6 +149,7 @@ export async function openGroupSettings(groupId, {
         add: false,
         remove: new Set(),  // user ids with an in-flight remove
         leave: false,
+        delete: false,      // owner deleting the whole group
     };
 
     const KNOWN_ROLES = new Set(['owner', 'admin', 'member']);
@@ -227,6 +230,33 @@ export async function openGroupSettings(groupId, {
         `;
     }
 
+    // Owner-only typed-name confirmation for DELETE /api/groups/:id. Same
+    // visual language as the transfer confirmation (red-bordered panel),
+    // same rules: exact group name, Enter confirms, Escape cancels. On
+    // success the server tells every member -- this client included --
+    // via group:membership-changed {type: 'removed', group_deleted: true};
+    // that event owns the cleanup (forget keys, drop the thread, back to
+    // the list), so the handler only closes this dialog.
+    function deleteConfirmHtml() {
+        if (!deleting) return '';
+        return `
+            <div class="grp-transfer-confirm" role="group" aria-labelledby="grp-delete-title">
+                <h3 class="grp-dialog-title" id="grp-delete-title">Delete group</h3>
+                <p class="grp-transfer-help">
+                    This permanently removes <strong>${escapeHtml(currentName)}</strong>, its messages and its files for everyone.
+                    Type <strong>${escapeHtml(currentName)}</strong> to confirm.
+                </p>
+                <label class="grp-picker-label" for="grp-delete-input">Group name</label>
+                <input type="text" id="grp-delete-input" class="input grp-name-input" autocomplete="off" value="${escapeHtml(deleteDraft)}" aria-describedby="grp-delete-error">
+                <div class="grp-field-error" id="grp-delete-error" role="alert" hidden>Type the group name to confirm.</div>
+                <div class="grp-rename-actions">
+                    <button type="button" class="btn btn-ghost" id="grp-delete-cancel">Cancel</button>
+                    <button type="button" class="btn btn-danger" id="grp-delete-confirm"${pending.delete ? ' disabled' : ''}>${pending.delete ? 'Deleting…' : 'Delete group'}</button>
+                </div>
+            </div>
+        `;
+    }
+
     function renameFormHtml() {
         return `
             <div class="grp-field grp-rename-field">
@@ -266,6 +296,14 @@ export async function openGroupSettings(groupId, {
                 transferTarget = null;
                 transferDraft = '';
             }
+        }
+
+        // Same rule for the delete prompt: an owner who is no longer owner
+        // (transferred ownership, or the group vanished) never keeps the
+        // confirmation box open.
+        if (deleting && myRole() !== 'owner') {
+            deleting = false;
+            deleteDraft = '';
         }
 
         panel.innerHTML = `
@@ -323,6 +361,16 @@ export async function openGroupSettings(groupId, {
                     </div>
                 `
                 : ''}
+            ${myRole() === 'owner' && !deleting
+                ? `
+                    <div class="grp-section grp-danger-zone">
+                        <div class="grp-picker-label">Danger zone</div>
+                        <p class="grp-transfer-help">Deleting removes the group, its messages and its files for everyone. This cannot be undone.</p>
+                        <button type="button" class="btn btn-danger" id="grp-delete-start"${pending.delete ? ' disabled' : ''}>Delete group</button>
+                    </div>
+                `
+                : ''}
+            ${deleteConfirmHtml()}
             <div class="grp-settings-footer">
                 <button type="button" class="btn btn-danger" id="leave-group-btn"${pending.leave ? ' disabled' : ''}>${pending.leave ? 'Leaving…' : 'Leave group'}</button>
                 <button type="button" class="btn btn-ghost" id="group-settings-close">Close</button>
@@ -600,6 +648,83 @@ export async function openGroupSettings(groupId, {
                     // it enabled again (a live refresh may have replaced the
                     // button while the request was in flight).
                     if (transferTarget) renderPanel();
+                }
+            });
+        }
+
+        const deleteStart = panel.querySelector('#grp-delete-start');
+        if (deleteStart) {
+            deleteStart.addEventListener('click', () => {
+                if (pending.delete) return;
+                deleting = true;
+                deleteDraft = '';
+                renderPanel();
+                panel.querySelector('#grp-delete-input')?.focus();
+            });
+        }
+
+        const deleteInput = panel.querySelector('#grp-delete-input');
+        if (deleteInput && deleting) {
+            const deleteErr = panel.querySelector('#grp-delete-error');
+            const deleteCancel = panel.querySelector('#grp-delete-cancel');
+            const deleteConfirm = panel.querySelector('#grp-delete-confirm');
+
+            const clearDeleteError = () => {
+                if (deleteInput.value.trim()) {
+                    deleteErr.hidden = true;
+                    deleteInput.classList.remove('has-error');
+                }
+            };
+
+            deleteInput.addEventListener('input', () => {
+                deleteDraft = deleteInput.value;
+                clearDeleteError();
+            });
+
+            deleteInput.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    deleteConfirm.click();
+                } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    deleting = false;
+                    deleteDraft = '';
+                    renderPanel();
+                }
+            });
+
+            deleteCancel.addEventListener('click', () => {
+                deleting = false;
+                deleteDraft = '';
+                renderPanel();
+            });
+
+            deleteConfirm.addEventListener('click', async () => {
+                const typed = deleteInput.value.trim();
+                if (typed !== currentName) {
+                    deleteErr.hidden = false;
+                    deleteInput.classList.add('has-error');
+                    deleteInput.focus();
+                    return;
+                }
+                if (pending.delete) return;
+                pending.delete = true;
+                deleteConfirm.disabled = true;
+                deleteConfirm.textContent = 'Deleting…';
+                try {
+                    await api(`/api/groups/${groupId}`, { method: 'DELETE' });
+                    // Cleanup belongs to the server's removed/group_deleted
+                    // event (it reaches every member, this client included);
+                    // just stop offering controls for a group that is gone.
+                    close();
+                } catch (e) {
+                    showToast(e.message, 'error');
+                } finally {
+                    pending.delete = false;
+                    // Success closed the dialog already; on failure (or a
+                    // cancel of the prompt while the request was in flight)
+                    // the confirmation box comes back usable.
+                    if (deleting && panel.isConnected) renderPanel();
                 }
             });
         }

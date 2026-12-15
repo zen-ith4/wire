@@ -1439,7 +1439,9 @@ export async function handleGroupMembershipChanged(payload) {
         membershipByGroupId.delete(group_id);
         if (activeGroupId === group_id) {
             activeGroupId = null;
-            showToast("You're no longer a member of this group", 'info');
+            // The owner's DELETE broadcast carries group_deleted: true --
+            // tell the user the group is gone, not that they were removed.
+            showToast(payload.group_deleted ? 'Group deleted' : "You're no longer a member of this group", 'info');
         }
         await loadGroupsList();
         if (document.getElementById('group-list')) await showGroups();

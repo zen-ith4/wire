@@ -114,6 +114,8 @@ import {
 } from '../crypto/messages/dm-v2-wire.js';
 import { maybeNotifyDM } from '../notifications/notification-manager.js';
 import { messageSoundManager } from '../notifications/message-sounds.js';
+import { muteControlHtml, bindMuteControl, muteRowIconHtml, rowMutedClass } from './mute-menu.js';
+import { isMuted } from './mute.js';
 import {
   pushEntry as pushNavEntry,
   peekEntry as peekNavEntry,
@@ -165,6 +167,15 @@ window.addEventListener('wire:logout', () => {
   dmLoadMoreObserver = null;
   dmTopObserver?.disconnect();
   dmTopObserver = null;
+});
+
+// R2.2: a mute changed (menu action, another tab) -- repaint the
+// conversation list so the row markers and unread-badge dimming
+// follow. Same filter the search box currently holds.
+window.addEventListener('wire:mute-changed', () => {
+  if (!document.getElementById('dm-conv-list') || !dmConvsLoaded) return;
+  const filter = document.getElementById('dm-conv-search')?.value || '';
+  void renderConvListRows(Array.from(dmConvMap.values()), filter);
 });
 
 // Keep cached DM messages in step with reaction changes so reopening a
@@ -1177,7 +1188,7 @@ function paintConvRows(preparedConvs, filter = '') {
           dmActivePeer && dmActivePeer.id == c.peer_id
         );
         return `
-        <div class="dm-conv ${isActive ? 'active' : ''}" data-peer="${c.peer_id}" role="option" tabindex="0" aria-selected="${isActive}">
+        <div class="dm-conv ${isActive ? 'active' : ''}${rowMutedClass('dm', c.peer_id)}" data-peer="${c.peer_id}" role="option" tabindex="0" aria-selected="${isActive}">
           ${avatarHtml(c.peer_id, c.username, 'conv-avatar', true, true)}
           <div class="conv-info">
             <div class="dm-conv-name">${escapeHtml(c.username)}</div>
@@ -1186,6 +1197,7 @@ function paintConvRows(preparedConvs, filter = '') {
             )}</div>
           </div>
           <div class="conv-meta">
+            ${muteRowIconHtml('dm', c.peer_id)}
             ${
               c.last_timestamp
                 ? `<span class="conv-time">${formatDate(c.last_timestamp)}</span>`
@@ -1914,6 +1926,7 @@ thread.innerHTML = `
           </div>
         </div>
         <button type="button" class="dm-verify-btn" id="dm-key-verify-open" data-peer-id="${peerId}" data-verified="false" aria-controls="dm-key-verify" aria-expanded="false" title="Verify encryption keys">Verify</button>
+        ${muteControlHtml('dm', peerId)}
       </div>
       <div class="dm-key-trust-host" id="dm-key-trust-banner-host">
         <div class="dm-key-trust" id="dm-key-trust-banner" role="alert"></div>
@@ -1970,6 +1983,9 @@ thread.innerHTML = `
   // live has told us their last-seen time yet). Header/dot already
   // rendered correctly from local state above either way.
   refreshPeerPresence(peerId);
+
+  // R2.2: the mute control lives in the thread header, next to Verify.
+  bindMuteControl('dm', peerId, document.getElementById('dm-thread-top'));
 
   if (dmComposer) dmComposer.destroy();
 
@@ -3090,7 +3106,8 @@ export async function addDmMessage(msg, opts = {}) {
       // point also means the message passed the entry.ids dedupe above and
       // decrypted successfully; the manager additionally dedupes by id to
       // cover two concurrent calls racing past that check.
-      if (Number(decrypted.sender_id) !== Number(currentUser.id)) {
+      if (Number(decrypted.sender_id) !== Number(currentUser.id)
+          && !isMuted('dm', peerId)) {
         messageSoundManager.playReceived(decrypted.id);
       }
     }

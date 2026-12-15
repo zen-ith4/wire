@@ -43,6 +43,8 @@ import {
     closeOpenGroupSettings,
 } from './group-settings.js';
 import { groupAvatarHtml } from './group-avatar.js';
+import { muteControlHtml, bindMuteControl, muteRowIconHtml, rowMutedClass } from './mute-menu.js';
+import { isMuted } from './mute.js';
 import { newChatFabHtml, bindNewChatFab } from '../ui/new-chat-fab.js';
 import { isUserOnline } from './presence.js';
 import { createTypingEmitter, createTypingIndicator, wireTypingInput } from './typing.js';
@@ -103,6 +105,12 @@ if (typeof window !== 'undefined' && window.addEventListener) {
         if (updateRequiredShown) return;
         updateRequiredShown = true;
         showToast('This app version is too old for encrypted groups. Please update the app.', 'error');
+    });
+
+    // R2.2: another tab (or this one, after a menu action elsewhere)
+    // changed a mute -- repaint the list so the row markers follow.
+    window.addEventListener('wire:mute-changed', () => {
+        if (document.getElementById('group-list')) paintGroupList();
     });
 }
 
@@ -445,7 +453,10 @@ function onGroupMessageArrived(msg, groupId) {
     if (Number(msg.sender_id) === me) return;
 
     maybeNotifyGroup(msg, groupId, activeGroupId === Number(groupId));
-    messageSoundManager.playReceived(msg.id);
+    // R2.2: a muted group is silent, sound included.
+    if (!isMuted('group', groupId)) {
+        messageSoundManager.playReceived(msg.id);
+    }
 }
 
 function getOrCreateThread(groupId) {
@@ -587,13 +598,13 @@ function paintGroupList() {
                 ? `${last.who ? `${escapeHtml(last.who)}: ` : ''}${escapeHtml(last.text)}`
                 : groupRolePreview(g);
             return `
-            <div class="dm-conv group-row${g.id === activeGroupId ? ' active' : ''}" data-group-id="${Number(g.id)}" role="option" tabindex="0" aria-selected="${g.id === activeGroupId}">
+            <div class="dm-conv group-row${g.id === activeGroupId ? ' active' : ''}${rowMutedClass('group', g.id)}" data-group-id="${Number(g.id)}" role="option" tabindex="0" aria-selected="${g.id === activeGroupId}">
                 ${groupAvatarHtml(g, 'conv-avatar')}
                 <div class="conv-info">
                     <div class="dm-conv-name">${escapeHtml(g.name)}</div>
                     <div class="dm-conv-preview" dir="auto">${preview}</div>
                 </div>
-                ${last?.ts ? `<div class="conv-meta"><span class="conv-time">${formatDate(last.ts)}</span></div>` : ''}
+                <div class="conv-meta">${muteRowIconHtml('group', g.id)}${last?.ts ? `<span class="conv-time">${formatDate(last.ts)}</span>` : ''}</div>
             </div>
         `;
         })
@@ -843,6 +854,7 @@ function renderActiveGroupShell(group) {
                 <div class="chat-top-status" id="group-member-bar"></div>
             </div>
             <button type="button" class="btn btn-ghost btn-icon" title="Manage group" data-action="group-settings" data-group-id="${Number(group?.id)}">${ICONS.settings || '⚙'}</button>
+            ${muteControlHtml('group', group?.id)}
         </div>
         <div class="dm-key-trust-host" id="group-key-trust-host">
             <div class="dm-key-trust group-key-trust" id="group-key-trust-banner" role="alert"></div>
@@ -1015,6 +1027,9 @@ function renderActiveGroupShell(group) {
 
     wirePasteImage('group-input', () => {}); // no-op: pasted images aren't supported without an upload path yet
     wireTypingInput('group-input', groupTypingEmitter);
+
+    // R2.2: the mute control lives in the header, next to Manage group.
+    bindMuteControl('group', group?.id, panel);
 
     window.sendGroupMessage = () => groupComposer?.send();
     window.openGroupEmojiPicker = (triggerEl) => {

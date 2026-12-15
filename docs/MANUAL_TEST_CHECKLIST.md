@@ -248,6 +248,25 @@ Print this list and check off each step on each target platform.
 
 ---
 
+## 15. Per-conversation mute (R2.2)
+
+| Step | Expected |
+|------|----------|
+| Open a DM or group thread | A bell button sits in the thread header (next to Verify for DMs, Manage group for groups) |
+| Click the bell | A menu opens with "Mute for 1 hour", "Mute for 8 hours", "Mute for 1 week", "Mute forever", plus a note that this is local-only and does not stop server push; Escape and outside-click close it |
+| Choose a mute duration, then receive a message in that conversation | No system notification and no received sound; the conversation-list row shows a muted bell next to the timestamp |
+| While muted, look at the conversation list | The DM row's unread badge is still visible but dimmed; the row itself is fully functional |
+| Open the mute menu again on a muted conversation | The bell is muted-colored and the menu additionally offers "Unmute" |
+| Unmute, then receive a message | Notification and sound return |
+| Mute for 1 hour, wait an hour, receive a message | Notifications resume with no timer having been involved (expiry is checked on read) |
+| Mute a group on one tab, look at another tab of the same profile | Both tabs' conversation lists show the muted row |
+| Log out and back in as the same user on the same server | The mute survives (keyed per server origin + user) |
+| Mute conversation A, open conversation B | B is unaffected; only A is marked |
+
+☐ Chrome ☐ Firefox ☐ Safari ☐ APK ☐ Electron
+
+---
+
 ## Sign-off
 
 | Platform | Tester | Date | All checks passed? |

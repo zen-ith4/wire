@@ -36,6 +36,7 @@ import { isNativeApp } from '../core/server.js';
 import { navigate } from '../core/router.js';
 import { isVoiceMessage } from '../media/voice-message.js';
 import { getAvatarUrl } from '../ui/avatar.js';
+import { isMuted } from '../chat/mute.js';
 import {
   isWebNotificationSupported,
   showWebNotification,
@@ -250,6 +251,12 @@ export function shouldNotifyDM(
     return false;
   }
 
+  // R2.2: a muted conversation decides nothing, whatever the global
+  // setting says. The peer's id IS the conversation id for a DM.
+  if (isMuted('dm', message.sender_id)) {
+    return false;
+  }
+
   if (alreadyNotified(`dm:${message.id}`)) {
     return false;
   }
@@ -441,6 +448,11 @@ export function shouldNotifyGroup(
   }
 
   if (!getGroupNotificationsEnabled()) {
+    return false;
+  }
+
+  // R2.2: the group-level mute outranks the global setting here too.
+  if (isMuted('group', groupId)) {
     return false;
   }
 

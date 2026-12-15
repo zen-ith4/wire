@@ -44,6 +44,7 @@
 @import url("features/video-player.css");
 @import url("features/voice-message.css");
 @import url("features/groups.css");
+@import url("features/mute.css");
 
 /* Pages */
 @import url("pages/login.css");

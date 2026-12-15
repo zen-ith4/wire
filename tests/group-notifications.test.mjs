@@ -37,6 +37,14 @@ mock.module(js('core/server.js'), {
     namedExports: { isNativeApp: () => platform.native },
 });
 
+// R2.2: notification-manager consults the mute store; the decision
+// tests exercise the notification rules, not muting. Mutable so one
+// test can flip it.
+const muteState = { muted: false };
+mock.module(js('chat/mute.js'), {
+    namedExports: { isMuted: () => muteState.muted },
+});
+
 mock.module(js('core/router.js'), {
     namedExports: { navigate: () => {} },
 });
@@ -85,6 +93,23 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 30));
 beforeEach(() => {
     shown.length = 0;
     store.clear();
+    muteState.muted = false;
+});
+
+test('a muted conversation never notifies, whatever the global setting says (R2.2)', async () => {
+    // Groups on.
+    setGroupNotificationsEnabled(true);
+    muteState.muted = true;
+    maybeNotifyGroup(groupMessage({ id: 2001 }), 11, false);
+    const dm = { id: 2002, sender_id: 2, sender_username: 'bob', content: 'hi' };
+    maybeNotifyDM(dm, false);
+    await flush();
+    assert.equal(shown.length, 0, 'a muted conversation produced a notification');
+
+    muteState.muted = false;
+    maybeNotifyGroup(groupMessage({ id: 2003 }), 11, false);
+    await flush();
+    assert.equal(shown.length, 1, 'unmuting did not restore notifications');
 });
 
 test('the group setting defaults on and persists independently of the DM one', () => {

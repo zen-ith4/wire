@@ -27,7 +27,7 @@ Classification vocabulary:
 - `blob/media URL` — `.href`/`.src` assigned only a `URL.createObjectURL`
   blob URL or a same-origin media-token URL, never user text.
 
-Summary counts (post-fix): blob/media URL: 28, constant: 42, constant (at callers): 1, constant (bundled data): 3, constant (test-only): 4, escaped: 66, escaped (at producers): 1, escaped (blob URL): 7, escaped (via builder): 25.
+Summary counts (post-fix): blob/media URL: 28, constant: 43, constant (at callers): 1, constant (bundled data): 3, constant (test-only): 4, escaped: 66, escaped (at producers): 1, escaped (blob URL): 7, escaped (via builder): 25.
 
 Trusted-parameter re-audit (follow-up, 2026-12-12): the first classification
 pass missed sinks where a *data* value flows into a parameter a builder
@@ -125,6 +125,12 @@ a byte-identical copy (classic script, no module loader), pinned by
 | paintPeople | .innerHTML = | constant | literal/empty/icon-only RHS, no interpolation |
 | paintPeople | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
 | toggleRow | .innerHTML = | constant | literal/empty/icon-only RHS, no interpolation |
+## public/js/chat/mute-menu.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| refreshControl | .innerHTML = | constant | RHS is `ICONS.bellOff \|\| ICONS.bell` — internal constant icons, no interpolation |
+
 ## public/js/chat/reactions.js
 
 | Enclosing function | Sink | Class | Evidence |

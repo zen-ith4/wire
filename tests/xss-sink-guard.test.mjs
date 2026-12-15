@@ -307,6 +307,13 @@ const ALLOWLIST = [
     "reason": "escaped (via builder): RHS is a builder result; builder audited (see builder sinks in same file)"
   },
   {
+    "file": "public/js/chat/mute-menu.js",
+    "fn": "refreshControl",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: RHS is ICONS.bellOff || ICONS.bell, internal constant icons, no interpolation"
+  },
+  {
     "file": "public/js/chat/reactions.js",
     "fn": "updateMessageReactions",
     "kind": "outerHTML",

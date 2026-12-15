@@ -16,7 +16,6 @@ const {
   updateAccentColor: updateUserAccentColor,
   updateAvatar: updateUserAvatar,
   updateBanner: updateUserBanner,
-  updatePassword: updateUserPassword,
   changeCredentialsV2,
   getStorageUsage,
   isShowLastSeenEnabled,

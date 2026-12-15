@@ -134,6 +134,12 @@ const registry = new Map();
  *   {html} to render a placeholder bubble, or null/omit to silently
  *   drop the message — matches dm.js's current "never let ciphertext
  *   reach the DOM" behavior.
+ * @param {(msg: object) => void} [config.onDecrypted] called once per
+ *   live message AFTER it decrypted successfully and entered the
+ *   cache, BEFORE any DOM drawing (R2.1: group.js uses it to run the
+ *   notification decision for the open-group case). Never called for
+ *   bulk/history loads, for undecryptable rows, or for arrivals
+ *   marked silent (reconnect reconciliation).
  * @param {(msg: object) => number} [config.getSenderId] default: msg.sender_id
  * @param {(msg: object) => string} [config.getSenderName] default: msg.sender_username
  * @param {(msg: object, currentUser: object) => boolean} config.canDelete
@@ -169,6 +175,7 @@ export function createMessageThread(config) {
         fetchSince,
         decorate = async (raw) => raw,
         onDecorateError = null,
+        onDecrypted = null,
         // Called with (msg, element) AFTER the element is in the DOM. The
         // group attachment loader uses it to watch a rendered row for
         // visibility (STEP 3D item 2). Absent = nothing happens.
@@ -540,7 +547,10 @@ export function createMessageThread(config) {
             if (raw.length === 0) return;
 
             for (const rawMsg of raw) {
-                await addLiveMessage(rawMsg);
+                // Reconciliation catch-up is not a live arrival: the
+                // user was away, the messages waited -- no notification
+                // decision for them (R2.1).
+                await addLiveMessage(rawMsg, { silent: true });
             }
         } catch (e) {
             console.error(`[thread:${scope}] sync failed:`, e);
@@ -670,7 +680,8 @@ export function createMessageThread(config) {
         if (!running) {
             running = addLiveMessageInner(
                 rawMsg,
-                opts.anchorEl ?? null
+                opts.anchorEl ?? null,
+                opts
             ).finally(() => {
                 inflight.delete(id);
             });
@@ -679,7 +690,7 @@ export function createMessageThread(config) {
         await running;
     }
 
-    async function addLiveMessageInner(rawMsg, anchorEl) {
+    async function addLiveMessageInner(rawMsg, anchorEl, opts = {}) {
         let decorated = null;
         let placeholder = null;
 
@@ -709,6 +720,16 @@ export function createMessageThread(config) {
         cache.ids.add(rawMsg.id);
         cache.byId.set(rawMsg.id, finalMsg);
         cache.messages.push(finalMsg);
+
+        // R2.1: the owning scope gets one callback per successfully
+        // decrypted live message -- group.js runs the notification
+        // decision from here, exactly once, after the cache update and
+        // before any drawing. Silent arrivals (reconnect
+        // reconciliation) and undecryptable rows never reach this line,
+        // so history sync and catch-up never ring the device.
+        if (!opts.silent && onDecrypted) {
+            onDecrypted(finalMsg);
+        }
 
         // Only draw if this thread is the one on screen; otherwise it is
         // repainted from cache when the user opens it (audit F-E).

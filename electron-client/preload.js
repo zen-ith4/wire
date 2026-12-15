@@ -136,8 +136,10 @@ onUpdateAvailable: (handler) => {
     typeof handler === 'function' ? handler : null;
 },
 
-// DM notifications — see main.js's 'dm-notification:show' handler
-// and notifications/notification-manager.js's dispatchToElectron().
+// DM + group notifications — see main.js's 'dm-notification:show'
+// handler (the channel name predates group notifications; the payload's
+// conversationType says which conversation it is) and
+// notifications/notification-manager.js's dispatchToElectron().
 // Fire-and-forget: the main process shows a real Notification and
 // reports clicks back over the single 'dm-notification:clicked'
 // channel below.

@@ -91,6 +91,8 @@ import {
     ReplayedMessageError,
     UnverifiedMessageError,
 } from '../crypto/messages/group-message-crypto.js';
+import { maybeNotifyGroup } from '../notifications/notification-manager.js';
+import { messageSoundManager } from '../notifications/message-sounds.js';
 
 // F7: the server answered 426 update_required (see core/api.js): this build is
 // older than the group E2EE protocol the server requires. Say so once instead
@@ -430,6 +432,22 @@ function onGroupDecorateError(error, rawMsg) {
 
 // ---------- Thread instances ----------
 
+// R2.1: one notification decision per decrypted message, whichever
+// path produced it -- the open-group thread's onDecrypted hook, or
+// group.js's own decrypt-verify step for messages that arrived while
+// no thread was open. Own messages (the composer's echo) never notify;
+// isActive tells the manager whether the group is the active view, so
+// an open group on a focused tab stays silent. The received sound
+// follows the message-sounds setting, not the notification toggle --
+// exactly like dm.js's arrival path.
+function onGroupMessageArrived(msg, groupId) {
+    const me = Number(getCurrentUser()?.id);
+    if (Number(msg.sender_id) === me) return;
+
+    maybeNotifyGroup(msg, groupId, activeGroupId === Number(groupId));
+    messageSoundManager.playReceived(msg.id);
+}
+
 function getOrCreateThread(groupId) {
     let thread = groupThreads.get(groupId);
     if (thread) return thread;
@@ -453,6 +471,10 @@ function getOrCreateThread(groupId) {
         afterRender: (msg, node) => registerGroupAttachmentRow(msg, node),
         isMounted: () => activeGroupId === groupId,
         onDecorateError: onGroupDecorateError,
+        // R2.1: the thread decrypts once per live message; the hook runs
+        // with the decrypted row after the cache update (never for bulk
+        // loads or silent reconnect catch-up -- see thread.js).
+        onDecrypted: (msg) => onGroupMessageArrived(msg, groupId),
         canDelete: canDeleteGroupMessage,
         deleteMessage: (id) => api(`/api/groups/${groupId}/messages/${id}`, { method: 'DELETE' }),
         // A deleted group message must not leave its decrypted attachment
@@ -1022,7 +1044,7 @@ function renderMemberBar() {
 
 // ---------- Top-level view entry ----------
 
-export async function showGroups() {
+export async function showGroups(params = {}) {
     const main = document.getElementById('content-area');
     if (!main) return;
 
@@ -1067,6 +1089,17 @@ export async function showGroups() {
     // On phones the list is the landing screen; only auto-open the last
     // group on wide layouts where the thread sits beside the list.
     const wide = window.matchMedia ? window.matchMedia('(min-width: 761px)').matches : true;
+
+    // R2.1: a notification click deep-links here with the group id --
+    // open it regardless of layout (a phone user tapping the
+    // notification should land in the conversation, not on the list).
+    const deepLink = Number(params?.groupId);
+    if (Number.isInteger(deepLink) && deepLink > 0
+        && groupsList.some((g) => Number(g.id) === deepLink)) {
+        await openGroup(deepLink);
+        return;
+    }
+
     if (wide && activeGroupId && groupsList.some((g) => g.id === activeGroupId)) {
         await openGroup(activeGroupId);
     }
@@ -1395,10 +1428,71 @@ window.openGroupSettings = (groupId) => openGroupSettingsDialog(groupId, groupSe
 
 export function addGroupMessage(msg) {
     const thread = groupThreads.get(msg.group_id);
-    if (!thread) return; // haven't opened this group this session — nothing to render into
+    if (!thread) {
+        // No thread for this group this session: nothing to render into,
+        // but a message for a group we still belong to may deserve a
+        // notification (R2.1). Decrypt-verify first -- see
+        // maybeNotifyForClosedGroup.
+        void maybeNotifyForClosedGroup(msg);
+        return;
+    }
     void thread.addLiveMessage(msg).then(() => {
         if (document.getElementById('group-list')) paintGroupList();
     });
+}
+
+// R2.1: the closed-group notification path. The socket delivered this
+// message while no thread for the group exists (the user has not
+// opened it this session), so nothing else on this device will ever
+// decrypt it unless they open the group. Before it may ring, the
+// envelope must authenticate: a server must not be able to make the
+// device announce words it will never show (the same principle
+// dm.js's notification call site documents), and the claimed sender
+// must match the signature's key owner.
+//
+// Nonce-safe by construction: replay protection keys on the message
+// id ("msg:<id>"), and re-decrypting the SAME message later -- when
+// the group is opened and the message is re-fetched -- claims the
+// same ref, which claimNonce treats as idempotent ('same'). Only a
+// DIFFERENT message id reusing a nonce is a replay.
+async function maybeNotifyForClosedGroup(raw) {
+    const groupId = Number(raw?.group_id);
+    const me = Number(getCurrentUser()?.id);
+    if (!Number.isInteger(groupId) || groupId <= 0) return;
+    // The composer's own echo of a send lands here when its thread was
+    // closed mid-send; never notify about ourselves.
+    if (Number(raw.sender_id) === me) return;
+
+    try {
+        const { plaintext } = await decryptIncomingGroupMessageDetailed(
+            groupId,
+            raw.content,
+            raw.id,
+            { expectedSenderId: raw.sender_id }
+        );
+
+        // Attachment and voice rows carry signed META (not the caption)
+        // as plaintext, so their preview comes from the row's own flags
+        // instead; text rows preview the decrypted content (truncated by
+        // buildPreview inside the manager).
+        const fileLike = raw.attachment_name || raw.is_voice_message;
+        onGroupMessageArrived({
+            id: raw.id,
+            group_id: raw.group_id,
+            sender_id: raw.sender_id,
+            sender_username: raw.sender_username,
+            has_attachment: !!raw.attachment_name,
+            attachment_mime: raw.attachment_mime || '',
+            is_voice_message: !!raw.is_voice_message,
+            content: fileLike ? '' : plaintext,
+        }, groupId);
+    } catch (e) {
+        // No sender key yet, wrong key, tampered envelope: drop
+        // silently -- no toast, no sound, no ring. Opening the group
+        // later re-fetches and re-decrypts the message (idempotent per
+        // the note above) once a key is available.
+        console.debug('[group] closed-group message not notified:', e.message);
+    }
 }
 
 export function removeGroupMessage(groupId, id) {

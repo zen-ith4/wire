@@ -13,6 +13,8 @@ import { isNativeApp } from '../core/server.js';
 import {
   getDmNotificationsEnabled,
   setDmNotificationsEnabled,
+  getGroupNotificationsEnabled,
+  setGroupNotificationsEnabled,
 } from '../notifications/notification-manager.js';
 import { messageSoundManager } from '../notifications/message-sounds.js';
 import {
@@ -26,6 +28,68 @@ import {
 
 function isElectronApp() {
   return Boolean(window.electronAPI && window.electronAPI.isElectron);
+}
+
+// The platform permission a notification toggle needs before it can
+// actually deliver anything. Shared by the DM and group switches (R2.1):
+// on Android one explicit prompt covers the "app alive" Local
+// Notification path AND the FCM device-token registration for
+// backgrounded/killed delivery (push-registration.js); on the web it is
+// the Notification API prompt; Electron needs no step (it uses Electron's
+// native Notification API directly, see notification-manager.js).
+async function requestPlatformNotificationPermission() {
+  if (isNativeApp()) {
+    const permission = await requestPushPermissionAndRegister();
+
+    if (permission === 'denied') {
+      showToast(
+        'Notifications are blocked for Wire in Android system settings',
+        'error'
+      );
+      // The in-app preference still turns on below — this app never
+      // tries to bypass an OS-level notification block.
+    }
+    return;
+  }
+
+  if (!isElectronApp() && isWebNotificationSupported()) {
+    const permission = await requestWebNotificationPermission();
+
+    if (permission === 'denied') {
+      showToast(
+        'Notifications are blocked for Wire in your browser settings',
+        'error'
+      );
+    }
+  }
+}
+
+function bindNotificationToggle(toggleId, getEnabled, setEnabled, { deregisterOnOff = false } = {}) {
+  const toggle = document.getElementById(toggleId);
+  if (!toggle) return;
+
+  const paint = (enabled) => {
+    toggle.classList.toggle('on', enabled);
+    toggle.setAttribute('aria-checked', String(enabled));
+  };
+
+  paint(getEnabled());
+
+  toggle.addEventListener('click', async () => {
+    const next = !getEnabled();
+
+    if (next) {
+      await requestPlatformNotificationPermission();
+    } else if (deregisterOnOff) {
+      // Only the DM switch deregisters FCM: pushing is device-wide, so
+      // turning groups off must not stop DMs from reaching this device
+      // (and vice versa). Server-side group mutes are R2.3.
+      await deregisterPushNotifications();
+    }
+
+    const applied = setEnabled(next);
+    paint(applied);
+  });
 }
 
 function bindMessageSoundsToggle() {
@@ -53,57 +117,16 @@ function bindMessageSoundsToggle() {
 export function bindNotificationSettings() {
   bindMessageSoundsToggle();
 
-  const toggle = document.getElementById('dm-notifications-toggle');
-  if (!toggle) return;
+  bindNotificationToggle(
+    'dm-notifications-toggle',
+    getDmNotificationsEnabled,
+    setDmNotificationsEnabled,
+    { deregisterOnOff: true }
+  );
 
-  const paint = (enabled) => {
-    toggle.classList.toggle('on', enabled);
-    toggle.setAttribute('aria-checked', String(enabled));
-  };
-
-  paint(getDmNotificationsEnabled());
-
-  toggle.addEventListener('click', async () => {
-    const next = !getDmNotificationsEnabled();
-
-    if (next) {
-      if (isNativeApp()) {
-        // Covers both the "app alive" Local Notification path and
-        // the FCM device-token registration for backgrounded/killed
-        // delivery — see notification-manager.js's dispatchToCapacitor()
-        // and push-registration.js. One explicit prompt for both.
-        const permission = await requestPushPermissionAndRegister();
-
-        if (permission === 'denied') {
-          showToast(
-            'Notifications are blocked for Wire in Android system settings',
-            'error'
-          );
-          // The in-app preference still turns on below — this app
-          // never tries to bypass an OS-level notification block.
-        }
-      } else if (!isElectronApp() && isWebNotificationSupported()) {
-        const permission = await requestWebNotificationPermission();
-
-        if (permission === 'denied') {
-          showToast(
-            'Notifications are blocked for Wire in your browser settings',
-            'error'
-          );
-        }
-      }
-      // Electron needs no explicit permission step here — it uses
-      // Electron's native Notification API directly (see
-      // notification-manager.js's dispatchToElectron()).
-    } else if (isNativeApp()) {
-      // Turning DM Notifications off also stops FCM pushes from
-      // reaching this device, not just the in-app Local Notification
-      // path — deregister the token rather than leaving a live
-      // registration the setting no longer reflects.
-      await deregisterPushNotifications();
-    }
-
-    const applied = setDmNotificationsEnabled(next);
-    paint(applied);
-  });
+  bindNotificationToggle(
+    'group-notifications-toggle',
+    getGroupNotificationsEnabled,
+    setGroupNotificationsEnabled
+  );
 }

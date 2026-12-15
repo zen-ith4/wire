@@ -229,6 +229,25 @@ Print this list and check off each step on each target platform.
 
 ---
 
+## 14. Group notifications (R2.1)
+
+| Step | Expected |
+|------|----------|
+| Settings → Notifications | Two switches: "DM Notifications" and "Group Notifications", both on by default; the category sublabel reads "Direct messages and group messages" |
+| Toggle Group Notifications off and reload | The group switch is off and stays off; the DM switch is unaffected |
+| Bob does NOT open a group; alice sends a message to it | Bob gets a notification showing alice's name and the decrypted message text; tapping it opens that group |
+| Bob opens the group (thread open), tab in background/unfocused | New messages still notify (the group being open only silences notifications while the tab is focused) |
+| Bob opens the group AND the tab is focused | No notification for messages arriving in that group |
+| Alice sends a message to a group she is in | Alice never gets a notification for her own message (composer echo) |
+| Alice sends while the group is open on her screen | No notification, but the message still renders and the received sound plays per the Message sounds setting |
+| Turn group notifications off, alice sends | No notification and no sound for Bob; DMs still notify if their toggle is on |
+| Turn group notifications on after a fresh install | Browser asks for notification permission (web) / system prompt (Android); denying it leaves the toggle on but notifications blocked, with a toast |
+| Tampered or missing-key envelope delivered to a member who never opened the group | No notification, no sound (the client only announces decrypt-verified messages) |
+
+☐ Chrome ☐ Firefox ☐ Safari ☐ APK ☐ Electron
+
+---
+
 ## Sign-off
 
 | Platform | Tester | Date | All checks passed? |

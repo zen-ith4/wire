@@ -44,7 +44,8 @@ import {
 } from './settings-bubble-gradient.js';
 
 import {
-  getDmNotificationsEnabled
+  getDmNotificationsEnabled,
+  getGroupNotificationsEnabled
 } from '../notifications/notification-manager.js';
 import { renderMessageSounds } from './settings-message-sounds.js';
 import { renderShortcuts } from './settings-shortcuts.js';
@@ -1024,6 +1025,8 @@ function renderAppearance({
 function renderNotifications() {
   const dmNotificationsEnabled =
     getDmNotificationsEnabled();
+  const groupNotificationsEnabled =
+    getGroupNotificationsEnabled();
 
   return `
     <div class="settings-section">
@@ -1059,6 +1062,39 @@ function renderNotifications() {
           role="switch"
           aria-checked="${dmNotificationsEnabled}"
           aria-label="DM Notifications">
+
+          <span class="switch-thumb"></span>
+
+        </button>
+
+      </div>
+
+      <!-- Group notifications -->
+
+      <div class="settings-row">
+
+        <div>
+          <div class="settings-row-label">
+            Group Notifications
+          </div>
+
+          <div class="settings-row-sublabel">
+            Get notified about new group messages when
+            you're not already looking at that group
+          </div>
+        </div>
+
+        <button
+          type="button"
+          class="switch${
+            groupNotificationsEnabled
+              ? ' on'
+              : ''
+          }"
+          id="group-notifications-toggle"
+          role="switch"
+          aria-checked="${groupNotificationsEnabled}"
+          aria-label="Group Notifications">
 
           <span class="switch-thumb"></span>
 
@@ -1881,7 +1917,7 @@ export const SETTINGS_CATEGORIES = [
   {
     id: 'notifications',
     label: 'Notifications',
-    sublabel: 'Direct message notifications',
+    sublabel: 'Direct messages and group messages',
     icon: ICONS.mail || ''
   },
   {

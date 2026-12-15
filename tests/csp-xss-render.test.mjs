@@ -87,9 +87,29 @@ mock.module(jsPath('core/api.js'), {
     },
 });
 mock.module(jsPath('core/auth.js'), {
-    namedExports: { getCurrentUser: () => ({ id: 1, username: 'alice', is_admin: false, groups_enabled: true }), getToken: () => 't', logout() {} },
+    namedExports: {
+        getCurrentUser: () => ({ id: 1, username: 'alice', is_admin: false, groups_enabled: true }),
+        getToken: () => 't',
+        // The rest of the auth surface: pulled in by the settings modules
+        // (R2.1's import chain reaches settings-render.js). Never called
+        // by this test -- inert stubs.
+        setCurrentUser() {},
+        setToken() {},
+        login: async () => { throw new Error('auth.login called in CSP test'); },
+        register: async () => { throw new Error('auth.register called in CSP test'); },
+        logout() {},
+        initializeIdentity: async () => {},
+        attemptAutoUnlock: async () => false,
+        clearPersistedUnlockKey() {},
+        verifyEmail: async () => {},
+        resendVerification: async () => {},
+        verifyTwoFactor: async () => {},
+        renderLogin() {},
+        renderRegister() {},
+        renderUnlock() {},
+    },
 });
-mock.module(jsPath('core/socket.js'), { namedExports: { getSocket: () => null } });
+mock.module(jsPath('core/socket.js'), { namedExports: { getSocket: () => null, initSocket() {}, disconnectSocket() {}, reconnectSocket: async () => {} } });
 
 const pickerCalls = [];
 mock.module(jsPath('ui/emoji-picker.js'), {
@@ -98,15 +118,46 @@ mock.module(jsPath('ui/emoji-picker.js'), {
 mock.module(jsPath('ui/avatar.js'), {
     namedExports: {
         avatarHtml: () => '<div class="avatar-stub"></div>',
+        bannerHtml: () => '<div class="profile-banner"></div>',
+        // notification-manager.js (R2.1) fetches sender avatars for
+        // notification icons.
+        getAvatarUrl: async () => null,
         applyGroupAvatar() {},
         invalidateGroupAvatar() {},
+        // The rest of the avatar surface: inert stubs (pulled in by
+        // profile-card/settings via the R2.1 import chain).
+        getBannerUrl: async () => null,
+        getGroupAvatarUrl: async () => null,
+        applyAvatar: async () => {},
+        applyBanner: async () => {},
+        invalidateAvatar() {},
+        invalidateBanner() {},
+        refreshAvatarEverywhere() {},
+        refreshBannerEverywhere() {},
+        abortAvatarLoad() {},
+        revokeAllAvatars() {},
     },
 });
 mock.module(jsPath('ui/confirm.js'), { namedExports: { showConfirm: async () => true, cancelPendingConfirm: () => false } });
 mock.module(jsPath('chat/message-accent.js'), {
     namedExports: { setMessageAccent() {}, repaintAllMessageAccents() {} },
 });
-mock.module(jsPath('chat/presence.js'), { namedExports: { isUserOnline: () => false } });
+// dm.js (pulled in via notification-manager -> router, R2.1) imports
+// the full presence surface, not just isUserOnline.
+mock.module(jsPath('chat/presence.js'), {
+    namedExports: {
+        isUserOnline: () => false,
+        setUserOnline() {},
+        setUserOffline() {},
+        onPresenceChange() {},
+        setOnlineSnapshot() {},
+        getPresenceStatusText: () => '',
+        setLastSeenAt() {},
+        getLastSeenAt: () => undefined,
+        formatLastSeen: () => '',
+        refreshPresenceDisplay() {},
+    },
+});
 mock.module(jsPath('chat/typing.js'), {
     namedExports: {
         createTypingEmitter: () => ({}),
@@ -121,11 +172,16 @@ mock.module(jsPath('media/attachments.js'), {
     namedExports: {
         renderAttachment: () => '',
         loadChatImage() {},
+        loadTextPreview() {},
         mountAttachmentMedia() {},
         cleanupImageUrls() {},
         revokeAttachmentImage() {},
         revokeMediaPlayerBlobUrls() {},
         imageDownloadButtonHtml: () => '',
+        // Inert stubs for the rest of the surface dm.js pulls in.
+        cancelAllAttachmentLoads() {},
+        clearAttachmentImageCache() {},
+        downloadAttachment: async () => {},
     },
 });
 

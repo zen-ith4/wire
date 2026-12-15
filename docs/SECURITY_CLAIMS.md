@@ -100,6 +100,24 @@ sender, recipient, epoch and version.
 - `tests/groups/group-signing-adversarial.test.mjs` — test `C4-3: the server swaps, reorders, duplicates or relabels KDM rows: ownership follows the pairwise unwrap, never the row's claims`
 - `tests/groups/group-signing-adversarial.test.mjs` — test `C4-8: a valid signed envelope replayed into another group the same sender belongs to, or into one he does not belong to, fails (groupId and senderKeyId are signed) and claims nothing`
 
+## Group notifications: announce only verified messages
+
+A group message produces a system notification (web, Electron or the
+received sound) only after this device has decrypted and signature-verified
+the envelope. A server that stores or replays a tampered envelope cannot make
+a client announce words it will never show, and a message this device cannot
+decrypt is never announced. Notification payloads carry the minimum metadata
+needed to render and route the click — conversation id, sender id/name, a
+bounded preview — and never message bodies beyond the preview, key material or
+tokens. Dedupe keys are prefixed per message table, so a DM and a group
+message sharing an autoincrement id each notify.
+
+- `public/js/chat/group.js` — symbol `maybeNotifyForClosedGroup`
+- `public/js/notifications/notification-manager.js` — symbol `maybeNotifyGroup`
+- `tests/groups/group-notify-browser.test.mjs` — test `a message for a group with no open thread notifies bob after decrypt-verify`
+- `tests/group-notifications.test.mjs` — test `a dm and a group message sharing an id both notify (prefixed dedupe keys)`
+- `tests/groups/group-notify-browser.test.mjs` — test `the sender never notifies about their own echoed messages`
+
 ## Group KDM key continuity (TOFU)
 
 A group member's identity key substituted after first contact is detected: the

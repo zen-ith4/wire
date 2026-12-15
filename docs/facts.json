@@ -277,6 +277,62 @@
         "docs/TLS_PINNING_DESIGN.md",
         "electron-client/README.md"
       ]
+    },
+    {
+      "fact": "RECOVERY_KEY_BYTES",
+      "code": "public/js/crypto/recovery-key.js",
+      "regex": "RECOVERY_KEY_BYTES = (\\d+);",
+      "docs": [
+        "docs/RECOVERY_KEY_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "RECOVERY_KEY_TEXT_LENGTH",
+      "code": "public/js/crypto/recovery-key.js",
+      "regex": "RECOVERY_KEY_TEXT_LENGTH = (\\d+);",
+      "docs": [
+        "docs/RECOVERY_KEY_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "RECOVERY_FORMAT_VERSION",
+      "code": "public/js/crypto/recovery-key.js",
+      "regex": "RECOVERY_FORMAT_VERSION = (\\d+);",
+      "docs": [
+        "docs/RECOVERY_KEY_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "RECOVERY_WRAP_INFO_LABEL",
+      "code": "public/js/crypto/recovery-key.js",
+      "regex": "RECOVERY_WRAP_INFO_LABEL = '([^']+)';",
+      "docs": [
+        "docs/RECOVERY_KEY_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "RECOVERY_AUTH_INFO_LABEL",
+      "code": "public/js/crypto/recovery-key.js",
+      "regex": "RECOVERY_AUTH_INFO_LABEL = '([^']+)';",
+      "docs": [
+        "docs/RECOVERY_KEY_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "RECOVERY_AAD_PURPOSE",
+      "code": "public/js/crypto/recovery-key.js",
+      "regex": "RECOVERY_AAD_PURPOSE = '([^']+)';",
+      "docs": [
+        "docs/RECOVERY_KEY_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "RECOVERY_CONTAINER_MAGIC",
+      "code": "public/js/crypto/recovery-key.js",
+      "regex": "RECOVERY_CONTAINER_MAGIC = '([^']+)';",
+      "docs": [
+        "docs/RECOVERY_KEY_DESIGN.md"
+      ]
     }
   ]
 }

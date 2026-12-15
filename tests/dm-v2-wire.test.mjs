@@ -354,19 +354,19 @@ test('2A.1: the store key is versioned; the old msgId-keyed store is never read'
     assert.equal(ls.has('wire.dm.v2.replay.v2'), true, 'the new store is written under the versioned key');
 });
 
-test('2A.1 seam (no mocks): openDmV2Envelope drops a copied row before any key derivation', async () => {
+test('2A.1 seam (no mocks): openDmV2Envelope drops a copied v3 row before any key derivation', async () => {
     ls.clear();
     setCurrentUser({ id: 9, groups_enabled: true });
     globalThis.window.location.origin = 'http://127.0.0.1:5000';
     const iv = Buffer.alloc(12, 11).toString('base64');
     const payload = {
         encryption: {
-            version: 2,
+            version: 3,
             algorithm: 'AES-GCM',
             iv,
             ciphertext: Buffer.from('aa', 'hex').toString('base64'),
             senderFp: Buffer.alloc(32).toString('base64'),
-            msgId: '0123456789abcdef'
+            keyMaterial: { scheme: 'ecdh-v2' }
         },
         senderId: 12,
         recipientId: 34
@@ -397,15 +397,18 @@ test('2A.1 seam (no mocks): openDmV2Envelope drops a copied row before any key d
         're-reading the same row must not be treated as a replay'
     );
 
-    // The actual BYPASS: the server also changes the clear msgId. A msgId-keyed
-    // store calls this "new" (that was 2A.0); the iv is unchanged, so the
-    // iv-keyed store drops it. This leg is what makes the plant fire.
-    const swappedMsgId = JSON.parse(JSON.stringify(payload));
-    swappedMsgId.encryption.msgId = 'fedcba9876543210';
+    // The actual BYPASS (v3 vehicle): the server copies the row to a new id
+    // AND tampers the ciphertext. The iv is unchanged, so the iv-keyed
+    // store drops it as a replay before any decryption is attempted. (On
+    // v2 the server could additionally swap the clear header msgId; a v3
+    // msgId lives inside the ciphertext and cannot be swapped at all.)
+    const tamperedCopy = JSON.parse(JSON.stringify(payload));
+    const ct = tamperedCopy.encryption.ciphertext;
+    tamperedCopy.encryption.ciphertext = (ct[0] === 'A' ? 'B' : 'A') + ct.slice(1);
     await assert.rejects(
-        () => openDmV2Envelope({ payload: swappedMsgId, peerId: 34, ownUserId: 9, rowId: 102 }),
+        () => openDmV2Envelope({ payload: tamperedCopy, peerId: 34, ownUserId: 9, rowId: 102 }),
         (e) => e && e.code === 'DM_V2_REPLAY',
-        'a copied row whose msgId was swapped must still be dropped'
+        'a copied row (even tampered) must still be dropped as a replay'
     );
 });
 

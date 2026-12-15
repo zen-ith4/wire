@@ -496,10 +496,10 @@ async function decryptDmMessage(msg, { arrivedNow = false } = {}) {
 
     // No payload here: history that passed the check above.
     if (payload) {
-      // A non-v2 envelope is refused inside decryptDmTextV2 before any key is
+      // A non-v3 envelope is refused inside decryptDmTextV2 before any key is
       // derived; the row keeps its place as the fixed placeholder. There is no
-      // v1 fallback and no downgrade notice: v1 is not a message this client
-      // can verify, and the server refuses to store one.
+      // v1/v2 fallback and no downgrade notice: neither is a message this
+      // client can verify, and the server refuses to store one.
       if (payload.encryption.algorithm !== 'AES-GCM') {
         throw new Error(
           `Unsupported encryption format for DM ${msg.id}`
@@ -2515,31 +2515,19 @@ function dmTicksHtml(msg, own, variant = '') {
   return `<span class="${cls}" title="${seen ? 'Read' : 'Sent'}" aria-label="${seen ? 'Read' : 'Sent'}">${seen ? ICONS.checkDouble : ICONS.check}</span>`;
 }
 
-// Roadmap 12.2: "Edited" is authenticated for rows this client opened as v3
-// (the revision is inside the AEAD payload). For a v3 row, IGNORE the
-// server-controlled edited_at entirely; a v2 row keeps the legacy edited_at
-// fallback (unauthenticated, documented limit).
-function dmIsV3Row(msg) {
-  if (msg && msg.dm_envelope && msg.dm_envelope.version === 3) return true;
-  try {
-    const payload = parseDmPayload(msg && msg.content);
-    return !!payload && Number(payload.encryption && payload.encryption.version) === 3;
-  } catch {
-    return false;
-  }
-}
-
+// Roadmap 12.2/12.3: "Edited" comes ONLY from the authenticated revision
+// inside the v3 AEAD payload (retained locally on the opened row as
+// `dm_envelope`). The server-controlled `edited_at` column is never read
+// for display: a v2 row (which no longer opens at all) or any row without
+// retained authenticated state shows no marker.
 function dmIsEdited(msg) {
-  if (dmIsV3Row(msg)) {
-    return !!(
-      msg &&
-      msg.dm_envelope &&
-      msg.dm_envelope.version === 3 &&
-      Number.isInteger(msg.dm_envelope.revision) &&
-      msg.dm_envelope.revision > 0
-    );
-  }
-  return !!(msg && msg.edited_at);
+  return !!(
+    msg &&
+    msg.dm_envelope &&
+    msg.dm_envelope.version === 3 &&
+    Number.isInteger(msg.dm_envelope.revision) &&
+    msg.dm_envelope.revision > 0
+  );
 }
 
 // Side status for grouped (compacted) messages: the small "Edited"

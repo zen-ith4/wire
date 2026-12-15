@@ -23,14 +23,11 @@ import {
     deriveDmV2Key,
     senderKeyFingerprint,
     encryptDmV2,
-    decryptDmV2,
     encryptDmAttachmentV2,
-    decryptDmAttachmentV2,
     encryptDmV3,
     encryptDmAttachmentV3,
     decryptDmV3,
     decryptDmAttachmentV3,
-    validateDmV2Envelope,
     validateDmV3Envelope,
     isDmV3KnownScheme,
     DmV3Error
@@ -697,10 +694,11 @@ async function openDmV3Payload({ payload, peerId, ownUserId, replyToId = 0, rowI
 }
 
 /**
- * Open a received v2 envelope.
- *
- * Order matters and follows doc 4.3: the msgId replay check happens BEFORE any
- * key is derived. Everything after that is the ordinary try-the-key path.
+ * Open a received DM envelope. Roadmap 12.3: v3 is the only version this
+ * client reads — any other version (v2 included) is refused here, before
+ * any key derivation or sender-key selection, as defence in depth behind
+ * the admission check in message-crypto.js. The v2 receive branch that
+ * used to live here is deleted; old v2 rows render the fixed placeholder.
  *
  * @param {object} o
  * @param {object} o.payload the envelope as received
@@ -708,87 +706,20 @@ async function openDmV3Payload({ payload, peerId, ownUserId, replyToId = 0, rowI
  * @param {number} o.ownUserId
  * @param {number} [o.replyToId] the STORED row's reply_to_id, 0 when absent
  * @param {number} [o.rowId] the stored row's id, for replay accounting
- * @returns {Promise<{plaintext: string, msgId: string, replay: string}>}
+ * @returns {Promise<{plaintext: string, msgIdBytes: Uint8Array, revision: number, replay: string, version: number}>}
  */
 async function openDmV2Payload({ payload, peerId, ownUserId, replyToId = 0, rowId = null, attachment = false, expectedMsgIdBytes = null } = {}) {
     if (envelopeVersion(payload) === DM_V3_VERSION) {
         return openDmV3Payload({ payload, peerId, ownUserId, replyToId, rowId, attachment, expectedMsgIdBytes });
     }
-    const validated = validateDmV2Envelope(payload);
 
-    // 1. replay check, before any key derivation. The key is the AAD-bound iv,
-    //    not the msgId: the server controls msgId (it is not in the AAD) and can
-    //    swap it freely, while changing the iv breaks decryption outright.
-    const verdict = classifyDmV2Iv(peerId, validated.iv, rowId);
-    if (verdict === DM_V2_IV_REPLAY) {
-        const err = new Error(
-            'Dropped as a replay: this iv already arrived on a different message.'
-        );
-        err.code = 'DM_V2_REPLAY';
-        err.iv = validated.iv;
-        throw err;
-    }
-
-    // 2. pick the sender key whose fingerprint the envelope names.
-    const sender = await selectSenderKey(validated, peerId, ownUserId);
-
-    // 3. derive the directional key for THIS direction and open it. A peer's row
-    //    names its key, so there is one candidate. Our OWN row was sealed to the
-    //    peer's key at the time and the envelope does not say which that was, so
-    //    every key in the pin is tried. Never the server's answer: it could then
-    //    forge a row that opens as something we sent.
-    const peerPublicKeys = Number(validated.senderId) === Number(ownUserId)
-        ? await Promise.all((await peerKeysToDecryptWith(peerId)).map((k) => importX25519(k.publicKey)))
-        : [sender.imported];
-
-    let failure = null;
-
-    for (const peerPublicKey of peerPublicKeys) {
-        const key = await deriveDmV2Key(
-            validated.senderId,
-            validated.recipientId,
-            getCurrentIdentity().privateKey,
-            peerPublicKey
-        );
-
-        // decryptDmV2() re-validates and expects the WIRE shape
-        // ({encryption:{...}, senderId, recipientId}). `validated` is the
-        // NORMALISED shape validateDmV2Envelope RETURNS, which is FLAT
-        // ({version, iv, ciphertext, senderFp, msgId, senderId, recipientId}) and has
-        // no `encryption` key - so passing it back in made the second validation
-        // throw "Missing encryption payload" and EVERY real v2 decrypt failed.
-        // Hand decryptDmV2 the ORIGINAL envelope and let it do its own check.
-        // STEP 2A.2: same key, same replay check, same sender-key selection - the
-        // ONLY difference is the AAD label, so a meta envelope cannot be opened as
-        // text and a text envelope cannot be opened as a meta. Two branches rather
-        // than a picked function reference on purpose: the text call below stays
-        // byte-identical, which is what tests/dm-v2-seam.test.mjs pins (it greps
-        // this call to prove the ORIGINAL envelope is passed, not the flat one).
-        try {
-            if (attachment) {
-                const plaintext = await decryptDmAttachmentV2({
-                    envelope: payload,
-                    senderKeyFp: base64ToBytes(sender.fingerprint),
-                    key,
-                    replyToId
-                });
-                return { plaintext, msgId: validated.msgId, replay: verdict };
-            }
-
-            const plaintext = await decryptDmV2({
-                envelope: payload,
-                senderKeyFp: base64ToBytes(sender.fingerprint),
-                key,
-                replyToId
-            });
-
-            return { plaintext, msgId: validated.msgId, replay: verdict };
-        } catch (e) {
-            failure = e;
-        }
-    }
-
-    throw failure ?? new Error('No usable peer key for this message');
+    const version = envelopeVersion(payload);
+    const err = new Error(
+        `Unsupported DM envelope version: ${JSON.stringify(version)}. This client only reads DM envelope v3.`
+    );
+    err.code = 'DM_ENVELOPE_UNSUPPORTED';
+    err.version = version;
+    throw err;
 }
 
 /** Open a received v2 TEXT envelope (docs 4.3). Unchanged entry point. */

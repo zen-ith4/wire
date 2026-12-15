@@ -1,13 +1,15 @@
 // public/js/crypto/messages/message-crypto.js
 //
-// DM envelopes (roadmap 12.2): every outgoing DM text, reply, edit,
-// attachment meta and caption is built as v3; received envelopes may be v2
-// (old path, unchanged) or v3 (docs/DM_ENVELOPE_V3.md). The v2 send
-// functions stay exported for tests and legacy fixtures only; no production
-// path calls them (pinned by tests/dm-v3.test.mjs).
+// DM envelopes (roadmap 12.3): v3 is the only envelope this client reads
+// or writes (docs/DM_ENVELOPE_V3.md). A received envelope whose version is
+// not exactly 3 (v2 included) is refused BEFORE any key derivation or
+// sender-key selection and renders the fixed placeholder. The v2 send
+// functions stay exported for tests and legacy fixtures only; no
+// production path calls them (pinned by tests/dm-v3.test.mjs).
 //
-// The v2 envelope, its AAD, its HKDF labels and its key schedule live in
-// dm-v2.js and are NOT changed here.
+// The key schedule lives in dm-v2.js and is NOT changed here: v3 reuses
+// the v2 directional ECDH/HKDF derivation (`deriveDmV2Key`, labels
+// `Wire-E2EE-DM-v2-a2b`/`-b2a`) exactly as-is.
 
 import {
     buildDmV2Content,
@@ -24,9 +26,9 @@ import { getCurrentUser } from '../../core/auth.js';
 
 
 /**
- * A DM row carries an envelope this client does not implement (v1, or a
- * future/unknown version). The row must render as the fixed placeholder and
- * never as a message.
+ * A DM row carries an envelope this client does not implement (v1, v2, or
+ * a future/unknown version). The row must render as the fixed placeholder
+ * and never as a message.
  *
  * Deliberately NOT a downgrade path: there is nothing to fall back to.
  */
@@ -34,7 +36,7 @@ export class UnsupportedDmEnvelopeError extends Error {
     constructor(version) {
         super(
             `Unsupported DM envelope version: ${JSON.stringify(version)}. ` +
-            'This client only reads DM envelope v2 and v3.'
+            'This client only reads DM envelope v3.'
         );
         this.name = 'UnsupportedDmEnvelopeError';
         this.code = 'DM_ENVELOPE_UNSUPPORTED';
@@ -278,18 +280,17 @@ function hexToBytesLower(hex) {
 /**
  * Decrypt a received DM text envelope.
  *
- * A non-{v2,v3} envelope is refused BEFORE any key is derived: it is not a
- * message this client can verify, so the caller renders the fixed
- * placeholder.
- *
- * On a v2 envelope the caller MUST supply the stored row's reply_to_id and id
- * (via `rowId`) - the AAD binds replyToId, and the msgId replay check needs the
- * row id to tell a re-read from a replay.
+ * Any envelope whose version is not exactly 3 (v2 and v1 included) is
+ * refused BEFORE any key is derived or any sender key is selected: it is
+ * not a message this client can verify, so the caller renders the fixed
+ * placeholder. The caller MUST supply the stored row's reply_to_id and id
+ * (via `rowId`) - the AAD binds replyToId, and the IV replay check needs
+ * the row id to tell a re-read from a replay.
  *
  * `ctx.onEnvelopeInfo({version, msgIdHex, revision})`, when supplied, runs
  * after a successful open (roadmap 12.1: the attachment path needs the
- * caption's v3 msgId to bind it to the metadata envelope). v2 reports its
- * header msgId with revision null; v3 reports the payload msgId as hex.
+ * caption's v3 msgId to bind it to the metadata envelope); it reports the
+ * payload msgId as hex and the authenticated revision.
  *
  * @param {object} payload
  * @param {number} peerId
@@ -299,7 +300,7 @@ function hexToBytesLower(hex) {
 export async function decryptDmTextV2(payload, peerId, ctx = {}) {
     const version = payload && payload.encryption ? Number(payload.encryption.version) : null;
 
-    if (version !== 2 && version !== 3) {
+    if (version !== 3) {
         throw new UnsupportedDmEnvelopeError(version);
     }
 
@@ -314,10 +315,8 @@ export async function decryptDmTextV2(payload, peerId, ctx = {}) {
     if (ctx && typeof ctx.onEnvelopeInfo === 'function') {
         ctx.onEnvelopeInfo({
             version,
-            msgIdHex: version === 3 && opened.msgIdBytes
-                ? bytesToHexLower(opened.msgIdBytes)
-                : opened.msgId,
-            revision: version === 3 ? opened.revision : null,
+            msgIdHex: opened.msgIdBytes ? bytesToHexLower(opened.msgIdBytes) : opened.msgId,
+            revision: opened.revision,
         });
     }
 
@@ -368,62 +367,50 @@ function dmV3BindingMismatch(message) {
 }
 
 /**
- * Decrypt a received attachment-meta envelope (v3 or legacy v2).
+ * Decrypt a received attachment-meta envelope.
+ *
+ * Any meta whose version is not exactly 3 (v2 included, with or without a
+ * caption) is refused BEFORE any key derivation, exactly like text.
  *
  * The caller MUST supply the stored row's `reply_to_id` and id, exactly like
  * decryptDmTextV2: the AAD binds replyToId and the replay check needs the row id.
  *
- * Roadmap 12.2 binding rule (docs/DM_ENVELOPE_V3.md):
- *  - v3 meta requires the row's caption to be a v3 envelope, and the meta's
- *    payload msgId must equal the authenticated caption msgId;
- *  - v2 meta + v3 caption is refused;
- *  - v2 meta with no caption stays readable (legacy caption-less rows).
- * `ctx.captionVersion` is 2, 3 or null (no caption). A missing value is
- * treated as "no caption": a v3 meta can never open unbound.
+ * Binding rule (docs/DM_ENVELOPE_V3.md): v3 meta requires the row's caption
+ * to be a v3 envelope, and the meta's payload msgId must equal the
+ * authenticated caption msgId. `ctx.captionVersion` is 3 or null (no
+ * caption). A missing value is treated as "no caption": a v3 meta can
+ * never open unbound.
  *
  * @param {object} payload
  * @param {number} peerId
- * @param {{replyToId?: number, rowId?: number, captionVersion?: 2|3|null, expectedMsgIdHex?: string|null}} [ctx]
+ * @param {{replyToId?: number, rowId?: number, captionVersion?: 3|null, expectedMsgIdHex?: string|null}} [ctx]
  * @returns {Promise<string>}
  */
 export async function decryptDmAttachmentMetaV2(payload, peerId, ctx = {}) {
     const metaVersion = envelopeVersion(payload);
-    const captionVersion = ctx && (ctx.captionVersion === 2 || ctx.captionVersion === 3)
-        ? ctx.captionVersion
+
+    if (metaVersion !== 3) {
+        throw new UnsupportedDmEnvelopeError(metaVersion);
+    }
+
+    const captionVersion = ctx && ctx.captionVersion === 3 ? 3 : null;
+
+    if (captionVersion !== 3) {
+        throw dmV3BindingMismatch('v3 attachment metadata requires its v3 caption.');
+    }
+    const expectedBytes = ctx && typeof ctx.expectedMsgIdHex === 'string'
+        ? hexToBytesLower(ctx.expectedMsgIdHex)
         : null;
-
-    if (metaVersion === 3) {
-        if (captionVersion !== 3) {
-            throw dmV3BindingMismatch('v3 attachment metadata requires its v3 caption.');
-        }
-        const expectedBytes = ctx && typeof ctx.expectedMsgIdHex === 'string'
-            ? hexToBytesLower(ctx.expectedMsgIdHex)
-            : null;
-        if (!expectedBytes || expectedBytes.length !== 16) {
-            throw dmV3BindingMismatch('v3 attachment metadata is missing its caption message ID.');
-        }
-        const { plaintext } = await openDmV2AttachmentEnvelope({
-            payload,
-            peerId: Number(peerId),
-            ownUserId: Number(getCurrentUser()?.id),
-            replyToId: Number((ctx && ctx.replyToId) || 0),
-            rowId: ctx ? ctx.rowId : null,
-            expectedMsgIdBytes: expectedBytes
-        });
-        return plaintext;
+    if (!expectedBytes || expectedBytes.length !== 16) {
+        throw dmV3BindingMismatch('v3 attachment metadata is missing its caption message ID.');
     }
-
-    if (metaVersion === 2 && captionVersion === 3) {
-        throw dmV3BindingMismatch('Caption and attachment metadata belong to different envelope versions.');
-    }
-
     const { plaintext } = await openDmV2AttachmentEnvelope({
         payload,
         peerId: Number(peerId),
         ownUserId: Number(getCurrentUser()?.id),
         replyToId: Number((ctx && ctx.replyToId) || 0),
         rowId: ctx ? ctx.rowId : null,
-        expectedMsgIdBytes: null
+        expectedMsgIdBytes: expectedBytes
     });
     return plaintext;
 }

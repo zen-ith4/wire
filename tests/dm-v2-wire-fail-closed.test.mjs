@@ -122,12 +122,12 @@ const RETIRED_KEY = Buffer.alloc(32, 0xab).toString('base64');
 
 const envelopePayload = () => ({
     encryption: {
-        version: 2,
+        version: 3,
         algorithm: 'AES-GCM',
         iv: Buffer.alloc(12).toString('base64'),
         ciphertext: Buffer.from('aa', 'hex').toString('base64'),
         senderFp: Buffer.alloc(32).toString('base64'),
-        msgId: '0123456789abcdef'
+        keyMaterial: { scheme: 'ecdh-v2' }
     },
     senderId: 12,   // a peer, not the local user (7) -> goes through the pin path
     recipientId: 7

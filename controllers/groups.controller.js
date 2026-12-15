@@ -1,6 +1,7 @@
 const path = require('path');
 const fs = require('fs');
 const constants = require('../config/constants');
+const { AVATAR_MIME_MAP } = require('../config/multer');
 const { effectiveIso } = require('../utils/clock');
 const { signMediaToken, MEDIA_TOKEN_TTL_SECONDS } = require('../utils/jwt');
 const { clampLimit, withAttachmentFlag, withReactions } = require('../utils/helpers');
@@ -518,6 +519,46 @@ function setAvatarHandler(req, res) {
   res.json({ success: true, avatar_path: req.file.filename });
 }
 
+// GET /api/groups/:groupId/avatar
+//
+// Mirrors me.controller.js's getAvatar: the stored avatar_path is an
+// opaque server-generated filename, never derived from the request.
+// Members only -- requireMembership runs before any lookup or filesystem
+// access so a non-member cannot probe whether a group has an avatar.
+function getGroupAvatar(req, res) {
+  const groupId = parseGroupId(req);
+  if (!groupId) return res.status(400).json({ error: 'Invalid group id' });
+
+  const membership = requireMembership(req, res, groupId);
+  if (!membership) return;
+
+  const group = findGroupById(groupId);
+
+  if (!group || !group.avatar_path) {
+    return res.status(404).json({ error: 'No avatar' });
+  }
+
+  const filePath = path.join(constants.AVATAR_DIR, group.avatar_path);
+
+  if (!fs.existsSync(filePath)) {
+    return res.status(404).json({ error: 'Avatar file not found' });
+  }
+
+  const ext = path.extname(group.avatar_path).toLowerCase();
+  const mime = AVATAR_MIME_MAP[ext] || 'application/octet-stream';
+
+  res.setHeader('Content-Type', mime);
+  res.setHeader('Cache-Control', 'no-cache');
+
+  const avatarStream = fs.createReadStream(filePath);
+  // Same early-abort protection as getAvatar/getAttachment: a client that
+  // navigates away mid-load must not leave the file being read for no one.
+  req.on('close', () => {
+    if (!avatarStream.destroyed) avatarStream.destroy();
+  });
+  avatarStream.pipe(res);
+}
+
 // ---------------------------------------------------------------
 // Messages — the server relays and authorizes only. `content` is
 // always an opaque Sender-Key AES-GCM envelope; nothing here ever
@@ -1021,6 +1062,7 @@ module.exports = {
   deleteGroupHandler,
   renameGroupHandler,
   setAvatarHandler,
+  getGroupAvatar,
   getRecentMessagesHandler,
   getMessagesBeforeHandler,
   getMessagesSinceHandler,

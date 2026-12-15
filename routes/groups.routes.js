@@ -4,7 +4,7 @@ const router = express.Router();
 
 const constants = require('../config/constants');
 const { authenticate } = require('../middleware/authenticate');
-const { mediaAuth } = require('../middleware/mediaAuth');
+const { mediaAuth, groupAvatarMediaAuth } = require('../middleware/mediaAuth');
 const { groupAvatarUpload, groupUpload } = require('../config/multer');
 const { chatWriteLimiter, uploadLimiter } = require('../middleware/rateLimiter');
 const { asyncHandler } = require('../middleware/asyncHandler');
@@ -23,6 +23,7 @@ const {
   deleteGroupHandler,
   renameGroupHandler,
   setAvatarHandler,
+  getGroupAvatar,
   getRecentMessagesHandler,
   getMessagesBeforeHandler,
   getMessagesSinceHandler,
@@ -84,6 +85,7 @@ router.delete('/:groupId', authenticate, deleteGroupHandler);
 
 router.patch('/:groupId', authenticate, renameGroupHandler);
 router.post('/:groupId/avatar', authenticate, uploadLimiter, groupAvatarUpload.single('avatar'), asyncHandler(setAvatarHandler));
+router.get('/:groupId/avatar', groupAvatarMediaAuth, asyncHandler(getGroupAvatar));
 
 // ----- Messages (ciphertext relay only) -----
 

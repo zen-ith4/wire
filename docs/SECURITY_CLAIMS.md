@@ -111,6 +111,24 @@ accepts it. Group and DM paths share one pin store.
 - `tests/groups/group-kdm-key-pinning.test.mjs` — test `a changed key is refused and recorded; the derived-key cache cannot hide it`
 - `tests/groups/group-kdm-key-pinning.test.mjs` — test `receive holds a KDM from a changed peer before unwrapping or storing anything`
 
+## Group avatars: readable only by current members
+
+`GET /api/groups/:groupId/avatar` serves a group's avatar only to an
+authenticated member of that group. `groupAvatarMediaAuth` authenticates the
+caller (session Bearer, or a short-lived media token scoped to `group-avatar`
+plus that group id; a user-avatar token is bound to `avatar` plus a user id and
+is refused), and `getGroupAvatar` re-checks `group_members` on every request
+before any filesystem access, so a non-member or a removed member gets 403 and
+no bytes. The stored `avatar_path` is an opaque server-generated filename,
+never derived from the request.
+
+- `middleware/mediaAuth.js` — symbol `groupAvatarMediaAuth`
+- `controllers/groups.controller.js` — symbol `getGroupAvatar`
+- `tests/groups/group-avatar.test.mjs` — test `non-member: GET /api/groups/:groupId/avatar is refused with 403 and the bytes are not served`
+- `tests/groups/group-avatar.test.mjs` — test `removed member: access is refused immediately after removal`
+- `tests/groups/group-avatar.test.mjs` — test `media tokens are scoped to group-avatar: a user-avatar token is rejected and a group-avatar token is members-only`
+- `tests/groups/group-avatar.test.mjs` — test `unauthenticated: GET /api/groups/:groupId/avatar is refused with 401`
+
 ## Verifying a peer can make older DM rows unreadable on this device
 
 Retired peer keys the server listed at first contact are pinned flagged

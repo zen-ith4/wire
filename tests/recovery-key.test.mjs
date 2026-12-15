@@ -122,7 +122,7 @@ test('kat: module derivation, text form and container match the fixture', async 
 });
 
 test('kat: module wrap with the fixture IV reproduces the fixture ciphertext; oracle decrypts it', async () => {
-    const record = await rk.wrapRecoveryContainer({
+    const record = await rk.wrapRecoveryContainerWithDeterministicIvForTests({
         recoveryKeyBytes: keyBytes,
         userId,
         identityPublicKey: pubKey,
@@ -159,7 +159,7 @@ test('derivation independence: wrap and auth outputs differ and neither opens th
     const { wrapKeyBytes, recoveryAuthKeyBytes } = await rk.deriveRecoveryKeys(keyBytes);
     assert.notDeepEqual(wrapKeyBytes, recoveryAuthKeyBytes);
 
-    const record = await rk.wrapRecoveryContainer({
+    const record = await rk.wrapRecoveryContainerWithDeterministicIvForTests({
         recoveryKeyBytes: keyBytes, userId, identityPublicKey: pubKey, identityPrivateKeyPkcs8: pkcs8, iv,
     });
     // The auth output used as an AES key must not open the record.
@@ -192,6 +192,19 @@ test('text: characters outside the alphabet are ERR_RECOVERY_KEY_CHARACTER', () 
         const mutated = bad + raw.slice(1);
         assert.throws(() => rk.parseRecoveryKey(mutated), codeIs('ERR_RECOVERY_KEY_CHARACTER'), bad);
     }
+});
+
+test('text: non-ASCII characters are ERR_RECOVERY_KEY_CHARACTER (ASCII-only normalisation)', () => {
+    const raw = fixture.expected.textForm.replaceAll('-', '');
+    // U+017F uppercases to 'S' in Unicode: ASCII-only normalisation must
+    // reject it instead of mapping it into the alphabet.
+    assert.equal('ſ'.toUpperCase(), 'S');
+    assert.throws(() => rk.parseRecoveryKey('ſ' + raw.slice(1)), codeIs('ERR_RECOVERY_KEY_CHARACTER'));
+    // Non-ASCII whitespace (NBSP) is not stripped either.
+    assert.throws(() => rk.parseRecoveryKey(raw.slice(0, 4) + '\u00A0' + raw.slice(4)), codeIs('ERR_RECOVERY_KEY_CHARACTER'));
+    // Accented look-alikes and fullwidth letters are rejected, not folded.
+    assert.throws(() => rk.parseRecoveryKey('Ä' + raw.slice(1)), codeIs('ERR_RECOVERY_KEY_CHARACTER'));
+    assert.throws(() => rk.parseRecoveryKey('Ａ' + raw.slice(1)), codeIs('ERR_RECOVERY_KEY_CHARACTER'));
 });
 
 test('text: one wrong character is ERR_RECOVERY_KEY_CHECKSUM', () => {
@@ -253,7 +266,7 @@ test('container: duplicate type, trailing bytes, truncation, reserved flags are 
 });
 
 test('container: unknown optional type is skipped, unknown must-understand is rejected', async () => {
-    const withOptional = await rk.wrapRecoveryContainer({
+    const withOptional = await rk.wrapRecoveryContainerWithDeterministicIvForTests({
         recoveryKeyBytes: keyBytes,
         userId,
         identityPublicKey: pubKey,
@@ -293,7 +306,7 @@ test('container: empty container parses; unwrap of a container without type 1 fa
 /* ---------------------------------------------------------- unwrap negative matrix */
 
 test('unwrap negatives: every crypto failure is the one generic error', async () => {
-    const record = await rk.wrapRecoveryContainer({
+    const record = await rk.wrapRecoveryContainerWithDeterministicIvForTests({
         recoveryKeyBytes: keyBytes, userId, identityPublicKey: pubKey, identityPrivateKeyPkcs8: pkcs8, iv,
     });
     const generic = codeIs('ERR_RECOVERY_UNWRAP_FAILED');
@@ -363,9 +376,43 @@ test('randomness: 1000 wraps of the same key never reuse an IV (statistical sani
     assert.equal(ivs.size, 1000);
 });
 
-/* ---------------------------------------------------------- not wired in */
+test('wrap: production wrapRecoveryContainer ignores a caller-supplied iv', async () => {
+    const args = {
+        recoveryKeyBytes: keyBytes, userId, identityPublicKey: pubKey, identityPrivateKeyPkcs8: pkcs8, iv,
+    };
+    const a = await rk.wrapRecoveryContainer(args);
+    const b = await rk.wrapRecoveryContainer(args);
+    assert.notEqual(a.iv, toB64(iv), 'caller IV must not be used');
+    assert.notEqual(a.iv, b.iv, 'each production wrap uses a fresh IV');
+    assert.notEqual(a.ciphertext, b.ciphertext);
+    // And the deterministic test export refuses a missing/wrong IV.
+    await assert.rejects(
+        () => rk.wrapRecoveryContainerWithDeterministicIvForTests({ recoveryKeyBytes: keyBytes, userId, identityPublicKey: pubKey, identityPrivateKeyPkcs8: pkcs8 }),
+        codeIs('ERR_RECOVERY_INPUT'),
+    );
+});
 
-test('not wired: no file under public/js imports the recovery module', () => {
+/* ---------------------------------------------------------- wiring (11.2) */
+
+test('wiring: recovery-service.js is the only app importer of the recovery module', () => {
+    const importers = [];
+    const walk = (dir) => {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+            const full = path.join(dir, entry.name);
+            if (entry.isDirectory()) walk(full);
+            else if (entry.name.endsWith('.js') && full !== path.join(ROOT, 'public/js/crypto/recovery-key.js')) {
+                const source = fs.readFileSync(full, 'utf8');
+                if (/(?:from\s+|import\s*\(\s*|import\s+)['"][^'"]*recovery-key\.js['"]/.test(source)) {
+                    importers.push(path.relative(ROOT, full));
+                }
+            }
+        }
+    };
+    walk(path.join(ROOT, 'public/js'));
+    assert.deepEqual(importers, ['public/js/crypto/recovery-service.js']);
+});
+
+test('wiring: no app code imports the deterministic-IV test export', () => {
     const offenders = [];
     const walk = (dir) => {
         for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -373,7 +420,9 @@ test('not wired: no file under public/js imports the recovery module', () => {
             if (entry.isDirectory()) walk(full);
             else if (entry.name.endsWith('.js') && full !== path.join(ROOT, 'public/js/crypto/recovery-key.js')) {
                 const source = fs.readFileSync(full, 'utf8');
-                if (/recovery-key\.js/.test(source)) offenders.push(path.relative(ROOT, full));
+                if (/wrapRecoveryContainerWithDeterministicIvForTests/.test(source)) {
+                    offenders.push(path.relative(ROOT, full));
+                }
             }
         }
     };

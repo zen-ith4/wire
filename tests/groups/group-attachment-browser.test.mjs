@@ -100,6 +100,16 @@ async function clickIn(page, selector) {
 }
 
 /** The whole world for one scenario. */
+/** Roadmap 11.2: fresh logins show the one-time Recovery Key offer banner,
+ *  which reflows the thread (fewer attachment rows intersect the viewport,
+ *  so viewport-triggered auto-loads differ). Dismiss it, as a user would,
+ *  before measuring thread behaviour. */
+async function dismissRecoveryOffer(page) {
+    const skip = await page.waitForSelector('#recovery-key-offer-skip', { timeout: 8000 })
+        .then((h) => h, () => null);
+    if (skip) await skip.click();
+}
+
 async function world() {
     server = await startRealServer();
     const { origin } = server;
@@ -109,8 +119,10 @@ async function world() {
 
     const { page: alicePage } = await newUserPage();
     await loginUi(alicePage, origin, names.alice);
+    await dismissRecoveryOffer(alicePage);
     const { page: bobPage } = await newUserPage();
     await loginUi(bobPage, origin, names.bob);
+    await dismissRecoveryOffer(bobPage);
 
     const sess = {};
     sess.alice = await sessionFromPage(alicePage, origin, names.alice);

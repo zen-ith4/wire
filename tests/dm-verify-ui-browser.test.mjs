@@ -105,6 +105,15 @@ async function waitButton(page, expected, what) {
   });
 }
 
+/** Roadmap 11.2: a fresh login now shows the one-time Recovery Key offer
+ *  banner, which legitimately reflows the thread geometry this file
+ *  measures. Dismiss it (as a user would) before measuring. */
+async function dismissRecoveryOffer(page) {
+  const skip = await page.waitForSelector('#recovery-key-offer-skip', { timeout: 8000 })
+    .then((h) => h, () => null);
+  if (skip) await skip.click();
+}
+
 async function openPanel(page) {
   await page.click('#dm-key-verify-open'); // real input click
   return pollUntil(
@@ -256,6 +265,7 @@ test('A: the Verify panel opens below the participant info, unobscured, at every
   const B = await newUserPage({ onNewDocument: cspProbe });
   const errors = watchPage(A.page);
   await loginUi(A.page, server.origin, 'vu-alice');
+  await dismissRecoveryOffer(A.page);
   await loginUi(B.page, server.origin, 'vu-bob');
   const alice = await sessionFromPage(A.page, server.origin, 'vu-alice');
   const bob = await sessionFromPage(B.page, server.origin, 'vu-bob');

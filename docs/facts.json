@@ -389,6 +389,22 @@
       "docs": [
         "docs/DM_ENVELOPE_V3.md"
       ]
+    },
+    {
+      "fact": "RECOVERY_CIPHERTEXT_MAX_BYTES",
+      "code": "services/recoveryKey.service.js",
+      "regex": "RECOVERY_CIPHERTEXT_MAX_BYTES = (\\d+);",
+      "docs": [
+        "docs/RECOVERY_KEY_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "RECOVERY_RECORD_VERSION",
+      "code": "services/recoveryKey.service.js",
+      "regex": "RECOVERY_RECORD_VERSION = (\\d+);",
+      "docs": [
+        "docs/RECOVERY_KEY_DESIGN.md"
+      ]
     }
   ]
 }

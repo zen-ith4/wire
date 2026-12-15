@@ -322,11 +322,39 @@ test('upload: v3 meta and a v3 caption are accepted and stored verbatim', async 
     assert.equal(JSON.parse(row.content).encryption.version, 3);
 });
 
-test('upload: a v3 meta with no caption is accepted', async () => {
-    const meta = v3Envelope(alice, carol);
-    const res = await upload(carol, { attachment_meta: meta });
-    assert.equal(res.status, 200, JSON.stringify(res.body));
-    assert.equal(readRow(res.body.id).attachment_meta, meta);
+test('upload: a v3 meta requires a v3 caption; a missing caption or mixed versions are refused', async () => {
+    const v3Meta = v3Envelope(alice, carol);
+    const v3Caption = v3Envelope(alice, carol);
+    const v2Meta = v2Envelope(alice, carol, 'feedfacecafebeef');
+    const v2Caption = v2Envelope(alice, carol, 'feedfacecafebeef');
+
+    const refusals = [
+        ['v3 meta, no caption', { attachment_meta: v3Meta }],
+        ['v3 meta + v2 caption', { attachment_meta: v3Meta, content: v2Caption }],
+        ['v2 meta + v3 caption', { attachment_meta: v2Meta, content: v3Caption }],
+    ];
+    for (const [label, fields] of refusals) {
+        const beforeRows = rowCount();
+        const res = await upload(carol, fields);
+        assert.equal(res.status, 400, `${label}: ${JSON.stringify(res.body)}`);
+        assert.equal(res.body.error, 'Caption must be end-to-end encrypted', `${label}: wrong error`);
+        assert.equal(rowCount(), beforeRows, `${label}: nothing may be stored`);
+    }
+
+    // Legacy v2 acceptance is unchanged: caption optional, v2 caption accepted.
+    const legacyNoCaption = await upload(carol, { attachment_meta: v2Meta });
+    assert.equal(legacyNoCaption.status, 200, JSON.stringify(legacyNoCaption.body));
+    assert.equal(readRow(legacyNoCaption.body.id).content, '');
+    const legacyWithCaption = await upload(carol, { attachment_meta: v2Meta, content: v2Caption });
+    assert.equal(legacyWithCaption.status, 200, JSON.stringify(legacyWithCaption.body));
+    assert.equal(readRow(legacyWithCaption.body.id).content, v2Caption);
+
+    // Empty-plaintext v3 captions are indistinguishable shape-wise from any
+    // other v3 envelope, and are accepted (the receiver still binds msgIds).
+    const ok = await upload(carol, { attachment_meta: v3Meta, content: v3Caption });
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    assert.equal(readRow(ok.body.id).attachment_meta, v3Meta);
+    assert.equal(readRow(ok.body.id).content, v3Caption);
 });
 
 test('upload: malformed v3 meta or caption is refused and nothing is stored', async () => {

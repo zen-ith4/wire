@@ -215,9 +215,13 @@ const open = (envelope, peerId, rowId = nextRowId++) => wire.openDmV2Envelope({
     rowId,
 });
 
-/** Can `recipient` open a v2 envelope Alice sent to `recipientId`? */
+/** Can `recipient` open a v2 OR v3 envelope Alice sent to `recipientId`? */
 async function peerOpens(envelope, recipientId, recipient) {
     const key = await v2.deriveDmV2Key(ALICE, recipientId, recipient.priv, alice.pub);
+    if (Number(envelope?.encryption?.version) === 3) {
+        const opened = await v2.decryptDmV3({ envelope, senderKeyFp: await fp(alice), key });
+        return opened.plaintext;
+    }
     return v2.decryptDmV2({ envelope, senderKeyFp: await fp(alice), key });
 }
 

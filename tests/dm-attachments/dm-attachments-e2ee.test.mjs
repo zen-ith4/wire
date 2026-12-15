@@ -6,7 +6,7 @@ import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { startDmServer, createUser, prepareAsClient, postUpload, authGet, capturedLogs, disposeActors } from './_harness.mjs';
+import { startDmServer, createUser, prepareAsClient, postUpload, authGet, capturedLogs, disposeActors, captionBindingForRow } from './_harness.mjs';
 
 const DM_DIR = process.env.DM_UPLOAD_DIR;
 let server;
@@ -63,7 +63,8 @@ async function receive(recipient, sender, row, { download = true } = {}) {
   recipient.actor.use();
   const e2ee = await recipient.actor.importModule('media/attachment-e2ee.js');
   const stream = await recipient.actor.importModule('crypto/messages/attachment-stream.js');
-  const msg = await e2ee.applyAttachmentMeta(row, sender.id, 'dm');
+  const binding = await captionBindingForRow(recipient, sender.id, row);
+  const msg = await e2ee.applyAttachmentMeta(row, sender.id, 'dm', binding);
   let blob = null;
   let error = null;
   if (download && !msg.attachment_unreadable) {
@@ -197,7 +198,8 @@ test('keys never appear in the server database or logs', async () => {
   const e2ee = await alice.actor.importModule('media/attachment-e2ee.js');
   const stream = await alice.actor.importModule('crypto/messages/attachment-stream.js');
   const row = (await history(alice, bob)).find((m) => m.id === res.body.id);
-  await e2ee.applyAttachmentMeta(row, bob.id, 'dm');
+  const binding = await captionBindingForRow(alice, bob.id, row);
+  await e2ee.applyAttachmentMeta(row, bob.id, 'dm', binding);
   const secret = e2ee.getAttachmentSecret('dm', res.body.id);
   const keyB64 = stream.streamBytesToBase64(secret.rawKey);
   assert.deepEqual(grepAll(keyB64, ['', '-wal', '-shm'].map((s) => process.env.DB_PATH + s)), []);
@@ -413,7 +415,8 @@ test('UI: reply preview of an encrypted attachment is decrypted for display', as
   assert.ok(row.attachment_meta, 'history rows expose the opaque envelope');
   alice.actor.use();
   const e2ee = await alice.actor.importModule('media/attachment-e2ee.js');
-  const preview = await e2ee.applyReplyAttachmentMeta({ id: row.id, attachment_name: 'encrypted-attachment', attachment_mime: 'application/octet-stream', attachment_meta: row.attachment_meta }, bob.id);
+  const binding = await captionBindingForRow(alice, bob.id, row);
+  const preview = await e2ee.applyReplyAttachmentMeta({ id: row.id, attachment_name: 'encrypted-attachment', attachment_mime: 'application/octet-stream', attachment_meta: row.attachment_meta, content: row.content, reply_to_id: row.reply_to_id }, bob.id, binding);
   assert.equal(preview.attachment_name, 'reply-me.pdf');
   assert.equal(preview.attachment_mime, 'application/pdf');
   assert.equal('attachment_meta' in preview, false);

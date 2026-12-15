@@ -89,7 +89,7 @@ import {
 import { createComposer } from './composer.js';
 import { setMessageAccent } from './message-accent.js';
 import {
-  encryptDmTextV2,
+  encryptDmTextV3,
   decryptDmTextV2
 } from '../crypto/messages/message-crypto.js';
 import { maybeNotifyDM } from '../notifications/notification-manager.js';
@@ -109,6 +109,12 @@ let dmEntry = null;
 // STEP 1B: reply_to_id of the row being edited, so the re-encrypted envelope
 // keeps the same AAD replyToId as the stored row.
 let dmEditingReplyToId = null;
+// Roadmap 12.2: authenticated v3 envelope identity of the row being edited
+// ({version, msgIdHex, revision}), captured when it was opened. null means the
+// row's last-opened state is unknown (a v2 row, or a row without retained
+// state): the edit then starts a NEW v3 msgId at revision 0 instead of
+// guessing a revision for an existing chain.
+let dmEditingEnvelopeState = null;
 let dmComposer = null;
 const dmConvMap = new Map();
 
@@ -593,7 +599,10 @@ async function decryptDmMessage(msg, { arrivedNow = false } = {}) {
     decryptedReplyTo = await applyReplyAttachmentMeta(
       decryptedReplyTo,
       peerId,
-      replyCaptionEnvelopeInfo?.version === 3 ? replyCaptionEnvelopeInfo.msgIdHex : undefined
+      {
+        captionVersion: replyCaptionEnvelopeInfo ? replyCaptionEnvelopeInfo.version : null,
+        expectedMsgIdHex: replyCaptionEnvelopeInfo ? replyCaptionEnvelopeInfo.msgIdHex : null,
+      }
     );
   }
 
@@ -606,10 +615,23 @@ async function decryptDmMessage(msg, { arrivedNow = false } = {}) {
       // applyAttachmentMeta() turns attachment_e2ee on when the metadata opens.
       not_encrypted: notEncrypted,
       attachment_e2ee: false,
+      // Roadmap 12.2: authenticated envelope identity captured from the
+      // content envelope this client just opened (v3 has revision; v2 does
+      // not). Never trust a server-supplied dm_envelope.
+      dm_envelope: captionEnvelopeInfo
+        ? {
+            version: captionEnvelopeInfo.version,
+            msgIdHex: captionEnvelopeInfo.msgIdHex,
+            revision: captionEnvelopeInfo.revision,
+          }
+        : null,
     },
     peerId,
     'dm',
-    captionEnvelopeInfo?.version === 3 ? captionEnvelopeInfo.msgIdHex : undefined
+    {
+      captionVersion: captionEnvelopeInfo ? captionEnvelopeInfo.version : null,
+      expectedMsgIdHex: captionEnvelopeInfo ? captionEnvelopeInfo.msgIdHex : null,
+    }
   );
 
   if (decrypted.attachment_e2ee) {
@@ -698,12 +720,39 @@ async function decryptDmMessages(messages, { arrivedNow = false } = {}) {
   return out;
 }
 
+/**
+ * Roadmap 12.2 edit state rule:
+ *  - a row opened as v3 keeps the SAME msgId and uses revision+1;
+ *  - a v2 row (or any row whose last-opened envelope state is unknown) starts
+ *    a NEW v3 msgId at revision 0. Never reuse an unknown chain's msgId with a
+ *    guessed revision: that could be stale on another device and get the edit
+ *    rejected.
+ * Returns the encryptDmTextV3 options for the edit.
+ */
+function dmEditSendOptions(editState) {
+  if (
+    editState &&
+    editState.version === 3 &&
+    typeof editState.msgIdHex === 'string' &&
+    /^[0-9a-f]{32}$/.test(editState.msgIdHex) &&
+    Number.isInteger(editState.revision) &&
+    editState.revision >= 0 &&
+    editState.revision < 0xffffffff
+  ) {
+    return {
+      msgIdHex: editState.msgIdHex,
+      revision: editState.revision + 1,
+    };
+  }
+  return {};
+}
+
 // Shared by the composer's buildTextBody (new message) and
 // buildEditBody (in-place edit) — both need the exact same
 // current-user/active-peer validation and produce the exact same
 // encrypted-payload shape for the `content` field, so there's one
 // encryption path for outgoing DM text instead of two.
-async function encryptForActivePeer(content, replyToId = 0) {
+async function encryptForActivePeer(content, replyToId = 0, editState = null) {
   // Peer key trust (Phase 2): refuse to encrypt to a peer whose key this device
   // does not recognise. Throws PeerKeyChangedError; nothing leaves the browser.
   await assertCanSendTo(dmActivePeer.id);
@@ -727,8 +776,14 @@ async function encryptForActivePeer(content, replyToId = 0) {
   const senderId = Number(currentUser.id);
   const recipientId = Number(dmActivePeer.id);
 
-  // v2 is the only envelope this client can produce.
-  const result = await encryptDmTextV2(content, senderId, recipientId, replyToId);
+  // v3 is the only envelope this client can produce (roadmap 12.2).
+  const result = await encryptDmTextV3(
+    content,
+    senderId,
+    recipientId,
+    replyToId,
+    dmEditSendOptions(editState)
+  );
   return result.content;
 }
 
@@ -1895,12 +1950,13 @@ thread.innerHTML = `
     buildEditBody: async (content) => ({
       content: await withKeyChangeBanner(
         dmActivePeer.id,
-        () => encryptForActivePeer(content, dmEditingReplyToId)
+        () => encryptForActivePeer(content, dmEditingReplyToId, dmEditingEnvelopeState)
       ),
     }),
     editUrlFor: (id) => `/api/dm/messages/${id}`,
     onEdit: (message) => {
       dmEditingReplyToId = null;
+      dmEditingEnvelopeState = null;
       void updateDmMessage(message);
     },
     // ArrowUp in an empty input: edit my most recent editable message.
@@ -2459,13 +2515,40 @@ function dmTicksHtml(msg, own, variant = '') {
   return `<span class="${cls}" title="${seen ? 'Read' : 'Sent'}" aria-label="${seen ? 'Read' : 'Sent'}">${seen ? ICONS.checkDouble : ICONS.check}</span>`;
 }
 
+// Roadmap 12.2: "Edited" is authenticated for rows this client opened as v3
+// (the revision is inside the AEAD payload). For a v3 row, IGNORE the
+// server-controlled edited_at entirely; a v2 row keeps the legacy edited_at
+// fallback (unauthenticated, documented limit).
+function dmIsV3Row(msg) {
+  if (msg && msg.dm_envelope && msg.dm_envelope.version === 3) return true;
+  try {
+    const payload = parseDmPayload(msg && msg.content);
+    return !!payload && Number(payload.encryption && payload.encryption.version) === 3;
+  } catch {
+    return false;
+  }
+}
+
+function dmIsEdited(msg) {
+  if (dmIsV3Row(msg)) {
+    return !!(
+      msg &&
+      msg.dm_envelope &&
+      msg.dm_envelope.version === 3 &&
+      Number.isInteger(msg.dm_envelope.revision) &&
+      msg.dm_envelope.revision > 0
+    );
+  }
+  return !!(msg && msg.edited_at);
+}
+
 // Side status for grouped (compacted) messages: the small "Edited"
 // text and, for own messages, the read-receipt ticks, kept together in
 // one container so "Edited" always sits right beside the seen icon.
 // "Edited" is shown to BOTH sides of the conversation (the recipient
 // needs to know a message was changed too); the ticks are own-only.
 function dmEditedSideHtml(msg) {
-  if (!msg.edited_at) return '';
+  if (!dmIsEdited(msg)) return '';
   return `<span class="chat-edited-flag chat-edited-flag-side">Edited</span>`;
 }
 
@@ -2505,7 +2588,7 @@ function buildDmMessageEl(msg, currentUser) {
         <span class="chat-sender">${escapeHtml(msg.sender_username)}</span>
         <time class="chat-time" datetime="${escapeHtml(msg.timestamp)}" title="${escapeHtml(formatFullDateTime(msg.timestamp))}">${formatTime(msg.timestamp)}</time>
         ${
-          msg.edited_at
+          dmIsEdited(msg)
             ? `<span class="chat-edited-flag">Edited</span>`
             : ''
         }
@@ -3033,8 +3116,9 @@ export async function updateDmMessage(msg) {
   // Someone edited an old unencrypted row of theirs: it is sealed now.
   row.querySelector('.dm-not-encrypted')?.remove();
 
+  const edited = dmIsEdited(decrypted);
   const meta = row.querySelector('.chat-meta');
-  if (meta && decrypted.edited_at && !meta.querySelector('.chat-edited-flag')) {
+  if (meta && edited && !meta.querySelector('.chat-edited-flag')) {
     const flag = document.createElement('span');
     flag.className = 'chat-edited-flag';
     flag.textContent = 'Edited';
@@ -3051,7 +3135,7 @@ export async function updateDmMessage(msg) {
   // ticks, for whoever is looking (sender and recipient). This does
   // not depend on the row being grouped at this moment — the CSS only
   // reveals the container for grouped rows, so it is harmless otherwise.
-  if (decrypted.edited_at && !row.querySelector('.chat-edited-flag-side')) {
+  if (edited && !row.querySelector('.chat-edited-flag-side')) {
     let status = row.querySelector(':scope > .dm-side-status');
     if (!status) {
       status = document.createElement('span');
@@ -3063,6 +3147,12 @@ export async function updateDmMessage(msg) {
     sideFlag.className = 'chat-edited-flag chat-edited-flag-side';
     sideFlag.textContent = 'Edited';
     status.insertBefore(sideFlag, status.firstChild);
+  }
+
+  // A v2 row edited after the switch starts a new v3 msgId at revision 0;
+  // the old unauthenticated marker must not linger on now-v3 content.
+  if (!edited) {
+    row.querySelectorAll('.chat-edited-flag').forEach((el) => el.remove());
   }
 }
 
@@ -3174,6 +3264,16 @@ window.editDmMessage = function (id) {
   dmEditingReplyToId = (msg.reply_to_id == null || msg.reply_to_id === '')
     ? 0
     : Number(msg.reply_to_id);
+  // Only an opened v3 row supplies the msgId/revision chain to continue.
+  // A v2 row (dm_envelope.version === 2) or any row without retained state
+  // starts a new v3 msgId at revision 0 (dmEditSendOptions).
+  dmEditingEnvelopeState = msg.dm_envelope && msg.dm_envelope.version === 3
+    ? {
+        version: 3,
+        msgIdHex: msg.dm_envelope.msgIdHex,
+        revision: msg.dm_envelope.revision,
+      }
+    : null;
   dmComposer.setEditMessage(msg);
 };
 

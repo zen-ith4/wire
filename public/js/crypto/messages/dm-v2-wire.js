@@ -544,13 +544,13 @@ export async function buildDmV2AttachmentMetaContent({ plaintext, senderId, reci
 }
 
 /**
- * Encrypt one DM text message as a v3 envelope (roadmap 12.1). Mirrors
- * buildDmV2Content through the peer gate, but no production send path
- * calls this yet (12.2 switches senders; a static test pins that).
+ * Encrypt one DM text message as a v3 envelope (roadmap 12.2 sender).
+ * Mirrors buildDmV2Content through the peer gate. `allowEmpty` exists only
+ * for the mandatory v3 attachment caption envelope, whose body may be empty.
  *
  * @returns {Promise<{envelope: object, msgIdBytes: Uint8Array, revision: number, content: string, contentChars: number}>}
  */
-export async function buildDmV3Content({ plaintext, senderId, recipientId, replyToId = 0, msgIdBytes = null, revision = 0 } = {}) {
+export async function buildDmV3Content({ plaintext, senderId, recipientId, replyToId = 0, msgIdBytes = null, revision = 0, allowEmpty = false } = {}) {
     const identity = getCurrentIdentity();
     if (!identity || !identity.privateKey) {
         throw new Error('Identity is not unlocked');
@@ -568,7 +568,8 @@ export async function buildDmV3Content({ plaintext, senderId, recipientId, reply
         key,
         replyToId,
         msgIdBytes,
-        revision
+        revision,
+        allowEmpty
     });
 
     const content = JSON.stringify(envelope);
@@ -578,9 +579,8 @@ export async function buildDmV3Content({ plaintext, senderId, recipientId, reply
 }
 
 /**
- * Encrypt one attachment-meta JSON string as a v3 envelope. Same gate and
- * derivation as buildDmV2AttachmentMetaContent; not called by production
- * send paths in 12.1.
+ * Encrypt one attachment-meta JSON string as a v3 envelope (roadmap 12.2
+ * sender). Same gate and derivation as buildDmV2AttachmentMetaContent.
  */
 export async function buildDmV3AttachmentMetaContent({ plaintext, senderId, recipientId, replyToId = 0, msgIdBytes = null, revision = 0 } = {}) {
     const identity = getCurrentIdentity();

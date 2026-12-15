@@ -25,7 +25,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const { startDmServer, createUser, authGet } = await import('./dm-attachments/_harness.mjs');
+const { startDmServer, createUser, authGet, captionBindingForRow, captionEnvelopeInfoForRow } = await import('./dm-attachments/_harness.mjs');
 const {
     decryptAttachmentStream
 } = await import('../public/js/crypto/messages/attachment-stream.js');
@@ -58,6 +58,7 @@ async function send(sender, peer, opts) {
     form.append('file', prepared.file, prepared.file.name);
     form.append('recipient_id', String(peer.id));
     for (const [k, v] of Object.entries(prepared.fields)) form.append(k, v);
+    if (opts.replyToId) form.append('reply_to_id', String(opts.replyToId));
     const res = await globalThis.__nodeFetch(`${server.origin}/api/dm/upload`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${sender.token}` },
@@ -73,7 +74,8 @@ async function send(sender, peer, opts) {
 async function receive(recipient, sender, row) {
     recipient.actor.use();
     const e2ee = await recipient.actor.importModule('media/attachment-e2ee.js');
-    const msg = await e2ee.applyAttachmentMeta(row, sender.id, 'dm');
+    const binding = await captionBindingForRow(recipient, sender.id, row);
+    const msg = await e2ee.applyAttachmentMeta(row, sender.id, 'dm', binding);
     let blob = null;
     let error = null;
     if (!msg.attachment_unreadable) {
@@ -87,7 +89,7 @@ async function receive(recipient, sender, row) {
 }
 
 const stored = (id) => server.db.prepare(
-    'SELECT id, content, attachment_meta FROM direct_messages WHERE id = ?'
+    'SELECT id, content, attachment_meta, reply_to_id FROM direct_messages WHERE id = ?'
 ).get(id);
 
 before(async () => {
@@ -110,8 +112,8 @@ test('2A.4 seam: the real prepare output is accepted by the real server and the 
     assert.equal(sent.status, 200, JSON.stringify(sent.body));
 
     const row = stored(sent.body.id);
-    assert.equal(JSON.parse(row.attachment_meta).encryption.version, 2);
-    assert.equal(JSON.parse(row.content).encryption.version, 2);
+    assert.equal(JSON.parse(row.attachment_meta).encryption.version, 3);
+    assert.equal(JSON.parse(row.content).encryption.version, 3);
 
     const { msg, blob, error } = await receive(carol, alice, row);
     assert.equal(error, null);
@@ -122,33 +124,75 @@ test('2A.4 seam: the real prepare output is accepted by the real server and the 
     assert.deepEqual(new Uint8Array(await blob.arrayBuffer()), bytes);
 });
 
-// ---------------------------------------------------------------- no version choice: v2 for everyone
+// ---------------------------------------------------------------- 12.2: v3 for everyone
 
-test('2A.4: a peer gets v2 meta and v2 caption', async () => {
-    const sent = await send(alice, bob, { bytes: bytesPattern(64, 9), name: 'legacy.bin', caption: 'legacy caption' });
+test('12.2: a peer gets v3 meta and a v3 caption with ONE fresh msgId at revision 0', async () => {
+    const sent = await send(alice, bob, { bytes: bytesPattern(64, 9), name: 'modern.bin', caption: 'modern caption' });
     assert.equal(sent.status, 200, JSON.stringify(sent.body));
 
     const row = stored(sent.body.id);
     const meta = JSON.parse(row.attachment_meta);
-    assert.equal(meta.encryption.version, 2, 'the client must not select v1 any more');
-    assert.equal(typeof meta.encryption.senderFp, 'string');
-    assert.match(meta.encryption.msgId, /^[0-9a-f]{16}$/);
-    assert.equal(JSON.parse(row.content).encryption.version, 2);
-    assert.notEqual(meta.encryption.iv, JSON.parse(row.content).encryption.iv);
+    const caption = JSON.parse(row.content);
+    assert.equal(meta.encryption.version, 3);
+    assert.equal(caption.encryption.version, 3);
+    assert.equal('msgId' in meta.encryption, false, 'v3 has no header msgId');
+    assert.equal('msgId' in caption.encryption, false, 'v3 has no header msgId');
+    assert.equal(meta.encryption.keyMaterial.scheme, 'ecdh-v2');
+    assert.equal(caption.encryption.keyMaterial.scheme, 'ecdh-v2');
+    assert.notEqual(meta.encryption.iv, caption.encryption.iv);
+
+    // The caption opens as v3 revision 0; the meta opens ONLY with that
+    // caption's authenticated msgId, which proves the sender used one msgId for
+    // both envelopes.
+    const info = await captionEnvelopeInfoForRow(bob, alice.id, row);
+    assert.equal(info.version, 3);
+    assert.equal(info.revision, 0);
+    const binding = { captionVersion: info.version, expectedMsgIdHex: info.msgIdHex };
+    bob.actor.use();
+    const e2ee = await bob.actor.importModule('media/attachment-e2ee.js');
+    const opened = await e2ee.decryptAttachmentMetaEnvelope(row.attachment_meta, alice.id, {
+        replyToId: row.reply_to_id || 0,
+        rowId: row.id,
+        ...binding,
+    });
+    assert.ok(opened, 'the meta must open with the caption msgId');
+    const wrong = await e2ee.decryptAttachmentMetaEnvelope(row.attachment_meta, alice.id, {
+        replyToId: row.reply_to_id || 0,
+        rowId: row.id,
+        captionVersion: 3,
+        expectedMsgIdHex: '00'.repeat(16),
+    });
+    assert.equal(wrong, null, 'a different caption msgId must not open the meta');
 });
 
-test('2A.4: another peer gets v2 meta and v2 caption', async () => {
-    const sent = await send(alice, carol, { bytes: bytesPattern(64, 10), name: 'modern.bin', caption: 'modern caption' });
+test('12.2: another peer also gets v3 meta and v3 caption, with a fresh msgId', async () => {
+    const sent = await send(alice, carol, { bytes: bytesPattern(64, 10), name: 'fresh.bin', caption: 'fresh caption' });
     assert.equal(sent.status, 200, JSON.stringify(sent.body));
 
     const row = stored(sent.body.id);
     const meta = JSON.parse(row.attachment_meta);
-    assert.equal(meta.encryption.version, 2);
-    assert.equal(typeof meta.encryption.senderFp, 'string');
-    assert.match(meta.encryption.msgId, /^[0-9a-f]{16}$/);
-    assert.equal(JSON.parse(row.content).encryption.version, 2);
+    const caption = JSON.parse(row.content);
+    assert.equal(meta.encryption.version, 3);
+    assert.equal(caption.encryption.version, 3);
+    assert.equal('msgId' in meta.encryption, false);
+    assert.equal('msgId' in caption.encryption, false);
     // Two envelopes, two different ivs: the replay key must not collide.
-    assert.notEqual(meta.encryption.iv, JSON.parse(row.content).encryption.iv);
+    assert.notEqual(meta.encryption.iv, caption.encryption.iv);
+
+    const info = await captionEnvelopeInfoForRow(carol, alice.id, row);
+    assert.equal(info.version, 3);
+    assert.equal(info.revision, 0);
+});
+
+test('12.2: a caption-less attachment still carries an empty v3 caption envelope', async () => {
+    const sent = await send(alice, bob, { bytes: bytesPattern(16, 12), name: 'no-caption.bin', caption: '' });
+    assert.equal(sent.status, 200, JSON.stringify(sent.body));
+    const row = stored(sent.body.id);
+    assert.equal(JSON.parse(row.attachment_meta).encryption.version, 3);
+    assert.equal(JSON.parse(row.content).encryption.version, 3, 'the caption envelope is mandatory');
+    const info = await captionEnvelopeInfoForRow(bob, alice.id, row);
+    assert.equal(info.version, 3);
+    assert.equal(info.revision, 0);
 });
 
 // ---------------------------------------------------------------- ordering
@@ -201,20 +245,21 @@ test('2A.4: the peer-key gate runs before ANY file work - a failed gate leaves t
 
 // ---------------------------------------------------------------- caption cap
 
-test('2B-isVoice: isVoice: true is carried in the v2 meta for a v2 peer (node, no recorder)', async () => {
+test('2B-isVoice: isVoice: true is carried in the v3 meta (node, no recorder)', async () => {
     const sent = await send(alice, carol, { bytes: bytesPattern(64, 23), name: 'voice.webm', mime: 'audio/webm', isVoice: true });
     assert.equal(sent.status, 200, JSON.stringify(sent.body));
     const row = stored(sent.body.id);
     const meta = JSON.parse(row.attachment_meta);
-    assert.equal(meta.encryption.version, 2);
+    assert.equal(meta.encryption.version, 3);
+    const binding = await captionBindingForRow(carol, alice.id, row);
     carol.actor.use();
     const e2ee = await carol.actor.importModule('media/attachment-e2ee.js');
-    const parsed = await e2ee.decryptAttachmentMetaEnvelope(row.attachment_meta, alice.id, { replyToId: row.reply_to_id || 0, rowId: row.id });
-    assert.equal(parsed.isVoice, true, 'isVoice must survive the v2 round trip');
+    const parsed = await e2ee.decryptAttachmentMetaEnvelope(row.attachment_meta, alice.id, { replyToId: row.reply_to_id || 0, rowId: row.id, ...binding });
+    assert.equal(parsed.isVoice, true, 'isVoice must survive the v3 round trip');
     assert.equal(parsed.name, 'voice.webm');
 });
 
-test('2A.4: a v2 caption over the server cap is refused client-side, before any upload', async () => {
+test('12.2: a caption over the server cap is refused client-side, before any upload', async () => {
     const long = 'x'.repeat(2100);
     alice.actor.use();
     const e2ee = await alice.actor.importModule('media/attachment-e2ee.js');
@@ -230,27 +275,28 @@ test('2A.4: a v2 caption over the server cap is refused client-side, before any 
 
 // ---------------------------------------------------------------- reply binding
 
-test('2A.4: the meta AAD binds replyToId - the wrong stored value does not open', async () => {
+test('12.2: the meta AAD binds replyToId - the wrong stored value does not open', async () => {
     const sent = await send(alice, carol, { bytes: bytesPattern(48, 11), name: 'reply.bin', replyToId: 4242 });
     assert.equal(sent.status, 200, JSON.stringify(sent.body));
     const row = stored(sent.body.id);
+    const binding = await captionBindingForRow(carol, alice.id, row);
 
     carol.actor.use();
     const e2ee = await carol.actor.importModule('media/attachment-e2ee.js');
     const peerId = alice.id;
 
     // The real stored reply_to_id opens it.
-    const ok = await e2ee.decryptAttachmentMetaEnvelope(row.attachment_meta, peerId, { replyToId: 4242, rowId: row.id });
+    const ok = await e2ee.decryptAttachmentMetaEnvelope(row.attachment_meta, peerId, { replyToId: 4242, rowId: row.id, ...binding });
     assert.ok(ok, 'the real reply target must open the meta');
     assert.equal(ok.name, 'reply.bin');
 
     // A re-pointed reply does not: the server's answer is null (the caller turns
     // that into the "Attachment unavailable" placeholder), never a throw.
-    const tampered = await e2ee.decryptAttachmentMetaEnvelope(row.attachment_meta, peerId, { replyToId: 9999, rowId: row.id });
+    const tampered = await e2ee.decryptAttachmentMetaEnvelope(row.attachment_meta, peerId, { replyToId: 9999, rowId: row.id, ...binding });
     assert.equal(tampered, null, 'a re-pointed reply must not open');
 
     // And applyAttachmentMeta turns that into the placeholder, nothing else changes.
-    const msg = await e2ee.applyAttachmentMeta({ ...row, id: row.id, reply_to_id: 9999 }, peerId, 'dm');
+    const msg = await e2ee.applyAttachmentMeta({ ...row, id: row.id, reply_to_id: 9999 }, peerId, 'dm', binding);
     assert.equal(msg.attachment_unreadable, true);
     assert.equal(msg.attachment_name, 'Attachment unavailable');
 });

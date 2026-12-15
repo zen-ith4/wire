@@ -161,8 +161,8 @@ function assertSafe(page, { secret, ciphertext }, label) {
 }
 async function await_text(page) { return threadText(page); }
 
-// ============================================================== A1: v2 parity
-test('A1. v2 parity: a v2 row with one flipped ciphertext byte behaves the same way', { timeout: 300000 }, async () => {
+// ============================================================== A1: v3 parity
+test('A1. v3 parity: a v3 row with one flipped ciphertext byte behaves the same way', { timeout: 300000 }, async () => {
     const spec = makeServer({});
     const server = await bootServer(spec);
     const sink = [];
@@ -172,14 +172,14 @@ test('A1. v2 parity: a v2 row with one flipped ciphertext byte behaves the same 
 
         await openDmUi(p.a.page, p.bid, p.bn);
         await openDmUi(p.b.page, p.aid, p.an);
-        await sendOnce(p.a.page, 'v2-good');
+        await sendOnce(p.a.page, 'v3-good');
         await new Promise((r) => setTimeout(r, 2500));
-        assert.equal(await rendered(p.b.page), 1, 'the untouched v2 row must render');
+        assert.equal(await rendered(p.b.page), 1, 'the untouched v3 row must render');
 
         // Flip ONE byte of the stored ciphertext.
         const [row] = await rowsOf(p.b.page, p.aid);
         const env = JSON.parse(row.content);
-        assert.equal(env.encryption.version, 2, 'this scenario must really be v2');
+        assert.equal(env.encryption.version, 3, 'the 12.2 sender must produce v3');
         const raw = Buffer.from(env.encryption.ciphertext, 'base64');
         raw[0] ^= 0xff;
         const broken = Buffer.from(raw).toString('base64');
@@ -203,10 +203,10 @@ test('A1. v2 parity: a v2 row with one flipped ciphertext byte behaves the same 
         const text = await threadText(p.b.page);
         const con = sink.find((s) => /Failed to (process|sync)/.test(s)) || sink[0] || '(no console error)';
 
-        report({ scenario: 'A1 v2 parity', wire: 'v2', bubbles, placeholder, rows,
-            plaintext: text.includes('v2-good'), ciphertext: text.includes(env.encryption.ciphertext), console: con });
+        report({ scenario: 'A1 v3 parity', wire: 'v3', bubbles, placeholder, rows,
+            plaintext: text.includes('v3-good'), ciphertext: text.includes(env.encryption.ciphertext), console: con });
 
-        assert.ok(!text.includes('v2-good'), 'A1: PLAINTEXT reached the DOM');
+        assert.ok(!text.includes('v3-good'), 'A1: PLAINTEXT reached the DOM');
         assert.ok(!text.includes(env.encryption.ciphertext), 'A1: CIPHERTEXT reached the DOM');
     } finally {
         await closeUserBrowsers();
@@ -276,7 +276,7 @@ test('A2. blast radius: one tampered row among three good ones, on the history p
         const text = await threadText(p.b.page);
         const con = sink.find((s) => /Failed to (process|sync)/.test(s)) || sink[0] || '(no console error)';
 
-        report({ scenario: 'A2 history 3 rows', wire: 'v2', bubbles, placeholder,
+        report({ scenario: 'A2 history 3 rows', wire: 'v3', bubbles, placeholder,
             rows: (await rowsOf(p.b.page, p.aid)).length,
             plaintext: text.includes('good-one') || text.includes('good-two'),
             ciphertext: text.includes(JSON.parse(victim.content).encryption.ciphertext), console: con });
@@ -309,7 +309,7 @@ test('A3. live path: a row delivered by the socket renders, and a tampered one r
             await new Promise((r) => setTimeout(r, 200));
         }
         const liveBubbles = await rendered(p.b.page);
-        report({ scenario: 'A3 live delivery', wire: 'v2', bubbles: liveBubbles,
+        report({ scenario: 'A3 live delivery', wire: 'v3', bubbles: liveBubbles,
             placeholder: await placeholders(p.b.page), rows: (await rowsOf(p.b.page, p.aid)).length,
             plaintext: (await threadText(p.b.page)).includes('live-ok'), ciphertext: false,
             console: sink[0] || '(no console error)' });
@@ -336,7 +336,7 @@ test('A3. live path: a row delivered by the socket renders, and a tampered one r
         const bubbles = await rendered(p.b.page);
         const text = await threadText(p.b.page);
         const con = sink.find((s) => /Failed to (process|sync)/.test(s)) || sink[0] || '(no console error)';
-        report({ scenario: 'A3 re-open tampered', wire: 'v2', bubbles, placeholder: await placeholders(p.b.page),
+        report({ scenario: 'A3 re-open tampered', wire: 'v3', bubbles, placeholder: await placeholders(p.b.page),
             rows: (await rowsOf(p.b.page, p.aid)).length,
             plaintext: text.includes('live-ok'),
             ciphertext: text.includes(JSON.parse(row.content).encryption.ciphertext), console: con });
@@ -405,7 +405,7 @@ test('A4. held row (decryptDmMessage returns null): the batch sees a null', { ti
         }, p.bid);
         const con = sink.find((s) => /Failed to (process|sync)/.test(s)) || sink[0] || '(no console error)';
 
-        report({ scenario: 'A4 held row', wire: 'v2', bubbles, placeholder: await placeholders(p.a.page),
+        report({ scenario: 'A4 held row', wire: 'v3', bubbles, placeholder: await placeholders(p.a.page),
             rows: (await rowsOf(p.a.page, p.bid)).length,
             plaintext: text.includes('held-row'), ciphertext: false,
             console: `state=${held.state} held=${held.held} ${con}` });

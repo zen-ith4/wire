@@ -189,9 +189,10 @@ function isVoiceMessageFlag(rawValue, mime) {
 // The client encrypts the file (STREAM AES-256-GCM, see
 // public/js/crypto/messages/attachment-stream.js) BEFORE upload. The
 // per-file key, name, real mime, size, dimensions and voice flag travel
-// only inside `attachment_meta`, an opaque v2 envelope encrypted under the
-// DM directional key. The server therefore never inspects, sniffs, labels
-// or renders the file: it stores bytes and serves bytes.
+// only inside `attachment_meta`, an opaque v2 or v3 envelope encrypted under
+// the DM directional key (12.2 senders emit v3; the server accepts both).
+// The server therefore never inspects, sniffs, labels or renders the file:
+// it stores bytes and serves bytes.
 //
 // What the server DOES check is the *shape* of the upload, so an honest
 // client bug or a downgrade attempt (plaintext upload) is rejected
@@ -253,10 +254,10 @@ function isDmV2EnvelopeShape(text) {
     /^[0-9a-f]{16}$/.test(enc.msgId);
 }
 
-// Roadmap 12.1: the v3 envelope shape (docs/DM_ENVELOPE_V3.md), validated
-// as strictly as v2 — plus no header msgId and a known keyMaterial scheme.
-// In 12.1 the sender still produces v2; this only makes the server accept
-// (and shape-check) v3 envelopes a future sender will produce.
+// Roadmap 12.1/12.2: the v3 envelope shape (docs/DM_ENVELOPE_V3.md),
+// validated as strictly as v2 — plus no header msgId and a known
+// keyMaterial scheme. 12.2 senders produce v3; v2 is still accepted for
+// receive compatibility until 12.3.
 function isDmV3EnvelopeShape(text) {
   let parsed;
   try {
@@ -327,6 +328,19 @@ async function validateEncryptedUpload(req) {
   }
   const caption = typeof body.content === 'string' ? body.content.trim() : '';
   if (caption && (caption.length > dmStream.DM_MAX_CONTENT_CHARS || !isDmV2OrV3EnvelopeShape(caption))) {
+    return 'Caption must be end-to-end encrypted';
+  }
+  // Roadmap 12.2: a v3 meta requires its v3 caption envelope (empty
+  // plaintext is allowed, absence is not); mixing versions is refused.
+  // The msgIds live inside the ciphertext, so the server cannot check that
+  // caption and meta belong to the same message - the receiver does.
+  const metaVersion = envelopeVersionOf(meta);
+  const captionVersion = caption ? envelopeVersionOf(caption) : null;
+  if (metaVersion === 3) {
+    if (captionVersion !== 3) {
+      return 'Caption must be end-to-end encrypted';
+    }
+  } else if (caption && captionVersion !== 2) {
     return 'Caption must be end-to-end encrypted';
   }
   if (!isValidStreamLength(req.file.size)) {
@@ -960,9 +974,10 @@ function getAttachment(req, res) {
 // sender/owner field accepted here at all.
 //
 // `content` is expected to already be the same opaque, client-side
-// encrypted DM v2 envelope (JSON-stringified { encryption: { version: 2,
-// ... } } — see public/js/crypto/messages/dm-v2.js) that sendMessage()
-// above stores. Legacy v1 envelopes are refused with DM_V1_REJECTED.
+// encrypted DM envelope (v3 since 12.2; v2 still accepted until 12.3 —
+// JSON-stringified { encryption: { version: 3|2, ... } } — see
+// public/js/crypto/messages/dm-v2.js) that sendMessage() above stores.
+// Legacy v1 envelopes are refused with DM_V1_REJECTED.
 // This handler never decrypts it, never generates its own encryption, and
 // never accepts/produces plaintext
 // — it only ever swaps one encrypted blob for another, exactly like

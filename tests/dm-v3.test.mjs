@@ -305,26 +305,33 @@ test('v3 msgId: fresh mints are 16 bytes and encrypt defaults to revision 0', as
     assert.deepEqual(dec.msgIdBytes, msgIdBytes);
 });
 
-test('static: production send paths do not call the v3 encoders', () => {
-    const allowed = new Set([
-        'public/js/crypto/messages/dm-v2.js',
-        'public/js/crypto/messages/dm-v2-wire.js',
-    ]);
+test('static: no production send path calls a v2 DM encoder (12.2 sender switch)', () => {
+    // v2 encoders may stay exported in crypto/messages for tests and legacy
+    // fixtures until 12.3, but no production module may call them.
+    const v2EncoderNames = /encryptDmTextV2|encryptDmAttachmentMetaV2|buildDmV2Content|buildDmV2AttachmentMetaContent/;
+    const cryptoDir = path.join(ROOT, 'public/js/crypto/messages');
     const offenders = [];
     const walk = (dir) => {
         for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
             const full = path.join(dir, entry.name);
             if (entry.isDirectory()) walk(full);
             else if (entry.name.endsWith('.js')) {
+                if (full.startsWith(cryptoDir + path.sep)) continue;
                 const rel = path.relative(ROOT, full);
-                if (allowed.has(rel)) continue;
                 const source = fs.readFileSync(full, 'utf8');
-                if (/encryptDmV3|encryptDmAttachmentV3|buildDmV3Content|buildDmV3AttachmentMetaContent/.test(source)) {
-                    offenders.push(rel);
-                }
+                if (v2EncoderNames.test(source)) offenders.push(rel);
             }
         }
     };
     walk(path.join(ROOT, 'public/js'));
-    assert.deepEqual(offenders, [], 'v3 encoders must stay uncalled by production send paths until 12.2');
+    assert.deepEqual(offenders, [], 'every production DM send path must use the v3 encoders');
+
+    const dm = fs.readFileSync(path.join(ROOT, 'public/js/chat/dm.js'), 'utf8');
+    assert.match(dm, /encryptDmTextV3\(/, 'text, reply and edit sends must use the v3 text encoder');
+    assert.doesNotMatch(dm, /encryptDmTextV2/, 'dm.js must not call the legacy v2 text encoder');
+
+    const att = fs.readFileSync(path.join(ROOT, 'public/js/media/attachment-e2ee.js'), 'utf8');
+    assert.match(att, /encryptDmAttachmentMetaV3\(/, 'attachment metadata must use the v3 meta encoder');
+    assert.match(att, /encryptDmCaptionV3\(/, 'attachment captions must use the v3 caption encoder');
+    assert.doesNotMatch(att, /encryptDmTextV2|encryptDmAttachmentMetaV2/, 'attachment upload must not call v2 encoders');
 });

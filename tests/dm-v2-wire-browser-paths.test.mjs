@@ -200,6 +200,37 @@ const recentRows = (page, peerId) => page.evaluate(async (id) => {
 const envelopeOf = (row) => JSON.parse(row.content);
 
 /**
+ * Decrypt a stored row in the page that owns the identity and return what the
+ * receiver recorded through onEnvelopeInfo: {version, msgIdHex, revision}.
+ * A same-row re-open at the same revision is an accepted read, so this is safe
+ * after the thread has already rendered the row.
+ */
+const rowEnvelopeInfo = (page, peerId, row) => page.evaluate(async ({ peerId, row }) => {
+    const mc = await import('/js/crypto/messages/message-crypto.js');
+    let info = null;
+    const plaintext = await mc.decryptDmTextV2(JSON.parse(row.content), peerId, {
+        replyToId: row.reply_to_id || 0,
+        rowId: row.id,
+        onEnvelopeInfo: (v) => { info = v; },
+    });
+    return { plaintext, info };
+}, { peerId, row });
+
+/** Post a REAL v2 envelope for a legacy row (the v2 sender still exists until 12.3). */
+const sendV2Once = (page, peerId, text) => page.evaluate(async ({ peerId, text }) => {
+    const mc = await import('/js/crypto/messages/message-crypto.js');
+    const { getCurrentUser } = await import('/js/core/auth.js');
+    const { api } = await import('/js/core/api.js');
+    const me = getCurrentUser();
+    const sent = await mc.encryptDmTextV2(text, me.id, peerId, 0);
+    return api('/api/dm/messages', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ recipient_id: peerId, content: sent.content }),
+    });
+}, { peerId, text });
+
+/**
  * Send ONE message through the real composer, and never send twice.
  *
  * The harness helper sendOnce() types, presses Enter, and then - if the input
@@ -313,12 +344,12 @@ async function freshPair() {
 }
 
 // ============================================================== (a) history
-test('a. after BOTH users reload and re-login, each side still reads the v2 history, including their own message', { timeout: 240000 }, async () => {
+test('a. after BOTH users reload and re-login, each side still reads the v3 history, including their own message', { timeout: 240000 }, async () => {
     const { a, b, aid, bid, an, bn } = await freshPair();
 
     await sendOnce(a.page, 'hist-alice-1');
     await waitDecrypted(b.page, 1, "bob to render alice's first v2 message");
-    await waitDecrypted(a.page, 1, 'alice to render her OWN v2 message');
+    await waitDecrypted(a.page, 1, 'alice to render her OWN v3 message');
 
     // Reload + re-login on BOTH sides: the identity is gone from memory and has
     // to be restored, which is the state every later turn of this app runs in.
@@ -328,7 +359,7 @@ test('a. after BOTH users reload and re-login, each side still reads the v2 hist
     await openDmUi(a.page, bid, bn);
     await openDmUi(b.page, aid, an);
     await waitDecrypted(a.page, 1, 'alice to read her own v2 message after reload');
-    await waitDecrypted(b.page, 1, 'bob to read alice v2 message after reload');
+    await waitDecrypted(b.page, 1, 'bob to read alice v3 message after reload');
 
     const [at, bt] = [await threadText(a.page), await threadText(b.page)];
     assert.ok(at.includes('hist-alice-1'), `alice lost her own message after reload: ${at.slice(0, 200)}`);
@@ -355,8 +386,8 @@ test('b. bob replies through the real composer; both render it and the quote sho
 
     await sendOnce(a.page, 'reply-parent');
     const [first] = await recentRows(b.page, aid);
-    assert.ok(first, 'alice v2 row must exist before the reply');
-    assert.equal(envelopeOf(first).encryption.version, 2, 'the parent must be a v2 envelope');
+    assert.ok(first, 'alice v3 row must exist before the reply');
+    assert.equal(envelopeOf(first).encryption.version, 3, 'the parent must be a v3 envelope');
 
     // Bob's thread must be OPEN before replyToDmMessage: the handler reads
     // dmEntry.byId and returns early when the conversation was never loaded.
@@ -370,7 +401,7 @@ test('b. bob replies through the real composer; both render it and the quote sho
     assert.ok(child, `bob's reply must be stored: ${JSON.stringify(rows.map((r) => r.id))}`);
     assert.equal(child.reply_to_id, first.id,
         `the reply must point at the original row: reply_to_id=${child.reply_to_id} parent=${first.id}`);
-    assert.equal(envelopeOf(child).encryption.version, 2, 'the reply must be a v2 envelope');
+    assert.equal(envelopeOf(child).encryption.version, 3, 'the reply must be a v3 envelope');
 
     await waitDecrypted(b.page, 2, 'bob to render both messages');
     await waitDecrypted(a.page, 2, 'alice to render both messages');
@@ -396,7 +427,7 @@ test('b. bob replies through the real composer; both render it and the quote sho
 });
 
 // ========================================================= (c) list previews
-test('c. the conversation list shows the decrypted v2 preview on both sides after reload', { timeout: 240000 }, async () => {
+test('c. the conversation list shows the decrypted v3 preview on both sides after reload', { timeout: 240000 }, async () => {
     const { a, b, aid, bid, an, bn } = await freshPair();
 
     await sendOnce(a.page, 'preview-alice-1');
@@ -425,7 +456,7 @@ test('c. the conversation list shows the decrypted v2 preview on both sides afte
         });
 
         assert.ok(preview.includes('preview-alice-1'),
-            `${label}'s preview must show the decrypted v2 text, got ${JSON.stringify(preview)}`);
+            `${label}'s preview must show the decrypted v3 text, got ${JSON.stringify(preview)}`);
         assert.ok(!preview.includes(PLACEHOLDER),
             `${label}'s preview fell back to "${PLACEHOLDER}": ${JSON.stringify(preview)}`);
     }
@@ -434,12 +465,12 @@ test('c. the conversation list shows the decrypted v2 preview on both sides afte
 });
 
 // ================================================================== (d) edit
-test('d. editing a v2 REPLY through the real UI rewrites the envelope with a new msgId and keeps reply_to_id', { timeout: 240000 }, async () => {
+test('d. editing a v3 REPLY through the real UI keeps the SAME msgId at revision+1, fresh ciphertext/reply_to_id, and shows an authenticated Edited marker', { timeout: 240000 }, async () => {
     const { a, b, aid, bid } = await freshPair();
 
     await sendOnce(a.page, 'edit-parent');
     const [parent] = await recentRows(b.page, aid);
-    assert.equal(envelopeOf(parent).encryption.version, 2, 'the parent must be a v2 envelope');
+    assert.equal(envelopeOf(parent).encryption.version, 3, 'the parent must be a v3 envelope');
 
     // Bob's thread MUST be open before replyToDmMessage: the handler reads
     // dmEntry.byId and returns early when the conversation was never loaded, so
@@ -456,7 +487,10 @@ test('d. editing a v2 REPLY through the real UI rewrites the envelope with a new
     assert.ok(reply, 'the reply row must exist');
     assert.equal(reply.reply_to_id, parent.id,
         `the reply must carry reply_to_id ${parent.id}, got ${reply.reply_to_id}`);
-    const replyMsgId = envelopeOf(reply).encryption.msgId;
+    const replyOpened = await rowEnvelopeInfo(b.page, aid, reply);
+    assert.equal(replyOpened.info.version, 3);
+    assert.equal(replyOpened.info.revision, 0);
+    const replyMsgId = replyOpened.info.msgIdHex;
     const replyCiphertext = envelopeOf(reply).encryption.ciphertext;
 
     // The real edit entry point, on bob's own message.
@@ -511,26 +545,31 @@ test('d. editing a v2 REPLY through the real UI rewrites the envelope with a new
         const row = rs.find((r) => r.id === reply.id);
         if (!row) return null;
         const env = envelopeOf(row);
-        if (env.encryption.msgId === replyMsgId) return null;
+        if (env.encryption.version !== 3) return null;
         if (env.encryption.ciphertext === replyCiphertext) return null;
         if (row.reply_to_id !== reply.reply_to_id) return null;
         if (rs.length !== rowCountBefore) return null;
-        return { row, env, ids: rs.map((r) => r.id) };
+        const opened = await rowEnvelopeInfo(a.page, bid, row);
+        if (opened.info.msgIdHex !== replyMsgId) return null;
+        if (opened.info.revision !== 1) return null;
+        return { row, env, opened, ids: rs.map((r) => r.id) };
     }, {
         timeout: 30000,
-        what: 'the SAME row to be re-encrypted in place, with no new row',
+        what: 'the SAME row to be re-encrypted in place at the SAME msgId revision 1, with no new row',
         describe: async () => {
             const rs = await recentRows(a.page, bid);
             const row = rs.find((r) => r.id === reply.id);
             return `ids=${JSON.stringify(rs.map((r) => r.id))} `
-                + `expected=${rowCountBefore} msgIdChanged=${row ? envelopeOf(row).encryption.msgId !== replyMsgId : 'row gone'} `
+                + `expected=${rowCountBefore} revision=${row ? (await rowEnvelopeInfo(a.page, bid, row)).info.revision : 'row gone'} `
                 + `replyTo=${row ? row.reply_to_id : '-'}`;
         },
     });
 
-    assert.equal(edited.env.encryption.version, 2, 'the edit must still be a v2 envelope');
-    assert.notEqual(edited.env.encryption.msgId, replyMsgId,
-        `an edit must produce a NEW msgId (was ${replyMsgId})`);
+    assert.equal(edited.env.encryption.version, 3, 'the edit must still be a v3 envelope');
+    assert.equal(edited.opened.info.msgIdHex, replyMsgId,
+        `an edit must keep the same msgId (was ${replyMsgId})`);
+    assert.equal(edited.opened.info.revision, 1, 'an edit must advance the authenticated revision to 1');
+    assert.equal(edited.opened.plaintext, 'edit-reply-CHANGED');
     assert.equal(edited.row.reply_to_id, reply.reply_to_id,
         `the edit must keep reply_to_id ${reply.reply_to_id}, got ${edited.row.reply_to_id}`);
 
@@ -545,7 +584,161 @@ test('d. editing a v2 REPLY through the real UI rewrites the envelope with a new
     assert.ok(bt.includes('edit-reply-CHANGED'), `bob must see the edited text: ${bt.slice(0, 240)}`);
     assert.equal(await placeholderCount(a.page), 0, 'the edit must not render a placeholder for alice');
     assert.equal(await placeholderCount(b.page), 0, 'the edit must not render a placeholder for bob');
+
+    // The Edited marker for a v3 row is the AUTHENTICATED revision > 0, on both sides.
+    for (const [label, page] of [['alice', a.page], ['bob', b.page]]) {
+        const marked = await page.evaluate(() => ({
+            rows: [...document.querySelectorAll('#dm-messages .chat-msg')]
+                .filter((el) => el.querySelector('.chat-edited-flag')).length,
+            texts: [...document.querySelectorAll('.chat-edited-flag')].map((el) => el.textContent.trim()).filter(Boolean),
+        }));
+        assert.equal(marked.rows, 1, `${label} must see the Edited marker on exactly one row, got ${JSON.stringify(marked)}`);
+        assert.ok(marked.texts.length >= 1 && marked.texts.every((t) => t === 'Edited'),
+            `${label} marker text must be exactly "Edited", got ${JSON.stringify(marked.texts)}`);
+    }
 });
+
+// ================================================= (d2) v2 row edited after switch
+
+test('d2. editing a LEGACY v2 row after the sender switch becomes a NEW v3 message at revision 0, and drops the unauthenticated v2 Edited marker', { timeout: 240000 }, async () => {
+    const { a, b, aid, bid, an } = await freshPair();
+
+    // A genuine legacy v2 row, posted with the still-exported v2 sender.
+    await sendV2Once(a.page, bid, 'legacy-pre-edit');
+    await waitDecrypted(b.page, 1, 'bob to render the legacy v2 row');
+    const [legacy] = await recentRows(a.page, bid);
+    assert.equal(envelopeOf(legacy).encryption.version, 2, 'the fixture row must really be v2');
+    assert.match(envelopeOf(legacy).encryption.msgId, /^[0-9a-f]{16}$/);
+
+    // Wait for the v2 marker to be eligible, then mark the row edited_at in the
+    // DB the way the server would for a v2 edit; the client must show it while
+    // the row is still v2 (fallback path).
+    await openDmUi(a.page, bid, PAIR.bn);
+    await waitDecrypted(a.page, 1, 'alice to render her legacy v2 row');
+    await withDb((db) => db.prepare('UPDATE direct_messages SET edited_at = CURRENT_TIMESTAMP WHERE id = ?').run(legacy.id));
+    await reloadAndUnlock(a.page, PASSWORD);
+    await openDmUi(a.page, bid, PAIR.bn);
+    await waitDecrypted(a.page, 1, 'alice to re-render the v2 row with edited_at');
+    const v2flags = await a.page.evaluate(() => [...document.querySelectorAll('.chat-edited-flag')].map((e) => e.textContent.trim()).filter(Boolean));
+    assert.ok(v2flags.includes('Edited'), `a v2 row still uses the edited_at fallback, got ${JSON.stringify(v2flags)}`);
+
+    // Edit it through the real UI. The client has no v3 chain for a v2 row, so
+    // it must mint a FRESH v3 msgId at revision 0 (the spec's v2-row rule).
+    const entered = await a.page.evaluate((id) => {
+        window.editDmMessage(id);
+        return { isEditing: !!document.querySelector('.is-editing'), prefilled: document.getElementById('dm-input')?.value ?? null };
+    }, legacy.id);
+    assert.equal(entered.isEditing, true, 'editDmMessage() must engage for a legacy v2 row');
+    const rowCountBefore = (await recentRows(a.page, bid)).length;
+    await a.page.evaluate(() => {
+        const i = document.getElementById('dm-input');
+        i.value = 'legacy-POST-edit';
+        i.dispatchEvent(new Event('input', { bubbles: true }));
+        window.sendDm();
+    });
+
+    const edited = await apiPoll(async () => {
+        const rs = await recentRows(a.page, bid);
+        if (rs.length !== rowCountBefore) return null;
+        const row = rs.find((r) => r.id === legacy.id);
+        if (!row) return null;
+        const env = envelopeOf(row);
+        if (env.encryption.version !== 3) return null;
+        const opened = await rowEnvelopeInfo(a.page, bid, row);
+        if (opened.plaintext !== 'legacy-POST-edit') return null;
+        if (opened.info.revision !== 0) return null;
+        return { row, opened };
+    }, {
+        timeout: 30000,
+        what: 'the legacy row to be re-encrypted as a fresh v3 msgId at revision 0',
+        describe: async () => {
+            const rs = await recentRows(a.page, bid);
+            const row = rs.find((r) => r.id === legacy.id);
+            return `rows=${JSON.stringify(rs.map((r) => r.id))} contentVersion=${row ? envelopeOf(row).encryption.version : '-'}`;
+        },
+    });
+    assert.equal(edited.opened.info.version, 3);
+    assert.equal(edited.opened.info.revision, 0, 'a v2 row edited after the switch starts a new chain at revision 0');
+    assert.equal(edited.row.reply_to_id, legacy.reply_to_id, 'reply_to_id is preserved');
+
+    // Revision 0 is NOT an authenticated edit, so no Edited marker may remain,
+    // even though the server still carries an edited_at for the row.
+    await openDmUi(a.page, bid, PAIR.bn);
+    await waitDecrypted(a.page, 1, 'alice to re-render the edited row');
+    const flags = await a.page.evaluate(() => [...document.querySelectorAll('.chat-edited-flag')].map((e) => e.textContent.trim()).filter(Boolean));
+    assert.deepEqual(flags, [], `a v3 revision-0 edit must not show Edited, got ${JSON.stringify(flags)}`);
+    const at = await threadText(a.page);
+    assert.ok(at.includes('legacy-POST-edit'), 'alice must see the edited text');
+});
+
+// ============================ (d3) another device edited the row first
+
+test('d3. an edit made on ANOTHER device refreshes this device through the dm-message-edited push, and the next edit continues the SAME msgId at revision+1', { timeout: 240000 }, async () => {
+    const { a, b, aid, bid, an, bn } = await freshPair();
+
+    // A second browser/process for the SAME account: a real second device.
+    const a2 = await newUserPage();
+    await loginUi(a2.page, server.origin, AN);
+    await openDmUi(a2.page, bid, bn);
+    try {
+        await sendOnce(a.page, 'dev1-original');
+        for (const [label, page] of [['device1', a.page], ['device2', a2.page], ['bob', b.page]]) {
+            await waitDecrypted(page, 1, `${label} to render the original message`);
+        }
+        const [original] = await recentRows(a.page, bid);
+        const originalOpened = await rowEnvelopeInfo(a.page, bid, original);
+        const msgId = originalOpened.info.msgIdHex;
+        assert.equal(originalOpened.info.revision, 0);
+
+        // DEVICE 2 edits; device 1 learns the new revision only through the push.
+        await a2.page.evaluate((id) => window.editDmMessage(id), original.id);
+        await pollUntil(() => a2.page.evaluate(() => !!document.querySelector('.is-editing')), { what: 'device2 edit state' });
+        await a2.page.evaluate(() => {
+            const i = document.getElementById('dm-input');
+            i.value = 'dev2-edit';
+            i.dispatchEvent(new Event('input', { bubbles: true }));
+            window.sendDm();
+        });
+        await pollUntil(async () => (await threadText(a.page)).includes('dev2-edit'), {
+            what: 'device1 to receive device2\'s revision-1 edit through the push',
+        });
+        const afterRemote = await rowEnvelopeInfo(a.page, bid, readDb2(original.id));
+        assert.equal(afterRemote.info.msgIdHex, msgId);
+        assert.equal(afterRemote.info.revision, 1, 'the push must have refreshed the cached row to revision 1');
+
+        // DEVICE 1 edits again: it must continue msgId at revision 2, not mint a new id.
+        await a.page.evaluate((id) => window.editDmMessage(id), original.id);
+        await pollUntil(() => a.page.evaluate(() => !!document.querySelector('.is-editing')), { what: 'device1 edit state' });
+        await a.page.evaluate(() => {
+            const i = document.getElementById('dm-input');
+            i.value = 'dev1-final';
+            i.dispatchEvent(new Event('input', { bubbles: true }));
+            window.sendDm();
+        });
+        const final = await pollUntil(async () => {
+            const row = readDb2(original.id);
+            if (!row) return null;
+            const opened = await rowEnvelopeInfo(a.page, bid, row);
+            return opened.plaintext === 'dev1-final' && opened.info.revision === 2 ? opened : null;
+        }, { what: 'device1 to write revision 2 of the same msgId' });
+        assert.equal(final.info.msgIdHex, msgId, 'the second edit must keep the msgId device2 used');
+        assert.equal(final.info.revision, 2);
+        assert.equal((await recentRows(a.page, bid)).length, 1, 'neither edit may create a new row');
+
+        await waitDecrypted(b.page, 1, 'bob to render the final revision');
+        assert.ok((await threadText(b.page)).includes('dev1-final'));
+        void aid; void an;
+    } finally {
+        await a2.page.close();
+    }
+});
+
+function readDb2(id) {
+    const db = new Database(dbPath, { readonly: true });
+    try {
+        return db.prepare('SELECT id, content, reply_to_id FROM direct_messages WHERE id = ?').get(id);
+    } finally { db.close(); }
+}
 
 // ====================================================== (e) tamper, as seen
 /** A real v2 exchange between the shared pair, and the row the receiver sees. */

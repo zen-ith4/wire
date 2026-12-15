@@ -18,9 +18,9 @@ import { getToken, logout } from '../core/auth.js';
 import { api } from '../core/api.js';
 import { resolveServerUrl } from '../core/server.js';
 import {
-  encryptDmTextV2,
+  encryptDmCaptionV3,
   resolveDmAttachmentVersion,
-  encryptDmAttachmentMetaV2,
+  encryptDmAttachmentMetaV3,
   decryptDmAttachmentMetaV2,
 } from '../crypto/messages/message-crypto.js';
 import { computeImageDimensions } from '../crypto/messages/attachment-crypto.js';
@@ -135,21 +135,47 @@ export async function decryptAttachmentMetaEnvelope(envelopeString, peerId, ctx 
 export const UNREADABLE_ATTACHMENT_NAME = 'Attachment unavailable';
 
 /**
+ * Normalize the binding argument. Roadmap 12.1 callers passed the caption's
+ * v3 msgId as a bare string; 12.2 also needs to know the caption's ENVELOPE
+ * VERSION (or that there is no caption at all) so mixed pairs cannot open.
+ * A string keeps the old meaning: v3 caption with that msgId.
+ */
+function normalizeAttachmentBinding(binding) {
+  if (typeof binding === 'string') {
+    return { captionVersion: 3, expectedMsgIdHex: binding };
+  }
+  if (!binding || typeof binding !== 'object') {
+    return { captionVersion: null, expectedMsgIdHex: null };
+  }
+  const captionVersion = binding.captionVersion === 2 || binding.captionVersion === 3
+    ? binding.captionVersion
+    : null;
+  const expectedMsgIdHex = captionVersion === 3 && typeof binding.expectedMsgIdHex === 'string'
+    ? binding.expectedMsgIdHex
+    : null;
+  return { captionVersion, expectedMsgIdHex };
+}
+
+/**
  * Returns a copy of `msg` with the real attachment fields filled in from
  * the decrypted envelope (and the key registered), or with safe
  * placeholder fields when it cannot be decrypted. Messages without an
  * envelope (legacy plaintext attachments, text messages) are returned
  * unchanged.
+ *
+ * `binding` is `{ captionVersion: 2|3|null, expectedMsgIdHex }` from the
+ * authenticated caption this row opened (see decryptDmMessage). Omitting it
+ * means "no caption": v3 metadata then becomes "Attachment unavailable".
  */
-export async function applyAttachmentMeta(msg, peerId, scope = 'dm', expectedMsgIdHex = null) {
+export async function applyAttachmentMeta(msg, peerId, scope = 'dm', binding = null) {
   if (!msg || typeof msg.attachment_meta !== 'string' || !msg.attachment_meta) return msg;
 
+  const { captionVersion, expectedMsgIdHex } = normalizeAttachmentBinding(binding);
   const meta = await decryptAttachmentMetaEnvelope(msg.attachment_meta, peerId, {
     replyToId: msg.reply_to_id == null ? 0 : Number(msg.reply_to_id),
     rowId: msg.id,
-    // Roadmap 12.1: the caption's v3 payload msgId (hex), when the caption
-    // opened as v3. The wire layer requires the meta to carry the same value.
-    expectedMsgIdHex: expectedMsgIdHex || undefined,
+    captionVersion,
+    expectedMsgIdHex,
   });
 
   if (!meta) {
@@ -180,15 +206,17 @@ export async function applyAttachmentMeta(msg, peerId, scope = 'dm', expectedMsg
 }
 
 // Reply previews only need the human-readable bits, never the key.
-export async function applyReplyAttachmentMeta(replyTo, peerId, expectedMsgIdHex = null) {
+export async function applyReplyAttachmentMeta(replyTo, peerId, binding = null) {
   if (!replyTo || typeof replyTo.attachment_meta !== 'string' || !replyTo.attachment_meta) return replyTo;
 
+  const { captionVersion, expectedMsgIdHex } = normalizeAttachmentBinding(binding);
   const meta = await decryptAttachmentMetaEnvelope(replyTo.attachment_meta, peerId, {
     // The QUOTED row's own reply_to_id, which the server adds via
     // attachDmReplyToIds for exactly this reason.
     replyToId: replyTo.reply_to_id == null ? 0 : Number(replyTo.reply_to_id),
     rowId: replyTo.id,
-    expectedMsgIdHex: expectedMsgIdHex || undefined,
+    captionVersion,
+    expectedMsgIdHex,
   });
   const { attachment_meta: _omit, ...rest } = replyTo;
 
@@ -371,26 +399,35 @@ export async function prepareDmAttachmentUpload({ file, caption, isVoice, sender
     height,
   });
 
-  // Meta envelope: always v2 under 'dm-att-v2'.
-  if (version !== 2) {
-    throw new Error('attachment meta version must be 2');
+  // Meta envelope: v3 under 'dm-att-v3'. It mints the fresh 16-byte msgId
+  // this attachment message owns, at revision 0 (12.2).
+  if (version !== 3) {
+    throw new Error('attachment meta version must be 3');
   }
-  const metaContent = (await encryptDmAttachmentMetaV2(metaPlain, senderId, recipientId, replyToId)).content;
+  const metaEnvelope = await encryptDmAttachmentMetaV3(metaPlain, senderId, recipientId, replyToId, {
+    revision: 0,
+  });
+  if (metaEnvelope.version !== 3) {
+    throw new Error('attachment meta version must be 3');
+  }
+
+  // The caption is mandatory for v3 metadata, even when there is no visible
+  // text: an empty-plaintext v3 envelope carries the SAME msgId and revision 0
+  // so the receiver can bind meta and caption. A caption without text is
+  // never omitted from the wire.
+  const captionEnvelope = await encryptDmCaptionV3(caption || '', senderId, recipientId, replyToId, {
+    msgIdHex: metaEnvelope.msgIdHex,
+    revision: 0,
+  });
+  if (captionEnvelope.version !== 3) {
+    throw new Error('attachment caption version must be 3');
+  }
 
   const fields = {
-    attachment_meta: metaContent,
+    attachment_meta: metaEnvelope.content,
     attachment_iv: streamBytesToBase64(material.baseIv),
+    content: captionEnvelope.content,
   };
-
-  if (caption) {
-    // The caption is text, so it uses the v2 text path and the 'dm-msg-v2'
-    // label - which is also what the receiver's text path opens.
-    const captionEnvelope = await encryptDmTextV2(caption, senderId, recipientId, replyToId);
-    if (captionEnvelope.version !== 2) {
-      throw new Error('attachment caption version must be 2');
-    }
-    fields.content = captionEnvelope.content;
-  }
 
   return {
     // Opaque name and type: nothing about the original file is sent in

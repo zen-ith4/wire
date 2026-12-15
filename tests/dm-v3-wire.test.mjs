@@ -806,3 +806,171 @@ test('v3 attachment: reply-quote meta is bound the same way', async () => {
     );
     assert.equal(bad.attachment_name, e2ee.UNREADABLE_ATTACHMENT_NAME);
 });
+
+/* ================================================================
+ * 2. 12.2 SENDER unit: text/reply/edit use v3 (real identity, real gate)
+ * ================================================================ */
+
+function seqV2MsgId() {
+    const b = Buffer.alloc(8, 0);
+    b.writeUInt32BE(nextMsgSeq++, 4);
+    return b.toString('hex');
+}
+
+async function v2AttachmentMetaEnvelope(sender, fromId, plaintext, opts = {}) {
+    const key = await v2.deriveDmV2Key(fromId, ALICE, sender.priv, alice.pub);
+    return (await v2.encryptDmAttachmentV2({
+        plaintext,
+        fromUserId: fromId,
+        toUserId: ALICE,
+        senderKeyFp: await fpBytes(sender),
+        key,
+        replyToId: opts.replyToId ?? 0,
+        iv: opts.iv ?? ivBytes(nextRowId),
+        msgId: opts.msgId ?? seqV2MsgId(),
+    })).envelope;
+}
+
+async function v2TextEnvelope(sender, fromId, plaintext, opts = {}) {
+    const key = await v2.deriveDmV2Key(fromId, ALICE, sender.priv, alice.pub);
+    return (await v2.encryptDmV2({
+        plaintext,
+        fromUserId: fromId,
+        toUserId: ALICE,
+        senderKeyFp: await fpBytes(sender),
+        key,
+        replyToId: opts.replyToId ?? 0,
+        iv: opts.iv ?? ivBytes(nextRowId),
+        msgId: opts.msgId ?? seqV2MsgId(),
+    })).envelope;
+}
+
+async function openAsSenderRecipient(envelope, peer, replyToId = 0) {
+    const key = await v2.deriveDmV2Key(ALICE, peer.id, peer.keys.priv, alice.pub);
+    return v2.decryptDmV3({ envelope, senderKeyFp: await fpBytes(alice), key, replyToId });
+}
+
+test('12.2 sender: text mints a FRESH v3 msgId at revision 0, and an edit reuses it at revision+1 with a fresh iv', async () => {
+    const peer = await pinnedPeer();
+
+    const first = await messageCrypto.encryptDmTextV3('hello peer', ALICE, peer.id);
+    assert.equal(first.version, 3);
+    assert.match(first.msgIdHex, /^[0-9a-f]{32}$/);
+    assert.equal(first.revision, 0);
+    assert.equal(wire.envelopeVersion(JSON.parse(first.content)), 3);
+    const firstIv = JSON.parse(first.content).encryption.iv;
+    const opened = await openAsSenderRecipient(JSON.parse(first.content), peer);
+    assert.equal(opened.plaintext, 'hello peer');
+    assert.equal(Buffer.from(opened.msgIdBytes).toString('hex'), first.msgIdHex);
+    assert.equal(opened.revision, 0);
+
+    const second = await messageCrypto.encryptDmTextV3('another message', ALICE, peer.id);
+    assert.notEqual(second.msgIdHex, first.msgIdHex, 'every NEW message gets a fresh msgId');
+    assert.equal(second.revision, 0);
+
+    const edit = await messageCrypto.encryptDmTextV3('hello peer edited', ALICE, peer.id, 0, {
+        msgIdHex: first.msgIdHex,
+        revision: first.revision + 1,
+    });
+    assert.equal(edit.version, 3);
+    assert.equal(edit.msgIdHex, first.msgIdHex, 'an edit keeps the same msgId');
+    assert.equal(edit.revision, 1);
+    assert.notEqual(JSON.parse(edit.content).encryption.iv, firstIv, 'an edit uses a fresh iv');
+    const openedEdit = await openAsSenderRecipient(JSON.parse(edit.content), peer, 0);
+    assert.equal(openedEdit.plaintext, 'hello peer edited');
+    assert.equal(Buffer.from(openedEdit.msgIdBytes).toString('hex'), first.msgIdHex);
+    assert.equal(openedEdit.revision, 1);
+});
+
+test('12.2 sender: a reply binds replyToId in the v3 AAD', async () => {
+    const peer = await pinnedPeer();
+    const reply = await messageCrypto.encryptDmTextV3('a reply', ALICE, peer.id, 4242);
+    assert.equal(reply.revision, 0);
+    const opened = await openAsSenderRecipient(JSON.parse(reply.content), peer, 4242);
+    assert.equal(opened.plaintext, 'a reply');
+    await assert.rejects(() => openAsSenderRecipient(JSON.parse(reply.content), peer, 0));
+});
+
+test('12.2 sender: only the caption encoder allows empty plaintext; text and meta do not', async () => {
+    const peer = await pinnedPeer();
+    await assert.rejects(() => messageCrypto.encryptDmTextV3('', ALICE, peer.id), /empty/i);
+    await assert.rejects(() => messageCrypto.encryptDmAttachmentMetaV3('', ALICE, peer.id), /empty/i);
+    const emptyCaption = await messageCrypto.encryptDmCaptionV3('', ALICE, peer.id);
+    assert.equal(emptyCaption.version, 3);
+    assert.equal(emptyCaption.revision, 0);
+    const opened = await openAsSenderRecipient(JSON.parse(emptyCaption.content), peer, 0);
+    assert.equal(opened.plaintext, '');
+});
+
+/* ================================================================
+ * 3. 12.2 receiver: mixed caption/meta versions refused; legacy v2 readable
+ * ================================================================ */
+
+test('12.2 receiver: legacy v2 meta opens with its v2 caption, and a caption-less v2 row still opens', async () => {
+    const peer = await pinnedPeer();
+
+    // v2 caption + v2 meta: the binding reports captionVersion 2.
+    const caption = await v2TextEnvelope(peer.keys, peer.id, 'legacy caption', { iv: ivBytes(120), msgId: seqV2MsgId() });
+    const captionRowId = nextRowId++;
+    let info = null;
+    assert.equal(await messageCrypto.decryptDmTextV2(caption, peer.id, {
+        rowId: captionRowId,
+        onEnvelopeInfo: (i) => { info = i; },
+    }), 'legacy caption');
+    assert.equal(info.version, 2);
+    const meta = await v2AttachmentMetaEnvelope(peer.keys, peer.id, metaPlain('legacy.png'), { iv: ivBytes(121), msgId: seqV2MsgId() });
+    const withCaption = await e2ee.applyAttachmentMeta(
+        { id: nextRowId++, reply_to_id: 0, attachment_meta: JSON.stringify(meta), attachment_size: 123 },
+        peer.id, 'dm', { captionVersion: info.version, expectedMsgIdHex: info.msgIdHex },
+    );
+    assert.equal(withCaption.attachment_name, 'legacy.png');
+    assert.equal(withCaption.attachment_unreadable, undefined);
+
+    // A legacy caption-less v2 row (no caption envelope at all) still opens.
+    const meta2 = await v2AttachmentMetaEnvelope(peer.keys, peer.id, metaPlain('old.png'), { iv: ivBytes(122), msgId: seqV2MsgId() });
+    const noCaption = await e2ee.applyAttachmentMeta(
+        { id: nextRowId++, reply_to_id: 0, attachment_meta: JSON.stringify(meta2), attachment_size: 123 },
+        peer.id, 'dm', null,
+    );
+    assert.equal(noCaption.attachment_name, 'old.png');
+    assert.equal(noCaption.attachment_unreadable, undefined);
+});
+
+test('12.2 receiver: v3 meta + v2 caption, v2 meta + v3 caption and v3 meta with no caption are all "Attachment unavailable"', async () => {
+    const peer = await pinnedPeer();
+    const msgId = seqMsgId();
+
+    const v3meta = await v3Envelope(peer.keys, peer.id, ALICE, metaPlain('v3.png'), {
+        msgIdBytes: msgId, revision: 0, iv: ivBytes(130), attachment: true,
+    });
+    const v2caption = await v2TextEnvelope(peer.keys, peer.id, 'v2 caption', { iv: ivBytes(131), msgId: seqV2MsgId() });
+    let v2info = null;
+    assert.equal(await messageCrypto.decryptDmTextV2(v2caption, peer.id, { rowId: nextRowId++, onEnvelopeInfo: (i) => { v2info = i; } }), 'v2 caption');
+    assert.equal(v2info.version, 2);
+
+    const mixedA = await e2ee.applyAttachmentMeta(
+        { id: nextRowId++, reply_to_id: 0, attachment_meta: JSON.stringify(v3meta), attachment_size: 123 },
+        peer.id, 'dm', { captionVersion: v2info.version, expectedMsgIdHex: v2info.msgIdHex },
+    );
+    assert.equal(mixedA.attachment_unreadable, true);
+    assert.equal(mixedA.attachment_name, e2ee.UNREADABLE_ATTACHMENT_NAME);
+
+    const noCaption = await e2ee.applyAttachmentMeta(
+        { id: nextRowId++, reply_to_id: 0, attachment_meta: JSON.stringify(v3meta), attachment_size: 123 },
+        peer.id, 'dm', null,
+    );
+    assert.equal(noCaption.attachment_unreadable, true);
+
+    // v2 meta + v3 caption: open the v3 caption first, then bind it to a v2 meta.
+    const v3caption = await v3RowFrom(peer.keys, peer.id, 'v3 caption', { msgIdBytes: seqMsgId(), revision: 0, iv: ivBytes(132) });
+    let v3info = null;
+    assert.equal(await messageCrypto.decryptDmTextV2(v3caption, peer.id, { rowId: nextRowId++, onEnvelopeInfo: (i) => { v3info = i; } }), 'v3 caption');
+    assert.equal(v3info.version, 3);
+    const v2meta = await v2AttachmentMetaEnvelope(peer.keys, peer.id, metaPlain('v2.png'), { iv: ivBytes(133), msgId: seqV2MsgId() });
+    const mixedB = await e2ee.applyAttachmentMeta(
+        { id: nextRowId++, reply_to_id: 0, attachment_meta: JSON.stringify(v2meta), attachment_size: 123 },
+        peer.id, 'dm', { captionVersion: v3info.version, expectedMsgIdHex: v3info.msgIdHex },
+    );
+    assert.equal(mixedB.attachment_unreadable, true);
+    assert.equal(mixedB.attachment_name, e2ee.UNREADABLE_ATTACHMENT_NAME);
+});

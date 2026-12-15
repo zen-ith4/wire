@@ -115,7 +115,7 @@ async function threadSettled(page, pred, timeout = 30000) {
 
 // ---------------------------------------------------------------- a. file + caption to a v2 peer
 
-test('a. image + caption to a v2 peer: stored v2, bob sees caption and file name, blob not plaintext', { timeout: 120000 }, async () => {
+test('a. image + caption to a peer: stored v3, bob sees caption and file name, blob not plaintext', { timeout: 120000 }, async () => {
   const dir = tmpDir(); const dbPath = path.join(dir, 'wire.db'); fs.copyFileSync(FIXTURE_DB, dbPath);
   const { runMigrations } = await import('../database/migrations.js');
   const d0 = new Database(dbPath); runMigrations(d0); d0.close();
@@ -134,8 +134,10 @@ test('a. image + caption to a v2 peer: stored v2, bob sees caption and file name
     assert.match(aliceText, /caption-probe-text/);
 
     const row = await newRow(dbPath, m0, 'id, content, attachment_meta, attachment_path', 'attachment_meta IS NOT NULL');
-    assert.equal(JSON.parse(row.content).encryption.version, 2);
-    assert.equal(JSON.parse(row.attachment_meta).encryption.version, 2);
+    assert.equal(JSON.parse(row.content).encryption.version, 3);
+    assert.equal(JSON.parse(row.attachment_meta).encryption.version, 3);
+    assert.equal('msgId' in JSON.parse(row.content).encryption, false, 'v3 has no header msgId');
+    assert.equal('msgId' in JSON.parse(row.attachment_meta).encryption, false, 'v3 has no header msgId');
     assert.ok(!row.attachment_meta.includes('photo.png'), 'the file name must not be in the clear meta');
 
     await openDmUi(b.page, 2, 'alice');
@@ -272,7 +274,7 @@ test('c2. a text reply to an attachment message: the quote shows the parent atta
   }
 });
 
-test("c2b. a text reply to a CAPTION-LESS attachment: the quote shows the parent's decrypted file name (not the opaque placeholder), and no key/iv/ciphertext material reaches the DOM", { timeout: 120000 }, async () => {
+test("c2b. a text reply to an attachment with an EMPTY caption: the quote shows the parent's decrypted file name (not the opaque placeholder), and no key/iv/ciphertext material reaches the DOM", { timeout: 120000 }, async () => {
   const dir = tmpDir(); const dbPath = path.join(dir, 'wire.db'); fs.copyFileSync(FIXTURE_DB, dbPath);
   const { runMigrations } = await import('../database/migrations.js');
   const d0 = new Database(dbPath); runMigrations(d0); d0.close();
@@ -289,12 +291,12 @@ test("c2b. a text reply to a CAPTION-LESS attachment: the quote shows the parent
     const m0 = maxDmId(dbPath);
     await stageAndSend(a.page, file, '');          // NO caption
 
-    // A caption-less attachment stores no caption envelope at all
-    // (prepareDmAttachmentUpload only sets fields.content when caption is truthy),
-    // so this row exercises the meta path alone.
+    // 12.2: even with no visible text the mandatory v3 caption envelope is
+    // stored, carrying the same msgId as the meta at revision 0.
     const attRow = await newRow(dbPath, m0, 'id, content', 'attachment_meta IS NOT NULL');
-    assert.ok(!attRow.content || String(attRow.content).trim() === '',
-      `a caption-less attachment must store no caption envelope, got ${JSON.stringify(attRow.content).slice(0, 60)}`);
+    assert.ok(attRow.content && JSON.parse(attRow.content).encryption.version === 3,
+      `an empty-caption attachment must store a v3 caption envelope, got ${JSON.stringify(attRow.content).slice(0, 60)}`);
+    assert.equal('msgId' in JSON.parse(attRow.content).encryption, false, 'v3 has no header msgId');
 
     // The error window must start AFTER bob's page has finished loading: the
     // page load requests /api/me/avatar/<alice> (404 when she has none), and
@@ -487,69 +489,6 @@ test('e4. tamper: row reply_to_id changed -> the WHOLE row renders "Unable to de
   }
 });
 
-test('e4b. tamper: row reply_to_id changed on a CAPTION-LESS attachment -> "Attachment unavailable" (meta-level check, caption path inert)', { timeout: 120000 }, async () => {
-  const dir = tmpDir(); const dbPath = path.join(dir, 'wire.db'); fs.copyFileSync(FIXTURE_DB, dbPath);
-  const { runMigrations } = await import('../database/migrations.js');
-  const d0 = new Database(dbPath); runMigrations(d0); d0.close();
-  const server = await startRealServer({ work: dir, extraEnv: { DB_PATH: dbPath } });
-  const fx = fs.mkdtempSync(path.join(os.tmpdir(), 'attfx-'));
-  const file = makeFile(fx, 'nocaption-tamper.bin', Buffer.from('nocaption tamper bytes'));
-  try {
-    const a = await newUserPage(); const b = await newUserPage();
-    await login(a.page, server.origin, 'alice', 'alice-legacy-pass');
-    await login(b.page, server.origin, 'bob', 'bob-legacy-pass');
-    await openDmUi(a.page, 3, 'bob');
-    const m0 = maxDmId(dbPath);
-    await a.page.type('#dm-input', 'good-first');
-    await a.page.evaluate(() => window.sendDm());
-    // stageAndSend counts the rows before it sends, so good-first must be in
-    // the thread first.
-    await a.page.waitForFunction(() => /good-first/.test(document.getElementById('dm-thread').innerText), { timeout: 30000 });
-    await stageAndSend(a.page, file, '');          // NO caption: no caption envelope at all
-    await a.page.type('#dm-input', 'good-last');
-    await a.page.evaluate(() => window.sendDm());
-    await a.page.waitForFunction(() => /good-last/.test(document.getElementById('dm-thread').innerText), { timeout: 30000 });
-
-    const attRow = await newRow(dbPath, m0, 'id, content, reply_to_id', 'attachment_meta IS NOT NULL');
-    assert.ok(!attRow.content || String(attRow.content).trim() === '',
-      `a caption-less attachment must store no caption envelope, got ${JSON.stringify(attRow.content).slice(0, 60)}`);
-    assert.ok(attRow.reply_to_id == null, 'the parent attachment starts with no reply_to_id');
-
-    // Tamper ONLY the row's reply_to_id. The caption path has nothing to
-    // decrypt, so this exercises the meta AAD on its own.
-    const db = openDb(dbPath);
-    const changes = db.prepare('UPDATE direct_messages SET reply_to_id = ? WHERE id = ?').run(999999, attRow.id).changes;
-    db.close();
-    assert.equal(changes, 1, 'the tamper UPDATE must affect exactly one row');
-
-    await openDmUi(b.page, 2, 'alice');
-    await threadSettled(b.page, () => {
-      const t = document.getElementById('dm-thread').innerText;
-      return /good-first/.test(t) && /good-last/.test(t)
-        && /Attachment unavailable|Unable to decrypt|nocaption-tamper\.bin/.test(t);
-    });
-    const view = await b.page.evaluate(() => {
-      const t = document.getElementById('dm-thread').innerText;
-      return {
-        unavailable: /Attachment unavailable/.test(t),
-        unable: /Unable to decrypt/.test(t),
-        otherRows: /good-first/.test(t) && /good-last/.test(t),
-        html: document.body.innerHTML
-      };
-    });
-    assert.equal(view.unavailable, true, 'the tampered row must render as "Attachment unavailable"');
-    assert.equal(view.unable, false, 'no caption envelope exists, so no "Unable to decrypt" placeholder');
-    assert.equal(view.otherRows, true, 'the other rows must still render');
-
-    // No key material from the (now unusable) meta envelope reaches the DOM.
-    const env = JSON.parse(readDb(dbPath, 'SELECT attachment_meta FROM direct_messages WHERE id = ?', attRow.id).attachment_meta).encryption;
-    for (const field of ['iv', 'ciphertext', 'senderFp']) {
-      assert.ok(!view.html.includes(env[field]), `the ${field} must not appear in the DOM`);
-    }
-  } finally {
-    await closeUserBrowsers(); await server.stop(); cleanupTmp(); fs.rmSync(fx, { recursive: true, force: true });
-  }
-});
 test('e5. tamper: attachment_meta swapped between two rows -> "Attachment unavailable" only', { timeout: 120000 }, async () => {
   const dir = tmpDir(); const dbPath = path.join(dir, 'wire.db'); fs.copyFileSync(FIXTURE_DB, dbPath);
   const { runMigrations } = await import('../database/migrations.js');
@@ -592,7 +531,7 @@ test('e5. tamper: attachment_meta swapped between two rows -> "Attachment unavai
   }
 });
 
-test('e6. tamper: a TEXT v2 envelope in the meta slot -> "Attachment unavailable"', { timeout: 120000 }, async () => {
+test('e6. tamper: a TEXT v3 envelope in the meta slot -> "Attachment unavailable"', { timeout: 120000 }, async () => {
   const dir = tmpDir(); const dbPath = path.join(dir, 'wire.db'); fs.copyFileSync(FIXTURE_DB, dbPath);
   const { runMigrations } = await import('../database/migrations.js');
   const d0 = new Database(dbPath); runMigrations(d0); d0.close();
@@ -604,7 +543,7 @@ test('e6. tamper: a TEXT v2 envelope in the meta slot -> "Attachment unavailable
     await login(a.page, server.origin, 'alice', 'alice-legacy-pass');
     await login(b.page, server.origin, 'bob', 'bob-legacy-pass');
     await openDmUi(a.page, 3, 'bob');
-    // a text message first (v2), to harvest its envelope
+    // a text message first (v3), to harvest its envelope
     const m0 = maxDmId(dbPath);
     await a.page.type('#dm-input', 'harvested text');
     await a.page.evaluate(() => window.sendDm());
@@ -656,7 +595,7 @@ test('e7. tamper: the attachment meta envelope put into the content slot -> text
     await openDmUi(b.page, 2, 'alice');
     await threadSettled(b.page, () => /Unable to decrypt|Attachment unavailable|slot-swap-caption/.test(document.getElementById('dm-thread').innerText));
     // the row must not leak the meta as text; the caption slot now holds a meta
-    // envelope whose label is dm-att-v2, so decryptDmTextV2 refuses it.
+    // envelope whose label is dm-att-v3, so decryptDmTextV2 refuses it.
     const text = await b.page.evaluate(() => document.getElementById('dm-thread').innerText);
     assert.ok(!text.includes('slot-swap-caption') || /Unable to decrypt/.test(text), 'the meta envelope must not be shown as a caption');
   } finally {
@@ -711,164 +650,6 @@ test('f1. replay: copying an attachment row (meta + path) to a new row id -> the
     await threadSettled(b.page, () => [...document.querySelectorAll('.chat-attachment-name')].some((e) => e.textContent.trim() === 'replay.bin'));
     const view2 = await b.page.evaluate(() => [...document.querySelectorAll('.chat-attachment-name')].map((e) => e.textContent.trim()));
     assert.ok(view2.includes('replay.bin'), 're-reading the original row must not be treated as a replay');
-  } finally {
-    await closeUserBrowsers(); await server.stop(); await sleep(800); try { cleanupTmp(); fs.rmSync(fx, { recursive: true, force: true }); } catch (e) { console.warn('cleanup (non-fatal on Windows):', e && e.code); }
-  }
-});
-
-// The meta-only replay path: a CAPTION-LESS attachment has no caption envelope
-// (prepareDmAttachmentUpload only sets fields.content when caption is truthy),
-// so the copy cannot break the caption first - the iv-keyed meta replay check is
-// what fires, and the copy renders as "Attachment unavailable".
-test('f1b. replay: copying a CAPTION-LESS attachment row to a new row id -> the COPY renders "Attachment unavailable" (meta-level replay check)', { timeout: 120000 }, async () => {
-  const dir = tmpDir(); const dbPath = path.join(dir, 'wire.db'); fs.copyFileSync(FIXTURE_DB, dbPath);
-  const { runMigrations } = await import('../database/migrations.js');
-  const d0 = new Database(dbPath); runMigrations(d0); d0.close();
-  const server = await startRealServer({ work: dir, extraEnv: { DB_PATH: dbPath } });
-  const fx = fs.mkdtempSync(path.join(os.tmpdir(), 'attfx-'));
-  const file = makeFile(fx, 'nocap-replay.bin', Buffer.from('nocap replay bytes'));
-  try {
-    const a = await newUserPage(); const b = await newUserPage();
-    await login(a.page, server.origin, 'alice', 'alice-legacy-pass');
-    await login(b.page, server.origin, 'bob', 'bob-legacy-pass');
-    await openDmUi(a.page, 3, 'bob');
-    const m0 = maxDmId(dbPath);
-    await stageAndSend(a.page, file, '');          // NO caption
-    const src = await newRow(dbPath, m0, 'id, content', 'attachment_meta IS NOT NULL');
-    assert.ok(!src.content || String(src.content).trim() === '',
-      `a caption-less attachment must store no caption envelope, got ${JSON.stringify(src.content).slice(0, 60)}`);
-
-    const db = openDb(dbPath);
-    const cols = 'sender_id, recipient_id, content, created_at, reply_to_id, attachment_name, attachment_path, attachment_size, attachment_mime, attachment_meta, attachment_iv, is_voice_message';
-    const ins = db.prepare(`INSERT INTO direct_messages (${cols}) SELECT ${cols} FROM direct_messages WHERE id = ?`).run(src.id);
-    const newId = ins.lastInsertRowid;
-    db.close();
-    assert.ok(newId && Number(newId) !== Number(src.id), 'the copy must get its own row id');
-
-    await openDmUi(b.page, 2, 'alice');
-    await threadSettled(b.page, () => [...document.querySelectorAll('.chat-attachment-name')].some((e) => e.textContent.trim() === 'nocap-replay.bin')
-      && /Attachment unavailable|Unable to decrypt/.test(document.getElementById('dm-thread').innerText));
-    const view = await b.page.evaluate(() => {
-      const t = document.getElementById('dm-thread').innerText;
-      return {
-        unavailable: /Attachment unavailable/.test(t),
-        unable: /Unable to decrypt/.test(t),
-        names: [...document.querySelectorAll('.chat-attachment-name')].map((e) => e.textContent.trim()),
-        bubbles: document.querySelectorAll('#dm-thread .chat-msg').length
-      };
-    });
-    assert.ok(view.names.includes('nocap-replay.bin'), `the original row must still open, got ${JSON.stringify(view.names)}`);
-    assert.equal(view.unavailable, true, 'the copied row must render as "Attachment unavailable"');
-    assert.equal(view.unable, false, 'no caption envelope exists, so no "Unable to decrypt" placeholder');
-
-    // Re-reading the ORIGINAL row in a fresh open is not a replay.
-    await openDmUi(b.page, 2, 'alice');
-    await threadSettled(b.page, () => [...document.querySelectorAll('.chat-attachment-name')].some((e) => e.textContent.trim() === 'nocap-replay.bin'));
-    const view2 = await b.page.evaluate(() => [...document.querySelectorAll('.chat-attachment-name')].map((e) => e.textContent.trim()));
-    assert.ok(view2.includes('nocap-replay.bin'), 're-reading the original row must not be treated as a replay');
-  } finally {
-    await closeUserBrowsers(); await server.stop(); await sleep(800); try { cleanupTmp(); fs.rmSync(fx, { recursive: true, force: true }); } catch (e) { console.warn('cleanup (non-fatal on Windows):', e && e.code); }
-  }
-});
-
-// Same ordering as f1: the caption's replay check (which keys on the AAD-bound
-// iv, NOT on the unbound clear msgId) fires first, so the copy renders as
-// "Unable to decrypt" rather than "Attachment unavailable".
-test('f2. replay: copying with the clear msgId changed (iv untouched) -> the copy still renders "Unable to decrypt" (the iv-keyed check is not bypassed by a msgId swap)', { timeout: 120000 }, async () => {
-  const dir = tmpDir(); const dbPath = path.join(dir, 'wire.db'); fs.copyFileSync(FIXTURE_DB, dbPath);
-  const { runMigrations } = await import('../database/migrations.js');
-  const d0 = new Database(dbPath); runMigrations(d0); d0.close();
-  const server = await startRealServer({ work: dir, extraEnv: { DB_PATH: dbPath } });
-  const fx = fs.mkdtempSync(path.join(os.tmpdir(), 'attfx-'));
-  const file = makeFile(fx, 'replay2.bin', Buffer.from('replay2 bytes'));
-  try {
-    const a = await newUserPage(); const b = await newUserPage();
-    await login(a.page, server.origin, 'alice', 'alice-legacy-pass');
-    await login(b.page, server.origin, 'bob', 'bob-legacy-pass');
-    await openDmUi(a.page, 3, 'bob');
-    const m0 = maxDmId(dbPath);
-    await stageAndSend(a.page, file, 'replay2-caption');
-    const src = await newRow(dbPath, m0, '*', 'attachment_meta IS NOT NULL');
-    const meta = JSON.parse(src.attachment_meta);
-    meta.encryption.msgId = 'fedcba9876543210';
-    const db = openDb(dbPath);
-    const cols = 'sender_id, recipient_id, content, created_at, reply_to_id, attachment_name, attachment_path, attachment_size, attachment_mime, attachment_meta, attachment_iv, is_voice_message';
-    const ins = db.prepare(`INSERT INTO direct_messages (${cols}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(
-      src.sender_id, src.recipient_id, src.content, src.created_at, src.reply_to_id,
-      src.attachment_name, src.attachment_path, src.attachment_size, src.attachment_mime,
-      JSON.stringify(meta), src.attachment_iv, src.is_voice_message
-    );
-    const newId = ins.lastInsertRowid;
-    db.close();
-    assert.ok(newId && newId !== src.id);
-    await openDmUi(b.page, 2, 'alice');
-    await threadSettled(b.page, () => [...document.querySelectorAll('.chat-attachment-name')].some((e) => e.textContent.trim() === 'replay2.bin')
-      && /Attachment unavailable|Unable to decrypt/.test(document.getElementById('dm-thread').innerText));
-      const view = await b.page.evaluate(() => ({
-        unavailable: /Attachment unavailable/.test(document.getElementById('dm-thread').innerText),
-        unable: /Unable to decrypt/.test(document.getElementById('dm-thread').innerText),
-        text: document.getElementById('dm-thread').innerText.slice(0, 400)
-      }));
-      assert.equal(view.unable, true, 'changing msgId must not bypass the replay check');
-  } finally {
-    await closeUserBrowsers(); await server.stop(); await sleep(800); try { cleanupTmp(); fs.rmSync(fx, { recursive: true, force: true }); } catch (e) { console.warn('cleanup (non-fatal on Windows):', e && e.code); }
-  }
-});
-
-// STEP 3F follow-up 3.E: the caption-less variant of f2. With a caption the
-// caption's replay check fires first (f2), so the attachment-meta path is
-// never what is asserted. Without a caption the copy - with its clear msgId
-// changed and the AAD-bound iv untouched - must be refused by the META replay
-// check: "Attachment unavailable", not "Unable to decrypt".
-test('f2b. replay: copying a CAPTION-LESS attachment row with the clear msgId changed -> the COPY renders "Attachment unavailable" (meta-level replay check, not bypassed by a msgId swap)', { timeout: 120000 }, async () => {
-  const dir = tmpDir(); const dbPath = path.join(dir, 'wire.db'); fs.copyFileSync(FIXTURE_DB, dbPath);
-  const { runMigrations } = await import('../database/migrations.js');
-  const d0 = new Database(dbPath); runMigrations(d0); d0.close();
-  const server = await startRealServer({ work: dir, extraEnv: { DB_PATH: dbPath } });
-  const fx = fs.mkdtempSync(path.join(os.tmpdir(), 'attfx-'));
-  const file = makeFile(fx, 'nocap-replay2.bin', Buffer.from('nocap replay2 bytes'));
-  try {
-    const a = await newUserPage(); const b = await newUserPage();
-    await login(a.page, server.origin, 'alice', 'alice-legacy-pass');
-    await login(b.page, server.origin, 'bob', 'bob-legacy-pass');
-    await openDmUi(a.page, 3, 'bob');
-    const m0 = maxDmId(dbPath);
-    await stageAndSend(a.page, file, '');          // NO caption
-    const src = await newRow(dbPath, m0, '*', 'attachment_meta IS NOT NULL');
-    assert.ok(!src.content || String(src.content).trim() === '',
-      `a caption-less attachment must store no caption envelope, got ${JSON.stringify(src.content).slice(0, 60)}`);
-    const meta = JSON.parse(src.attachment_meta);
-    assert.ok(meta.encryption && meta.encryption.msgId, 'the v2 meta carries a clear msgId to change');
-    meta.encryption.msgId = 'fedcba9876543210';
-
-    const db = openDb(dbPath);
-    const cols = 'sender_id, recipient_id, content, created_at, reply_to_id, attachment_name, attachment_path, attachment_size, attachment_mime, attachment_meta, attachment_iv, is_voice_message';
-    const ins = db.prepare(`INSERT INTO direct_messages (${cols}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(
-      src.sender_id, src.recipient_id, src.content, src.created_at, src.reply_to_id,
-      src.attachment_name, src.attachment_path, src.attachment_size, src.attachment_mime,
-      JSON.stringify(meta), src.attachment_iv, src.is_voice_message
-    );
-    const newId = ins.lastInsertRowid;
-    const back = db.prepare('SELECT id, attachment_meta FROM direct_messages WHERE id = ?').get(newId);
-    db.close();
-    assert.ok(back && Number(back.id) !== Number(src.id), 'the copy must get its own row id');
-    assert.equal(JSON.parse(back.attachment_meta).encryption.msgId, 'fedcba9876543210', 'the copy carries the changed msgId');
-
-    await openDmUi(b.page, 2, 'alice');
-    await threadSettled(b.page, () => [...document.querySelectorAll('.chat-attachment-name')].some((e) => e.textContent.trim() === 'nocap-replay2.bin')
-      && /Attachment unavailable|Unable to decrypt/.test(document.getElementById('dm-thread').innerText));
-    const view = await b.page.evaluate(() => {
-      const t = document.getElementById('dm-thread').innerText;
-      return {
-        unavailable: /Attachment unavailable/.test(t),
-        unable: /Unable to decrypt/.test(t),
-        names: [...document.querySelectorAll('.chat-attachment-name')].map((e) => e.textContent.trim())
-      };
-    });
-    // positive control: the original row still opens
-    assert.ok(view.names.includes('nocap-replay2.bin'), `the original row must still open, got ${JSON.stringify(view.names)}`);
-    assert.equal(view.unavailable, true, 'the copy must render as "Attachment unavailable" (meta replay check)');
-    assert.equal(view.unable, false, 'no caption envelope exists, so no "Unable to decrypt" placeholder');
   } finally {
     await closeUserBrowsers(); await server.stop(); await sleep(800); try { cleanupTmp(); fs.rmSync(fx, { recursive: true, force: true }); } catch (e) { console.warn('cleanup (non-fatal on Windows):', e && e.code); }
   }

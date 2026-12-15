@@ -8,7 +8,7 @@ import test, { before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { startDmServer, createUser, prepareAsClient, postUpload, authGet, disposeActors } from './_harness.mjs';
+import { startDmServer, createUser, prepareAsClient, postUpload, authGet, disposeActors, captionBindingForRow } from './_harness.mjs';
 
 let server; let alice; let bob;
 const CS = 64 * 1024;
@@ -105,7 +105,8 @@ async function openChat(ids) {
   const mounted = {};
   for (const id of ids) {
     const row = rows.find((m) => m.id === id);
-    const msg = await e2ee.applyAttachmentMeta(row, alice.id, 'dm');
+    const binding = await captionBindingForRow(bob, alice.id, row);
+    const msg = await e2ee.applyAttachmentMeta(row, alice.id, 'dm', binding);
     const el = doc.createElement('div');
     el.className = 'chat-msg';
     el.dataset.msgId = String(id);

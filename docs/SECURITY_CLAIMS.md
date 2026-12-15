@@ -23,10 +23,13 @@ build) can make that stronger claim.
 ## DM text and attachments: relabelling and reply re-pointing
 
 The server cannot relabel `senderId` / `recipientId` or re-point `reply_to_id`
-without detection: both are bound into the v2 AAD.
+without detection: both are bound into the v2 and v3 AAD.
 
 - `public/js/crypto/messages/dm-v2.js` — symbol `dmMessageAad`
 - `public/js/crypto/messages/dm-v2.js` — symbol `dmAttachmentAad`
+- `public/js/crypto/messages/dm-v2.js` — symbol `dmV3Aad`
+- `tests/dm-v3-wire.test.mjs` — test `v3 receive: relabelled sender/recipient ids do not open`
+- `tests/dm-v3-wire.test.mjs` — test `v3 receive: the stored replyToId is AAD-bound`
 - `tests/dm-v2.test.mjs` — test `bound field: replyToId is bound, so a server cannot re-point a reply`
 - `tests/dm-v2-wire-browser-paths.test.mjs` — test `e3. a stored row with recipientId rewritten is not readable`
 - `tests/dm-v2-wire-browser-paths.test.mjs` — test `e4. changing the row reply_to_id breaks the AAD binding, so the row is not readable`
@@ -67,6 +70,46 @@ recorded in `docs/PROD_CHECKS.md` §8.
 - `tests/database/backup-permissions.test.mjs` — test `pre-dm-min-version-drop backup is 0600`
 - `tests/database/backup-permissions.test.mjs` — test `backup file is never wider than 0600, even with the chmod fallback disabled`
 - `tests/database/backup-permissions.test.mjs` — test `F12 pre-migration backup is created with mode 0600`
+
+## DM v3: revision rollback and caption/metadata binding
+
+A v3 payload carries `msgId(16) || revision(u32be)`. A device that has already
+opened a revision of one msgId refuses a lower revision, and an equal revision
+is accepted only for the same-row re-open. An attachment message's caption and
+metadata must carry the same authenticated msgId or the receiver renders
+`Attachment unavailable`; a v3 metadata envelope with a v2 or missing caption is
+refused the same way. The server only enforces the envelope-version pair on
+upload (it cannot see either msgId inside the ciphertext).
+
+- `tests/dm-v3-wire.test.mjs` — test `v3 text: same row re-read is accepted; an edit (higher revision, new iv) is accepted; a rollback is not`
+- `tests/dm-v3-wire.test.mjs` — test `revision store: lower revision is stale, equal revision is stale unless same-row re-open, higher is accepted`
+- `tests/dm-v3-wire.test.mjs` — test `v3 attachment: caption and meta with the same msgId render; a swapped meta is refused as a binding mismatch`
+- `tests/dm-v3-wire.test.mjs` — test `12.2 receiver: v3 meta + v2 caption, v2 meta + v3 caption and v3 meta with no caption are all "Attachment unavailable"`
+- `tests/dm-v3-server.test.mjs` — test `upload: a v3 meta requires a v3 caption; a missing caption or mixed versions are refused`
+- `tests/dm-v3-sender-live.test.mjs` — test `E1. pre-edit v3 ciphertext restored offline is REFUSED by a device that already opened the newer revision`
+- `tests/dm-v3-sender-live.test.mjs` — test `E2. offline caption/meta swaps between REAL v3 attachments are REFUSED by a device that opened the originals`
+
+Limits, in the same terms as `docs/DM_ENVELOPE_V3.md`: a **fresh device**
+has no revision history and accepts whatever the server presents first;
+rollback protection ends at the device-local FIFO window (2000 entries per
+conversation, 50 conversations); the binding check does not stop a fresh
+device from accepting a consistently forged first pair, and it does not make
+attachment metadata private from a party who can decrypt it. The server
+cannot compare msgIds because they are inside the ciphertext.
+
+## DM v3: the "Edited" marker is authenticated for v3 rows
+
+For a row this client opened as v3, the marker is shown from the payload
+`revision > 0`; the server-supplied `edited_at` is ignored for those rows. A v2
+row edited after the sender switch becomes a new v3 msgId at revision 0, so an
+old unauthenticated v2 marker disappears.
+
+- `tests/dm-v2-wire-browser-paths.test.mjs` — test `d. editing a v3 REPLY through the real UI keeps the SAME msgId at revision+1, fresh ciphertext/reply_to_id, and shows an authenticated Edited marker`
+- `tests/dm-v2-wire-browser-paths.test.mjs` — test `d2. editing a LEGACY v2 row after the sender switch becomes a NEW v3 message at revision 0, and drops the unauthenticated v2 Edited marker`
+- `tests/dm-v2-wire-browser-paths.test.mjs` — test `d3. an edit made on ANOTHER device refreshes this device through the dm-message-edited push, and the next edit continues the SAME msgId at revision+1`
+
+Limit: legacy v2 rows still use the unauthenticated `edited_at` fallback until
+12.3. This says nothing about the authenticity of delete or reaction events.
 
 ## Legacy DM envelope v1: refused end to end
 

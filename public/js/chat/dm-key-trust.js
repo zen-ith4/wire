@@ -42,6 +42,7 @@ import {
 import { getCurrentIdentity } from '../crypto/identity-service.js';
 import {
     computeSafetyNumber,
+    countFirstContactKeys,
     getPeerPin,
     acceptPeerKey,
     markPeerVerified,
@@ -55,6 +56,8 @@ const IDS = {
     verifyNumber: 'dm-key-verify-number',
     verifyWho: 'dm-key-verify-who',
     verifyMarked: 'dm-key-verify-marked',
+    verifyWarn: 'dm-key-verify-firstcontact-warn',
+    verifyConfirm: 'dm-key-verify-firstcontact-confirm',
 };
 
 /**
@@ -72,6 +75,9 @@ const held = new Map();
 
 /** The listener a render attached to a Mark button, so the next render can drop it. */
 const markListeners = new WeakMap();
+/** Same, for the verify-anyway / not-yet buttons of the first-contact warning. */
+const anywayListeners = new WeakMap();
+const cancelListeners = new WeakMap();
 
 export function heldCount(peerId) {
     return held.get(Number(peerId))?.held.length ?? 0;
@@ -500,6 +506,27 @@ export async function renderVerifyView(peerId, username, { ids = IDS } = {}) {
             : 'Not yet marked as verified on this device.';
     }
 
+    // Roadmap 11-pre-B2: if verifying would drop server-listed first-contact
+    // keys, say so BEFORE the mark, with a way back. N counts those keys in
+    // the pin (never rows). trust.pin came from evaluatePeerKey(), i.e. a
+    // readStoredPin()-normalised pin, so an already-verified contact counts
+    // 0 here and sees no warning. textContent only.
+    const firstContactCount = countFirstContactKeys(trust.pin);
+    const warnEl = ids.verifyWarn ? document.getElementById(ids.verifyWarn) : null;
+    const confirmEl = ids.verifyConfirm ? document.getElementById(ids.verifyConfirm) : null;
+    if (warnEl) {
+        warnEl.hidden = firstContactCount === 0;
+        if (firstContactCount > 0) {
+            warnEl.textContent =
+                `This contact has ${firstContactCount} earlier key(s) that only the server listed. ` +
+                'Verifying stops messages sealed to those keys from opening on this device. ' +
+                'Messages from the current key are not affected. You can verify later.';
+        }
+    }
+    if (confirmEl) {
+        confirmEl.hidden = true;
+    }
+
     const markBtn = panel.querySelector('[data-action="mark-verified"]');
     if (markBtn) {
         // One listener per button, however often the panel is rendered: one left
@@ -520,7 +547,7 @@ export async function renderVerifyView(peerId, username, { ids = IDS } = {}) {
             markBtn.disabled = false;
             markBtn.title = '';
 
-            const listener = async () => {
+            const doMark = async () => {
                 // A double click is ONE comparison. Without this guard both
                 // click handlers run, both read the old pin and both store a
                 // fresh verifiedAt. The flag is set synchronously, before the
@@ -570,8 +597,39 @@ export async function renderVerifyView(peerId, username, { ids = IDS } = {}) {
                 }
             };
 
+            // Roadmap 11-pre-B2: when verifying would drop server-listed
+            // first-contact keys, the first click only arms the inline
+            // confirmation (the warning text above is already showing);
+            // "Verify anyway" runs the mark, "Not yet" backs out with the
+            // pin untouched. With no such keys, or no confirm row in this
+            // panel's markup, the click marks directly as before.
+            const listener = async () => {
+                if (firstContactCount > 0 && confirmEl?.hidden) {
+                    confirmEl.hidden = false;
+                    return;
+                }
+                await doMark();
+            };
+
             markListeners.set(markBtn, listener);
             markBtn.addEventListener('click', listener);
+
+            const anywayBtn = panel.querySelector('[data-action="mark-verified-anyway"]');
+            if (anywayBtn) {
+                const previousAnyway = anywayListeners.get(anywayBtn);
+                if (previousAnyway) anywayBtn.removeEventListener('click', previousAnyway);
+                const anywayListener = async () => { await doMark(); };
+                anywayListeners.set(anywayBtn, anywayListener);
+                anywayBtn.addEventListener('click', anywayListener);
+            }
+            const cancelBtn = panel.querySelector('[data-action="mark-verified-cancel"]');
+            if (cancelBtn) {
+                const previousCancel = cancelListeners.get(cancelBtn);
+                if (previousCancel) cancelBtn.removeEventListener('click', previousCancel);
+                const cancelListener = () => { if (confirmEl) confirmEl.hidden = true; };
+                cancelListeners.set(cancelBtn, cancelListener);
+                cancelBtn.addEventListener('click', cancelListener);
+            }
         }
     }
 

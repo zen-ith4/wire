@@ -407,6 +407,23 @@ export function pinnedPeerKeys(pin) {
 }
 
 /**
+ * How many server-listed first-contact keys a READ pin still carries.
+ *
+ * Roadmap 11-pre-B2: the verify panel warns from this count before the user
+ * confirms, because markPeerVerified() drops exactly these keys (and
+ * readStoredPin() already filters them out of a verified pin, so a verified
+ * pin counts 0 here). Pure: counts `viaFirstContact` entries in the pin's
+ * `accepted` as given — pass a pin from getPeerPin()/evaluatePeerKey(), not
+ * a raw stored record. Counting keys, never rows.
+ *
+ * @param {object|null} pin
+ * @returns {number}
+ */
+export function countFirstContactKeys(pin) {
+    return normaliseAccepted(pin).filter((k) => Boolean(k?.viaFirstContact)).length;
+}
+
+/**
  * Classify the peer's CURRENT public key against what this device has pinned.
  *
  * Never writes. A caller decides whether first contact should pin.

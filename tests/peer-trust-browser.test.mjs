@@ -841,6 +841,14 @@ test('both sides show the IDENTICAL safety number, and a key change clears the v
 
     // Alice marks it, through the panel's own button.
     await a.page.click('#dm-key-verify [data-action="mark-verified"]');
+    // 11-pre-B2: if her pin carries server-listed first-contact keys, the
+    // first click arms the warning confirmation; confirm through it.
+    await a.page.evaluate(async () => {
+        const confirm = document.getElementById('dm-key-verify-firstcontact-confirm');
+        if (confirm && !confirm.hidden) {
+            document.querySelector('#dm-key-verify [data-action="mark-verified-anyway"]')?.click();
+        }
+    });
     await pollUntil(
         async () => {
             const t = await a.page.evaluate(

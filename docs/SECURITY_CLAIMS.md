@@ -111,6 +111,29 @@ accepts it. Group and DM paths share one pin store.
 - `tests/groups/group-kdm-key-pinning.test.mjs` — test `a changed key is refused and recorded; the derived-key cache cannot hide it`
 - `tests/groups/group-kdm-key-pinning.test.mjs` — test `receive holds a KDM from a changed peer before unwrapping or storing anything`
 
+## Verifying a peer can make older DM rows unreadable on this device
+
+Retired peer keys the server listed at first contact are pinned flagged
+`viaFirstContact` so pre-rotation history stays readable — but they were
+never checked by the user, only taken on the server's word. Verifying the
+peer therefore drops them: a server-planted key in that list must not be
+able to forge "old" messages on a contact the user believes is verified.
+The cost is explicit: DM rows sealed to a dropped key stop opening on this
+device (`Unable to decrypt`). The verify panel warns before the mark when
+the pin carries such keys — with the count, and a cancel that leaves the
+pin untouched — and shows nothing when there are none. Trust semantics are
+unchanged by the warning: verification still drops the keys, and the
+verified key remains the only one that counts for sending and safety
+numbers.
+
+- `public/js/crypto/keys/peer-trust.js` — symbol `countFirstContactKeys`
+- `public/js/crypto/keys/peer-trust.js` — symbol `markPeerVerified`
+- `public/js/chat/dm-key-trust.js` — symbol `renderVerifyView`
+- `tests/dm-key-gate.test.mjs` — test `old pin, really verified: a key the server listed at first contact opens nothing`
+- `tests/dm-verify-button.test.mjs` — test `verify warning: N>0 warns first, cancel leaves the pin byte-identical`
+- `tests/dm-verify-button.test.mjs` — test `verify warning: "Verify anyway" marks, drops the first-contact keys, current key verified`
+- `tests/peer-trust.test.mjs` — test `countFirstContactKeys: a verified pin counts zero (the keys are already dropped)`
+
 ## Unencrypted rows on a conversation that has been encrypted
 
 A plaintext row, or a file with no sealed metadata, is hidden in the thread, the

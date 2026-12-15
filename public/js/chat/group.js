@@ -761,6 +761,11 @@ function renderActiveGroupShell(group) {
             </p>
             <div class="dm-key-verify-number" id="group-key-verify-number"></div>
             <div class="dm-key-verify-state" id="group-key-verify-marked"></div>
+            <div class="dm-key-verify-warn" id="group-key-verify-firstcontact-warn" role="alert" hidden></div>
+            <div class="dm-key-verify-confirm" id="group-key-verify-firstcontact-confirm" hidden>
+                <button type="button" class="btn btn-warn" data-action="mark-verified-anyway">Verify anyway</button>
+                <button type="button" class="btn btn-ghost" data-action="mark-verified-cancel">Not yet</button>
+            </div>
             <button type="button" class="btn btn-ghost" data-action="mark-verified">Mark as verified</button>
         </section>
         <div class="chat-messages" id="group-messages">${loadingState()}</div>

@@ -35,6 +35,10 @@ export async function startTestServer() {
     app.use('/api/auth', require('../../routes/auth.routes'));
     app.use('/api/me', require('../../routes/me.routes'));
     app.use('/api/groups', require('../../routes/groups.routes'));
+    // server.js mounts this unconditionally; the group settings dialog's
+    // add-people picker fetches /api/share/users, so a test that drives the
+    // picker needs the real route instead of a silent 404.
+    app.use('/api/share', require('../../routes/share.routes'));
 
     app.use((req, res) => res.status(404).json({ error: 'Not found' }));
     app.use(errorHandler);

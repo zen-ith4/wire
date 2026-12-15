@@ -75,6 +75,19 @@ function settle(result) {
   }
 }
 
+// Settle a confirmation that is still pending as cancelled, exactly once.
+// Used when a dialog hosting a moved-in #confirm-modal is closed before its
+// question is answered (group-settings.js: closeOpenGroupSettings), so the
+// awaiting caller resolves instead of leaking a promise forever, and a
+// later confirm() is not confused by a stale resolver. Inert when nothing
+// is pending -- it never touches (and therefore never cancels) a confirm
+// that is not the one currently outstanding.
+export function cancelPendingConfirm() {
+  if (!resolvePending) return false;
+  settle(false);
+  return true;
+}
+
 // Legacy hooks from when index.html used inline onclick="" handlers. Nothing in the
 // markup calls them any more (dead code, kept so other lanes' code cannot break).
 window.__confirmModalOk = () => settle(true);

@@ -208,6 +208,11 @@ Print this list and check off each step on each target platform.
 | Admin opens a member's row | No Make admin / Remove admin / Transfer ownership menu; Remove is offered on plain members only, never on the owner or another admin |
 | Plain member opens group settings | No Add people, Rename, Change photo, role menu, or Remove controls; Leave group remains available |
 | Force role/ownership endpoints from a non-owner account | 403 "Only the group owner can do this" (`POST/DELETE /api/groups/:id/admins/:userId`, `POST /api/groups/:id/transfer-ownership`) |
+| Start renaming in the settings dialog, then an unrelated member joins | The live refresh keeps the unsaved rename text (and its `x/100` counter) intact |
+| A member is removed, or the group is deleted, while their settings dialog is open | The dialog closes on that client; no stale controls remain; a pending Remove/Leave confirmation is cancelled (no request sent) |
+| Remote rename while the typed transfer confirmation is open | The confirmation prompts the new group name; typing the old name is refused, the new name transfers exactly once |
+| Unrelated membership change while a role/transfer/remove/leave/avatar/add action is in flight | The pending control stays disabled ("Transferring…", "Uploading…", "Adding…", "Leaving…") through the refresh; re-clicking sends no duplicate request |
+| A role/transfer/remove/leave/avatar/add request fails | Error toast; the control is usable again afterwards and a retry works |
 
 ☐ Chrome ☐ Firefox ☐ Safari ☐ APK ☐ Electron
 

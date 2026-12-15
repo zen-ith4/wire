@@ -102,7 +102,7 @@ mock.module(jsPath('ui/avatar.js'), {
         invalidateGroupAvatar() {},
     },
 });
-mock.module(jsPath('ui/confirm.js'), { namedExports: { showConfirm: async () => true } });
+mock.module(jsPath('ui/confirm.js'), { namedExports: { showConfirm: async () => true, cancelPendingConfirm: () => false } });
 mock.module(jsPath('chat/message-accent.js'), {
     namedExports: { setMessageAccent() {}, repaintAllMessageAccents() {} },
 });

@@ -17,7 +17,7 @@ import { escapeHtml, showToast } from '../core/utils.js';
 import { ICONS } from '../icons.js';
 import { avatarHtml } from '../ui/avatar.js';
 import { AVATAR_MAX_BYTES, validateImageFile } from '../ui/image-validation.js';
-import { showConfirm } from '../ui/confirm.js';
+import { showConfirm, cancelPendingConfirm } from '../ui/confirm.js';
 import { openDialog } from '../files/dialog.js';
 
 // Open settings dialogs registered for live role/membership refreshes. Each
@@ -27,14 +27,37 @@ import { openDialog } from '../files/dialog.js';
 // reopening the dialog).
 const openSettingsDialogs = new Set();
 
-export function refreshOpenGroupSettings(groupId) {
+export function refreshOpenGroupSettings(groupId, details = null) {
     const id = Number(groupId);
     for (const entry of [...openSettingsDialogs]) {
         if (!entry.panel.isConnected) {
             openSettingsDialogs.delete(entry);
             continue;
         }
-        if (entry.groupId === id) entry.refresh();
+        if (entry.groupId === id) entry.refresh(details || null);
+    }
+}
+
+// Close every registered settings dialog for one group. group.js calls this
+// when the current user's membership for the group is gone (removed, or the
+// group was deleted): a dialog left open would keep offering actions the
+// server now refuses. If confirmInDialog() has moved #confirm-modal into a
+// closed dialog, settle that confirmation as cancelled (exactly once) and
+// return the modal to <body> BEFORE closing the dialog, so the pending
+// promise cannot leak and the shared modal is not destroyed with the dialog
+// subtree.
+export function closeOpenGroupSettings(groupId) {
+    const id = Number(groupId);
+    for (const entry of [...openSettingsDialogs]) {
+        if (entry.groupId !== id) continue;
+        openSettingsDialogs.delete(entry);
+        if (!entry.panel?.isConnected) continue;
+        const modal = document.getElementById('confirm-modal');
+        if (modal && entry.dialog?.contains?.(modal)) {
+            cancelPendingConfirm();
+            document.body.appendChild(modal);
+        }
+        entry.close?.();
     }
 }
 
@@ -62,7 +85,11 @@ export async function confirmInDialog(panel, message, opts) {
     try {
         return await showConfirm(message, opts);
     } finally {
-        home.insertBefore(modal, next);
+        // If this dialog closed while the question was pending (its user
+        // lost membership and closeOpenGroupSettings() settled it as
+        // cancelled), the modal is already back in <body>; do not re-attach
+        // it to a panel that is detached along with the dialog.
+        if (home.isConnected) home.insertBefore(modal, next);
     }
 }
 
@@ -99,12 +126,28 @@ export async function openGroupSettings(groupId, {
     let transferDraft = '';
 
     let liveEntry = null;
-    const { panel, close } = openDialog({
+    const { dialog, panel, close } = openDialog({
         label: 'Group settings',
         className: 'grp-dialog',
         onClose: () => { if (liveEntry) openSettingsDialogs.delete(liveEntry); },
     });
     panel.classList.add('grp-dialog-panel');
+
+    // Per-dialog in-flight action state. renderPanel() replaces the panel's
+    // HTML on every live refresh, and an element's disabled state dies with
+    // it; the flags below live in this closure instead, so a re-rendered
+    // control stays disabled while its request is still in flight (no
+    // duplicate requests) and comes back usable on success, failure or
+    // cancel. Each handler sets its flag before the first await and clears
+    // it in a finally, so every exit path releases it.
+    const pending = {
+        role: new Set(),    // user ids with an in-flight promote/demote
+        transfer: false,
+        avatar: false,
+        add: false,
+        remove: new Set(),  // user ids with an in-flight remove
+        leave: false,
+    };
 
     const KNOWN_ROLES = new Set(['owner', 'admin', 'member']);
 
@@ -178,7 +221,7 @@ export async function openGroupSettings(groupId, {
                 <div class="grp-field-error" id="grp-transfer-error" role="alert" hidden>Type the group name to confirm.</div>
                 <div class="grp-rename-actions">
                     <button type="button" class="btn btn-ghost" id="grp-transfer-cancel">Cancel</button>
-                    <button type="button" class="btn btn-danger" id="grp-transfer-confirm">Transfer ownership</button>
+                    <button type="button" class="btn btn-danger" id="grp-transfer-confirm"${pending.transfer ? ' disabled' : ''}>${pending.transfer ? 'Transferring…' : 'Transfer ownership'}</button>
                 </div>
             </div>
         `;
@@ -201,7 +244,15 @@ export async function openGroupSettings(groupId, {
         `;
     }
 
-    function renderPanel() {
+    function renderPanel(details = null) {
+        // A group:updated refresh (a remote rename / avatar change) feeds
+        // the committed name and avatar back into this dialog, so the
+        // header and the typed transfer confirmation never compare against
+        // a stale snapshot. An unsaved rename draft (nameDraft) is never
+        // overwritten here -- only the committed fields move.
+        if (details?.name) currentName = String(details.name);
+        if (details?.avatar_path) currentAvatarPath = String(details.avatar_path);
+
         const members = getMembers();
         const memberIds = new Set(members.map((m) => Number(m.user_id)));
         const addable = allUsers.filter((u) => !memberIds.has(Number(u.id)));
@@ -227,7 +278,7 @@ export async function openGroupSettings(groupId, {
                     ${canManage && !renaming
                         ? `<div class="grp-settings-actions">
                             <button type="button" class="btn btn-ghost btn-sm grp-rename-start" id="grp-rename-start">Rename</button>
-                            <button type="button" class="btn btn-ghost btn-sm grp-avatar-change" id="grp-avatar-change" aria-label="Change group photo">Change photo</button>
+                            <button type="button" class="btn btn-ghost btn-sm grp-avatar-change" id="grp-avatar-change"${pending.avatar ? ' disabled' : ''} aria-label="Change group photo">${pending.avatar ? 'Uploading…' : 'Change photo'}</button>
                             <input type="file" id="grp-avatar-input" class="hidden" accept="image/jpeg,image/png,image/webp,image/gif">
                         </div>`
                         : ''}
@@ -252,11 +303,11 @@ export async function openGroupSettings(groupId, {
                             ${actions.length ? `
                                 <button type="button" class="btn btn-ghost btn-icon grp-member-actions-btn" data-member-actions="${uid}" aria-label="More actions for ${escapeHtml(m.username)}" aria-haspopup="menu" aria-expanded="false" aria-controls="${menuId}" title="More actions">${ICONS.more}</button>
                                 <div class="grp-member-menu" id="${menuId}" role="menu" data-member-menu="${uid}" aria-label="Actions for ${escapeHtml(m.username)}" hidden>
-                                    ${actions.map((action) => `<button type="button" class="grp-member-menu-item${action.danger ? ' is-danger' : ''}" role="menuitem" data-member-action="${action.key}" data-user-id="${uid}">${action.label}</button>`).join('')}
+                                    ${actions.map((action) => `<button type="button" class="grp-member-menu-item${action.danger ? ' is-danger' : ''}" role="menuitem" data-member-action="${action.key}" data-user-id="${uid}"${pending.role.has(uid) ? ' disabled' : ''}>${action.label}</button>`).join('')}
                                 </div>`
                             : ''}
                             ${removable
-                                ? `<button type="button" class="btn btn-ghost btn-sm grp-remove-btn" data-remove-user="${uid}" aria-label="Remove ${escapeHtml(m.username)}">Remove</button>`
+                                ? `<button type="button" class="btn btn-ghost btn-sm grp-remove-btn" data-remove-user="${uid}"${pending.remove.has(uid) ? ' disabled' : ''} aria-label="Remove ${escapeHtml(m.username)}">Remove</button>`
                                 : ''}
                         </div>
                     `;
@@ -268,12 +319,12 @@ export async function openGroupSettings(groupId, {
                     <div class="grp-section">
                         <div class="grp-picker-label">Add people <span class="grp-picker-count" id="add-member-count"></span></div>
                         ${pickerHtml('add-member')}
-                        <button type="button" class="btn btn-primary grp-add-btn" id="add-member-btn" disabled${addable.length ? '' : ' hidden'}>Add</button>
+                        <button type="button" class="btn btn-primary grp-add-btn" id="add-member-btn" disabled${addable.length ? '' : ' hidden'}>${pending.add ? 'Adding…' : 'Add'}</button>
                     </div>
                 `
                 : ''}
             <div class="grp-settings-footer">
-                <button type="button" class="btn btn-danger" id="leave-group-btn">Leave group</button>
+                <button type="button" class="btn btn-danger" id="leave-group-btn"${pending.leave ? ' disabled' : ''}>${pending.leave ? 'Leaving…' : 'Leave group'}</button>
                 <button type="button" class="btn btn-ghost" id="group-settings-close">Close</button>
             </div>
         `;
@@ -299,6 +350,10 @@ export async function openGroupSettings(groupId, {
             const saveBtn = panel.querySelector('#grp-rename-save');
 
             renameInput.addEventListener('input', () => {
+                // Keep the closure draft in step with every keystroke so a
+                // live refresh (renderPanel) re-renders this form with the
+                // unsaved text instead of the stale snapshot.
+                nameDraft = renameInput.value;
                 countEl.textContent = `${renameInput.value.length}/100`;
                 if (renameInput.value.trim()) {
                     errEl.hidden = true;
@@ -370,11 +425,12 @@ export async function openGroupSettings(groupId, {
                     return;
                 }
 
+                if (pending.avatar) return;
+                pending.avatar = true;
+
                 const previewUrl = URL.createObjectURL(file);
                 const avatarEl = panel.querySelector('.grp-settings-avatar');
                 const initialsEl = avatarEl?.querySelector('.avatar-initials');
-                const previousBackground = avatarEl?.style.backgroundImage || '';
-                const previousInitials = initialsEl ? initialsEl.textContent : '';
                 if (avatarEl) {
                     avatarEl.style.backgroundImage = `url("${previewUrl}")`;
                     avatarEl.style.backgroundSize = 'cover';
@@ -393,22 +449,17 @@ export async function openGroupSettings(groupId, {
                         body: form,
                     });
                     if (saved?.avatar_path) currentAvatarPath = saved.avatar_path;
-                    URL.revokeObjectURL(previewUrl);
-                    avatarInput.value = '';
                     showToast('Photo updated', 'success');
-                    renderPanel();
                 } catch (e) {
-                    if (avatarEl) {
-                        avatarEl.style.backgroundImage = previousBackground;
-                        avatarEl.style.backgroundSize = previousBackground ? 'cover' : '';
-                        avatarEl.style.backgroundPosition = previousBackground ? 'center' : '';
-                        if (initialsEl) initialsEl.textContent = previousInitials;
-                    }
-                    URL.revokeObjectURL(previewUrl);
-                    avatarInput.value = '';
-                    avatarChangeBtn.disabled = false;
-                    avatarChangeBtn.textContent = 'Change photo';
                     showToast(e.message, 'error');
+                } finally {
+                    pending.avatar = false;
+                    URL.revokeObjectURL(previewUrl);
+                    // Rebuild the header avatar from the committed path (the
+                    // new one on success, the old one on failure) with the
+                    // control enabled again. renderPanel also replaces the
+                    // file input, so any stale selection dies with it.
+                    renderPanel();
                 }
             });
         }
@@ -457,17 +508,23 @@ export async function openGroupSettings(groupId, {
 
                     if (action !== 'promote' && action !== 'demote') return;
 
-                    item.disabled = true;
+                    if (pending.role.has(userId)) return;
+                    pending.role.add(userId);
                     try {
                         await api(`/api/groups/${groupId}/admins/${userId}`, {
                             method: action === 'promote' ? 'POST' : 'DELETE',
                         });
                         await loadMembers(groupId);
                         renderMemberBar();
-                        renderPanel();
                     } catch (e) {
-                        item.disabled = false;
                         showToast(e.message, 'error');
+                    } finally {
+                        pending.role.delete(userId);
+                        // Re-render either way: success repaints the new
+                        // badges and controls, failure rebuilds the menu
+                        // item enabled again (a live refresh may already
+                        // have replaced this element).
+                        renderPanel();
                     }
                 });
             });
@@ -519,6 +576,8 @@ export async function openGroupSettings(groupId, {
                 }
                 const target = transferTarget;
                 if (!target) return;
+                if (pending.transfer) return;
+                pending.transfer = true;
                 transferConfirm.disabled = true;
                 transferConfirm.textContent = 'Transferring…';
                 try {
@@ -534,9 +593,13 @@ export async function openGroupSettings(groupId, {
                     renderMemberBar();
                     renderPanel();
                 } catch (e) {
-                    transferConfirm.disabled = false;
-                    transferConfirm.textContent = 'Transfer ownership';
                     showToast(e.message, 'error');
+                } finally {
+                    pending.transfer = false;
+                    // Success closed the prompt already; on failure re-render
+                    // it enabled again (a live refresh may have replaced the
+                    // button while the request was in flight).
+                    if (transferTarget) renderPanel();
                 }
             });
         }
@@ -544,15 +607,21 @@ export async function openGroupSettings(groupId, {
         panel.querySelectorAll('[data-remove-user]').forEach((btn) => {
             btn.addEventListener('click', async () => {
                 const userId = Number(btn.dataset.removeUser);
-                const confirmed = await confirmInDialog(panel, 'Remove this member from the group?', { title: 'Remove member' });
-                if (!confirmed) return;
+                if (pending.remove.has(userId)) return;
+                pending.remove.add(userId);
                 try {
+                    const confirmed = await confirmInDialog(panel, 'Remove this member from the group?', { title: 'Remove member' });
+                    if (!confirmed) return;
                     await api(`/api/groups/${groupId}/members/${userId}`, { method: 'DELETE' });
                     await loadMembers(groupId);
                     renderMemberBar();
-                    renderPanel();
                 } catch (e) {
                     showToast(e.message, 'error');
+                } finally {
+                    pending.remove.delete(userId);
+                    // Re-render either way: a cancel, a failure and a live
+                    // refresh all leave the row's controls rebuildable.
+                    renderPanel();
                 }
             });
         });
@@ -572,46 +641,67 @@ export async function openGroupSettings(groupId, {
             addBtn.addEventListener('click', async () => {
                 const ids = [...picker.selected.keys()].filter((n) => Number.isInteger(n) && n > 0);
                 if (!ids.length) return;
+                if (pending.add) return;
+                pending.add = true;
                 addBtn.disabled = true;
                 addBtn.textContent = 'Adding…';
                 const failed = [];
-                for (const userId of ids) {
-                    try {
-                        await api(`/api/groups/${groupId}/members`, {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ user_id: userId }),
-                        });
-                    } catch (e) {
-                        failed.push(e.message);
-                    }
-                }
-                if (failed.length) showToast(failed.length === ids.length ? failed[0] : `Couldn't add ${failed.length} of ${ids.length} people`, 'error');
                 try {
-                    await loadMembers(groupId);
-                    renderMemberBar();
-                } catch (e) {
-                    showToast(e.message, 'error');
+                    for (const userId of ids) {
+                        try {
+                            await api(`/api/groups/${groupId}/members`, {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ user_id: userId }),
+                            });
+                        } catch (e) {
+                            failed.push(e.message);
+                        }
+                    }
+                    if (failed.length) showToast(failed.length === ids.length ? failed[0] : `Couldn't add ${failed.length} of ${ids.length} people`, 'error');
+                    try {
+                        await loadMembers(groupId);
+                        renderMemberBar();
+                    } catch (e) {
+                        showToast(e.message, 'error');
+                    }
+                } finally {
+                    pending.add = false;
+                    renderPanel();
                 }
-                renderPanel();
             });
         }
 
         const leaveBtn = panel.querySelector('#leave-group-btn');
         leaveBtn.addEventListener('click', async () => {
-            const confirmed = await confirmInDialog(panel, 'Leave this group?', { title: 'Leave group', confirmText: 'Leave' });
-            if (!confirmed) return;
+            if (pending.leave) return;
+            pending.leave = true;
+            leaveBtn.disabled = true;
+            leaveBtn.textContent = 'Leaving…';
             try {
+                const confirmed = await confirmInDialog(panel, 'Leave this group?', { title: 'Leave group', confirmText: 'Leave' });
+                if (!confirmed) return;
                 await api(`/api/groups/${groupId}/leave`, { method: 'POST' });
                 close();
                 await afterLeave(groupId);
             } catch (e) {
                 showToast(e.message, 'error');
+            } finally {
+                pending.leave = false;
+                // On success the dialog is already closed (rendering is
+                // moot); on failure or cancel, restore the button.
+                if (panel.isConnected) renderPanel();
             }
         });
     }
 
-    liveEntry = { groupId: Number(groupId), panel, refresh: () => renderPanel() };
+    liveEntry = {
+        groupId: Number(groupId),
+        panel,
+        dialog,
+        close,
+        refresh: (details = null) => renderPanel(details),
+    };
     openSettingsDialogs.add(liveEntry);
     renderPanel();
 }

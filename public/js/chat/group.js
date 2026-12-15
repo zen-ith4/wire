@@ -40,6 +40,7 @@ import { openDialog } from '../files/dialog.js';
 import {
     openGroupSettings as openGroupSettingsDialog,
     refreshOpenGroupSettings,
+    closeOpenGroupSettings,
 } from './group-settings.js';
 import { groupAvatarHtml } from './group-avatar.js';
 import { newChatFabHtml, bindNewChatFab } from '../ui/new-chat-fab.js';
@@ -1428,6 +1429,11 @@ export async function handleGroupMembershipChanged(payload) {
     const iWasRemoved = type === 'removed' && Number(user_id) === Number(currentUser?.id);
 
     if (iWasRemoved) {
+        // An open settings dialog for this group (including any hosted
+        // Remove/Leave confirmation) must not survive the loss of
+        // membership: close it before anything else, then run the usual
+        // key-forgetting cleanup.
+        closeOpenGroupSettings(group_id);
         await forgetGroupKeys(group_id);
         groupThreads.delete(group_id);
         membershipByGroupId.delete(group_id);
@@ -1537,6 +1543,15 @@ export function handleGroupUpdated(payload) {
         if (avatarChanged) invalidateGroupAvatar(payload.group_id, payload.avatar_path);
         paintGroupList();
     }
+    // An already-open settings dialog owns a snapshot of the name/avatar
+    // (its header, and the typed transfer confirmation, compare against it).
+    // Feed the committed fields to it so a remote rename or avatar change
+    // does not leave a stale prompt; renderPanel never overwrites an
+    // unsaved rename draft.
+    refreshOpenGroupSettings(payload?.group_id, {
+        name: payload?.name,
+        avatar_path: payload?.avatar_path,
+    });
     if (payload?.group_id === activeGroupId) {
         // Rebuilding the shell replaces the whole panel, including the
         // message list and composer; put the thread back afterwards.

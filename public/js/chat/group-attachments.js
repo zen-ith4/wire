@@ -15,7 +15,9 @@
 //     att_iv / att_ct_hash / att_len are the receiver's authority);
 //   - downloads and decrypts a received file with the VERIFIED binding.
 //
-// The whole feature is behind GROUP_ATTACHMENTS_UI_ENABLED (false).
+// The sending UI is behind GROUP_ATTACHMENTS_UI_ENABLED (off by default; the
+// operator enables it in .env, and GET /api/me carries the value).
+// Receiving is always on.
 
 import { getToken } from '../core/auth.js';
 import { api } from '../core/api.js';

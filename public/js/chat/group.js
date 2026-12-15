@@ -13,8 +13,10 @@
 // bindDmMobileSwipeBack), no live-filtered picker search animation —
 // group creation/add-member reuse the same /api/share/users list
 // dm.js's picker already fetches, just without the extra polish.
-// Attachments are wired but OFF: GROUP_ATTACHMENTS_UI_ENABLED (see
-// chat/group-attachments-flag.js) ships as false, so the composer renders no
+// Attachments are wired but OFF by default: the shipped client constant
+// GROUP_ATTACHMENTS_UI_ENABLED (see chat/group-attachments-flag.js) is false
+// and the operator's .env switch (GROUP_ATTACHMENTS_UI_ENABLED, reported by
+// GET /api/me) is what turns it on, so an unconfigured composer renders no
 // attach button and no file input and the page is exactly what it was
 // before. With the flag on, chat/group-attachments.js encrypts the file,
 // signs its bytes into the message envelope (the signed att_iv / att_ct_hash

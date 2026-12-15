@@ -61,7 +61,8 @@ function getMe(req, res) {
     has_banner: !!user.banner_path,
     accent_color: user.accent_color || null,
     created_at: user.created_at,
-    groups_enabled: !!constants.GROUPS_ENABLED
+    groups_enabled: !!constants.GROUPS_ENABLED,
+    group_attachments_enabled: !!constants.GROUP_ATTACHMENTS_UI_ENABLED
   });
 }
 

@@ -48,6 +48,10 @@ import {
   idbClearUnlockKey
 } from '../crypto/keys/unlock-key-store.js';
 
+import {
+  applyServerGroupAttachmentsFlag
+} from '../chat/group-attachments-flag.js';
+
 let currentUser = null;
 
 /* =========================================================
@@ -206,6 +210,16 @@ export function getCurrentUser() {
 export function setCurrentUser(user) {
   currentUser = user;
 
+  // The operator's group-attachments switch (GROUP_ATTACHMENTS_UI_ENABLED in
+  // .env) arrives with GET /api/me. Apply it whenever that payload is already
+  // in hand (app.js startup, settings saves); hand-built login responses omit
+  // it and are backfilled below. Signing out restores the shipped default.
+  if (!user) {
+    applyServerGroupAttachmentsFlag(false);
+  } else if (typeof user.group_attachments_enabled === 'boolean') {
+    applyServerGroupAttachmentsFlag(user.group_attachments_enabled);
+  }
+
   // Login responses are hand-built field-by-field (see login()/
   // verifyTwoFactor() etc. below) and don't carry groups_enabled the way
   // GET /api/me does -- refresh just that flag here instead of touching
@@ -216,10 +230,13 @@ export function setCurrentUser(user) {
   if (user && typeof user.groups_enabled !== 'boolean') {
     api('/api/me')
       .then((me) => {
-        // Only patch the flag -- a slower-resolving response here must
+        // Only patch the flags -- a slower-resolving response here must
         // never clobber a newer currentUser set in the meantime (e.g. a
         // fast logout/login).
-        if (currentUser) currentUser.groups_enabled = !!me.groups_enabled;
+        if (currentUser) {
+          currentUser.groups_enabled = !!me.groups_enabled;
+          applyServerGroupAttachmentsFlag(me.group_attachments_enabled === true);
+        }
       })
       .catch(() => {}); // best-effort; nav just stays without Groups
   }

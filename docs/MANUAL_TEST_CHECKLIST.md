@@ -54,9 +54,10 @@ Print this list and check off each step on each target platform.
 
 ---
 
-## 3. Group message (UI flag OFF)
+## 3. Group message (attachments UI OFF)
 
-> `GROUP_ATTACHMENTS_UI_ENABLED=false` in `public/js/chat/group-attachments-flag.js`
+> `GROUP_ATTACHMENTS_UI_ENABLED` unset or `false` in `.env` (the default; the
+> client reads `GET /api/me`'s `group_attachments_enabled`)
 
 | Step | Expected |
 |------|----------|
@@ -120,7 +121,9 @@ Print this list and check off each step on each target platform.
 > The repo flag `MEDIA_STREAM_ENABLED=false` in `public/sw.js`. To test voice:
 > 1. Copy the repo to a temp dir: `cp -r /path/to/repo /tmp/wire-voice-test`
 > 2. Edit `public/sw.js`: change `const MEDIA_STREAM_ENABLED = false` → `true`
-> 3. Edit `public/js/chat/group-attachments-flag.js`: change `GROUP_ATTACHMENTS_UI_ENABLED = false` → `true`
+> 3. In that copy's `.env`, set `GROUP_ATTACHMENTS_UI_ENABLED=true` (the
+>    operator switch for the attach/voice controls; it reaches the client
+>    through `GET /api/me` — no source edit needed)
 > 4. Build & run server from that copy (different port).
 > 5. Test on Chrome + Firefox (desktop) — mobile WebRTC support varies.
 

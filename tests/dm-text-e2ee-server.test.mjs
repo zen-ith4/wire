@@ -55,7 +55,7 @@ const NOT_ENVELOPES = [
     ['JSON that is no envelope', '{"hello":"bob"}'],
     ['a JSON array', '[1,2,3]'],
     ['encryption is not an object', '{"encryption":"yes"}'],
-    ['a version that does not exist', JSON.stringify({ encryption: { version: 3, algorithm: 'AES-GCM', iv: 'AAAAAAAAAAAAAAAA', ciphertext: 'qrvM' } })],
+    ['a version-3 envelope without keyMaterial', JSON.stringify({ encryption: { version: 3, algorithm: 'AES-GCM', iv: 'AAAAAAAAAAAAAAAA', ciphertext: 'qrvM' } })],
     ['the wrong algorithm', JSON.stringify({ encryption: { version: 2, algorithm: 'none', iv: 'AAAAAAAAAAAAAAAA', ciphertext: 'qrvM', senderFp: Buffer.alloc(32).toString('base64'), msgId: '0123456789abcdef' } })],
     ['no ciphertext', JSON.stringify({ encryption: { version: 2, algorithm: 'AES-GCM', iv: 'AAAAAAAAAAAAAAAA', senderFp: Buffer.alloc(32).toString('base64'), msgId: '0123456789abcdef' } })],
     ['an iv of the wrong size', JSON.stringify({ encryption: { version: 2, algorithm: 'AES-GCM', iv: 'AAAA', ciphertext: 'qrvM', senderFp: Buffer.alloc(32).toString('base64'), msgId: '0123456789abcdef' } })],

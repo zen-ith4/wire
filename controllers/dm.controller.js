@@ -253,6 +253,36 @@ function isDmV2EnvelopeShape(text) {
     /^[0-9a-f]{16}$/.test(enc.msgId);
 }
 
+// Roadmap 12.1: the v3 envelope shape (docs/DM_ENVELOPE_V3.md), validated
+// as strictly as v2 — plus no header msgId and a known keyMaterial scheme.
+// In 12.1 the sender still produces v2; this only makes the server accept
+// (and shape-check) v3 envelopes a future sender will produce.
+function isDmV3EnvelopeShape(text) {
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return false;
+  }
+  const enc = parsed && typeof parsed === 'object' ? parsed.encryption : null;
+  if (!enc || typeof enc !== 'object') return false;
+  if (enc.version !== 3) return false;
+  if (enc.algorithm !== 'AES-GCM') return false;
+  if (base64ByteLength(enc.iv) !== 12) return false;
+  if (!(base64ByteLength(enc.ciphertext) > 0)) return false;
+  if (base64ByteLength(enc.senderFp) !== 32) return false;
+  if ('msgId' in enc) return false;
+  const km = enc.keyMaterial;
+  if (!km || typeof km !== 'object' || Array.isArray(km)) return false;
+  if (km.scheme !== 'ecdh-v2') return false;
+  if ('ephemeralPublicKey' in km) return false;
+  return Object.keys(km).every((k) => k === 'scheme');
+}
+
+function isDmV2OrV3EnvelopeShape(text) {
+  return isDmV2EnvelopeShape(text) || isDmV3EnvelopeShape(text);
+}
+
 // Ciphertext layout: 8-byte header, then chunks of (64 KiB + 16-byte
 // tag), the last one shorter but never shorter than a bare tag.
 function isValidStreamLength(size) {
@@ -289,14 +319,14 @@ async function validateEncryptedUpload(req) {
   if (typeof meta !== 'string' || !meta) {
     return 'Attachments must be end-to-end encrypted (attachment_meta required)';
   }
-  if (meta.length > DM_ATTACHMENT_META_MAX || !isDmV2EnvelopeShape(meta)) {
+  if (meta.length > DM_ATTACHMENT_META_MAX || !isDmV2OrV3EnvelopeShape(meta)) {
     return 'Invalid attachment_meta';
   }
   if (base64ByteLength(iv) !== 12) {
     return 'Invalid attachment_iv';
   }
   const caption = typeof body.content === 'string' ? body.content.trim() : '';
-  if (caption && (caption.length > dmStream.DM_MAX_CONTENT_CHARS || !isDmV2EnvelopeShape(caption))) {
+  if (caption && (caption.length > dmStream.DM_MAX_CONTENT_CHARS || !isDmV2OrV3EnvelopeShape(caption))) {
     return 'Caption must be end-to-end encrypted';
   }
   if (!isValidStreamLength(req.file.size)) {
@@ -487,7 +517,14 @@ function sendMessage(req, res) {
   if (envelopeVersionOf(trimmed) === 1) {
     return dmV1Rejected(res);
   }
-  if (e2eeTextEnforced() && !isDmV2EnvelopeShape(trimmed)) {
+  // Roadmap 12.1: a v3-shaped envelope is validated strictly even when
+  // DM_E2EE_TEXT_ENFORCED=false (a half-valid v3 must never be stored under
+  // plaintext-era leniency); valid v3 is accepted like v2.
+  if (envelopeVersionOf(trimmed) === 3) {
+    if (!isDmV3EnvelopeShape(trimmed)) {
+      return dmTextNotEncrypted(res);
+    }
+  } else if (e2eeTextEnforced() && !isDmV2EnvelopeShape(trimmed)) {
     return dmTextNotEncrypted(res);
   }
   const replyToId = normalizeDmReplyToId(req.body?.reply_to_id, req.user.id, Number(recipient_id));
@@ -975,7 +1012,14 @@ function editMessage(req, res) {
   if (envelopeVersionOf(trimmed) === 1) {
     return dmV1Rejected(res);
   }
-  if (e2eeTextEnforced() && !isDmV2EnvelopeShape(trimmed)) {
+  // Roadmap 12.1: a v3-shaped envelope is validated strictly even when
+  // DM_E2EE_TEXT_ENFORCED=false (a half-valid v3 must never be stored under
+  // plaintext-era leniency); valid v3 is accepted like v2.
+  if (envelopeVersionOf(trimmed) === 3) {
+    if (!isDmV3EnvelopeShape(trimmed)) {
+      return dmTextNotEncrypted(res);
+    }
+  } else if (e2eeTextEnforced() && !isDmV2EnvelopeShape(trimmed)) {
     return dmTextNotEncrypted(res);
   }
   const editedAt = effectiveIso();

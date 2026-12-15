@@ -116,10 +116,11 @@ export async function decryptAttachmentMetaEnvelope(envelopeString, peerId, ctx 
   try {
     if (typeof envelopeString !== 'string' || !envelopeString) return null;
     const payload = JSON.parse(envelopeString);
-    // A meta opens under the attachment label 'dm-att-v2'. Anything that is
-    // not v2 (including a legacy v1 meta) is not attempted: it becomes the
-    // "Attachment unavailable" placeholder and can never be read as a message.
-    if (!payload || !payload.encryption || Number(payload.encryption.version) !== 2) {
+    // A meta opens under the attachment label ('dm-att-v2' or 'dm-att-v3').
+    // Anything that is neither (including a legacy v1 meta) is not attempted:
+    // it becomes the "Attachment unavailable" placeholder and can never be
+    // read as a message.
+    if (!payload || !payload.encryption || (Number(payload.encryption.version) !== 2 && Number(payload.encryption.version) !== 3)) {
       return null;
     }
     const plaintext = await decryptDmAttachmentMetaV2(payload, peerId, ctx);
@@ -140,12 +141,15 @@ export const UNREADABLE_ATTACHMENT_NAME = 'Attachment unavailable';
  * envelope (legacy plaintext attachments, text messages) are returned
  * unchanged.
  */
-export async function applyAttachmentMeta(msg, peerId, scope = 'dm') {
+export async function applyAttachmentMeta(msg, peerId, scope = 'dm', expectedMsgIdHex = null) {
   if (!msg || typeof msg.attachment_meta !== 'string' || !msg.attachment_meta) return msg;
 
   const meta = await decryptAttachmentMetaEnvelope(msg.attachment_meta, peerId, {
     replyToId: msg.reply_to_id == null ? 0 : Number(msg.reply_to_id),
     rowId: msg.id,
+    // Roadmap 12.1: the caption's v3 payload msgId (hex), when the caption
+    // opened as v3. The wire layer requires the meta to carry the same value.
+    expectedMsgIdHex: expectedMsgIdHex || undefined,
   });
 
   if (!meta) {
@@ -176,7 +180,7 @@ export async function applyAttachmentMeta(msg, peerId, scope = 'dm') {
 }
 
 // Reply previews only need the human-readable bits, never the key.
-export async function applyReplyAttachmentMeta(replyTo, peerId) {
+export async function applyReplyAttachmentMeta(replyTo, peerId, expectedMsgIdHex = null) {
   if (!replyTo || typeof replyTo.attachment_meta !== 'string' || !replyTo.attachment_meta) return replyTo;
 
   const meta = await decryptAttachmentMetaEnvelope(replyTo.attachment_meta, peerId, {
@@ -184,6 +188,7 @@ export async function applyReplyAttachmentMeta(replyTo, peerId) {
     // attachDmReplyToIds for exactly this reason.
     replyToId: replyTo.reply_to_id == null ? 0 : Number(replyTo.reply_to_id),
     rowId: replyTo.id,
+    expectedMsgIdHex: expectedMsgIdHex || undefined,
   });
   const { attachment_meta: _omit, ...rest } = replyTo;
 

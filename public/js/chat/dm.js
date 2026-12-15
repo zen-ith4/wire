@@ -482,6 +482,8 @@ async function decryptDmMessage(msg, { arrivedNow = false } = {}) {
   // ----------------------------------------------------------
 
   let decryptedContent = msg.content;
+  let captionEnvelopeInfo = null;
+  let replyCaptionEnvelopeInfo = null;
 
   if (msg.content) {
     const payload = parseDmPayload(msg.content);
@@ -501,7 +503,13 @@ async function decryptDmMessage(msg, { arrivedNow = false } = {}) {
       decryptedContent = await decryptDmTextV2(
         payload,
         peerId,
-        { replyToId: msg.reply_to_id, rowId: msg.id }
+        {
+          replyToId: msg.reply_to_id,
+          rowId: msg.id,
+          // Roadmap 12.1: remember the caption's envelope identity so the
+          // attachment meta can be bound to it (v3 only; see below).
+          onEnvelopeInfo: (info) => { captionEnvelopeInfo = info; }
+        }
       );
 
       if (typeof decryptedContent !== 'string') {
@@ -554,7 +562,8 @@ async function decryptDmMessage(msg, { arrivedNow = false } = {}) {
           peerId,
           {
             replyToId: msg.reply_to ? (msg.reply_to.reply_to_id == null ? 0 : Number(msg.reply_to.reply_to_id)) : 0,
-            rowId: msg.reply_to ? msg.reply_to.id : null
+            rowId: msg.reply_to ? msg.reply_to.id : null,
+            onEnvelopeInfo: (info) => { replyCaptionEnvelopeInfo = info; }
           }
         );
 
@@ -583,7 +592,8 @@ async function decryptDmMessage(msg, { arrivedNow = false } = {}) {
   if (decryptedReplyTo && decryptedReplyTo.attachment_meta) {
     decryptedReplyTo = await applyReplyAttachmentMeta(
       decryptedReplyTo,
-      peerId
+      peerId,
+      replyCaptionEnvelopeInfo?.version === 3 ? replyCaptionEnvelopeInfo.msgIdHex : undefined
     );
   }
 
@@ -598,7 +608,8 @@ async function decryptDmMessage(msg, { arrivedNow = false } = {}) {
       attachment_e2ee: false,
     },
     peerId,
-    'dm'
+    'dm',
+    captionEnvelopeInfo?.version === 3 ? captionEnvelopeInfo.msgIdHex : undefined
   );
 
   if (decrypted.attachment_e2ee) {

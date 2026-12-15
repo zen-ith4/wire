@@ -333,6 +333,62 @@
       "docs": [
         "docs/RECOVERY_KEY_DESIGN.md"
       ]
+    },
+    {
+      "fact": "DM_V3_VERSION",
+      "code": "public/js/crypto/messages/dm-v2.js",
+      "regex": "DM_V3_VERSION = (\\d+);",
+      "docs": [
+        "docs/DM_ENVELOPE_V3.md"
+      ]
+    },
+    {
+      "fact": "DM_V3_MSG_ID_BYTES",
+      "code": "public/js/crypto/messages/dm-v2.js",
+      "regex": "DM_V3_MSG_ID_BYTES = (\\d+);",
+      "docs": [
+        "docs/DM_ENVELOPE_V3.md"
+      ]
+    },
+    {
+      "fact": "DM_V3_KEY_SCHEME",
+      "code": "public/js/crypto/messages/dm-v2.js",
+      "regex": "DM_V3_KEY_SCHEME = '([^']+)';",
+      "docs": [
+        "docs/DM_ENVELOPE_V3.md"
+      ]
+    },
+    {
+      "fact": "DM_V3_AAD_LABEL_TEXT",
+      "code": "public/js/crypto/messages/dm-v2.js",
+      "regex": "DM_V3_AAD_LABEL_TEXT = '([^']+)';",
+      "docs": [
+        "docs/DM_ENVELOPE_V3.md"
+      ]
+    },
+    {
+      "fact": "DM_V3_AAD_LABEL_META",
+      "code": "public/js/crypto/messages/dm-v2.js",
+      "regex": "DM_V3_AAD_LABEL_META = '([^']+)';",
+      "docs": [
+        "docs/DM_ENVELOPE_V3.md"
+      ]
+    },
+    {
+      "fact": "DM_V3_REVISION_PER_CONV_MAX",
+      "code": "public/js/crypto/messages/dm-v2-wire.js",
+      "regex": "DM_V3_REVISION_PER_CONV_MAX = (\\d+);",
+      "docs": [
+        "docs/DM_ENVELOPE_V3.md"
+      ]
+    },
+    {
+      "fact": "DM_V3_REVISION_MAX_CONVERSATIONS",
+      "code": "public/js/crypto/messages/dm-v2-wire.js",
+      "regex": "DM_V3_REVISION_MAX_CONVERSATIONS = (\\d+);",
+      "docs": [
+        "docs/DM_ENVELOPE_V3.md"
+      ]
     }
   ]
 }

@@ -186,6 +186,10 @@ Print this list and check off each step on each target platform.
 | Save a new name | Dialog header updates; other members' chat header and group list update without reload |
 | Submit a blank name | `role="alert"` error "Give your group a name."; no request sent |
 | Member (not owner/admin) opens group settings | No Rename control; a forced `PATCH` returns 403 "Only the owner or an admin can rename the group" |
+| Owner or admin clicks Change photo and picks a JPG/PNG/WEBP/GIF under 5 MB | Local preview shows immediately, uploads via `POST /api/groups/:id/avatar`, dialog header shows the avatar and a success toast |
+| Another member has the group open | Their chat header and group list avatar update without a reload; a second upload with a new `avatar_path` shows the new image too |
+| Pick a wrong type/size in the dialog | Error toast, no preview, no request sent |
+| Member (not owner/admin) opens group settings | No Change photo control; a forced `POST /api/groups/:id/avatar` returns 403 "Only the owner or an admin can change the group avatar" |
 
 ☐ Chrome ☐ Firefox ☐ Safari ☐ APK ☐ Electron
 

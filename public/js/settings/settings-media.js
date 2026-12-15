@@ -24,48 +24,18 @@ import {
 
 import { registerActions } from '../ui/actions.js';
 
+import {
+  AVATAR_MAX_BYTES,
+  validateImageFile
+} from '../ui/image-validation.js';
+
 
 // ============================================================
 // Image validation
 // ============================================================
 
-const IMAGE_TYPES = [
-  'image/jpeg',
-  'image/png',
-  'image/webp',
-  'image/gif'
-];
-
-const AVATAR_MAX_BYTES =
-  5 * 1024 * 1024;
-
 const BANNER_MAX_BYTES =
   8 * 1024 * 1024;
-
-
-function validateImageFile(
-  file,
-  maxBytes
-) {
-  if (
-    !IMAGE_TYPES.includes(
-      file.type
-    )
-  ) {
-    return (
-      'Please choose a JPG, PNG, WEBP, or GIF image.'
-    );
-  }
-
-  if (file.size > maxBytes) {
-    return `Image is too large (max ${Math.round(
-      maxBytes /
-      (1024 * 1024)
-    )}MB).`;
-  }
-
-  return null;
-}
 
 
 // ============================================================

@@ -35,9 +35,10 @@ import {
     formatDate,
 } from '../core/utils.js';
 import { ICONS } from '../icons.js';
-import { avatarHtml } from '../ui/avatar.js';
+import { avatarHtml, invalidateGroupAvatar } from '../ui/avatar.js';
 import { openDialog } from '../files/dialog.js';
 import { openGroupSettings as openGroupSettingsDialog } from './group-settings.js';
+import { groupAvatarHtml } from './group-avatar.js';
 import { newChatFabHtml, bindNewChatFab } from '../ui/new-chat-fab.js';
 import { isUserOnline } from './presence.js';
 import { createTypingEmitter, createTypingIndicator, wireTypingInput } from './typing.js';
@@ -184,15 +185,6 @@ export function getActiveGroupId() {
 
 // ---------- Membership / role helpers ----------
 
-function groupAvatarHtml(group, className = 'conv-avatar') {
-    const name = group?.name || 'Group';
-    const initial = name.charAt(0).toUpperCase();
-    return `
-        <div class="${escapeHtml(className)} group-avatar-badge" title="${escapeHtml(name)}">
-            <span class="avatar-initials">${escapeHtml(initial)}</span>
-        </div>
-    `;
-}
 function myMembership(groupId) {
     return membershipByGroupId.get(groupId) || null;
 }
@@ -1525,8 +1517,10 @@ export async function handleGroupSocketConnected() {
 export function handleGroupUpdated(payload) {
     const group = groupsList.find((g) => g.id === payload?.group_id);
     if (group) {
+        const avatarChanged = !!payload.avatar_path && group.avatar_path !== payload.avatar_path;
         if (payload.name) group.name = payload.name;
         if (payload.avatar_path) group.avatar_path = payload.avatar_path;
+        if (avatarChanged) invalidateGroupAvatar(payload.group_id, payload.avatar_path);
         paintGroupList();
     }
     if (payload?.group_id === activeGroupId) {

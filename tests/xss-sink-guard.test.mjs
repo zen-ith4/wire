@@ -255,7 +255,7 @@ const ALLOWLIST = [
     "fn": "renderPanel",
     "kind": "innerHTML",
     "count": 1,
-    "reason": "escaped: group name and rename input value via escapeHtml; usernames/roles via escapeHtml; ids Number()"
+    "reason": "escaped: group name/avatar_path and rename input value via escapeHtml; avatar markup via groupAvatarHtml builder (escaped); usernames/roles via escapeHtml; ids Number()"
   },
   {
     "file": "public/js/chat/group.js",

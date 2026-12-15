@@ -15,6 +15,7 @@ import { api } from '../core/api.js';
 import { getCurrentUser } from '../core/auth.js';
 import { escapeHtml, showToast } from '../core/utils.js';
 import { avatarHtml } from '../ui/avatar.js';
+import { AVATAR_MAX_BYTES, validateImageFile } from '../ui/image-validation.js';
 import { showConfirm } from '../ui/confirm.js';
 import { openDialog } from '../files/dialog.js';
 
@@ -74,6 +75,7 @@ export async function openGroupSettings(groupId, {
     // The dialog owns this draft; the list and thread catch up from the
     // server's group:updated event (handleGroupUpdated in group.js).
     let currentName = getGroup(groupId)?.name || 'Group';
+    let currentAvatarPath = getGroup(groupId)?.avatar_path || '';
     let renaming = false;
     let nameDraft = '';
 
@@ -106,15 +108,19 @@ export async function openGroupSettings(groupId, {
 
         panel.innerHTML = `
             <div class="grp-settings-header">
-                ${groupAvatarHtml({ name: currentName }, 'conv-avatar grp-settings-avatar')}
+                ${groupAvatarHtml({ id: groupId, name: currentName, avatar_path: currentAvatarPath }, 'conv-avatar grp-settings-avatar')}
                 <div class="grp-settings-head">
                     ${renaming
                         ? renameFormHtml()
                         : `<h3 class="grp-dialog-title" id="grp-settings-name">${escapeHtml(currentName)}</h3>`}
+                    ${canManage && !renaming
+                        ? `<div class="grp-settings-actions">
+                            <button type="button" class="btn btn-ghost btn-sm grp-rename-start" id="grp-rename-start">Rename</button>
+                            <button type="button" class="btn btn-ghost btn-sm grp-avatar-change" id="grp-avatar-change" aria-label="Change group photo">Change photo</button>
+                            <input type="file" id="grp-avatar-input" class="hidden" accept="image/jpeg,image/png,image/webp,image/gif">
+                        </div>`
+                        : ''}
                 </div>
-                ${canManage && !renaming
-                    ? '<button type="button" class="btn btn-ghost btn-sm grp-rename-start" id="grp-rename-start">Rename</button>'
-                    : ''}
             </div>
             <h3 class="grp-dialog-title">Group members <span class="grp-dialog-sub">${members.length}</span></h3>
             <div class="member-list grp-member-list">
@@ -219,6 +225,65 @@ export async function openGroupSettings(groupId, {
                 } catch (e) {
                     saveBtn.disabled = false;
                     saveBtn.textContent = 'Save';
+                    showToast(e.message, 'error');
+                }
+            });
+        }
+
+        const avatarChangeBtn = panel.querySelector('#grp-avatar-change');
+        const avatarInput = panel.querySelector('#grp-avatar-input');
+        if (avatarChangeBtn && avatarInput) {
+            avatarChangeBtn.addEventListener('click', () => avatarInput.click());
+
+            avatarInput.addEventListener('change', async () => {
+                const file = avatarInput.files?.[0];
+                if (!file) return;
+
+                const validationError = validateImageFile(file, AVATAR_MAX_BYTES);
+                if (validationError) {
+                    showToast(validationError, 'error');
+                    avatarInput.value = '';
+                    return;
+                }
+
+                const previewUrl = URL.createObjectURL(file);
+                const avatarEl = panel.querySelector('.grp-settings-avatar');
+                const initialsEl = avatarEl?.querySelector('.avatar-initials');
+                const previousBackground = avatarEl?.style.backgroundImage || '';
+                const previousInitials = initialsEl ? initialsEl.textContent : '';
+                if (avatarEl) {
+                    avatarEl.style.backgroundImage = `url("${previewUrl}")`;
+                    avatarEl.style.backgroundSize = 'cover';
+                    avatarEl.style.backgroundPosition = 'center';
+                    if (initialsEl) initialsEl.textContent = '';
+                }
+
+                avatarChangeBtn.disabled = true;
+                avatarChangeBtn.textContent = 'Uploading…';
+
+                try {
+                    const form = new FormData();
+                    form.append('avatar', file);
+                    const saved = await api(`/api/groups/${groupId}/avatar`, {
+                        method: 'POST',
+                        body: form,
+                    });
+                    if (saved?.avatar_path) currentAvatarPath = saved.avatar_path;
+                    URL.revokeObjectURL(previewUrl);
+                    avatarInput.value = '';
+                    showToast('Photo updated', 'success');
+                    renderPanel();
+                } catch (e) {
+                    if (avatarEl) {
+                        avatarEl.style.backgroundImage = previousBackground;
+                        avatarEl.style.backgroundSize = previousBackground ? 'cover' : '';
+                        avatarEl.style.backgroundPosition = previousBackground ? 'center' : '';
+                        if (initialsEl) initialsEl.textContent = previousInitials;
+                    }
+                    URL.revokeObjectURL(previewUrl);
+                    avatarInput.value = '';
+                    avatarChangeBtn.disabled = false;
+                    avatarChangeBtn.textContent = 'Change photo';
                     showToast(e.message, 'error');
                 }
             });

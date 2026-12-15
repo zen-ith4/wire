@@ -154,6 +154,21 @@ export async function getBannerUrl(userId, signal = null) {
   return getMediaUrl('banner', userId, `/api/me/banner/${userId}`, signal);
 }
 
+/**
+ * Fetch a group's avatar as a blob URL. The cache key includes the server's
+ * avatar_path, so a changed avatar_path is always a cache miss (and a stale
+ * image can never be served for the new path).
+ */
+export async function getGroupAvatarUrl(groupId, avatarPath, signal = null) {
+  if (!avatarPath) return null;
+  return getMediaUrl(
+    'group-avatar',
+    `${Number(groupId)}:${avatarPath}`,
+    `/api/groups/${Number(groupId)}/avatar`,
+    signal
+  );
+}
+
 function invalidateMedia(key) {
   // Deliberately checked with `in`, not the cached value's
   // truthiness: a user with no avatar/banner is cached as an
@@ -188,6 +203,75 @@ export function invalidateAvatar(userId) {
  */
 export function invalidateBanner(userId) {
   invalidateMedia(`banner:${userId}`);
+}
+
+/**
+ * Drop every cached avatar for a group except (optionally) one avatar_path.
+ * Called when group:updated carries a new avatar_path so the old blob is
+ * revoked instead of lingering until LRU eviction.
+ */
+export function invalidateGroupAvatar(groupId, keepAvatarPath = null) {
+  const prefix = `group-avatar:${Number(groupId)}:`;
+  const keepKey = keepAvatarPath ? `${prefix}${keepAvatarPath}` : null;
+  for (const key of Object.keys(mediaCache)) {
+    if (key.startsWith(prefix) && key !== keepKey) {
+      invalidateMedia(key);
+    }
+  }
+}
+
+/**
+ * Set the background image of an element to a group's avatar. Same fallback
+ * behavior as applyAvatar(): no avatar (or a failed load) leaves the initials
+ * showing. The element is keyed by the group id plus avatar_path so an
+ * updated path fetches the new image without a page reload.
+ */
+export async function applyGroupAvatar(elId, groupId, avatarPath) {
+  const el = document.getElementById(elId);
+  if (!el) return;
+
+  const initialsEl = el.querySelector('.avatar-initials');
+  const fallbackText = initialsEl ? initialsEl.textContent : el.textContent;
+
+  if (pendingElementLoads.has(elId)) {
+    pendingElementLoads.get(elId).abort();
+    pendingElementLoads.delete(elId);
+  }
+
+  if (!avatarPath) {
+    el.style.backgroundImage = '';
+    if (initialsEl) initialsEl.textContent = fallbackText;
+    else el.textContent = fallbackText;
+    return;
+  }
+
+  const controller = new AbortController();
+  pendingElementLoads.set(elId, controller);
+
+  try {
+    const url = await getGroupAvatarUrl(groupId, avatarPath, controller.signal);
+    if (!document.getElementById(elId)) return;
+
+    const targetInitialsEl = el.querySelector('.avatar-initials');
+
+    if (url) {
+      el.style.backgroundImage = `url("${url}")`;
+      el.style.backgroundSize = 'cover';
+      el.style.backgroundPosition = 'center';
+      if (targetInitialsEl) targetInitialsEl.textContent = '';
+      else el.textContent = '';
+    } else {
+      el.style.backgroundImage = '';
+      if (targetInitialsEl) targetInitialsEl.textContent = fallbackText;
+      else el.textContent = fallbackText;
+    }
+  } catch (e) {
+    // Aborted or failed: keep the initials visible.
+  } finally {
+    if (pendingElementLoads.get(elId) === controller) {
+      pendingElementLoads.delete(elId);
+    }
+  }
 }
 
 /**

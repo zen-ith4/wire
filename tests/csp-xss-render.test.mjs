@@ -95,7 +95,13 @@ const pickerCalls = [];
 mock.module(jsPath('ui/emoji-picker.js'), {
     namedExports: { openEmojiPicker: (o) => pickerCalls.push(o), closeEmojiPicker() {}, isEmojiPickerOpen: () => false },
 });
-mock.module(jsPath('ui/avatar.js'), { namedExports: { avatarHtml: () => '<div class="avatar-stub"></div>' } });
+mock.module(jsPath('ui/avatar.js'), {
+    namedExports: {
+        avatarHtml: () => '<div class="avatar-stub"></div>',
+        applyGroupAvatar() {},
+        invalidateGroupAvatar() {},
+    },
+});
 mock.module(jsPath('ui/confirm.js'), { namedExports: { showConfirm: async () => true } });
 mock.module(jsPath('chat/message-accent.js'), {
     namedExports: { setMessageAccent() {}, repaintAllMessageAccents() {} },
@@ -302,8 +308,10 @@ const HOSTILE_MEMBER = `<b onmouseover=alert(1)>mallory</b>`;
 const HOSTILE_ROLE = `admin"><script>alert(1)</script>`;
 const HOSTILE_USER_OPT = `</option><img src=x onerror=alert(1)>`;
 
+const HOSTILE_AVATAR_PATH = `"><img src=x onerror=alert(1)>`;
+
 apiRoutes = {
-    '/api/groups': [{ id: 5, name: HOSTILE_GROUP_NAME, role: 'owner', key_epoch: 1 }],
+    '/api/groups': [{ id: 5, name: HOSTILE_GROUP_NAME, avatar_path: HOSTILE_AVATAR_PATH, role: 'owner', key_epoch: 1 }],
     '/api/groups/5/members': [
         { user_id: 1, username: 'alice', role: 'owner', key_epoch: 1 },
         { user_id: 2, username: HOSTILE_MEMBER, role: HOSTILE_ROLE },
@@ -333,6 +341,8 @@ test('group UI: renders hostile data inertly, with no inline handlers or style a
     assert.ok(row, 'group row rendered');
     assert.equal(row.querySelector('.dm-conv-name').textContent, HOSTILE_GROUP_NAME);
     assert.equal(row.querySelector('.group-avatar-badge').getAttribute('title'), HOSTILE_GROUP_NAME);
+    assert.equal(row.querySelector('.group-avatar-badge').getAttribute('data-group-avatar-path'), HOSTILE_AVATAR_PATH,
+        'hostile avatar_path must round-trip escaped in the data attribute');
 
     row.click();
     await settle(30);
@@ -408,6 +418,12 @@ test('group rename UI: hostile name and editor render inertly; empty name warns 
     const title = panel.querySelector('#grp-settings-name');
     assert.equal(title.textContent, HOSTILE_GROUP_NAME);
     assert.equal(panel.querySelectorAll('script,img,iframe').length, 0);
+
+    assert.ok(panel.querySelector('#grp-avatar-change'), 'owner must get the change-photo control');
+    assert.equal(panel.querySelector('.grp-settings-avatar').getAttribute('data-group-avatar-path'), HOSTILE_AVATAR_PATH,
+        'hostile avatar_path must stay escaped in the settings header');
+    assert.equal(panel.querySelectorAll('script,img,iframe').length, 0);
+    assertNoActiveAttrs(panel, 'settings header');
 
     const start = panel.querySelector('#grp-rename-start');
     assert.ok(start, 'owner must get the rename control');

@@ -85,7 +85,7 @@ function makeIsolatedCopy(label, actorKey) {
         `const window = __A.window, document = __A.document, navigator = __A.navigator, ` +
         `localStorage = __A.localStorage, indexedDB = __A.indexedDB, IDBKeyRange = __A.IDBKeyRange, ` +
         `fetch = __A.fetch, HTMLElement = __A.window.HTMLElement, Element = __A.window.Element, ` +
-        `Node = __A.window.Node, requestAnimationFrame = __A.requestAnimationFrame, ` +
+        `Node = __A.window.Node, Image = __A.Image, requestAnimationFrame = __A.requestAnimationFrame, ` +
         `cancelAnimationFrame = __A.cancelAnimationFrame;\n`;
 
     (function walk(d) {
@@ -244,6 +244,14 @@ export function createBrowserActor(label, serverOrigin, { profileOf = null, fres
         indexedDB: idbFactory,
         IDBKeyRange,
         fetch: baseFetch,
+        // jsdom doesn't decode blob: image URLs; ui/avatar.js's
+        // validateImageBlob() only needs onload/onerror, so treat any
+        // assigned src as a decodable image.
+        Image: class {
+            set src(_value) {
+                queueMicrotask(() => { this.onload?.(); });
+            }
+        },
         // App code legitimately uses requestAnimationFrame (scroll
         // settling, animations); pretendToBeVisual puts it on the jsdom
         // window, but module copies resolve bare `requestAnimationFrame`

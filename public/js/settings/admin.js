@@ -928,6 +928,467 @@ export async function renderAdminAudit() {
   }
 }
 
+/* ==================== REGISTRATION (roadmap 07.3) ==================== */
+
+const REGISTRATION_MODE_HELP = {
+  open: 'Anyone can create an account. Invite codes are ignored, not used up.',
+  invite: 'A valid invite code is required to create an account.',
+  closed: 'No new accounts. Registration is refused; the response does not reveal that invites exist.'
+};
+
+function inviteState(invite) {
+  if (invite.revoked_at) return 'revoked';
+  if (Number(invite.uses) >= Number(invite.max_uses)) return 'used up';
+  if (invite.expires_at && Number(invite.expires_at) <= Date.now()) return 'expired';
+  return 'active';
+}
+
+function formatInviteTime(ms) {
+  if (!ms) return '—';
+  try {
+    return new Date(Number(ms)).toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
+  } catch {
+    return '—';
+  }
+}
+
+/** One invite row. Every interpolation is escaped or numeric. */
+function inviteRowHtml(invite) {
+  const state = inviteState(invite);
+  const canRevoke = state === 'active';
+
+  return `
+    <tr class="file-row">
+      <td>#${Number(invite.id)}</td>
+      <td>${invite.label ? escapeHtml(invite.label) : '<span class="text-muted">—</span>'}</td>
+      <td>${escapeHtml(state)}</td>
+      <td>${Number(invite.uses)}/${Number(invite.max_uses)}</td>
+      <td>${escapeHtml(formatInviteTime(invite.expires_at))}</td>
+      <td>${escapeHtml(invite.created_by_username || String(invite.created_by))}</td>
+      <td class="col-right">
+        ${
+          canRevoke
+            ? `<button class="btn btn-danger btn-sm" data-revoke-invite="${Number(invite.id)}">Revoke</button>`
+            : ''
+        }
+      </td>
+    </tr>
+  `;
+}
+
+function inviteRowsHtml(invites) {
+  return invites.map(inviteRowHtml).join('') ||
+    `<tr><td colspan="7">${emptyState(ICONS.userPlus, 'No invites yet')}</td></tr>`;
+}
+
+/** Revoke buttons are re-wired after every in-place row refresh. */
+function wireRevokeButtons(root) {
+  root.querySelectorAll('[data-revoke-invite]').forEach((btn) => {
+    btn.addEventListener('click', () => revokeInviteFlow(Number(btn.dataset.revokeInvite)));
+  });
+}
+
+async function revokeInviteFlow(id) {
+  if (!Number.isFinite(id)) return;
+
+  const ok = await showConfirm({
+    title: 'Revoke invite',
+    message: `Revoke invite #${id}? Links using it stop working immediately.`,
+    confirmText: 'Revoke'
+  });
+
+  if (!ok) return;
+
+  try {
+    await api(`/api/admin/invites/${id}/revoke`, { method: 'POST' });
+    showToast(`Invite #${id} revoked`);
+
+    const refreshed = await api('/api/admin/invites');
+    const tbody = document.querySelector('#invite-rows');
+    if (tbody) {
+      tbody.innerHTML = inviteRowsHtml(refreshed.invites || []);
+      wireRevokeButtons(tbody);
+    }
+  } catch (e) {
+    showToast(e.message, 'error');
+  }
+}
+
+async function copyToClipboard(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast('Copied');
+  } catch {
+    showToast('Could not copy — select the text and copy it manually', 'error');
+  }
+}
+
+function renderConnectCard(info) {
+  const body = document.getElementById('connect-card-body');
+  if (!body || !info) return;
+  body.textContent = '';
+
+  const value = document.createElement('code');
+  value.id = 'connect-string';
+  value.className = 'admin-connect-string';
+  value.textContent = info.connection_string;
+  body.appendChild(value);
+
+  if (Array.isArray(info.pin_readable)) {
+    const label = document.createElement('div');
+    label.className = 'hint';
+    label.textContent = 'Server fingerprint — read it aloud or compare it through a second channel (someone substituting this page could show their own):';
+    body.appendChild(label);
+
+    const fingerprint = document.createElement('div');
+    fingerprint.id = 'connect-fingerprint';
+    for (const line of info.pin_readable) {
+      const row = document.createElement('code');
+      row.className = 'admin-connect-fingerprint-line';
+      row.textContent = line;
+      fingerprint.appendChild(row);
+    }
+    body.appendChild(fingerprint);
+  } else {
+    const note = document.createElement('p');
+    note.className = 'hint';
+    note.id = 'connect-fingerprint-none';
+    note.textContent = 'This server uses a publicly trusted certificate, so there is no fingerprint to compare.';
+    body.appendChild(note);
+  }
+
+  if (info.cert_sha256) {
+    const cert = document.createElement('div');
+    cert.className = 'hint';
+    cert.id = 'connect-cert-sha256';
+    cert.textContent = `Certificate SHA-256 (shown by browsers; changes on renewal): ${info.cert_sha256}`;
+    body.appendChild(cert);
+  }
+
+  for (const warning of Array.isArray(info.warnings) ? info.warnings : []) {
+    const warn = document.createElement('div');
+    warn.className = 'field-error';
+    warn.textContent = warning;
+    body.appendChild(warn);
+  }
+
+  const toolbar = document.createElement('div');
+  toolbar.className = 'toolbar';
+
+  const copy = document.createElement('button');
+  copy.className = 'btn btn-sm';
+  copy.id = 'copy-connect-string';
+  copy.textContent = 'Copy connection string';
+  copy.addEventListener('click', () => copyToClipboard(info.connection_string));
+  toolbar.appendChild(copy);
+  body.appendChild(toolbar);
+
+  if (info.qr_data_url) {
+    const qr = document.createElement('img');
+    qr.className = 'admin-invite-qr';
+    qr.id = 'connect-qr';
+    qr.alt = 'Connection string QR code';
+    qr.src = info.qr_data_url;
+    body.appendChild(qr);
+  }
+
+  const source = document.createElement('p');
+  source.className = 'hint';
+  source.id = 'connect-source-note';
+  source.textContent = info.source_of_truth;
+  body.appendChild(source);
+}
+
+export async function renderAdminRegistration() {
+  const isCurrent = claimRender('admin-registration');
+  if (!isCurrent()) return;
+
+  const main = document.getElementById('content-area');
+  main.innerHTML = `<div class="card">${loadingState()}</div>`;
+
+  let status;
+  let invites = [];
+  let connectInfo = null;
+  let connectError = null;
+
+  try {
+    status = await api('/api/admin/registration');
+    invites = await api('/api/admin/invites').then((r) => r.invites || []);
+    try {
+      connectInfo = await api('/api/admin/connect');
+    } catch (e) {
+      connectError = e.message;
+    }
+    if (!isCurrent()) return;
+  } catch (e) {
+    if (!isCurrent()) return;
+    main.innerHTML = `<div class="card">
+      ${emptyState(ICONS.empty, 'Failed to load', e.message)}
+    </div>`;
+    return;
+  }
+
+  const mode = status.registration_mode;
+  const modes = status.registration_modes || ['open', 'invite', 'closed'];
+
+  const modeOptions = modes
+    .map((m) => `<option value="${escapeHtml(m)}"${m === mode ? ' selected' : ''}>${escapeHtml(m)}</option>`)
+    .join('');
+
+  const inviteRows = inviteRowsHtml(invites);
+
+  main.innerHTML = `
+    <div class="card">
+      <div class="card-head"><div class="card-title">${ICONS.shield} Registration mode</div></div>
+
+      <p class="hint">
+        Controls who may create an account. The first-run admin account never
+        needs an invite and works in every mode.
+      </p>
+
+      <div class="toolbar">
+        <select id="registration-mode">${modeOptions}</select>
+        <button class="btn btn-primary btn-sm" id="save-registration-mode">Save</button>
+      </div>
+
+      <p class="hint" id="registration-mode-help">${escapeHtml(REGISTRATION_MODE_HELP[mode] || '')}</p>
+      <div id="registration-mode-error" class="field-error"></div>
+    </div>
+
+    <div class="card" id="admin-connect-card">
+      <div class="card-head"><div class="card-title">${ICONS.link} Connect a desktop client</div></div>
+
+      <p class="hint">
+        Paste this into the Electron client's address field (or scan the QR
+        code). On a self-signed server it already contains the server
+        fingerprint, so the first connection shows no certificate warning.
+        Invite codes are separate: create one below and its link will carry
+        both the fingerprint and the invite.
+      </p>
+
+      <div id="connect-card-body">${connectError
+        ? emptyState(ICONS.alert, 'Connection string unavailable', connectError)
+        : loadingState()}</div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><div class="card-title">${ICONS.userPlus} Invites</div></div>
+
+      <p class="hint">
+        An invite code is shown once, when you create it, and only its hash is
+        stored — it can never be looked up again. Share the link or QR code.
+      </p>
+
+      <div class="toolbar">
+        <input
+          type="text"
+          id="invite-label"
+          placeholder="Label (optional, for your own reference)"
+          maxlength="100"
+        >
+
+        <input
+          type="number"
+          id="invite-max-uses"
+          placeholder="Max uses"
+          min="1"
+          max="10000"
+          value="1"
+        >
+
+        <input
+          type="date"
+          id="invite-expires"
+          title="Expiry date (optional)"
+        >
+
+        <button class="btn btn-primary btn-sm" id="create-invite">+ Create invite</button>
+      </div>
+
+      <div id="invite-create-error" class="field-error"></div>
+      <div id="invite-created"></div>
+
+      <div class="table-scroll">
+        <table class="file-table">
+          <thead>
+            <tr>
+              <th>Invite</th>
+              <th>Label</th>
+              <th>State</th>
+              <th>Uses</th>
+              <th>Expires</th>
+              <th>Created by</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="invite-rows">
+            ${inviteRows}
+          </tbody>
+        </table>
+      </div>
+    </div>`;
+
+  renderConnectCard(connectInfo);
+
+  const modeSelect = document.getElementById('registration-mode');
+  const modeHelp = document.getElementById('registration-mode-help');
+  const modeError = document.getElementById('registration-mode-error');
+
+  modeSelect?.addEventListener('change', () => {
+    if (modeHelp) {
+      modeHelp.textContent = REGISTRATION_MODE_HELP[modeSelect.value] || '';
+    }
+  });
+
+  document.getElementById('save-registration-mode')?.addEventListener('click', async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+
+    if (modeError) modeError.textContent = '';
+
+    try {
+      const saved = await api('/api/admin/registration', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: modeSelect?.value })
+      });
+
+      if (!isCurrent()) return;
+
+      showToast(`Registration mode: ${saved.registration_mode}`);
+      renderAdminRegistration();
+    } catch (e) {
+      if (modeError) modeError.textContent = e.message;
+      button.disabled = false;
+    }
+  });
+
+  document.getElementById('create-invite')?.addEventListener('click', async (event) => {
+    const button = event.currentTarget;
+    const errorEl = document.getElementById('invite-create-error');
+    const createdEl = document.getElementById('invite-created');
+    const labelInput = document.getElementById('invite-label');
+    const usesInput = document.getElementById('invite-max-uses');
+    const expiresInput = document.getElementById('invite-expires');
+
+    button.disabled = true;
+    if (errorEl) errorEl.textContent = '';
+
+    const maxUses = Number(usesInput?.value || 1);
+    const expiresRaw = expiresInput?.value || '';
+
+    try {
+      const invite = await api('/api/admin/invites', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          label: labelInput?.value.trim() || null,
+          max_uses: Number.isFinite(maxUses) ? maxUses : 1,
+          // End of the chosen day, local time.
+          expires_at: expiresRaw ? new Date(`${expiresRaw}T23:59:59`).getTime() : null,
+          // The QR/link point at this deployment.
+          link_base: window.location.origin
+        })
+      });
+
+      if (!isCurrent()) return;
+
+      button.disabled = false;
+
+      // Rendered with textContent/createElement: the code and link are the
+      // one-time secret and are never interpolated into HTML.
+      if (createdEl) {
+        createdEl.textContent = '';
+
+        const box = document.createElement('div');
+        box.className = 'card admin-invite-created';
+
+        const title = document.createElement('div');
+        title.className = 'card-title';
+        title.textContent = `Invite #${invite.id} — copy it now`;
+        box.appendChild(title);
+
+        const codeLine = document.createElement('div');
+        codeLine.className = 'admin-invite-code';
+        codeLine.textContent = invite.code;
+        box.appendChild(codeLine);
+
+        const linkLine = document.createElement('div');
+        linkLine.className = 'text-muted';
+        linkLine.textContent = invite.invite_link;
+        box.appendChild(linkLine);
+
+        if (Array.isArray(invite.pin_readable)) {
+          const pinLabel = document.createElement('div');
+          pinLabel.className = 'hint';
+          pinLabel.textContent = 'This invite link carries the server fingerprint:';
+          box.appendChild(pinLabel);
+          for (const line of invite.pin_readable) {
+            const row = document.createElement('code');
+            row.className = 'admin-connect-fingerprint-line';
+            row.textContent = line;
+            box.appendChild(row);
+          }
+        }
+
+        const actions = document.createElement('div');
+        actions.className = 'toolbar';
+
+        const copyCode = document.createElement('button');
+        copyCode.className = 'btn btn-sm';
+        copyCode.id = 'copy-invite-code';
+        copyCode.textContent = 'Copy code';
+        copyCode.addEventListener('click', () => copyToClipboard(invite.code));
+        actions.appendChild(copyCode);
+
+        const copyLink = document.createElement('button');
+        copyLink.className = 'btn btn-sm';
+        copyLink.id = 'copy-invite-link';
+        copyLink.textContent = 'Copy link';
+        copyLink.addEventListener('click', () => copyToClipboard(invite.invite_link));
+        actions.appendChild(copyLink);
+
+        box.appendChild(actions);
+
+        if (invite.qr_data_url) {
+          const qr = document.createElement('img');
+          qr.className = 'admin-invite-qr';
+          qr.alt = 'Invite link QR code';
+          qr.id = 'invite-qr';
+          qr.src = invite.qr_data_url;
+          box.appendChild(qr);
+        }
+
+        createdEl.appendChild(box);
+      }
+
+      if (labelInput) labelInput.value = '';
+      if (expiresInput) expiresInput.value = '';
+
+      // Refresh the list IN PLACE: a full re-render would erase the one-time
+      // code box above it, and that code can never be fetched again.
+      try {
+        const refreshed = await api('/api/admin/invites');
+        const tbody = document.getElementById('invite-rows');
+        if (tbody) {
+          tbody.innerHTML = inviteRowsHtml(refreshed.invites || []);
+          wireRevokeButtons(tbody);
+        }
+      } catch {
+        // The invite exists either way; the list refreshes on the next visit.
+      }
+
+      showToast('Invite created — the code is shown only once');
+    } catch (e) {
+      if (!isCurrent()) return;
+      if (errorEl) errorEl.textContent = e.message;
+      button.disabled = false;
+    }
+  });
+
+  wireRevokeButtons(main);
+}
+
 registerActions({
   'admin-add-user': () => addUser(),
   'admin-add-folder': () => addFolder(),

@@ -702,3 +702,46 @@ test('first contact does NOT accept a key nobody disclosed', async () => {
     assert.equal((await trust.mayTryRetiredKey(PEER, MINE_2, CTX)).allowed, false,
         'only the keys the server actually listed may be seeded');
 });
+/* ------------------------------------------------------- first-contact count (11-pre-B2) */
+
+test('countFirstContactKeys: null, empty and unflagged pins count zero', () => {
+    assert.equal(trust.countFirstContactKeys(null), 0);
+    assert.equal(trust.countFirstContactKeys(undefined), 0);
+    assert.equal(trust.countFirstContactKeys({}), 0);
+    assert.equal(trust.countFirstContactKeys({ accepted: [] }), 0);
+    assert.equal(
+        trust.countFirstContactKeys({ accepted: [{ fingerprint: 'a' }, { fingerprint: 'b', viaFirstContact: false }] }),
+        0,
+    );
+});
+
+test('countFirstContactKeys: one and several flagged keys', () => {
+    assert.equal(
+        trust.countFirstContactKeys({ accepted: [{ fingerprint: 'a', viaFirstContact: true }] }),
+        1,
+    );
+    assert.equal(
+        trust.countFirstContactKeys({
+            accepted: [
+                { fingerprint: 'a', viaFirstContact: true },
+                { fingerprint: 'b' },
+                { fingerprint: 'c', viaFirstContact: true },
+                { fingerprint: 'd', viaFirstContact: true },
+            ],
+        }),
+        3,
+    );
+});
+
+test('countFirstContactKeys: a verified pin counts zero (the keys are already dropped)', async () => {
+    await resetPin();
+    await trust.pinOnFirstUse(PEER, THEIRS_2, CTX, [THEIRS]);
+    assert.equal(trust.countFirstContactKeys(await trust.getPeerPin(PEER, CTX)), 1);
+
+    await trust.markPeerVerified(PEER, CTX);
+    assert.equal(
+        trust.countFirstContactKeys(await trust.getPeerPin(PEER, CTX)),
+        0,
+        'after verification the read pin carries no first-contact keys, so no warning is due',
+    );
+});

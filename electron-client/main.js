@@ -31,15 +31,29 @@ const {
 } = require('./security-policy');
 const {
   createUnlockKeyHandlers,
+  clearUnlockKeysForOrigin,
 } = require('./identity-unlock-keys');
 const { buildCsp } = require('./csp');
 const { validateServerEndpoint } = require('./server-endpoint');
 const {
   partitionNameForServer,
+  createPinProbeSession,
   configureServerSession,
   getServerSession,
+  resetCertificateTrustForSession,
   clearSessionRegistry,
 } = require('./server-session.js');
+const { createPinStore } = require('./pin-store');
+const {
+  ACTION_ACCEPT,
+  ACTION_REJECT,
+  isValidSpkiPin,
+  normalizeOrigin,
+} = require('./pin-decision');
+const {
+  parseServerInput,
+  isValidInviteCode,
+} = require('./connection-string');
 
 // ---------------------------------------------------------------------------
 // Bundled mode (opt-in)
@@ -52,6 +66,20 @@ const {
 const BUNDLED_MODE = process.argv.includes('--wire-bundled-client');
 const BUNDLED_APP_URL = 'wire-bundled://app/index.html';
 const WIRE_HOST_ARG_PREFIX = '--wire-server-endpoint=';
+
+// Roadmap 10.3: an invite code that must survive the ONE restart performed
+// when a connection string also carries a new pin. It is handed to the
+// relaunched process through the inherited environment, read + deleted before
+// any window loads, never written to disk, logged, or put in a window title.
+const PENDING_INVITE_ENV = 'WIRE_PENDING_INVITE';
+
+function takePendingInviteFromEnv() {
+  const raw = process.env[PENDING_INVITE_ENV];
+  delete process.env[PENDING_INVITE_ENV];
+  return isValidInviteCode(raw) ? raw : null;
+}
+
+let pendingInviteCode = takePendingInviteFromEnv();
 
 // ---------------------------------------------------------------------------
 // E2E diagnostics
@@ -117,6 +145,253 @@ function clearConfig() {
   } catch (e) {
     // ignore
   }
+}
+
+// ---------------------------------------------------------------------------
+// Certificate pinning state (roadmap 10.2)
+//
+// Pins are SPKI SHA-256 values (`sha256/<base64>`), public data, stored per
+// normalized server origin in <userData>/pins.json. They are enforced ONLY in
+// bundled mode, and only on each bundled per-server session; the default
+// session (server-loaded mode, and the pre-connection connect screen) never
+// gets a certificate verify proc.
+// ---------------------------------------------------------------------------
+
+const PINS_PATH = path.join(app.getPath('userData'), 'pins.json');
+const PIN_STORE = createPinStore({ filePath: PINS_PATH });
+
+// A saved/changed fingerprint is applied by restarting the process once: the
+// session partition is stable per server (storage must never move), and
+// Chromium caches certificate-verification results per session with no API to
+// clear them, so only a fresh process guarantees the cache is gone. Delay long
+// enough for the renderer to paint its "Wire will restart" notice.
+const PIN_RELAUNCH_DELAY_MS = (() => {
+  const raw = Number(process.env.WIRE_PIN_RELAUNCH_DELAY_MS);
+  return Number.isFinite(raw) && raw >= 0 ? raw : 1200;
+})();
+
+// Preserve this process's exact command line (app entry + switches such as
+// --wire-bundled-client and --user-data-dir) across the one-time restart that
+// applies a fingerprint change.
+const RELAUNCH_ARGS = process.argv.slice(1);
+
+/**
+ * Roadmap 10.3: relaunch the SAME binary that is running.
+ *
+ * In an AppImage, process.execPath points at Electron's inner binary inside the
+ * read-only mount, which is gone once we exit; `app.relaunch({ args })` then
+ * never comes back. appimage runtime exports the outer .AppImage path as
+ * $APPIMAGE, so a PACKAGED app relaunches through that when it is set.
+ *
+ * Roadmap 10.5: the $APPIMAGE override applies only when packaged. An
+ * unpackaged dev run (`electron .`) that happens to inherit APPIMAGE from a
+ * parent AppImage session must relaunch its own Electron binary, never the
+ * parent's AppImage. `isPackaged` is injectable for unit tests.
+ * Tested in electron-client/tests/connection-string-client.test.mjs.
+ */
+function relaunchOptions(isPackaged = app.isPackaged) {
+  const options = { args: RELAUNCH_ARGS };
+  if (isPackaged && process.env.APPIMAGE) options.execPath = process.env.APPIMAGE;
+  return options;
+}
+
+/**
+ * Command line for a plain menu/relaunch-banner restart. Unlike the pin flow
+ * this does not need to preserve a pending invite (there is none).
+ */
+function plainRelaunchOptions(isPackaged = app.isPackaged) {
+  return relaunchOptions(isPackaged);
+}
+
+// Last certificate verification seen per origin during the current process
+// run: the presented pin is what lets the UI explain a refusal and lets the
+// user paste the new pin. Never used to accept anything by itself.
+const lastVerificationByOrigin = new Map();
+
+// Electron reports Chromium's verification result as a net error string
+// ("net::OK" when the default verification system trusts the certificate).
+// Older/certain builds have been observed to pass "OK"; both mean the public
+// CA chain validated, which is exactly what PIN_NOT_NEEDED keys off.
+function verificationSucceeded(value) {
+  return value === 'net::OK' || value === 'OK' || value === 0;
+}
+
+function recordCertificateVerification(info) {
+  try {
+    lastVerificationByOrigin.set(info.serverOrigin, {
+      hostname: info.hostname,
+      presentedPin: info.presentedPin || '',
+      pinnedPin: info.pinnedPin || null,
+      decision: info.decision,
+      verificationResult: info.verificationResult,
+      errorCode: info.errorCode,
+    });
+    e2eLog(
+      'pin-decision origin=' + describeOrigin(info.serverOrigin) +
+        ' host=' + (info.hostname || '') +
+        ' action=' + (info.decision && info.decision.action) +
+        ' reason=' + (info.decision && info.decision.reason) +
+        ' chromium=' + (info.verificationResult || '')
+    );
+  } catch (e) {
+    // Observability must never change the security decision.
+  }
+}
+
+function pinningOptions() {
+  return { pinStore: PIN_STORE, onVerification: recordCertificateVerification };
+}
+
+/**
+ * The session bundled-mode probes and windows use for one server origin.
+ *
+ * The partition is ALWAYS the stable per-origin partition, never derived from
+ * the pin: a pin change must not move the origin's localStorage/IndexedDB.
+ */
+function bundledSessionFor(serverOrigin) {
+  const partition = partitionNameForServer(serverOrigin);
+  const ses = getServerSession(serverOrigin, true);
+  configureServerSession(ses, serverOrigin, app.isPackaged, {
+    ...pinningOptions(),
+    partition,
+  });
+  return ses;
+}
+
+/** The partition the bundled app window for this origin must use (stable). */
+function bundledPartitionFor(serverOrigin) {
+  return partitionNameForServer(serverOrigin);
+}
+
+/** The session a probe for `serverOrigin` must run on (null = default). */
+function probeSessionFor(serverOrigin) {
+  return BUNDLED_MODE ? bundledSessionFor(serverOrigin) : null;
+}
+
+let pinRelaunchScheduled = false;
+
+/**
+ * Restart the app once so a saved/removed fingerprint takes effect.
+ *
+ * Chromium caches certificate-verification decisions in the network service
+ * for the lifetime of the session/session process and Electron has no API to
+ * clear that cache. Restarting is the only way to guarantee that neither an
+ * old accepted key nor a cached rejection can influence the next connection,
+ * while the STABLE partition keeps every byte of origin storage intact.
+ *
+ * The relaunch keeps the current command line (app entry + switches such as
+ * --wire-bundled-client and --user-data-dir) via app.relaunch()'s default.
+ */
+function scheduleRelaunchToApplyPin(message) {
+  if (!pinRelaunchScheduled) {
+    pinRelaunchScheduled = true;
+    setTimeout(() => {
+      try {
+        app.relaunch(relaunchOptions());
+      } catch {
+        // If relaunch fails the user can simply start the app again; the pin
+        // is already safely persisted.
+      }
+      app.exit(0);
+    }, PIN_RELAUNCH_DELAY_MS);
+  }
+  return { restarting: true, message };
+}
+
+function clearVerificationRecord(origin) {
+  lastVerificationByOrigin.delete(origin);
+}
+
+// net::ERR_CERT_* live in the -200..-299 range; Electron also reports string
+// codes like "net::ERR_CERT_AUTHORITY_INVALID". Both shapes are recognized.
+const CERT_ERROR_MESSAGE_RE = /CERT|SSL|certificate/i;
+
+function isCertificateClassError(err) {
+  if (!err) return false;
+  const raw = String(err.netError || err.code || '') + ' ' + String(err.message || '');
+  if (CERT_ERROR_MESSAGE_RE.test(raw)) return true;
+  return typeof err.netErrorCode === 'number' && err.netErrorCode <= -200 && err.netErrorCode >= -299;
+}
+
+/**
+ * Map a failed connect probe to the user-facing state, using the last
+ * certificate verification seen on that origin. Certificate refusals are
+ * always a hard stop in bundled mode (there is no "accept anyway" path);
+ * network failures keep the old generic message.
+ */
+function classifyConnectFailure(origin, err) {
+  const observed = lastVerificationByOrigin.get(origin) || null;
+  const stored = PIN_STORE.get(origin);
+  const storedPin = stored ? stored.spki : null;
+  const presentedPin = observed && observed.presentedPin ? observed.presentedPin : null;
+  const certClass = isCertificateClassError(err);
+  const netError = err ? String((err.netError || err.code || '') + '') : '';
+
+  if (observed && observed.decision && observed.decision.action === ACTION_REJECT) {
+    return {
+      certificate: true,
+      code: 'PIN_MISMATCH',
+      netError,
+      error:
+        'Server identity changed — do not enter your password. The server presented ' +
+        'a different key than the fingerprint saved for it. Ask your administrator ' +
+        'for the new server fingerprint and paste it in the fingerprint field.',
+      storedPin,
+      presentedPin,
+    };
+  }
+
+  if (certClass) {
+    if (!BUNDLED_MODE) {
+      // Server-loaded mode: no pinning at all, stored pins are ignored. This
+      // is the strict, normal-CA-validation behaviour the default client had
+      // before pinning existed.
+      return {
+        certificate: true,
+        code: 'CERT_UNTRUSTED',
+        netError,
+        error:
+          'The server\u2019s certificate could not be verified. Self-signed servers are ' +
+          'only supported by the bundled desktop client with a pinned fingerprint; the ' +
+          'standard client requires a certificate from a public CA.',
+        storedPin: null,
+        presentedPin: null,
+      };
+    }
+    if (!storedPin) {
+      return {
+        certificate: true,
+        code: 'CERT_UNTRUSTED_NO_PIN',
+        netError,
+        error:
+          'This server\u2019s certificate is not trusted. Ask your administrator for ' +
+          'the server fingerprint (SPKI pin) and paste it in the fingerprint field to connect.',
+        storedPin: null,
+        presentedPin,
+      };
+    }
+    return {
+      certificate: true,
+      code: 'CERT_UNTRUSTED',
+      netError,
+      error:
+        'The server\u2019s certificate could not be verified. Check the server address ' +
+        'and the pinned fingerprint with your administrator.',
+      storedPin,
+      presentedPin,
+    };
+  }
+
+  return {
+    certificate: false,
+    code: 'UNREACHABLE',
+    netError,
+    error: err && err.message
+      ? err.message
+      : 'Could not reach that server. Check the address and your network connection.',
+    storedPin,
+    presentedPin,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -204,12 +479,19 @@ function openExternalSafely(rawUrl) {
  * Confirms there is a live HTTP server at `serverUrl`. Resolves on any
  * HTTP response (even 401/403/404 — that still proves a server is
  * there); rejects on network failure or timeout.
+ *
+ * In bundled mode the probe runs on the SAME per-server session the window
+ * will use, so it goes through the same certificate-pinning verify proc.
+ * `opts.session` is that session; omitted (server-loaded mode) keeps the
+ * default session exactly as before.
  */
-function testServerReachable(serverUrl, timeoutMs = 7000) {
+function testServerReachable(serverUrl, timeoutMs = 7000, opts = {}) {
   return new Promise((resolve, reject) => {
     let settled = false;
 
-    const request = net.request(buildRequestOptions(serverUrl, '/'));
+    const requestOptions = buildRequestOptions(serverUrl, '/');
+    if (opts.session) requestOptions.session = opts.session;
+    const request = net.request(requestOptions);
 
     const timer = setTimeout(() => {
       if (settled) return;
@@ -254,7 +536,14 @@ function testServerReachable(serverUrl, timeoutMs = 7000) {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      reject(new Error('Could not reach that server. Check the address and your network connection.'));
+      const failure = new Error(
+        'Could not reach that server. Check the address and your network connection.'
+      );
+      // Keep the low-level reason available so the caller can classify a
+      // certificate failure (never shown raw to the user).
+      failure.netError = err && (err.code || err.message) ? String(err.code || err.message) : '';
+      failure.netErrorCode = err && typeof err.errno === 'number' ? err.errno : undefined;
+      reject(failure);
     });
 
     request.end();
@@ -267,11 +556,13 @@ function testServerReachable(serverUrl, timeoutMs = 7000) {
  * This is intentionally non-fatal: a failed version check must never
  * prevent the app from connecting to the server.
  */
-function checkServerVersion(serverUrl) {
+function checkServerVersion(serverUrl, opts = {}) {
   return new Promise((resolve) => {
     let settled = false;
 
-    const request = net.request(buildRequestOptions(serverUrl, '/api/version'));
+    const versionRequestOptions = buildRequestOptions(serverUrl, '/api/version');
+    if (opts.session) versionRequestOptions.session = opts.session;
+    const request = net.request(versionRequestOptions);
 
     const finish = (result) => {
       if (settled) return;
@@ -337,8 +628,15 @@ function checkServerVersion(serverUrl) {
       });
     });
 
-    request.on('error', () => {
+    request.on('error', (err) => {
       clearTimeout(timer);
+      if (typeof opts.onError === 'function') {
+        try {
+          opts.onError(err);
+        } catch {
+          // classification only; never affects the (non-fatal) version check
+        }
+      }
       finish(null);
     });
 
@@ -398,6 +696,15 @@ function createMainWindow({ additionalArguments, autoConnect = true, partition }
     // Bundled mode: the endpoint reaches the preload through argv, set by
     // main when the window is created (never from the page/URL/storage).
     webPreferences.additionalArguments = additionalArguments;
+  }
+  if (e2eLoggingEnabled()) {
+    // E2E-only: lets preload expose the network diagnostic bridge used by the
+    // live certificate-pinning suite (see e2e:probe-url in main.js). Never set
+    // in a packaged build.
+    webPreferences.additionalArguments = [
+      ...(webPreferences.additionalArguments || []),
+      '--wire-e2e',
+    ];
   }
   if (partition) {
     webPreferences.partition = partition;
@@ -460,6 +767,22 @@ function createMainWindow({ additionalArguments, autoConnect = true, partition }
     if (errorCode === -3) return; // ERR_ABORTED — usually just a cancelled/redirected nav, ignore
     if (validatedURL.startsWith('file://')) return; // failure loading the connect screen itself
 
+    // Certificate-class failures (net::ERR_CERT_* are -200..-299) in the
+    // default (server-loaded) mode are a hard stop: there is no pin there and
+    // no "continue anyway" path. Say plainly that self-signed servers need the
+    // bundled client plus a pinned fingerprint.
+    if (errorCode <= -200 && errorCode >= -299) {
+      showConnectScreen({
+        autoAttempt: false,
+        errorMessage:
+          'The server\u2019s certificate could not be verified. Self-signed servers are ' +
+          'only supported by the bundled desktop client with a pinned fingerprint; the ' +
+          'standard client requires a certificate from a public CA.',
+        code: 'CERT_UNTRUSTED',
+      });
+      return;
+    }
+
     showConnectScreen({
       autoAttempt: false,
       errorMessage: 'Lost connection to the server. Please check the address and try again.',
@@ -506,17 +829,22 @@ const CONNECT_SCREEN_PATHNAME = connectScreenPathname(
   path.join(__dirname, 'renderer', 'connect.html')
 );
 
-function showConnectScreen({ autoAttempt, errorMessage } = {}) {
+function showConnectScreen({ autoAttempt, errorMessage, code, storedPin, presentedPin } = {}) {
   const query = {};
   if (autoAttempt) query.auto = '1';
   if (errorMessage) query.error = errorMessage;
+  if (code) query.code = code;
+  if (storedPin) query.storedPin = storedPin;
+  if (presentedPin) query.presentedPin = presentedPin;
 
   mainWindow.loadFile(path.join(__dirname, 'renderer', 'connect.html'), { query });
 }
 
-async function loadRemoteServer(serverUrl) {
+async function loadRemoteServer(serverUrl, invite) {
+  // currentServerOrigin must never carry the invite fragment: it is the origin
+  // other IPC trust checks compare against.
   currentServerOrigin = serverUrl;
-  mainWindow.loadURL(serverUrl);
+  mainWindow.loadURL(invite ? `${serverUrl}/#invite=${invite}` : serverUrl);
 
   const serverVersion = await checkServerVersion(serverUrl);
   if (!serverVersion) return;
@@ -565,8 +893,11 @@ function bundledAppOrigin() {
 async function startBundledWindow(endpoint) {
   currentServerOrigin = endpoint;
 
-  // Create the partition for this server.
-  const partition = partitionNameForServer(endpoint);
+  // The partition is STABLE per server origin, never derived from the pin:
+  // saving a new fingerprint must not move or abandon the origin's storage
+  // (peer-trust pins, KDF parameters, sender keys, tokens). Cache flushing
+  // after a pin change is done by restarting the process once.
+  const partition = bundledPartitionFor(endpoint);
   const ses = session.fromPartition(partition);
 
   if (mainWindow && !mainWindow.isDestroyed()) {
@@ -574,24 +905,60 @@ async function startBundledWindow(endpoint) {
   }
   mainWindow = null;
 
+  // Configure the session (protocol handler, CSP, permissions, and the
+  // certificate pin verify proc) BEFORE the window loads anything, so no
+  // server request can ever bypass the pin decision.
+  try {
+    configureServerSession(ses, endpoint, app.isPackaged, {
+      ...pinningOptions(),
+      partition,
+    });
+  } catch (err) {
+    createMainWindow({ autoConnect: false });
+    showBundledError('Could not configure server session: ' + err.message);
+    return;
+  }
+
   createMainWindow({
     additionalArguments: [WIRE_HOST_ARG_PREFIX + endpoint],
     autoConnect: false,
     partition,
   });
 
-  // Configure the session for this server (protocol handler, CSP, permissions).
-  try {
-    configureServerSession(ses, endpoint, app.isPackaged);
-  } catch (err) {
-    showBundledError('Could not configure server session: ' + err.message);
-    return;
+  // Roadmap 10.3: an invite typed/pasted as part of a connection string is
+  // loaded ONCE through the web app's existing fragment mechanism
+  // (public/js/core/auth.js readAndStripInviteFragment), which strips it from
+  // the URL immediately. Never logged, never persisted, never kept after use.
+  const initialUrl = pendingInviteCode
+    ? BUNDLED_APP_URL + '#invite=' + pendingInviteCode
+    : BUNDLED_APP_URL;
+  pendingInviteCode = null;
+  mainWindow.loadURL(initialUrl);
+
+  // Non-fatal version notice, same as server-loaded mode. The probe runs on
+  // the server's own session (and therefore through the pin verify proc); a
+  // certificate-class failure is different: the bundled app can never talk to
+  // that server, so surface the blocking connect screen instead of a broken
+  // app shell.
+  clearVerificationRecord(endpoint);
+  let versionProbeError = null;
+  const serverVersion = await checkServerVersion(endpoint, {
+    session: ses,
+    onError: (err) => { versionProbeError = err; },
+  });
+  if (!serverVersion && versionProbeError) {
+    const failure = classifyConnectFailure(endpoint, versionProbeError);
+    if (failure.certificate) {
+      showConnectScreen({
+        autoAttempt: false,
+        errorMessage: failure.error,
+        code: failure.code,
+        storedPin: failure.storedPin,
+        presentedPin: failure.presentedPin,
+      });
+      return;
+    }
   }
-
-  mainWindow.loadURL(BUNDLED_APP_URL);
-
-  // Non-fatal version notice, same as server-loaded mode.
-  const serverVersion = await checkServerVersion(endpoint);
   if (!serverVersion) return;
   const clientVersion = app.getVersion();
   if (isNewerVersion(serverVersion, clientVersion) && mainWindow && !mainWindow.isDestroyed()) {
@@ -758,7 +1125,7 @@ ipcMain.handle('app:relaunch', (event) => {
   if (!senderIsTrusted(event, [currentServerOrigin].filter(Boolean), CONNECT_SCREEN_PATHNAME, bundledAppOrigin())) {
     return false;
   }
-  app.relaunch();
+  app.relaunch(plainRelaunchOptions());
   app.exit(0);
 });
 
@@ -874,40 +1241,479 @@ ipcMain.handle('server:get-saved', (event) => {
   return serverUrl;
 });
 
-ipcMain.handle('server:forget', (event) => {
+// Which client mode is running, so the connect screen can hide the fingerprint
+// field (and explain why) in server-loaded mode, where pinning does not exist.
+ipcMain.handle('server:client-mode', (event) => {
+  if (!senderIsTrusted(event, [], CONNECT_SCREEN_PATHNAME, bundledAppOrigin())) {
+    return null;
+  }
+  return { bundled: BUNDLED_MODE, pinningSupported: BUNDLED_MODE };
+});
+
+ipcMain.handle('server:forget', async (event) => {
   if (!senderIsTrusted(event, [], CONNECT_SCREEN_PATHNAME, bundledAppOrigin())) {
     return false;
   }
+  const { serverUrl } = loadConfig();
+  const origins = [...new Set([serverUrl, currentServerOrigin].filter(Boolean))];
   clearConfig();
-  return true;
+  // Forgetting a server also forgets its pin: the next connection to it must
+  // be verified from scratch (normal CA validation, or a freshly pasted pin).
+  // The origin's storage is deliberately NOT wiped: the partition is stable
+  // and only becomes reachable again by connecting to the same origin, so it
+  // is not orphaned; see docs/TLS_PINNING_DESIGN.md "Data on forget".
+  for (const origin of origins) {
+    try {
+      clearVerificationRecord(origin);
+      PIN_STORE.remove(origin);
+      if (BUNDLED_MODE) await resetCertificateTrustForSession(origin);
+    } catch (e) {
+      // forgetting must still succeed if the pin file cannot be written
+    }
+  }
+  if (!BUNDLED_MODE) return { forgotten: true, restarting: false };
+  // A cached accepted/rejected certificate decision must not outlive the
+  // removed pin either: restart once (storage stays in place).
+  return {
+    forgotten: true,
+    ...scheduleRelaunchToApplyPin(
+      'Server forgotten. Wire will restart once to apply the change.'
+    ),
+  };
 });
 
-ipcMain.handle('server:connect', async (event, rawAddress) => {
+ipcMain.handle('server:erase-local-data', async (event, typedHost) => {
   if (!senderIsTrusted(event, [], CONNECT_SCREEN_PATHNAME, bundledAppOrigin())) {
     return { success: false, error: 'Origin mismatch' };
   }
-  let normalized;
+
+  const { serverUrl } = loadConfig();
+  const origins = [...new Set([serverUrl, currentServerOrigin].filter(Boolean))];
+  if (origins.length === 0) {
+    return { success: false, error: 'No saved server to erase data for.' };
+  }
+
+  // Typed confirmation: the user must type the server's host (not just click
+  // through a dialog), because this is unrecoverable.
+  const expectedHosts = new Set();
+  const hostLabels = new Set();
+  for (const origin of origins) {
+    try {
+      const u = new URL(origin);
+      const bare = u.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+      // Accept the hostname, the host:port form and (for IPv6) the bare
+      // address without brackets.
+      expectedHosts.add(u.hostname.toLowerCase());
+      expectedHosts.add(u.host.toLowerCase());
+      expectedHosts.add(bare);
+      hostLabels.add(bare);
+    } catch {
+      // ignore malformed persisted value; it cannot match user input
+    }
+  }
+  const typed = String(typedHost == null ? '' : typedHost).trim().toLowerCase();
+  if (!typed || !expectedHosts.has(typed)) {
+    return {
+      success: false,
+      code: 'CONFIRMATION_MISMATCH',
+      error: `Type the server host to confirm: ${[...hostLabels].join(' or ')}`,
+    };
+  }
+
+  const erased = [];
+  let removedPins = 0;
+  let removedUnlockKeys = 0;
+
+  for (const origin of origins) {
+    try {
+      clearVerificationRecord(origin);
+      if (PIN_STORE.remove(origin)) removedPins += 1;
+
+      // The stable per-server partition is where device keys, trust pins,
+      // group keys, tokens and any local message history live. Clearing it is
+      // what makes this an ERASE; "forget" above deliberately keeps it.
+      const ses = session.fromPartition(partitionNameForServer(origin));
+      // clearStorageData() covers localStorage, IndexedDB, cookies, cache
+      // storage and service workers; clearCache() also drops the HTTP cache.
+      if (typeof ses.clearStorageData === 'function') await ses.clearStorageData();
+      if (typeof ses.clearCache === 'function') await ses.clearCache();
+      if (typeof ses.closeAllConnections === 'function') await ses.closeAllConnections();
+      erased.push(origin);
+    } catch (err) {
+      return {
+        success: false,
+        code: 'ERASE_FAILED',
+        error: `Could not erase data for ${origin}: ${err.message}`,
+        erased,
+      };
+    }
+  }
+
+  // Drop this origin's cached E2EE unlock keys (safeStorage ciphertext keyed
+  // `<origin>::<userId>`). Other origins' entries are left byte-for-byte
+  // intact; a missing store simply means there was nothing to delete.
   try {
-    normalized = normalizeServerAddress(rawAddress);
+    const keyStore = loadUnlockKeyStore();
+    for (const origin of erased) {
+      removedUnlockKeys += clearUnlockKeysForOrigin(keyStore, origin);
+    }
+    if (removedUnlockKeys > 0) saveUnlockKeyStore(keyStore);
+  } catch (err) {
+    return {
+      success: false,
+      code: 'ERASE_FAILED',
+      error: `Could not erase remembered unlock keys: ${err.message}`,
+      erased,
+    };
+  }
+
+  clearConfig();
+  delete process.env[PENDING_INVITE_ENV];
+  pendingInviteCode = null;
+
+  const restart = scheduleRelaunchToApplyPin(
+    'Local data erased. Wire will restart once. This cannot be undone.'
+  );
+  return {
+    success: true,
+    erased: true,
+    origins: erased,
+    removed_pins: removedPins,
+    removed_unlock_keys: removedUnlockKeys,
+    // Wording the UI can show BEFORE the user confirms; also returned so tests
+    // can prove the erase is not just a pin/config removal.
+    data_destroyed: [
+      'device identity keys',
+      'saved server trust fingerprints (pins)',
+      'group encryption keys',
+      'session tokens and server config',
+      'local message history and cached media for this server',
+      'remembered unlock keys for this server',
+    ],
+    ...restart,
+  };
+});
+
+// The connect screen's preload is sandboxed (webPreferences.sandbox = true), so
+// it cannot `require` the shared connection-string module. Parsing/formatting
+// stay in ONE implementation on the main side and are exposed synchronously
+// (tiny, local, no I/O) so the renderer's summary/TOFU rendering stays sync.
+ipcMain.on('connection:parse', (event, rawInput) => {
+  if (!senderIsTrusted(event, [], CONNECT_SCREEN_PATHNAME, bundledAppOrigin())) {
+    event.returnValue = { ok: false, code: 'ORIGIN_MISMATCH', message: 'Origin mismatch' };
+    return;
+  }
+  try {
+    event.returnValue = {
+      ok: true,
+      value: parseServerInput(String(rawInput == null ? '' : rawInput), { isPackaged: app.isPackaged }),
+    };
+  } catch (err) {
+    event.returnValue = { ok: false, code: err.code || 'INVALID_INPUT', message: err.message };
+  }
+});
+
+ipcMain.on('connection:format-fingerprint', (event, pin) => {
+  if (!senderIsTrusted(event, [], CONNECT_SCREEN_PATHNAME, bundledAppOrigin())) {
+    event.returnValue = null;
+    return;
+  }
+  try {
+    event.returnValue = require('./connection-string').formatReadableSpkiPin(pin).lines;
+  } catch {
+    event.returnValue = null;
+  }
+});
+
+ipcMain.handle('server:connect', async (event, rawInput, legacyPin) => {
+  if (!senderIsTrusted(event, [], CONNECT_SCREEN_PATHNAME, bundledAppOrigin())) {
+    return { success: false, error: 'Origin mismatch' };
+  }
+
+  // Roadmap 10.3: ONE input accepts either a plain server address or a full
+  // connection string (address + pin + optional invite). Parsing is strict and
+  // shared with utils/connectionString.js (tests/connection-string-crosscheck).
+  let parsed;
+  try {
+    parsed = parseServerInput(String(rawInput == null ? '' : rawInput), {
+      isPackaged: app.isPackaged,
+    });
+  } catch (err) {
+    return { success: false, code: err.code || 'INVALID_INPUT', error: err.message };
+  }
+
+  const normalized = parsed.origin;
+  let suppliedPin = parsed.pin;
+  const invite = parsed.invite;
+
+  // Backwards-compatible second argument (the old separate fingerprint field,
+  // still used by a couple of e2e helpers): treated exactly like a pin read
+  // from a connection string.
+  if (legacyPin !== undefined && legacyPin !== null && String(legacyPin).trim() !== '') {
+    const candidate = String(legacyPin).trim();
+    if (suppliedPin && suppliedPin !== candidate) {
+      return {
+        success: false,
+        code: 'PIN_CONFLICT',
+        error: 'Please provide the server fingerprint only once.',
+      };
+    }
+    suppliedPin = candidate;
+  }
+
+  // Optional SPKI pin (from the connection string). Validated before any
+  // network I/O.
+  if (suppliedPin) {
+    if (!BUNDLED_MODE) {
+      return {
+        success: false,
+        code: 'PIN_UNSUPPORTED',
+        error:
+          'Server fingerprint pinning is only available in the bundled desktop ' +
+          'client. This client requires a certificate from a public CA.',
+      };
+    }
+    if (!isValidSpkiPin(suppliedPin)) {
+      return {
+        success: false,
+        code: 'PIN_INVALID',
+        error:
+          'The server fingerprint must look like sha256/<44 base64 characters> ' +
+          '(exactly what `npm run admin -- tls fingerprint` prints).',
+      };
+    }
+    if (!normalized.startsWith('https://')) {
+      return {
+        success: false,
+        code: 'PIN_REQUIRES_HTTPS',
+        error: 'Server fingerprints are only supported for https:// servers.',
+      };
+    }
+  }
+
+  let origin;
+  try {
+    origin = normalizeOrigin(normalized);
   } catch (err) {
     return { success: false, error: err.message };
   }
 
+  // A pasted fingerprint is only a CANDIDATE. It is checked on a throwaway,
+  // non-persistent session (createPinProbeSession), never on the server's real
+  // session: a wrong candidate must leave the stored pin, the real session's
+  // verification cache and the origin's storage completely untouched.
+  const storedBefore = PIN_STORE.has(origin) ? PIN_STORE.get(origin).spki : null;
+  const pinChanged = !!suppliedPin && suppliedPin !== storedBefore;
+
+  clearVerificationRecord(origin);
+  let probe = null;
+  let probeSession = null;
   try {
-    await testServerReachable(normalized);
-  } catch (err) {
-    return { success: false, error: err.message };
+    if (suppliedPin) {
+      probe = createPinProbeSession(origin, suppliedPin, {
+        onVerification: recordCertificateVerification,
+      });
+      probeSession = probe.session;
+    } else {
+      // No candidate: probe on the real session, which enforces the saved pin
+      // (or Chromium's normal verification when nothing is pinned).
+      probeSession = probeSessionFor(origin);
+    }
+
+    let failure = null;
+    try {
+      await testServerReachable(
+        normalized,
+        undefined,
+        probeSession ? { session: probeSession } : {}
+      );
+    } catch (err) {
+      failure = classifyConnectFailure(origin, err);
+    }
+    const observed = lastVerificationByOrigin.get(origin) || null;
+
+    if (suppliedPin) {
+      if (!observed || !observed.presentedPin) {
+        if (failure && failure.code === 'UNREACHABLE') {
+          return { success: false, ...failure };
+        }
+        return {
+          success: false,
+          code: 'PIN_VERIFICATION_UNAVAILABLE',
+          error:
+            'The server fingerprint could not be checked for this server. ' +
+            'Use an https:// address and try again.',
+          storedPin: storedBefore,
+          presentedPin: null,
+        };
+      }
+      // Roadmap 10.3: never pin a certificate that Chromium already trusts
+      // through the public CA chain. Renewing such a certificate changes its
+      // key; a saved pin would then lock this user out of their own server.
+      if (pinChanged && verificationSucceeded(observed.verificationResult)) {
+        return {
+          success: false,
+          code: 'PIN_NOT_NEEDED',
+          error:
+            'This server\u2019s certificate is already trusted by a public CA, so a ' +
+            'fingerprint is not needed. Saving one would lock you out if the server ' +
+            'operator renews the certificate with a new key. Connect without the ' +
+            'fingerprint (or ask the administrator for a plain server address).',
+          storedPin: storedBefore,
+          presentedPin: observed.presentedPin,
+        };
+      }
+      // The pasted pin must be exactly the key the server presented, and the
+      // candidate probe must actually have accepted it. A typo never becomes
+      // a saved pin.
+      if (observed.presentedPin !== suppliedPin) {
+        return {
+          success: false,
+          code: 'PIN_MISMATCH',
+          error:
+            'The fingerprint in this connection string does not match the key ' +
+            'this server presented. Ask your administrator for the current ' +
+            'connection string and try again.',
+          storedPin: storedBefore,
+          presentedPin: observed.presentedPin,
+        };
+      }
+      if (!observed.decision || observed.decision.action !== ACTION_ACCEPT) {
+        return {
+          success: false,
+          code: 'PIN_MISMATCH',
+          error:
+            'The server fingerprint could not be verified. Check it with your ' +
+            'administrator and try again.',
+          storedPin: storedBefore,
+          presentedPin: observed.presentedPin,
+        };
+      }
+      if (failure) {
+        // The key matched but the probe still failed (e.g. server down).
+        return { success: false, ...failure };
+      }
+    } else if (failure) {
+      return { success: false, ...failure };
+    }
+  } finally {
+    if (probe) await probe.destroy();
+  }
+
+  if (pinChanged) {
+    try {
+      PIN_STORE.set(origin, suppliedPin);
+    } catch (err) {
+      return {
+        success: false,
+        code: 'PIN_SAVE_FAILED',
+        error: err.message || 'Could not save the server fingerprint.',
+      };
+    }
+    saveConfig(normalized);
+    // The invite must survive the one restart WITHOUT being written anywhere.
+    // app.relaunch() inherits this process's environment; the next process
+    // reads and deletes WIRE_PENDING_INVITE before any window loads.
+    if (invite) process.env[PENDING_INVITE_ENV] = invite;
+    // Do NOT load the app in this process: restart once so Chromium's cached
+    // verification decisions (old key / cached rejection) cannot survive the
+    // pin change. Storage stays in place because the partition is stable.
+    return {
+      success: true,
+      pinned: true,
+      url: normalized,
+      ...scheduleRelaunchToApplyPin(
+        'Fingerprint saved. Wire will restart once to apply it.' +
+          (invite ? ' The invite will be filled in automatically after the restart.' : '')
+      ),
+    };
   }
 
   saveConfig(normalized);
+
+  // No pin change: load the app now. An invite from the connection string is
+  // handed to the web app through the existing #invite= fragment once; the web
+  // client strips it before routing and never sends it to the server.
   if (BUNDLED_MODE) {
+    pendingInviteCode = invite || null;
     // Recreate the bundled window for the new server: new endpoint, new CSP,
     // no trace of the previous server.
     await startBundledMode({ endpoint: normalized });
   } else {
-    loadRemoteServer(normalized);
+    loadRemoteServer(normalized, invite);
   }
-  return { success: true, url: normalized };
+  return { success: true, url: normalized, pinned: false, restarting: false };
+});
+
+// ---------------------------------------------------------------------------
+// E2E-only network diagnostic (never available in a packaged build; requires
+// WIRE_E2E=1 and the --wire-e2e window argument, and only accepts calls from
+// the local connect screen). The live certificate-pinning suite uses it to
+// prove that a request on a specific server's session gets Chromium's default
+// verification when the host is not the pinned one.
+// ---------------------------------------------------------------------------
+
+ipcMain.handle('e2e:probe-url', async (event, rawUrl, rawOrigin) => {
+  if (!e2eLoggingEnabled() || !BUNDLED_MODE) return { disabled: true };
+  if (!senderIsTrusted(event, [], CONNECT_SCREEN_PATHNAME, bundledAppOrigin())) {
+    return { disabled: true };
+  }
+  let target;
+  let origin;
+  try {
+    target = new URL(String(rawUrl));
+    if (target.protocol !== 'https:' && target.protocol !== 'http:') {
+      return { error: 'invalid url' };
+    }
+    origin = normalizeOrigin(String(rawOrigin));
+  } catch {
+    return { error: 'invalid url' };
+  }
+
+  let ses;
+  try {
+    ses = bundledSessionFor(origin);
+  } catch (err) {
+    return { error: 'session unavailable' };
+  }
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      resolve(result);
+    };
+    let request;
+    try {
+      const options = buildRequestOptions(target.origin, target.pathname + target.search);
+      options.session = ses;
+      request = net.request(options);
+    } catch {
+      finish({ error: 'request failed' });
+      return;
+    }
+    const timer = setTimeout(() => {
+      try { request.abort(); } catch { /* ignore */ }
+      finish({ error: 'timeout', errorCode: 'ETIMEDOUT' });
+    }, 8000);
+    request.on('response', (response) => {
+      clearTimeout(timer);
+      response.on('data', () => {});
+      response.on('end', () => finish({ ok: true, statusCode: response.statusCode }));
+      response.on('error', () => finish({ ok: true, statusCode: response.statusCode }));
+    });
+    request.on('error', (err) => {
+      clearTimeout(timer);
+      finish({
+        ok: false,
+        errorCode: String((err && (err.code || err.message)) || 'request-failed'),
+        netErrorCode: err && typeof err.errno === 'number' ? err.errno : undefined,
+        presentedPin: (lastVerificationByOrigin.get(origin) || {}).presentedPin || null,
+      });
+    });
+    request.end();
+  });
 });
 
 // ---------------------------------------------------------------------------

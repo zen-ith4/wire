@@ -338,6 +338,13 @@ class SetupWizard {
                     `\nGenerating a self-signed certificate for ${host} ...`
                 );
 
+                // Roadmap 10.1: the private key is generated once and reused
+                // forever. Re-running setup (or renewing an expired
+                // certificate for a new IP) re-issues the certificate for the
+                // SAME key, so the SPKI pin below never changes by itself.
+                // A broken/mismatched key is a loud failure inside
+                // generateSelfSignedCert and no file is touched; the error
+                // message explains how to recover.
                 const tlsResult =
                     await configureTls({
                         mode: 'self-signed',
@@ -350,13 +357,34 @@ class SetupWizard {
                 expressHost = '127.0.0.1'; // Caddy fronts on the WireGuard IP, proxies here
 
                 console.log(
-                    '\nCertificate generated. SHA-256 fingerprint:\n'
+                    tlsResult.certReused
+                        ? '\nExisting certificate is current - reusing it untouched.'
+                        : tlsResult.keyReused
+                            ? '\nCertificate issued for the existing private key (key unchanged).'
+                            : '\nGenerated a new private key and certificate.'
                 );
 
-                console.log(`  ${tlsFingerprint}\n`);
+                if (tlsResult.warnings.length) {
+                    for (const warning of tlsResult.warnings) {
+                        console.log(`  warning: ${warning}`);
+                    }
+                }
+
+                console.log('\nTwo fingerprints - they identify different things:\n');
+
+                console.log('SPKI pin (SHA-256 of the public key). This is the server\'s');
+                console.log('stable identity: it does NOT change when the certificate is');
+                console.log('renewed. Roadmap 10.2 will pin this in the desktop app:');
+                console.log(`  ${tlsResult.spki.base64}`);
+                console.log(`  ${tlsResult.spki.hex}\n`);
+
+                console.log('Certificate SHA-256. This is what a browser certificate');
+                console.log('dialog shows and changes on every renewal, even when the');
+                console.log('key (and the SPKI pin) is unchanged:');
+                console.log(`  ${tlsResult.fingerprint}\n`);
 
                 console.log(
-                    'The fingerprint is printed for the operator\'s reference.'
+                    'The fingerprints are printed for the operator\'s reference.'
                 );
 
                 console.log(
@@ -364,7 +392,7 @@ class SetupWizard {
                 );
 
                 console.log(
-                    'app yet (see GUIDE.md).'
+                    'app yet (pin support is roadmap 10.2, see GUIDE.md).'
                 );
 
                 console.log(
@@ -505,7 +533,7 @@ class SetupWizard {
                 httpsMode === 'domain'
                     ? `domain (${domain}, Let's Encrypt via Caddy)`
                     : httpsMode === 'self-signed'
-                        ? 'self-signed (fingerprint above, via Caddy)'
+                        ? 'self-signed (SPKI pin + certificate fingerprint above, via Caddy)'
                         : 'none (plain HTTP)'
             }`
         );

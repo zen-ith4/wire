@@ -387,8 +387,8 @@ const ALLOWLIST = [
     "file": "public/js/core/auth.js",
     "fn": "renderAuthCard",
     "kind": "innerHTML",
-    "count": 1,
-    "reason": "constant: ternary branches are literal markup; dynamic fields escaped"
+    "count": 2,
+    "reason": "constant: ternary branches are literal markup (the 07.3 closed-registration card is a literal too); dynamic fields escaped"
   },
   {
     "file": "public/js/core/auth.js",
@@ -749,6 +749,34 @@ const ALLOWLIST = [
   },
   {
     "file": "public/js/settings/admin.js",
+    "fn": "renderAdminRegistration",
+    "kind": "innerHTML",
+    "count": 4,
+    "reason": "escaped: invite mode/label/creator/expiry escaped, numeric ids and counts (the in-place rows refresh reuses the escaped builder); the one-time invite code and link are NOT interpolated into HTML (rendered with textContent/createElement)"
+  },
+  {
+    "file": "public/js/settings/admin.js",
+    "fn": "revokeInviteFlow",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: re-renders the invite table body through inviteRowsHtml(), every field escaped or numeric"
+  },
+  {
+    "file": "public/js/settings/admin.js",
+    "fn": "renderAdminRegistration",
+    "kind": "src",
+    "count": 1,
+    "reason": "constant: img.src is the server-generated data:image/svg+xml QR payload from the pinned qrcode dependency (no remote URL, blackout-safe)"
+  },
+  {
+    "file": "public/js/settings/admin.js",
+    "fn": "renderConnectCard",
+    "kind": "src",
+    "count": 1,
+    "reason": "constant: img.src is the server-generated data:image/svg+xml QR payload from the pinned qrcode dependency (local data URL, no remote URL, blackout-safe)"
+  },
+  {
+    "file": "public/js/settings/admin.js",
     "fn": "renderAdminUsers",
     "kind": "innerHTML",
     "count": 2,
@@ -921,6 +949,20 @@ const ALLOWLIST = [
     "kind": "innerHTML",
     "count": 3,
     "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence)"
+  },
+  {
+    "file": "public/js/settings/settings-security.js",
+    "fn": "showRecoveryCodes",
+    "kind": "src",
+    "count": 1,
+    "reason": "blob/media URL: QR <img> src is the server-generated SVG data URL from the totp enrollment response (heuristically attributed to showRecoveryCodes, the preceding function)"
+  },
+  {
+    "file": "public/js/settings/settings-security.js",
+    "fn": "manageAction",
+    "kind": "href",
+    "count": 1,
+    "reason": "blob/media URL: recovery-codes download anchor href is a locally created object URL (heuristically attributed to manageAction, the preceding function)"
   }
 ];
 

@@ -50,6 +50,81 @@ import {
 
 let currentUser = null;
 
+/* =========================================================
+ * Registration mode + invite link (roadmap 07.3)
+ *
+ * The invite code travels in the URL FRAGMENT (`#invite=<code>`), so it
+ * never reaches the server in a request path or a Referer header. It is
+ * read and stripped here, at module load, before the router can interpret
+ * the fragment as a view name.
+ * ========================================================= */
+
+const INVITE_CODE_RE = /^[A-Za-z0-9_-]{43}$/;
+
+function readAndStripInviteFragment() {
+  try {
+    const hash = window.location.hash || '';
+    const match = /(?:^#|[#&])invite=([A-Za-z0-9_-]+)/.exec(hash);
+
+    if (!match) return '';
+
+    // Drop the fragment from the address bar (replaceState does not fire
+    // hashchange) so it is not kept in history or re-read as a route.
+    try {
+      window.history.replaceState(
+        null,
+        '',
+        window.location.pathname + window.location.search
+      );
+    } catch {
+      // Non-fatal: the code is still used below.
+    }
+
+    return INVITE_CODE_RE.test(match[1]) ? match[1] : '';
+  } catch {
+    return '';
+  }
+}
+
+const initialInviteCode = readAndStripInviteFragment();
+
+// Cleared as soon as the user leaves the register card or signs out, so a
+// stale code never re-opens the register form on its own.
+let invitePrefillPending = Boolean(initialInviteCode);
+
+/*
+ * Public auth config: registration mode and whether email is required.
+ * Cached per page load; a server without the endpoint behaves exactly as
+ * before it existed (open registration, email required).
+ */
+let authConfigCache = null;
+
+async function loadAuthConfig() {
+  if (authConfigCache) return authConfigCache;
+
+  try {
+    const cfg = await api('/api/auth/config');
+
+    authConfigCache = {
+      registration_mode: cfg?.registration_mode || 'open',
+      registration_open: cfg?.registration_open !== false,
+      invite_required: cfg?.invite_required === true,
+      email_enabled: cfg?.email_enabled !== false,
+      email_required: cfg?.email_required !== false
+    };
+  } catch {
+    authConfigCache = {
+      registration_mode: 'open',
+      registration_open: true,
+      invite_required: false,
+      email_enabled: true,
+      email_required: true
+    };
+  }
+
+  return authConfigCache;
+}
+
 /*
  * Per-server token scoping: the auth token is stored under a key that
  * includes the server endpoint, so a token minted for server A is never
@@ -167,6 +242,7 @@ export function logout() {
   setToken(null);
   currentUser = null;
   pendingVerification = null;
+  invitePrefillPending = false;
 
   /*
    * R3: lock the in-memory identity and drop every derived session key NOW,
@@ -793,6 +869,9 @@ export async function login(
     email_2fa_enabled: Boolean(
       data.email_2fa_enabled
     ),
+    totp_enabled: Boolean(
+      data.totp_enabled
+    ),
     accent_color: data.accent_color ?? null
   });
 
@@ -875,6 +954,9 @@ export async function verifyTwoFactor(
     email_2fa_enabled: Boolean(
       data.email_2fa_enabled
     ),
+    totp_enabled: Boolean(
+      data.totp_enabled
+    ),
     accent_color: data.accent_color ?? null
   });
 
@@ -890,7 +972,8 @@ export async function verifyTwoFactor(
 export async function register(
   username,
   email,
-  password
+  password,
+  options = {}
 ) {
   // Client-side policy: the server never sees the password, so it cannot
   // enforce a length. (Not checked at login: accounts created earlier may have
@@ -903,6 +986,19 @@ export async function register(
       `Password must be at least ${MIN_PASSWORD_LENGTH} characters`
     );
   }
+
+  // Roadmap 07.3: the invite code is only sent when one is held; email is
+  // omitted entirely when the account has none (email feature OFF), so the
+  // server stores NULL instead of an empty string.
+  const inviteCode =
+    typeof options.inviteCode === 'string'
+      ? options.inviteCode.trim()
+      : '';
+
+  const emailValue =
+    typeof email === 'string'
+      ? email.trim()
+      : '';
 
   // F12: a fresh salt is generated here and the KDF runs in the browser; the
   // server receives the authKey and the salt, never the password.
@@ -930,10 +1026,16 @@ export async function register(
 
         body: JSON.stringify({
           username,
-          email,
+
+          // Only present when the account has an address.
+          ...(emailValue ? { email: emailValue } : {}),
+
           auth_key: authKey,
           kdf_salt: kdfSalt,
-          kdf_iterations: KDF_ITERATIONS
+          kdf_iterations: KDF_ITERATIONS,
+
+          // Only present when the link carried one.
+          ...(inviteCode ? { invite_code: inviteCode } : {})
         })
       }
     );
@@ -987,6 +1089,9 @@ export async function register(
     ),
     email_2fa_enabled: Boolean(
       data.email_2fa_enabled
+    ),
+    totp_enabled: Boolean(
+      data.totp_enabled
     ),
     accent_color: data.accent_color ?? null
   });
@@ -1042,6 +1147,9 @@ export async function verifyEmail(
     ),
     email_2fa_enabled: Boolean(
       data.email_2fa_enabled
+    ),
+    totp_enabled: Boolean(
+      data.totp_enabled
     ),
     accent_color: data.accent_color ?? null
   });
@@ -1206,10 +1314,15 @@ function renderVerification(
       const code =
         codeInput?.value.trim() || '';
 
-      if (!/^\d{6}$/.test(code)) {
+      const isTotp = twoFactor.twoFactorMethod === 'totp';
+      const codeOk = isTotp
+        ? (/^\d{6}$/.test(code) || /^[A-Za-z2-7]{4}(-[A-Za-z2-7]{4}){3}$/.test(code))
+        : /^\d{6}$/.test(code);
+      if (!codeOk) {
         if (errorEl) {
-          errorEl.textContent =
-            'Enter the 6-digit verification code';
+          errorEl.textContent = isTotp
+            ? 'Enter the 6-digit code or a recovery code'
+            : 'Enter the 6-digit verification code';
         }
 
         codeInput?.focus();
@@ -1368,6 +1481,16 @@ function renderVerification(
       pendingVerification = null;
       renderLogin(onSuccess);
     };
+  }
+
+  const clockDiffEl = document.getElementById('two-factor-clock-diff');
+  if (clockDiffEl && twoFactor.serverRawMs) {
+    const diffSec = Math.round((Number(twoFactor.serverRawMs) - Date.now()) / 1000);
+    clockDiffEl.textContent = Math.abs(diffSec) < 2
+      ? 'Server clock matches your device clock.'
+      : diffSec > 0
+        ? `Server clock is about ${diffSec}s ahead of your device clock.`
+        : `Server clock is about ${-diffSec}s behind your device clock.`;
   }
 
   codeInput?.focus();
@@ -1600,19 +1723,24 @@ function renderTwoFactor(
   </h1>
 
   <p class="hint">
-    We sent a 6-digit verification code to
-    <strong>${escapeHtml(twoFactor.email || 'your email')}</strong>
+    ${
+      twoFactor.twoFactorMethod === 'totp'
+        ? 'Enter the 6-digit code from your authenticator app, or a recovery code.'
+        : `We sent a 6-digit verification code to
+    <strong>${escapeHtml(twoFactor.email || 'your email')}</strong>`
+    }
   </p>
+
+  <p class="hint" id="two-factor-clock-diff"></p>
 
   <form id="two-factor-form">
 
     <input
       type="text"
       id="two-factor-code"
-      inputmode="numeric"
+      inputmode="text"
       autocomplete="one-time-code"
-      maxlength="6"
-      pattern="[0-9]{6}"
+      maxlength="19"
       placeholder="Verification code"
       required
     >
@@ -1671,10 +1799,15 @@ function renderTwoFactor(
       const code =
         codeInput?.value.trim() || '';
 
-      if (!/^\d{6}$/.test(code)) {
+      const isTotp = twoFactor.twoFactorMethod === 'totp';
+      const codeOk = isTotp
+        ? (/^\d{6}$/.test(code) || /^[A-Za-z2-7]{4}(-[A-Za-z2-7]{4}){3}$/.test(code))
+        : /^\d{6}$/.test(code);
+      if (!codeOk) {
         if (errorEl) {
-          errorEl.textContent =
-            'Enter the 6-digit verification code';
+          errorEl.textContent = isTotp
+            ? 'Enter the 6-digit code or a recovery code'
+            : 'Enter the 6-digit verification code';
         }
 
         codeInput?.focus();
@@ -1702,6 +1835,13 @@ function renderTwoFactor(
             twoFactor.challengeId,
             code
           );
+
+        if (verified.recoveryCodeUsed) {
+          try {
+            const { showToast } = await import('./utils.js');
+            showToast(`Recovery code used. ${verified.recoveryCodesRemaining ?? 0} recovery codes remaining.`, 'success');
+          } catch { /* toast is cosmetic */ }
+        }
 
         if (verified.requiresPasswordChange === true) {
           renderForcedPasswordChange(
@@ -1757,6 +1897,16 @@ function renderTwoFactor(
     };
   }
 
+  const clockDiffEl = document.getElementById('two-factor-clock-diff');
+  if (clockDiffEl && twoFactor.serverRawMs) {
+    const diffSec = Math.round((Number(twoFactor.serverRawMs) - Date.now()) / 1000);
+    clockDiffEl.textContent = Math.abs(diffSec) < 2
+      ? 'Server clock matches your device clock.'
+      : diffSec > 0
+        ? `Server clock is about ${diffSec}s ahead of your device clock.`
+        : `Server clock is about ${-diffSec}s behind your device clock.`;
+  }
+
   codeInput?.focus();
 }
 
@@ -1764,7 +1914,7 @@ function renderTwoFactor(
  * Auth UI
  * ========================================================= */
 
-function renderAuthCard(
+async function renderAuthCard(
   mode,
   onSuccess
 ) {
@@ -1784,6 +1934,63 @@ function renderAuthCard(
 
   const isRegister =
     mode === 'register';
+
+  const authConfig =
+    await loadAuthConfig();
+
+  /*
+   * Roadmap 07.3: closed mode refuses registration in the API. Say so
+   * plainly here instead of showing a form the server would reject — and
+   * without hinting that invite codes exist.
+   */
+  if (
+    isRegister &&
+    !authConfig.registration_open
+  ) {
+    wrap.innerHTML = `
+<div class="card login-card">
+
+  <div class="login-mark">
+    <img
+      src="/img/logo.jpg"
+      alt="Wire"
+    />
+  </div>
+
+  <h1>Registration is closed</h1>
+
+  <p class="hint">
+    This server is not accepting new accounts.
+    Ask an admin for an account.
+  </p>
+
+  <div class="auth-switch">
+
+    <button
+      type="button"
+      id="switch-auth"
+      class="btn btn-ghost btn-sm auth-link-btn"
+    >
+      Sign in
+    </button>
+
+  </div>
+
+</div>
+`;
+
+    const closedSwitch =
+      document.getElementById(
+        'switch-auth'
+      );
+
+    if (closedSwitch) {
+      closedSwitch.onclick = () =>
+        renderLogin(onSuccess);
+    }
+
+    return;
+  }
 
   const nativeApp =
     isNativeApp();
@@ -1815,6 +2022,22 @@ function renderAuthCard(
 
   <form id="auth-form">
 
+    ${
+      isRegister && authConfig.invite_required
+        ? `
+          <input
+            type="text"
+            id="auth-invite"
+            placeholder="Invite code"
+            autocomplete="off"
+            spellcheck="false"
+            value="${escapeHtml(initialInviteCode)}"
+            required
+          >
+        `
+        : ''
+    }
+
     <input
       type="text"
       id="auth-username"
@@ -1829,10 +2052,27 @@ function renderAuthCard(
           <input
             type="email"
             id="auth-email"
-            placeholder="Email"
+            placeholder="${
+              authConfig.email_required
+                ? 'Email'
+                : 'Email (optional)'
+            }"
             autocomplete="email"
-            required
+            ${authConfig.email_required ? 'required' : ''}
           >
+
+          ${
+            authConfig.email_required
+              ? ''
+              : `
+                <p class="hint auth-email-hint">
+                  This server has email turned off, so an address is
+                  optional. Without one there is no email-based password
+                  recovery, and an admin password reset cannot restore
+                  your encrypted keys or message history.
+                </p>
+              `
+          }
         `
         : ''
     }
@@ -1911,7 +2151,8 @@ function renderAuthCard(
             Sign in
           </button>
         `
-        : `
+        : authConfig.registration_open
+        ? `
           Don't have an account?
 
           <button
@@ -1922,6 +2163,11 @@ function renderAuthCard(
           >
             Create account
           </button>
+        `
+        : `
+          <span class="hint">
+            Registration is closed on this server. Ask an admin for an account.
+          </span>
         `
     }
 
@@ -2051,6 +2297,7 @@ function renderAuthCard(
   if (switchButton) {
     switchButton.onclick = () => {
       if (isRegister) {
+        invitePrefillPending = false;
         renderLogin(onSuccess);
       } else {
         renderRegister(onSuccess);
@@ -2222,6 +2469,11 @@ function renderAuthCard(
         'auth-email'
       );
 
+    const inviteInput =
+      document.getElementById(
+        'auth-invite'
+      );
+
     const passwordInput =
       document.getElementById(
         'auth-password'
@@ -2247,6 +2499,9 @@ function renderAuthCard(
 
     const email =
       emailInput?.value || '';
+
+    const inviteCode =
+      inviteInput?.value.trim() || '';
 
     const password =
       passwordInput?.value || '';
@@ -2276,11 +2531,23 @@ function renderAuthCard(
           );
         }
 
+        // The server is the authority (403 for a bad invite); checking here
+        // only saves a round trip and gives the same plain wording.
+        if (
+          authConfig.invite_required &&
+          !INVITE_CODE_RE.test(inviteCode)
+        ) {
+          throw new Error(
+            'An invite code is required to create an account'
+          );
+        }
+
         const registerData =
           await register(
             username,
             email,
-            password
+            password,
+            { inviteCode }
           );
 
         if (
@@ -2518,6 +2785,16 @@ function renderAuthCard(
 export function renderLogin(
   onSuccess = null
 ) {
+  // A valid invite link goes straight to the prefilled register card.
+  if (invitePrefillPending) {
+    renderAuthCard(
+      'register',
+      onSuccess
+    );
+
+    return;
+  }
+
   renderAuthCard(
     'login',
     onSuccess

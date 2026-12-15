@@ -69,6 +69,11 @@ beforeEach(() => {
       <span id="dm-key-verify-who"></span>
       <div id="dm-key-verify-number"></div>
       <div id="dm-key-verify-marked"></div>
+      <div id="dm-key-verify-firstcontact-warn" hidden></div>
+      <div id="dm-key-verify-firstcontact-confirm" hidden>
+        <button type="button" data-action="mark-verified-anyway">Verify anyway</button>
+        <button type="button" data-action="mark-verified-cancel">Not yet</button>
+      </div>
       <button type="button" data-action="mark-verified">Mark as verified</button>
     </section>`;
 });
@@ -76,6 +81,10 @@ beforeEach(() => {
 const button = () => document.getElementById('dm-key-verify-open');
 const markButton = () => document.querySelector('#dm-key-verify [data-action="mark-verified"]');
 const markedText = () => document.getElementById('dm-key-verify-marked').textContent;
+const warnEl = () => document.getElementById('dm-key-verify-firstcontact-warn');
+const confirmEl = () => document.getElementById('dm-key-verify-firstcontact-confirm');
+const anywayButton = () => document.querySelector('#dm-key-verify [data-action="mark-verified-anyway"]');
+const cancelButton = () => document.querySelector('#dm-key-verify [data-action="mark-verified-cancel"]');
 
 function look() {
   const b = button();
@@ -212,4 +221,77 @@ test('the label is plain text', async () => {
   await keyTrust.resolveTrust(peerId);
   assert.equal(button().children.length, 0, 'no markup inside the button');
   assert.equal(button().textContent, 'Verified');
+});
+
+/* ------------------------------------------------- first-contact warning (11-pre-B2) */
+
+async function peerWithRetiredKeys(count) {
+  const now = await person();
+  const retired = [];
+  for (let i = 0; i < count; i++) retired.push(await person());
+  serverKeys.set(peerId, now.b64);
+  await trust.pinOnFirstUse(peerId, now.b64, CTX, retired.map((r) => r.b64));
+  return { now, retired };
+}
+
+test('verify warning: no first-contact keys, no warning, mark works in one click', async () => {
+  await knownPeer();
+  await keyTrust.renderVerifyView(peerId, 'Bob');
+
+  assert.equal(warnEl().hidden, true, 'no warning without server-listed keys');
+  assert.equal(confirmEl().hidden, true);
+
+  markButton().click();
+  await until(() => /Marked as verified/.test(markedText()), 'the mark to land');
+  assert.deepEqual(look(), VERIFIED);
+  assert.equal(warnEl().hidden, true);
+});
+
+test('verify warning: N>0 warns first, cancel leaves the pin byte-identical', async () => {
+  const { now } = await peerWithRetiredKeys(2);
+  await keyTrust.renderVerifyView(peerId, 'Bob');
+
+  assert.equal(warnEl().hidden, false, 'warning shows when first-contact keys would be dropped');
+  assert.match(warnEl().textContent, /has 2 earlier key\(s\) that only the server listed/);
+  assert.match(warnEl().textContent, /Verifying stops messages sealed to those keys from opening/);
+  assert.match(warnEl().textContent, /current key are not affected/);
+  assert.equal(confirmEl().hidden, true);
+
+  const before = JSON.parse(JSON.stringify(await trust.getPeerPin(peerId, CTX)));
+
+  markButton().click();
+  assert.equal(confirmEl().hidden, false, 'first click arms the confirmation instead of marking');
+  assert.equal(keyTrust.isPeerVerified(peerId), false);
+
+  cancelButton().click();
+  assert.equal(confirmEl().hidden, true, 'cancel disarms the confirmation');
+  assert.deepEqual(await trust.getPeerPin(peerId, CTX), before, 'pin unchanged after cancel');
+  assert.deepEqual(look(), UNVERIFIED);
+  void now;
+});
+
+test('verify warning: "Verify anyway" marks, drops the first-contact keys, current key verified', async () => {
+  const { now } = await peerWithRetiredKeys(1);
+  await keyTrust.renderVerifyView(peerId, 'Bob');
+  assert.match(warnEl().textContent, /has 1 earlier key\(s\)/);
+
+  markButton().click();
+  assert.equal(confirmEl().hidden, false);
+  anywayButton().click();
+  await until(() => /Marked as verified/.test(markedText()), 'the mark to land after confirming');
+
+  const pin = await trust.getPeerPin(peerId, CTX);
+  assert.ok(pin.verifiedAt, 'verified after explicit confirmation');
+  assert.equal(pin.accepted.some((k) => k.viaFirstContact), false, 'trust semantics unchanged: first-contact keys dropped');
+  assert.deepEqual(look(), VERIFIED);
+  void now;
+});
+
+test('verify warning: an already-verified contact shows no warning', async () => {
+  await knownPeer();
+  await trust.markPeerVerified(peerId, CTX);
+  await keyTrust.resolveTrust(peerId);
+
+  await keyTrust.renderVerifyView(peerId, 'Bob');
+  assert.equal(warnEl().hidden, true, 'nothing left to drop once verified');
 });

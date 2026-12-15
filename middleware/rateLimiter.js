@@ -616,6 +616,17 @@ const kdfParamsRateLimiter =
     message: 'Too many requests, please try again later'
   });
 
+// Public auth config (registration mode + email feature state). The auth card
+// reads it before rendering, so it is unauthenticated; it leaks nothing beyond
+// what the register endpoint already answers and is bounded like kdf-params.
+const authConfigRateLimiter =
+  createRateLimiter({
+    windowMs: 60 * 1000,
+    max: 60,
+    keyFn: req => `auth-config:${req.ip}`,
+    message: 'Too many requests, please try again later'
+  });
+
 // One bcrypt + one transaction per call; a ticket is single-use anyway.
 const migrateCredentialsRateLimiter =
   createRateLimiter({
@@ -623,6 +634,19 @@ const migrateCredentialsRateLimiter =
     max: 20,
     keyFn: req => `migrate-credentials:${req.ip}`,
     message: 'Too many requests, please try again later'
+  });
+
+// TOTP settings endpoints (enable/confirm/disable/regenerate). They sit behind
+// `authenticate` and (for enable/disable/regenerate) a password check, so this
+// is not an unauthenticated surface — it bounds per-user password/code
+// guessing and accidental hammering. Code-failure lockout is separate: it is
+// the shared account guard in services/totp.service.js.
+const totpSettingsRateLimiter =
+  createRateLimiter({
+    windowMs: 10 * 60 * 1000,
+    max: 10,
+    keyFn: req => `totp-settings:${userOrIpKey(req)}`,
+    message: 'Too many two-factor authentication attempts, please try again later'
   });
 
 // Replacing an identity key pair is rare and security-critical.
@@ -654,7 +678,9 @@ module.exports = {
   identityRotateRateLimiter,
   identityHistoryRateLimiter,
   kdfParamsRateLimiter,
+  authConfigRateLimiter,
   migrateCredentialsRateLimiter,
+  totpSettingsRateLimiter,
   loginRateLimiter,
   registerRateLimiter,
   verifyEmailRateLimiter,

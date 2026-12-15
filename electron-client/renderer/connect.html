@@ -25,27 +25,81 @@
       </div>
 
       <h1 id="connect-title">Connect to Server</h1>
-      <p class="hint" id="connect-hint">Enter your Wire server address to continue</p>
+      <p class="hint" id="connect-hint">Paste the connection string your administrator gave you, or enter a server address</p>
 
       <form id="connect-form" novalidate>
+        <!-- ONE input (roadmap 10.3): a plain address OR a full connection
+             string (address + fingerprint + optional invite). -->
         <input
           type="text"
           id="address"
           name="address"
-          placeholder="192.168.1.100:3000 or https://example.com"
+          placeholder="https://example.com — or the full connection string"
           autocomplete="off"
           autocorrect="off"
           autocapitalize="off"
           spellcheck="false"
         />
+
+        <!-- What the input parsed to. Built with textContent; the invite code
+             itself is never rendered, only a masked "attached" hint. -->
+        <div id="connection-summary" class="connection-summary" hidden>
+          <div class="pin-row">
+            <span class="pin-label">Server</span>
+            <code class="pin-value" id="summary-address"></code>
+          </div>
+          <div class="pin-row" id="summary-pin-row" hidden>
+            <span class="pin-label">Server fingerprint (from the connection string)</span>
+            <code class="pin-value" id="summary-pin"></code>
+          </div>
+          <div class="pin-row" id="summary-invite-row" hidden>
+            <span class="pin-label">Invite</span>
+            <span class="pin-instruction" id="summary-invite">invite attached (hidden) — filled in after connecting</span>
+          </div>
+        </div>
+
         <button type="submit" class="btn btn-primary" id="connect-btn">
           <span id="connect-btn-label">Connect</span>
         </button>
       </form>
 
+      <!-- Blocking / first-contact verification states. A changed identity has
+           NO accept control; first contact (TOFU) has an explicit checkbox +
+           button that re-probes the exact displayed key. Built in connect.js. -->
+      <div id="pin-block" class="pin-block" hidden></div>
+
       <div id="status-area" class="status-area"></div>
 
-      <button type="button" id="forget-btn" class="forget-link" hidden>Forget saved server</button>
+      <button type="button" id="forget-btn" class="forget-link" hidden>Forget saved server (keep local data)</button>
+      <button type="button" id="erase-btn" class="forget-link" hidden>Forget and erase local data…</button>
+
+      <!-- Separate, explicit destructive action: unrecoverable, so it is never
+           combined with the plain forget button above. -->
+      <div id="erase-panel" class="erase-panel" hidden>
+        <div class="pin-block-title">Erase local data for this server?</div>
+        <p class="pin-instruction">
+          This deletes, on THIS device only: device identity keys, saved server
+          fingerprints, group encryption keys, session tokens, local message
+          history and cached media, and remembered unlock keys for this server.
+          It cannot be undone. Your account on the server is not deleted.
+        </p>
+        <label class="pin-label" for="erase-host">Type the server host to confirm</label>
+        <input
+          type="text"
+          id="erase-host"
+          name="erase-host"
+          placeholder="e.g. chat.example.com"
+          autocomplete="off"
+          autocorrect="off"
+          autocapitalize="off"
+          spellcheck="false"
+        />
+        <div class="erase-actions">
+          <button type="button" class="btn" id="erase-cancel-btn">Cancel</button>
+          <button type="button" class="btn btn-primary" id="erase-confirm-btn">Erase local data</button>
+        </div>
+        <div class="field-error" id="erase-error"></div>
+      </div>
     </div>
   </div>
 

@@ -147,6 +147,13 @@ const ADMIN_NAV_ITEMS = [
   },
 
   {
+    view: 'admin-registration',
+    label: 'Registration',
+    icon: ICONS.userPlus,
+    group: 'People & access'
+  },
+
+  {
     view: 'admin-wireguard',
     label: 'WireGuard',
     icon: ICONS.shield,

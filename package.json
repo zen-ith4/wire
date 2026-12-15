@@ -35,6 +35,7 @@
     "mime-types": "^3.0.2",
     "multer": "^2.5.0",
     "nodemailer": "^10.0.2",
+    "qrcode": "1.5.4",
     "react": "^18.3.1",
     "selfsigned": "^5.5.0",
     "socket.io": "^4.5.4",
@@ -59,5 +60,8 @@
   },
   "allowScripts": {
     "better-sqlite3@11.10.0": true
+  },
+  "overrides": {
+    "ws": "8.23.1"
   }
 }

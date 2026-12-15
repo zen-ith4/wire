@@ -2765,3 +2765,10 @@ input.conv-search-input:focus{
   user-select:all;
 }
 .dm-key-verify-state{margin:8px 0 0;color:var(--muted);}
+.dm-key-verify-warn{
+  margin:8px 0 0;padding:8px 10px;border-radius:8px;
+  border:1px solid var(--border);color:var(--text);line-height:1.5;
+}
+.dm-key-verify-warn[hidden]{display:none;}
+.dm-key-verify-confirm{display:flex;gap:8px;margin-top:8px;}
+.dm-key-verify-confirm[hidden]{display:none;}

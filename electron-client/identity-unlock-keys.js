@@ -33,6 +33,31 @@ function unlockKeyRecordId(origin, userId) {
   return `${origin}::${userId}`;
 }
 
+/**
+ * Delete every cached unlock-key record for one server origin.
+ *
+ * Roadmap 10.3 "Forget and erase local data": records are keyed
+ * `<origin>::<userId>`; the origin may itself contain ':' (port, IPv6), so
+ * match the exact `<origin>::` prefix rather than splitting on '::'.
+ * Returns how many records were removed. Pure: the caller owns persistence.
+ *
+ * @param {Record<string,string>} store
+ * @param {string} origin
+ * @returns {number}
+ */
+function clearUnlockKeysForOrigin(store, origin) {
+  if (!store || typeof store !== 'object' || typeof origin !== 'string' || !origin) return 0;
+  const prefix = `${origin}::`;
+  let removed = 0;
+  for (const key of Object.keys(store)) {
+    if (key.startsWith(prefix)) {
+      delete store[key];
+      removed += 1;
+    }
+  }
+  return removed;
+}
+
 function createUnlockKeyHandlers({
   safeStorage,
   platform,
@@ -202,5 +227,6 @@ function createUnlockKeyHandlers({
 module.exports = {
   createUnlockKeyHandlers,
   unlockKeyRecordId,
+  clearUnlockKeysForOrigin,
   SECURE_STORAGE_UNAVAILABLE,
 };

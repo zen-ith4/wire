@@ -112,6 +112,36 @@ function getKdfFakeSaltSecret() {
 
 checkEmailVerificationSecret();
 
+// TOTP_ENC_KEY encrypts enrolled TOTP secrets at rest (AES-256-GCM,
+// services/totp.service.js). Same discipline as KDF_FAKE_SALT_SECRET plus
+// independence from EVERY other application secret: fatal in both modes
+// when missing, placeholder, example, shorter than MIN_SECRET_LENGTH (32;
+// generated values are 64 hex chars), or equal to JWT_SECRET /
+// KDF_FAKE_SALT_SECRET / EMAIL_VERIFICATION_SECRET. Losing or rotating it
+// makes every enrolled TOTP secret undecryptable (recovery codes + admin
+// reset are the way out) — there is intentionally no rotation command.
+// First-run window allowance mirrors getKdfFakeSaltSecret.
+function getTotpEncKey() {
+  const secret = process.env.TOTP_ENC_KEY;
+
+  if (isFirstRunSetupInProgress()) {
+    return secret || '';
+  }
+
+  const problem = secretProblem(secret);
+  if (problem) {
+    fatal(`TOTP_ENC_KEY is unsafe: ${problem}.`);
+  }
+
+  for (const other of ['JWT_SECRET', 'KDF_FAKE_SALT_SECRET', 'EMAIL_VERIFICATION_SECRET']) {
+    if (process.env[other] && secret === process.env[other]) {
+      fatal(`TOTP_ENC_KEY must be independent of ${other} (they must not be equal).`);
+    }
+  }
+
+  return secret;
+}
+
 // Validate that the value is a finite positive number; otherwise use the default.
 function parseMaxMB(envName, def) {
   const n = Number(process.env[envName]);
@@ -146,6 +176,8 @@ const constants = {
   JWT_SECRET: getJwtSecret(),
 
   KDF_FAKE_SALT_SECRET: getKdfFakeSaltSecret(),
+
+  TOTP_ENC_KEY: getTotpEncKey(),
 
   // ======================================================
   // WireGuard

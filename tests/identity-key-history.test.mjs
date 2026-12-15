@@ -32,6 +32,7 @@ import {
     cleanupTmp,
     ROOT,
     META,
+    Database,
 } from './credentials/_fixture.mjs';
 import { bootServer, migrateLegacyUser, wrapIdentityV2 } from './credentials/_server.mjs';
 
@@ -170,6 +171,10 @@ async function ensureServer() {
     // GROUPS_ENABLED: the group routes answer 404 without it, and one of the
     // authorization branches below is reached only by sharing a group.
     srv = await bootServer(dbPath, path.dirname(dbPath), { GROUPS_ENABLED: 'true' });
+    // Dave's fixture Email-2FA flag would (correctly, fail-closed) refuse
+    // his legacy login with email off in this harness; these tests exercise
+    // identity-key history authorization, not the 2FA gate.
+    new Database(dbPath).prepare("UPDATE users SET email_2fa_enabled = 0 WHERE username = 'dave'").run();
     return srv;
 }
 

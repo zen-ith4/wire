@@ -18,9 +18,10 @@ const OLD_EMAIL_EXAMPLE = 'z6cfcf37ecf2f3956197d01ef9cb1138f020af4b8760f959ddd31
 const GOOD_JWT = 'j'.repeat(40);
 const GOOD_EMAIL = 'e'.repeat(40);
 const GOOD_KDF = 'k'.repeat(40);
+const GOOD_TOTP_ENC = 't'.repeat(40);
 
 function load(env) {
-  const clean = { PATH: process.env.PATH || '', SystemRoot: process.env.SystemRoot || '', KDF_FAKE_SALT_SECRET: GOOD_KDF };
+  const clean = { PATH: process.env.PATH || '', SystemRoot: process.env.SystemRoot || '', KDF_FAKE_SALT_SECRET: GOOD_KDF, TOTP_ENC_KEY: GOOD_TOTP_ENC };
   return spawnSync(process.execPath, ['-e', `require(${JSON.stringify(CONSTANTS)})`], {
     env: { ...clean, ...env },
     encoding: 'utf8',

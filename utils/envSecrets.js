@@ -16,13 +16,15 @@ const path = require('path');
 
 const ENV_PATH = path.join(__dirname, '..', '.env');
 
-const SECRET_KEYS = ['JWT_SECRET', 'EMAIL_VERIFICATION_SECRET', 'KDF_FAKE_SALT_SECRET'];
+const SECRET_KEYS = ['JWT_SECRET', 'EMAIL_VERIFICATION_SECRET', 'KDF_FAKE_SALT_SECRET', 'TOTP_ENC_KEY'];
 
-// The one key with generation behaviour beyond ensureSecretEnvLines: on a
-// completed setup whose .env predates KDF_FAKE_SALT_SECRET, prepareFirstRunSecrets
+// Keys with generation behaviour beyond ensureSecretEnvLines: on a
+// completed setup whose .env predates either of these, prepareFirstRunSecrets
 // generates it once (see below) because config/constants.js now refuses to
 // start without it in every mode.
 const FAKE_SALT_SECRET_KEY = 'KDF_FAKE_SALT_SECRET';
+const TOTP_ENC_KEY = 'TOTP_ENC_KEY';
+const GENERATED_ON_COMPLETED_KEYS = [FAKE_SALT_SECRET_KEY, TOTP_ENC_KEY];
 
 const PLACEHOLDER_SECRETS = new Set(['', 'CHANGE_ME']);
 
@@ -208,6 +210,15 @@ function logFakeSaltSecretGenerated() {
   console.log('[secrets] KDF_FAKE_SALT_SECRET was missing; generated a new one. Fake salts changed once — this secret must not be rotated (see docs/FAKE_SALT_SECRET_DESIGN.md).');
 }
 
+function logTotpEncKeyGenerated() {
+  console.log('[secrets] TOTP_ENC_KEY was missing; generated a new one. TOTP enrollments encrypted under a previous value (if any) can no longer be decrypted and must be reset — this secret must not be rotated or replaced (see docs/TOTP_DESIGN.md).');
+}
+
+const GENERATED_KEY_LOGGERS = {
+  [FAKE_SALT_SECRET_KEY]: logFakeSaltSecretGenerated,
+  [TOTP_ENC_KEY]: logTotpEncKeyGenerated,
+};
+
 // Runs in server.js BEFORE config/constants.js. On a first run
 // (SETUP_COMPLETED is not "true") it makes an existing .env contain usable
 // secrets and updates process.env to the values it just wrote, so the rest of
@@ -225,10 +236,6 @@ function prepareFirstRunSecrets({ envPath = ENV_PATH, env = process.env } = {}) 
   if (env.SETUP_COMPLETED === 'true') {
     firstRunSetupInProgress = false;
 
-    if (isUsableSecret(env[FAKE_SALT_SECRET_KEY])) {
-      return { firstRun: false, changed: false, values: {} };
-    }
-
     let content = null;
     try {
       content = fs.readFileSync(envPath, 'utf8');
@@ -238,37 +245,52 @@ function prepareFirstRunSecrets({ envPath = ENV_PATH, env = process.env } = {}) 
       }
     }
 
-    const fromFile = fileUsableSecretValue(content, FAKE_SALT_SECRET_KEY);
-    if (fromFile) {
-      env[FAKE_SALT_SECRET_KEY] = fromFile;
-      return { firstRun: false, changed: false, values: { [FAKE_SALT_SECRET_KEY]: fromFile } };
+    const values = {};
+    let changed = false;
+
+    for (const key of GENERATED_ON_COMPLETED_KEYS) {
+      if (isUsableSecret(env[key])) continue;
+
+      const fromFile = fileUsableSecretValue(content, key);
+      if (fromFile) {
+        env[key] = fromFile;
+        values[key] = fromFile;
+        continue;
+      }
+
+      const value = crypto.randomBytes(32).toString('hex');
+      env[key] = value;
+      values[key] = value;
+
+      if (content !== null) {
+        const pattern = secretLinePattern(key);
+        const lines = content.split('\n');
+        const indexes = [];
+        lines.forEach((line, index) => {
+          if (line.match(pattern)) indexes.push(index);
+        });
+        if (indexes.length === 0) {
+          lines.push(`${key}=${value}`);
+        } else {
+          lines[indexes[0]] = `${key}=${value}`;
+          for (let i = indexes.length - 1; i >= 1; i--) {
+            lines.splice(indexes[i], 1);
+          }
+        }
+        content = lines.join('\n');
+        changed = true;
+      }
+
+      GENERATED_KEY_LOGGERS[key]();
     }
 
-    const value = crypto.randomBytes(32).toString('hex');
-    env[FAKE_SALT_SECRET_KEY] = value;
-
-    if (content !== null) {
-      const pattern = secretLinePattern(FAKE_SALT_SECRET_KEY);
-      const lines = content.split('\n');
-      const indexes = [];
-      lines.forEach((line, index) => {
-        if (line.match(pattern)) indexes.push(index);
-      });
-      if (indexes.length === 0) {
-        lines.push(`${FAKE_SALT_SECRET_KEY}=${value}`);
-      } else {
-        lines[indexes[0]] = `${FAKE_SALT_SECRET_KEY}=${value}`;
-        for (let i = indexes.length - 1; i >= 1; i--) {
-          lines.splice(indexes[i], 1);
-        }
-      }
+    if (changed) {
       // writeFileSync truncates the existing file in place: its mode (and
       // inode) are preserved, never widened.
-      fs.writeFileSync(envPath, lines.join('\n').trim() + '\n');
+      fs.writeFileSync(envPath, content.trim() + '\n');
     }
 
-    logFakeSaltSecretGenerated();
-    return { firstRun: false, changed: content !== null, values: { [FAKE_SALT_SECRET_KEY]: value } };
+    return { firstRun: false, changed, values };
   }
 
   firstRunSetupInProgress = true;
@@ -293,6 +315,8 @@ function prepareFirstRunSecrets({ envPath = ENV_PATH, env = process.env } = {}) 
 
   const fakeSaltWasUsable = isUsableSecret(env[FAKE_SALT_SECRET_KEY])
     || fileUsableSecretValue(content, FAKE_SALT_SECRET_KEY) !== null;
+  const totpEncWasUsable = isUsableSecret(env[TOTP_ENC_KEY])
+    || fileUsableSecretValue(content, TOTP_ENC_KEY) !== null;
 
   const { content: next, values } = ensureSecretEnvLines(content ?? '', { fallbacks });
   let changed = false;
@@ -313,6 +337,10 @@ function prepareFirstRunSecrets({ envPath = ENV_PATH, env = process.env } = {}) 
     logFakeSaltSecretGenerated();
   }
 
+  if (!totpEncWasUsable) {
+    logTotpEncKeyGenerated();
+  }
+
   return { firstRun: true, changed, values };
 }
 
@@ -329,6 +357,7 @@ function isFirstRunSetupInProgress() {
 module.exports = {
   SECRET_KEYS,
   FAKE_SALT_SECRET_KEY,
+  TOTP_ENC_KEY,
   ENV_PATH,
   MIN_SECRET_LENGTH,
   isPlaceholderSecret,

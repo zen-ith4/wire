@@ -5,6 +5,18 @@ const {
 } = require('../services/auth.service');
 
 const {
+  isEmailEnabled
+} = require('../services/email.service');
+
+const {
+  getRegistrationMode
+} = require('../services/serverSettings.service');
+
+const {
+  INVITE_NOT_VALID
+} = require('../services/invite.service');
+
+const {
   verifyEmailCode,
   createAndSendVerificationCode
 } = require('../services/emailVerification.service');
@@ -12,6 +24,11 @@ const {
 const {
   verifyTwoFactorCode
 } = require('../services/email2fa.service');
+
+const {
+  verifyTotpLogin,
+  isTotpChallengeToken
+} = require('../services/totp.service');
 
 const {
   getDb
@@ -24,10 +41,6 @@ const {
 const {
   clearLoginAttempts
 } = require('../middleware/rateLimiter');
-
-const {
-  isEmailEnabled
-} = require('../services/email.service');
 
 const {
   issueTicket,
@@ -86,6 +99,27 @@ function getKdfParams(req, res) {
     scheme: 2,
     salt: fakeKdfSalt(username),
     iterations: KDF_ITERATIONS
+  });
+}
+
+
+/*
+ * Roadmap 07.3: public auth config. The auth card reads this before
+ * rendering so it can ask for the invite code only in invite mode, hide
+ * the email field when the email feature is OFF, and say plainly that
+ * registration is closed. It answers only what the register endpoint
+ * would already reveal; it never lists invites.
+ */
+function getAuthConfig(req, res) {
+  const emailEnabled = isEmailEnabled();
+  const registrationMode = getRegistrationMode();
+
+  return res.json({
+    registration_mode: registrationMode,
+    registration_open: registrationMode !== 'closed',
+    invite_required: registrationMode === 'invite',
+    email_enabled: emailEnabled,
+    email_required: emailEnabled
   });
 }
 
@@ -174,10 +208,22 @@ async function register(req, res) {
     });
   }
 
-  if (!username || !email || (!password && !isV2)) {
+  /*
+   * Roadmap 07.3: email is required only while the email feature is ON.
+   * With email OFF an account may be created without one; the register
+   * form sends an empty string, which registerUser() stores as NULL.
+   */
+  const emailRequired = isEmailEnabled();
+
+  if (
+    !username ||
+    (emailRequired && !email) ||
+    (!password && !isV2)
+  ) {
     return res.status(400).json({
-      error:
-        'Username, email and password required'
+      error: emailRequired
+        ? 'Username, email and password required'
+        : 'Username and password required'
     });
   }
 
@@ -193,12 +239,40 @@ async function register(req, res) {
               kdfSalt: req.body?.kdf_salt,
               kdfIterations: req.body?.kdf_iterations
             }
-          : password
+          : password,
+        {
+          inviteCode:
+            typeof req.body?.invite_code === 'string'
+              ? req.body.invite_code
+              : ''
+        }
       );
 
     return res.status(201).json(result);
 
   } catch (error) {
+
+    /*
+     * Roadmap 07.3: closed mode and every invalid-invite state answer
+     * with a fixed, non-enumerating error. INVITE_NOT_VALID covers
+     * unknown / used-up / revoked / expired / missing codes with ONE
+     * identical text and status, and REGISTRATION_CLOSED never hints
+     * that invites exist.
+     */
+    if (error.code === 'REGISTRATION_CLOSED') {
+      return res.status(403).json({
+        error: 'Registration is closed'
+      });
+    }
+
+    if (
+      error.code === INVITE_NOT_VALID ||
+      error.message === 'Invalid invite'
+    ) {
+      return res.status(403).json({
+        error: 'Invalid invite'
+      });
+    }
 
     if (
       error.code === 'USERNAME_EXISTS' ||
@@ -481,17 +555,10 @@ async function resendVerification(req, res) {
 
 
 /* =========================================================
- * Verify Email 2FA
+ * Verify 2FA (email code, TOTP code, or recovery code)
  * ========================================================= */
 
 async function verifyTwoFactor(req, res) {
-  if (!isEmailEnabled()) {
-    return res.status(400).json({
-      error:
-        'Email feature disabled'
-    });
-  }
-
   const userId =
     req.body?.userId;
 
@@ -499,12 +566,12 @@ async function verifyTwoFactor(req, res) {
     req.body?.challengeId;
 
   const code =
-    req.body?.code?.trim();
+    typeof req.body?.code === 'string' ? req.body.code.trim() : '';
 
 
   if (
     !Number.isInteger(userId) ||
-    !/^\d{6}$/.test(code || '')
+    !code
   ) {
     return res.status(400).json({
       error:
@@ -512,40 +579,125 @@ async function verifyTwoFactor(req, res) {
     });
   }
 
+  const genericInvalid = {
+    error: 'Invalid verification code'
+  };
 
-  const result =
-    await verifyTwoFactorCode(
-      userId,
-      challengeId,
-      code
-    );
+  // Reject malformed TOTP challenge tokens BEFORE any DB work. A TOTP
+  // challenge id is an opaque 43-char base64url token (never an integer);
+  // Email 2FA challenges are numeric ids and are out of scope for this PR,
+  // so all-digit strings/numbers stay allowed here and are dispatched by the
+  // (single, indexed) user-method read below.
+  const isDigitString = typeof challengeId === 'string' && /^\d+$/.test(challengeId);
+  if (typeof challengeId === 'string' && !isDigitString && !isTotpChallengeToken(challengeId)) {
+    return res.status(400).json(genericInvalid);
+  }
 
+  const db =
+    getDb();
 
-  if (!result.success) {
+  const methodRow =
+    db.prepare(`
+      SELECT totp_enabled, email_2fa_enabled
+      FROM users
+      WHERE id = ?
+      LIMIT 1
+    `).get(userId);
 
-    switch (result.reason) {
+  if (!methodRow) {
+    return res.status(400).json(genericInvalid);
+  }
 
-      case 'TOO_MANY_ATTEMPTS':
-        return res.status(429).json({
-          error:
-            'Too many verification attempts'
-        });
+  const method = methodRow.totp_enabled === 1
+    ? 'totp'
+    : methodRow.email_2fa_enabled === 1
+      ? 'email'
+      : null;
 
-      case 'EXPIRED':
-        return res.status(400).json({
-          error:
-            'Verification code expired'
-        });
+  if (!method) {
+    return res.status(400).json(genericInvalid);
+  }
 
-      case 'INVALID_CHALLENGE':
-      case 'INVALID_USER':
-      case 'INVALID_CODE':
-      default:
-        return res.status(400).json({
-          error:
-            'Invalid verification code'
-        });
+  let recoveryInfo = null;
+
+  if (method === 'email') {
+    if (!isEmailEnabled()) {
+      return res.status(400).json(genericInvalid);
     }
+
+    if (!/^\d{6}$/.test(code)) {
+      return res.status(400).json({
+        error:
+          'Invalid verification code'
+      });
+    }
+
+    const result =
+      await verifyTwoFactorCode(
+        userId,
+        challengeId,
+        code
+      );
+
+
+    if (!result.success) {
+
+      switch (result.reason) {
+
+        case 'TOO_MANY_ATTEMPTS':
+          return res.status(429).json({
+            error:
+              'Too many verification attempts'
+          });
+
+        case 'EXPIRED':
+          return res.status(400).json({
+            error:
+              'Verification code expired'
+          });
+
+        case 'INVALID_CHALLENGE':
+        case 'INVALID_USER':
+        case 'INVALID_CODE':
+        default:
+          return res.status(400).json(genericInvalid);
+      }
+    }
+  } else {
+    // TOTP (including recovery codes): one generic failure text for wrong,
+    // expired, replayed and unknown-challenge codes alike. The only
+    // variation is a server-clock hint, shown only when the SERVER's own
+    // raw clock demonstrably disagrees with its persisted last_seen — a
+    // fact about the server, not about the submitted code, so it leaks
+    // nothing about which part failed.
+    //
+    // A TOTP challenge id must be the opaque token string issued at login.
+    // Anything else (a number, a too-short/long string) cannot address a
+    // challenge; the service also enforces this before its DB work.
+    if (!isTotpChallengeToken(challengeId)) {
+      return res.status(400).json(genericInvalid);
+    }
+    const result = verifyTotpLogin(userId, challengeId, code);
+
+    if (!result.success) {
+      if (result.reason === 'SECRET_UNREADABLE') {
+        return res.status(503).json({
+          error: 'Two-factor authentication is unavailable for this account. Sign-in is refused. Ask an administrator to reset two-factor authentication (admin CLI: totp reset).'
+        });
+      }
+      if (result.reason === 'LOCKED') {
+        return res.status(429).json({
+          error: 'Too many verification attempts'
+        });
+      }
+      const body = { ...genericInvalid };
+      if (result.clockLooksWrong) {
+        body.error = 'Invalid verification code. If this code is correct, the server clock may be wrong — use a recovery code instead, or ask an administrator to check the server clock.';
+      }
+      return res.status(400).json(body);
+    }
+
+    recoveryInfo = result;
   }
 
 
@@ -553,10 +705,6 @@ async function verifyTwoFactor(req, res) {
    * The 2FA challenge has now been successfully
    * verified. Only now is the final JWT issued.
    */
-  const db =
-    getDb();
-
-
   const user =
     db.prepare(`
       SELECT
@@ -565,6 +713,7 @@ async function verifyTwoFactor(req, res) {
         email,
         email_verified,
         email_2fa_enabled,
+        totp_enabled,
         is_admin,
         is_active,
         accent_color,
@@ -581,7 +730,7 @@ async function verifyTwoFactor(req, res) {
   if (
     !user ||
     user.is_active === 0 ||
-    user.email_verified === 0
+    (method === 'email' && user.email_verified === 0)
   ) {
     return res.status(401).json({
       error:
@@ -596,7 +745,9 @@ async function verifyTwoFactor(req, res) {
    * a token if 2FA is no longer enabled.
    */
   if (
-    user.email_2fa_enabled !== 1
+    method === 'email'
+      ? user.email_2fa_enabled !== 1
+      : user.totp_enabled !== 1
   ) {
     return res.status(401).json({
       error:
@@ -624,12 +775,19 @@ async function verifyTwoFactor(req, res) {
     id: user.id,
     username: user.username,
     email: user.email,
-    email_verified: true,
+    email_verified: method === 'email' ? true : Boolean(user.email_verified),
     is_admin: Boolean(
       user.is_admin
     ),
     accent_color: user.accent_color || null,
-    email_2fa_enabled: true,
+    email_2fa_enabled: method === 'email',
+    totp_enabled: method === 'totp',
+    ...(recoveryInfo && recoveryInfo.recoveryUsed
+      ? {
+          recoveryCodeUsed: true,
+          recoveryCodesRemaining: recoveryInfo.recoveryRemaining
+        }
+      : {}),
     auth_scheme: user.auth_scheme,
     ...session,
     ...(isLegacy
@@ -671,5 +829,6 @@ module.exports = {
   resendVerification,
   verifyTwoFactor,
   getKdfParams,
+  getAuthConfig,
   migrateCredentials: migrateCredentialsHandler
 };

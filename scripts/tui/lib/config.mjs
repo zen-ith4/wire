@@ -26,7 +26,7 @@ const {
 
 export { SECRET_KEYS };
 
-// envSecrets' list covers the three required application secrets. A
+// envSecrets' list covers the secrets the server refuses to start without. A
 // deployment may also configure SMTP_PASSWORD; any key shaped like a
 // credential is masked too.
 const SECRET_NAME = /(?:^|_)(?:SECRET|PASSWORD|PASSWD|TOKEN|API_KEY|PRIVATE_KEY|CREDENTIALS)(?:_|$)/i;

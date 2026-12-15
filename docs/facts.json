@@ -14,25 +14,33 @@
       "fact": "GROUP_PROTOCOL_MIN",
       "code": "middleware/groupProtocol.js",
       "regex": "GROUP_PROTOCOL_MIN = (\\d+);",
-      "docs": ["docs/CRYPTO_CONSTANTS.md"]
+      "docs": [
+        "docs/CRYPTO_CONSTANTS.md"
+      ]
     },
     {
       "fact": "DM_V2_VERSION",
       "code": "public/js/crypto/messages/dm-v2.js",
       "regex": "DM_V2_VERSION = (\\d+);",
-      "docs": ["docs/CRYPTO_CONSTANTS.md"]
+      "docs": [
+        "docs/CRYPTO_CONSTANTS.md"
+      ]
     },
     {
       "fact": "sender-key IndexedDB DB_VERSION",
       "code": "public/js/crypto/groups/sender-key-store.js",
       "regex": "DB_VERSION = (\\d+);",
-      "docs": ["docs/CRYPTO_CONSTANTS.md"]
+      "docs": [
+        "docs/CRYPTO_CONSTANTS.md"
+      ]
     },
     {
       "fact": "SEEN_CAP_PER_KEY",
       "code": "public/js/crypto/groups/sender-key-store.js",
       "regex": "SEEN_CAP_PER_KEY = (\\d+);",
-      "docs": ["docs/CRYPTO_CONSTANTS.md"]
+      "docs": [
+        "docs/CRYPTO_CONSTANTS.md"
+      ]
     },
     {
       "fact": "DM v2 a2b HKDF label",
@@ -47,25 +55,33 @@
       "fact": "FAKE_KDF_SALT_LABEL",
       "code": "utils/credentials.js",
       "regex": "FAKE_KDF_SALT_LABEL = '([^']+)';",
-      "docs": ["docs/FAKE_SALT_SECRET_DESIGN.md"]
+      "docs": [
+        "docs/FAKE_SALT_SECRET_DESIGN.md"
+      ]
     },
     {
       "fact": "MIN_SECRET_LENGTH",
       "code": "utils/envSecrets.js",
       "regex": "MIN_SECRET_LENGTH = (\\d+);",
-      "docs": ["docs/FAKE_SALT_SECRET_DESIGN.md"]
+      "docs": [
+        "docs/FAKE_SALT_SECRET_DESIGN.md"
+      ]
     },
     {
       "fact": "CLOCK_FLUSH_INTERVAL_MS",
       "code": "utils/clock.js",
       "regex": "CLOCK_FLUSH_INTERVAL_MS = (\\d+);",
-      "docs": ["docs/CLOCK_MODEL.md"]
+      "docs": [
+        "docs/CLOCK_MODEL.md"
+      ]
     },
     {
       "fact": "CLOCK_BEHIND_TOLERANCE_MS",
       "code": "utils/clock.js",
       "regex": "CLOCK_BEHIND_TOLERANCE_MS = (\\d+);",
-      "docs": ["docs/CLOCK_MODEL.md"]
+      "docs": [
+        "docs/CLOCK_MODEL.md"
+      ]
     },
     {
       "fact": "CLOCK_AHEAD_WARN_MS",
@@ -78,6 +94,249 @@
       "code": "scripts/tui/lib/logstream.mjs",
       "regex": "DEFAULT_RING_CAPACITY = (\\d+);",
       "docs": ["docs/TUI.md"]
+    },
+    {
+      "fact": "TOTP_STEP_SECONDS",
+      "code": "services/totp.service.js",
+      "regex": "TOTP_STEP_SECONDS = (\\d+);",
+      "docs": [
+        "docs/TOTP_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "TOTP_DIGITS",
+      "code": "services/totp.service.js",
+      "regex": "TOTP_DIGITS = (\\d+);",
+      "docs": [
+        "docs/TOTP_DESIGN.md",
+        "docs/SECURITY_CLAIMS.md"
+      ]
+    },
+    {
+      "fact": "TOTP_WINDOW_STEPS",
+      "code": "services/totp.service.js",
+      "regex": "TOTP_WINDOW_STEPS = (\\d+);",
+      "docs": [
+        "docs/TOTP_DESIGN.md",
+        "docs/SECURITY_CLAIMS.md"
+      ]
+    },
+    {
+      "fact": "TOTP_CHALLENGE_TOKEN_BYTES",
+      "code": "services/totp.service.js",
+      "regex": "TOTP_CHALLENGE_TOKEN_BYTES = (\\d+);",
+      "docs": [
+        "docs/TOTP_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "RECOVERY_CODE_COUNT",
+      "code": "services/totp.service.js",
+      "regex": "RECOVERY_CODE_COUNT = (\\d+);",
+      "docs": [
+        "docs/TOTP_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "RECOVERY_CODE_BYTES",
+      "code": "services/totp.service.js",
+      "regex": "RECOVERY_CODE_BYTES = (\\d+);",
+      "docs": [
+        "docs/TOTP_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "TOTP_MAX_ATTEMPTS",
+      "code": "services/totp.service.js",
+      "regex": "TOTP_MAX_ATTEMPTS = (\\d+);",
+      "docs": [
+        "docs/TOTP_DESIGN.md",
+        "docs/SECURITY_CLAIMS.md"
+      ]
+    },
+    {
+      "fact": "INVITE_CODE_BYTES",
+      "code": "services/invite.service.js",
+      "regex": "INVITE_CODE_BYTES = (\\d+);",
+      "docs": [
+        "docs/INVITES_DESIGN.md",
+        "docs/SECURITY_CLAIMS.md"
+      ]
+    },
+    {
+      "fact": "INVITE_LABEL_MAX",
+      "code": "services/invite.service.js",
+      "regex": "INVITE_LABEL_MAX = (\\d+);",
+      "docs": [
+        "docs/INVITES_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "INVITE_MAX_USES_LIMIT",
+      "code": "services/invite.service.js",
+      "regex": "INVITE_MAX_USES_LIMIT = (\\d+);",
+      "docs": [
+        "docs/INVITES_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "REGISTER_MAX_ATTEMPTS",
+      "code": "middleware/rateLimiter.js",
+      "regex": "REGISTER_MAX_ATTEMPTS = (\\d+);",
+      "docs": [
+        "docs/INVITES_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "TLS_CERT_VALIDITY_YEARS",
+      "code": "utils/tlsSetup.js",
+      "regex": "TLS_CERT_VALIDITY_YEARS = (\\d+);",
+      "docs": [
+        "docs/TLS_PINNING_DESIGN.md",
+        "docs/CLOCK_MODEL.md",
+        "docs/SECURITY_CLAIMS.md"
+      ]
+    },
+    {
+      "fact": "TLS_CERT_NOT_BEFORE_MARGIN_DAYS",
+      "code": "utils/tlsSetup.js",
+      "regex": "TLS_CERT_NOT_BEFORE_MARGIN_DAYS = (\\d+);",
+      "docs": [
+        "docs/TLS_PINNING_DESIGN.md",
+        "docs/CLOCK_MODEL.md",
+        "docs/SECURITY_CLAIMS.md"
+      ]
+    },
+    {
+      "fact": "TLS_CLOCK_FLOOR_ISO",
+      "code": "utils/tlsSetup.js",
+      "regex": "TLS_CLOCK_FLOOR_ISO = '([^']+)';",
+      "docs": [
+        "docs/TLS_PINNING_DESIGN.md",
+        "docs/CLOCK_MODEL.md",
+        "docs/SECURITY_CLAIMS.md"
+      ]
+    },
+    {
+      "fact": "SPKI_PIN_PREFIX",
+      "code": "electron-client/pin-decision.js",
+      "regex": "SPKI_PIN_PREFIX = '([^']+)';",
+      "docs": [
+        "docs/TLS_PINNING_DESIGN.md",
+        "electron-client/README.md"
+      ]
+    },
+    {
+      "fact": "PINS_FILE_NAME",
+      "code": "electron-client/pin-store.js",
+      "regex": "PINS_FILE_NAME = '([^']+)';",
+      "docs": [
+        "docs/TLS_PINNING_DESIGN.md",
+        "electron-client/README.md"
+      ]
+    },
+    {
+      "fact": "Electron version",
+      "code": "electron-client/package.json",
+      "regex": "\"electron\": \"\\^?([0-9.]+)\"",
+      "docs": [
+        "docs/TLS_PINNING_DESIGN.md",
+        "electron-client/README.md",
+        "docs/SECURITY_CLAIMS.md"
+      ]
+    },
+    {
+      "fact": "PIN_PROBE_PARTITION_PREFIX",
+      "code": "electron-client/server-session.js",
+      "regex": "PIN_PROBE_PARTITION_PREFIX = '([^']+)';",
+      "docs": [
+        "docs/TLS_PINNING_DESIGN.md",
+        "electron-client/README.md"
+      ]
+    },
+    {
+      "fact": "CONNECTION_STRING_MAX_LENGTH",
+      "code": "utils/connectionString.js",
+      "regex": "MAX_CONNECTION_STRING_LENGTH = (\\d+);",
+      "docs": [
+        "docs/TLS_PINNING_DESIGN.md",
+        "electron-client/README.md",
+        "docs/SECURITY_CLAIMS.md"
+      ]
+    },
+    {
+      "fact": "SPKI_PIN_BODY_LENGTH",
+      "code": "utils/connectionString.js",
+      "regex": "PIN_BODY_LENGTH = (\\d+);",
+      "docs": [
+        "docs/TLS_PINNING_DESIGN.md",
+        "electron-client/README.md"
+      ]
+    },
+    {
+      "fact": "INVITE_CODE_LENGTH",
+      "code": "utils/connectionString.js",
+      "regex": "INVITE_CODE_LENGTH = (\\d+);",
+      "docs": [
+        "docs/TLS_PINNING_DESIGN.md",
+        "electron-client/README.md"
+      ]
+    },
+    {
+      "fact": "RECOVERY_KEY_BYTES",
+      "code": "public/js/crypto/recovery-key.js",
+      "regex": "RECOVERY_KEY_BYTES = (\\d+);",
+      "docs": [
+        "docs/RECOVERY_KEY_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "RECOVERY_KEY_TEXT_LENGTH",
+      "code": "public/js/crypto/recovery-key.js",
+      "regex": "RECOVERY_KEY_TEXT_LENGTH = (\\d+);",
+      "docs": [
+        "docs/RECOVERY_KEY_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "RECOVERY_FORMAT_VERSION",
+      "code": "public/js/crypto/recovery-key.js",
+      "regex": "RECOVERY_FORMAT_VERSION = (\\d+);",
+      "docs": [
+        "docs/RECOVERY_KEY_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "RECOVERY_WRAP_INFO_LABEL",
+      "code": "public/js/crypto/recovery-key.js",
+      "regex": "RECOVERY_WRAP_INFO_LABEL = '([^']+)';",
+      "docs": [
+        "docs/RECOVERY_KEY_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "RECOVERY_AUTH_INFO_LABEL",
+      "code": "public/js/crypto/recovery-key.js",
+      "regex": "RECOVERY_AUTH_INFO_LABEL = '([^']+)';",
+      "docs": [
+        "docs/RECOVERY_KEY_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "RECOVERY_AAD_PURPOSE",
+      "code": "public/js/crypto/recovery-key.js",
+      "regex": "RECOVERY_AAD_PURPOSE = '([^']+)';",
+      "docs": [
+        "docs/RECOVERY_KEY_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "RECOVERY_CONTAINER_MAGIC",
+      "code": "public/js/crypto/recovery-key.js",
+      "regex": "RECOVERY_CONTAINER_MAGIC = '([^']+)';",
+      "docs": [
+        "docs/RECOVERY_KEY_DESIGN.md"
+      ]
     }
   ]
 }

@@ -35,6 +35,8 @@ export const GROUP_VERIFY_IDS = {
     verifyNumber: 'group-key-verify-number',
     verifyWho: 'group-key-verify-who',
     verifyMarked: 'group-key-verify-marked',
+    verifyWarn: 'group-key-verify-firstcontact-warn',
+    verifyConfirm: 'group-key-verify-firstcontact-confirm',
 };
 
 

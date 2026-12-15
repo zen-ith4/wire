@@ -15,7 +15,8 @@
     "dist:dir": "npm run build:public && electron-builder --dir",
     "build:public": "node scripts/copy-public.js",
     "test": "node --test \"tests/*.test.mjs\"",
-    "test:e2e": "node e2e/run-e2e-test.js"
+    "test:e2e": "node e2e/run-e2e-test.js",
+    "test:e2e:pinning": "node e2e/run-spki-pinning-test.js"
   },
   "devDependencies": {
     "electron": "^45.4.1",
@@ -31,9 +32,12 @@
       "security-policy.js",
       "preload.js",
       "csp.js",
+      "pin-decision.js",
+      "pin-store.js",
       "server-session.js",
       "server-endpoint.js",
       "protocol-handler.js",
+      "connection-string.js",
       "public/**/*",
       "renderer/**/*",
       "build/icon.png",

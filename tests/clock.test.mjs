@@ -233,6 +233,7 @@ test('integration (child): share link + challenge code expire on effective time;
             NODE_ENV: 'test',
             JWT_SECRET: 'k'.repeat(48),
             KDF_FAKE_SALT_SECRET: 'z'.repeat(48),
+            TOTP_ENC_KEY: 't'.repeat(48),
             EMAIL_VERIFICATION_SECRET: 'e'.repeat(48),
             EMAIL_ENABLED: 'true',
             DB_PATH: dbPath,

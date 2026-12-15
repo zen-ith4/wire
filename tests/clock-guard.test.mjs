@@ -209,6 +209,13 @@ const ALLOWLIST = [
     "reason": "schema DEFAULT recorded/display timestamp, not used for expiry"
   },
   {
+    "file": "database/tables/invites.tabels.js",
+    "fn": "(top-level)",
+    "kind": "CURRENT_TIMESTAMP",
+    "count": 1,
+    "reason": "schema DEFAULT created_at recorded/display timestamp; invite expiry compares expires_at on the effective clock, never this default"
+  },
+  {
     "file": "database/tables/messageReactions.tabels.js",
     "fn": "(top-level)",
     "kind": "CURRENT_TIMESTAMP",
@@ -235,6 +242,20 @@ const ALLOWLIST = [
     "kind": "CURRENT_TIMESTAMP",
     "count": 1,
     "reason": "schema DEFAULT recorded/display timestamp, not used for expiry"
+  },
+  {
+    "file": "database/tables/serverSettings.tabels.js",
+    "fn": "(top-level)",
+    "kind": "CURRENT_TIMESTAMP",
+    "count": 1,
+    "reason": "schema DEFAULT updated_at recorded/display timestamp; setRegistrationMode binds an effective timestamp instead"
+  },
+  {
+    "file": "database/tables/totp.tabels.js",
+    "fn": "(top-level)",
+    "kind": "CURRENT_TIMESTAMP",
+    "count": 3,
+    "reason": "schema DEFAULT recorded timestamps (created_at/updated_at on totp tables), not expiry decisions - same class as other tables/*.tabels.js defaults"
   },
   {
     "file": "database/tables/userFolders.tabels.js",
@@ -378,10 +399,10 @@ const ALLOWLIST = [
   },
   {
     "file": "utils/tlsSetup.js",
-    "fn": "generateSelfSignedCert",
-    "kind": "new Date()",
+    "fn": "rawWallClockMs",
+    "kind": "Date.now",
     "count": 1,
-    "reason": "certificate notBefore must match the real-world clock browsers verify against"
+    "reason": "certificate notBefore/notAfter are wall-clock fields browsers verify against their own clock; also the no-RTC floor check (docs/CLOCK_MODEL.md, roadmap 10.1)"
   }
 ];
 

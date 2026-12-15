@@ -260,6 +260,14 @@ test('c. a mark the old accept button stamped: the panel says not verified, and 
     assert.equal(await panelSays(pair.b.page), 'Not yet marked as verified on this device.');
 
     await pair.b.page.evaluate(() => document.querySelector('#dm-key-verify [data-action="mark-verified"]').click());
+    // 11-pre-B2: this pin carries a first-contact key, so the first click arms
+    // the warning confirmation instead of marking. Confirm through it.
+    await pair.b.page.evaluate(async () => {
+        const confirm = document.getElementById('dm-key-verify-firstcontact-confirm');
+        if (confirm && !confirm.hidden) {
+            document.querySelector('#dm-key-verify [data-action="mark-verified-anyway"]')?.click();
+        }
+    });
     await pollUntil(
         async () => (await pair.b.page.evaluate(() => document.getElementById('dm-key-verify-marked')?.textContent)) === 'Marked as verified on this device.',
         { what: 'the panel to confirm the mark' }

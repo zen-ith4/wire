@@ -13,5 +13,8 @@ module.exports = [
   require('./groupMessages.tabels'),
   require('./groupKeyDistributions.tabels'),
   require('./adminAuditLog.tabels'),
-  require('./serverClock.tabels')
+  require('./totp.tabels'),
+  require('./serverClock.tabels'),
+  require('./serverSettings.tabels'),
+  require('./invites.tabels')
 ];

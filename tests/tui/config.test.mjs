@@ -50,6 +50,7 @@ test('isSecretKey covers the server secrets and credential-shaped names only', (
   assert.equal(isSecretKey('JWT_SECRET'), true);
   assert.equal(isSecretKey('EMAIL_VERIFICATION_SECRET'), true);
   assert.equal(isSecretKey('KDF_FAKE_SALT_SECRET'), true);
+  assert.equal(isSecretKey('TOTP_ENC_KEY'), true);
   assert.equal(isSecretKey('SMTP_PASSWORD'), true);
   assert.equal(isSecretKey('GOOGLE_APPLICATION_CREDENTIALS'), true);
   assert.equal(isSecretKey('HOST'), false);
@@ -106,8 +107,15 @@ test('describeConfig compares file and effective values and masks every secret',
   assert.equal(byKey.KDF_FAKE_SALT_SECRET.fileState, 'missing');
   assert.equal(byKey.KDF_FAKE_SALT_SECRET.effectiveState, 'set');
 
+  // Every key in envSecrets' SECRET_KEYS is listed even when neither .env nor
+  // the environment sets it, so a missing required secret (TOTP_ENC_KEY, added
+  // with two-factor) is visible and warned about instead of silently absent.
+  assert.equal(byKey.TOTP_ENC_KEY.inFile, false);
+  assert.equal(byKey.TOTP_ENC_KEY.fileState, 'missing');
+  assert.equal(byKey.TOTP_ENC_KEY.effectiveState, 'missing');
+
   assert.deepEqual(config.differs.sort(), ['HOST', 'SMTP_PASSWORD']);
-  assert.deepEqual(config.secretWarnings.sort(), ['JWT_SECRET', 'SMTP_PASSWORD']);
+  assert.deepEqual(config.secretWarnings.sort(), ['JWT_SECRET', 'SMTP_PASSWORD', 'TOTP_ENC_KEY']);
 });
 
 test('loadConfig degrades to a missing file instead of throwing', () => {
@@ -154,7 +162,7 @@ test('Config screen renders values, states and never the secret itself', async (
   assert.ok(frame.includes('/srv/wire/user-data'));
   assert.ok(frame.includes('JWT_SECRET=placeholder'));
   assert.ok(frame.includes('KDF_FAKE_SALT_SECRET=set'));
-  assert.ok(frame.includes('2 secret warning(s)'), 'placeholder JWT_SECRET and file-only SMTP_PASSWORD are flagged');
+  assert.ok(frame.includes('3 secret warning(s)'), 'placeholder JWT_SECRET, short file-only SMTP_PASSWORD and unset TOTP_ENC_KEY are flagged');
   assert.equal(frame.includes(FILE_SECRET), false, 'file secret never rendered');
   assert.equal(frame.includes(ENV_SECRET), false, 'effective secret never rendered');
   instance.unmount();

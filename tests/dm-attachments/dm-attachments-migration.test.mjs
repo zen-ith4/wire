@@ -19,6 +19,7 @@ function run(tree, dbPath, script) {
       NODE_ENV: 'test',
       JWT_SECRET: 'migration-test-secret-not-for-prod',
       KDF_FAKE_SALT_SECRET: 'migration-test-fake-salt-secret-not-for-prod',
+      TOTP_ENC_KEY: 'migration-test-totp-enc-secret-not-for-prod',
       DB_PATH: dbPath,
       USER_DATA_ROOT: path.dirname(dbPath),
       GROUPS_ENABLED: 'false',

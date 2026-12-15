@@ -29,6 +29,12 @@ const {
   listPermissions,
   grantPermission,
   revokePermission,
+  listInvites,
+  getConnectInfo,
+  createInvite,
+  revokeInvite,
+  getRegistration,
+  setRegistration,
 } = require('../controllers/admin.controller');
 
 
@@ -135,6 +141,41 @@ router.post(
 router.delete(
   '/permissions',
   revokePermission
+);
+
+
+// Roadmap 07.3: registration invites + registration mode.
+router.get(
+  '/invites',
+  listInvites
+);
+
+// Roadmap 10.3: read-only connection string + QR card (admin-only). Never
+// contains an invite code.
+router.get(
+  '/connect',
+  getConnectInfo
+);
+
+// The response carries the plaintext code exactly once; it is never stored.
+router.post(
+  '/invites',
+  createInvite
+);
+
+router.post(
+  '/invites/:id/revoke',
+  revokeInvite
+);
+
+router.get(
+  '/registration',
+  getRegistration
+);
+
+router.put(
+  '/registration',
+  setRegistration
 );
 
 

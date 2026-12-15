@@ -13,6 +13,7 @@ import { makeServerDirs, serverEnv } from '../_acceptance-harness.mjs';
 const JWT_SECRET = 'x'.repeat(48);
 process.env.JWT_SECRET = JWT_SECRET;
 process.env.KDF_FAKE_SALT_SECRET = 'k'.repeat(48);
+process.env.TOTP_ENC_KEY = 't'.repeat(48);
 const require = createRequire(import.meta.url);
 export const cred = require(path.join(ROOT, 'utils', 'credentials.js'));
 

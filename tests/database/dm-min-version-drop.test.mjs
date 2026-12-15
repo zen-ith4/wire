@@ -291,6 +291,7 @@ test('obsolete DM_E2EE_DEFAULT_MIN_VERSION no longer refuses startup', () => {
             SystemRoot: process.env.SystemRoot || '',
             JWT_SECRET: 'x'.repeat(48),
             KDF_FAKE_SALT_SECRET: 'k'.repeat(48),
+            TOTP_ENC_KEY: 't'.repeat(48),
             DM_E2EE_DEFAULT_MIN_VERSION: 'banana',
         },
     });

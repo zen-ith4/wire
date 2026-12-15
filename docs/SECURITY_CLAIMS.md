@@ -111,6 +111,29 @@ accepts it. Group and DM paths share one pin store.
 - `tests/groups/group-kdm-key-pinning.test.mjs` — test `a changed key is refused and recorded; the derived-key cache cannot hide it`
 - `tests/groups/group-kdm-key-pinning.test.mjs` — test `receive holds a KDM from a changed peer before unwrapping or storing anything`
 
+## Verifying a peer can make older DM rows unreadable on this device
+
+Retired peer keys the server listed at first contact are pinned flagged
+`viaFirstContact` so pre-rotation history stays readable — but they were
+never checked by the user, only taken on the server's word. Verifying the
+peer therefore drops them: a server-planted key in that list must not be
+able to forge "old" messages on a contact the user believes is verified.
+The cost is explicit: DM rows sealed to a dropped key stop opening on this
+device (`Unable to decrypt`). The verify panel warns before the mark when
+the pin carries such keys — with the count, and a cancel that leaves the
+pin untouched — and shows nothing when there are none. Trust semantics are
+unchanged by the warning: verification still drops the keys, and the
+verified key remains the only one that counts for sending and safety
+numbers.
+
+- `public/js/crypto/keys/peer-trust.js` — symbol `countFirstContactKeys`
+- `public/js/crypto/keys/peer-trust.js` — symbol `markPeerVerified`
+- `public/js/chat/dm-key-trust.js` — symbol `renderVerifyView`
+- `tests/dm-key-gate.test.mjs` — test `old pin, really verified: a key the server listed at first contact opens nothing`
+- `tests/dm-verify-button.test.mjs` — test `verify warning: N>0 warns first, cancel leaves the pin byte-identical`
+- `tests/dm-verify-button.test.mjs` — test `verify warning: "Verify anyway" marks, drops the first-contact keys, current key verified`
+- `tests/peer-trust.test.mjs` — test `countFirstContactKeys: a verified pin counts zero (the keys are already dropped)`
+
 ## Unencrypted rows on a conversation that has been encrypted
 
 A plaintext row, or a file with no sealed metadata, is hidden in the thread, the
@@ -163,13 +186,18 @@ limiting.
 ## credentialMigration does not bump token_version
 
 The legacy-to-scheme-2 credential migration never touches `users.token_version`.
-The reachable bump is `changeCredentialsV2`; `updatePassword` is exported but
-unused.
+The reachable bump is `changeCredentialsV2`. There is no other exported
+password-hash writer that bypasses identity re-wrapping: roadmap 11-pre-A
+removed the dead `updatePassword` helper (it hashed a raw password and
+bumped `token_version` without re-wrapping the identity — wiring it up
+would have bricked scheme-2 E2EE), and a guard test pins the remaining
+writers (`createAdmin`, `createUser`, `changeCredentialsV2`) as the only
+exported ones.
 
 - `services/credentialMigration.service.js` — symbol `migrateCredentials`
 - `services/user.service.js` — symbol `changeCredentialsV2`
-- `services/user.service.js` — symbol `updatePassword`
-- `controllers/me.controller.js` — symbol `updateUserPassword`
+- `tests/password-writer-guard.test.mjs` — test `guard: updatePassword is gone from services/user.service.js`
+- `tests/password-writer-guard.test.mjs` — test `guard: the only exported password_hash writers are createAdmin, createUser, changeCredentialsV2`
 - `tests/credentials/f12-server-legacy.test.mjs` — test `migration leaves token_version unchanged and the pre-migration session token still valid`
 
 ## Fake salts: independent secret, never the JWT secret
@@ -234,11 +262,215 @@ resumes from `last_seen` and keeps advancing. Raw-clock reads outside
 - `tests/clock-guard.test.mjs` — test `clock guard: raw-clock reads only at allowlisted sites`
 - `tests/clock-admin.test.mjs` — test `admin CLI: reset-last-seen requires --yes, moves last_seen backwards only then, and is audit-logged`
 
+## Self-signed TLS: one stable key, loud failures, two labelled fingerprints
+
+Roadmap 10.1. Self-signed TLS (WireGuard-only mode) has one identity: the
+private key. It is generated once and reused; re-running setup never
+regenerates it implicitly. An existing current certificate whose SANs cover
+the requested IP, `127.0.0.1` and `localhost` and that was issued for that
+key is kept byte-for-byte untouched, so setup twice produces identical
+files. A new IP or an expired certificate re-issues the certificate for the
+**same key**, which keeps the SPKI pin (SHA-256 of the DER
+SubjectPublicKeyInfo) unchanged while the certificate SHA-256 (what a
+browser dialog shows) changes. An invalid/unreadable key, a key that does
+not match the certificate, or a missing key next to an existing certificate
+is a loud refusal that changes no file — there is no silent regeneration.
+Minting is refused when the raw wall clock is before
+`2026-01-01T00:00:00.000Z` (an unset RTC), unless the operator explicitly
+overrides it; `notBefore` is backdated one day for slightly-behind client
+clocks, and validity is 10 years. Files are written atomically (temp file +
+rename, key first) with key mode 0600 and tls/ mode 0700 where the platform
+allows. The admin CLI (`tls fingerprint`, `tls backup`, `tls rotate`) works
+without a database or a running server; rotation archives the old key and
+certificate and never restarts anything.
+
+Scope, stated plainly (roadmap 10.4 pass):
+
+- **Pinning exists only in the bundled Electron client.** The default-mode
+  Electron client loads the server URL directly (`loadRemoteServer` in
+  `electron-client/main.js` calls `loadURL(serverUrl)`), installs no
+  certificate verify proc and no pinning, ignores any stored pin, and rejects
+  a self-signed server under normal CA validation. A supplied pin in default
+  mode is refused as unsupported; it is never silently honoured.
+- **The web client has no pinning at all.** A browser cannot pin, and the web
+  client ignores a `pin=` fragment parameter (it still strips the fragment
+  and honours `invite=`); the server supplies the web code, so a malicious
+  server operator can serve different JavaScript to every web client and to
+  default-mode Electron. Only a client whose code arrives out-of-band (the
+  bundled Electron client) is outside that boundary.
+- **Mobile (Capacitor/APK) is out of scope for roadmaps 10.1–10.4.** No mobile
+  pinning claim is made anywhere in this document.
+- **A pin secures the channel; it does not replace E2EE.** Message content
+  stays protected by E2EE whether or not a pin exists. Conversely,
+  `authKey` is itself a login credential — a scheme-2 account logs in with
+  the derived `authKey` alone — so on an unpinned channel a MITM who
+  impersonates the server can capture and replay that credential material.
+  Pinning stops that impersonation for the bundled client; it does not make a
+  malicious server that legitimately holds the pinned key harmless, and it
+  does not protect a client whose own machine is compromised.
+- **TOFU is only as safe as the out-of-band comparison.** The first-contact
+  screen binds confirmation to the displayed key, but on a first connection an
+  active attacker can present their own key; if the user confirms without
+  comparing against the server's `tls fingerprint` value over a second
+  channel, the attacker's key is what gets pinned. The connection string is
+  the recommended path precisely because it carries the expected key.
+- **Forget ≠ erase.** "Forget server" removes pin and saved URL and keeps the
+  origin's local data in its stable partition (it is not a wipe); only
+  "Forget and erase local data" removes that data.
+- **Self-signed identity lifetime.** Certificates are valid 10 years and the
+  key is stable across re-issue; the identity changes only on explicit
+  rotation (`npm run admin -- tls rotate --yes`), after which every pinned
+  client must pin the new SPKI again.
+
+Mechanics behind those limits: each server origin keeps ONE stable session
+partition regardless of its pin, so re-pinning never moves or abandons
+localStorage/IndexedDB data. A supplied or changed pin is first probed on a
+throwaway non-persistent session and stored only if that probe sees the same
+key; after a first pin, a re-pin or a forget the app restarts once so
+Chromium's verification cache starts empty. That bundled-mode pinning is
+evidenced by the main-process wiring unit tests and by acceptance tests (real
+Electron under `xvfb-run -a`), not by the deterministic suites cited above:
+`electron-client/e2e/run-spki-pinning-test.js` (run on Electron 45.4.1,
+2026-12-15, 94/94 checks) covers accept/reject, the blocking mismatch state,
+probe isolation, data survival across re-pin/first-pin/forget, and the cache
+proof in both directions (old key rejected after a re-pin; previously
+rejected certificate accepted after pasting its pin). Browsers still show
+their one-time warning for a self-signed certificate; comparing its
+Certificate SHA-256 with the server's `tls fingerprint` output is the only
+check a browser user has, and it covers only that browser profile — see
+`docs/TLS_PINNING_DESIGN.md`.
+
+Roadmap 10.3 adds the connection string and its limits. The string
+`https://host[:port]/#pin=<percent-encoded sha256/<base64>>[&invite=<code>]`
+is parsed strictly (fragment-only parameters, canonical pin encoding, no
+duplicate/unknown keys, control characters, internal whitespace or strings
+over 512 characters) by two copies (server and Electron) kept in agreement by
+shared vectors plus a cross-check test; the invite is a secret and no error
+message contains it. A supplied pin is **refused** with `PIN_NOT_NEEDED` when
+normal Chromium verification returns `net::OK`, because pinning a public-CA
+key would lock the user out on rotation. The first-contact fallback is
+explicitly the weaker path: it displays the server's real SPKI, warns that an
+active attacker can defeat a first-contact comparison, and binds the
+confirmation to the displayed key (a key that changes before confirmation is
+refused and the new value shown). An invite is transferred across the pin
+restart only in an in-memory environment variable, consumed once, and never
+written to config, pins, logs, titles or errors. "Forget and erase local
+data" is a separate action that clears this origin's stable-partition
+storage/cache/service workers and its safeStorage unlock-key records, while
+plain forget keeps the data; erase only happens after the host is typed. The
+whole-string/invite claims are unit-tested; the erase, TOFU and AppImage
+behaviour is unit-tested and also exercised live (acceptance evidence, not a
+deterministic guarantee). Roadmap 10.4 changed no behaviour; it is this
+claims pass plus the `GUIDE.md` rewrite.
+
+- `utils/tlsSetup.js` — symbol `generateSelfSignedCert`
+- `utils/tlsSetup.js` — symbol `spkiFingerprint`
+- `utils/tlsSetup.js` — symbol `certFingerprint`
+- `tests/tls-stable-key.test.mjs` — test `re-running setup keeps the key, the SPKI pin and both files byte-identical`
+- `tests/tls-stable-key.test.mjs` — test `a new IP re-issues the certificate for the same key: SPKI pin unchanged, certificate fingerprint changes`
+- `tests/tls-stable-key.test.mjs` — test `invalid key: setup refuses, reports loudly, and leaves every byte on disk unchanged`
+- `tests/tls-stable-key.test.mjs` — test `key/certificate mismatch: setup refuses and changes nothing`
+- `tests/tls-stable-key.test.mjs` — test `missing key with an existing certificate: setup refuses unless start-over is explicit`
+- `tests/tls-stable-key.test.mjs` — test `minting refuses an unset clock; the override mints and sets notBefore one day in the past`
+- `tests/tls-stable-key.test.mjs` — test `TLS_ALLOW_BAD_CLOCK=1 is the documented wizard override for the clock floor`
+- `tests/tls-stable-key.test.mjs` — test `atomic writes + modes: a fault after the key temp file leaves the live files untouched`
+- `tests/tls-admin-cli.test.mjs` — test `tls fingerprint --json prints both fingerprints and works without a database`
+- `tests/tls-admin-cli.test.mjs` — test `tls fingerprint works with no application secrets and no .env (roadmap 10.4 lazy imports)`
+- `tests/tls-admin-cli.test.mjs` — test `tls rotate requires --yes, archives the old key, and changes the SPKI pin`
+- `tests/tls-admin-cli.test.mjs` — test `tls backup writes a 0600 key copy and refuses to overwrite without --yes`
+- `electron-client/server-session.js` — symbol `createPinProbeSession`
+- `electron-client/main.js` — symbol `scheduleRelaunchToApplyPin`
+- `electron-client/tests/main-pinning-wiring.test.mjs` — test `bundled: a pasted pin that does not match the presented key is rejected, not saved, no restart`
+- `electron-client/tests/main-pinning-wiring.test.mjs` — test `bundled: forgetting the server removes the pin/config and restarts to flush cached decisions`
+- `electron-client/main.js` — symbol `loadRemoteServer`
+- `electron-client/tests/main-pinning-wiring.test.mjs` — test `default: pinned request is refused as unsupported and installs no verify proc`
+- `electron-client/tests/main-pinning-wiring.test.mjs` — test `default: a stored pin is ignored (strict CA validation)`
+- `tests/credentials/f12-browser-login.test.mjs` — test `second login of the upgraded account: authKey only, no migration, same identity; downgrade is refused`
+- `electron-client/tests/connection-string-client.test.mjs` — test `bundled TOFU: confirming the displayed pin stores it and restarts once`
+- `electron-client/tests/connection-string-client.test.mjs` — test `bundled TOFU: a server that re-keys between display and confirmation is refused`
+- `electron-client/tests/connection-string-client.test.mjs` — test `bundled: plain forget keeps storage and other-origin unlock keys (regression)`
+- `electron-client/tests/server-session.test.mjs` — test `pin probe session: enforces the candidate pin on a throwaway session and is torn down`
+- `electron-client/e2e/run-spki-pinning-test.js` — test `cache: localStorage + IndexedDB markers survive the re-pin`
+- `electron-client/e2e/run-spki-pinning-test.js` — test `pin not needed: refusing the pin changed no local data`
+- `electron-client/e2e/run-spki-pinning-test.js` — test `forget: stored data is kept in its stable partition (not orphaned)`
+- `utils/connectionString.js` — symbol `parseConnectionString`
+- `utils/connectionString.js` — symbol `buildConnectionString`
+- `electron-client/connection-string.js` — symbol `parseServerInput`
+- `electron-client/main.js` — symbol `relaunchOptions`
+- `electron-client/main.js` — symbol `clearUnlockKeysForOrigin`
+- `tests/connection-string.test.mjs` — test `connection-string vectors: every valid case parses and rebuilds canonically`
+- `tests/connection-string.test.mjs` — test `connection-string vectors: every invalid case is rejected with its precise code`
+- `tests/connection-string.test.mjs` — test `connection-string: no invite value ever appears in an error message`
+- `tests/connection-string.test.mjs` — test `readable SPKI fingerprint: 8 uppercase hex groups over two lines, and it round-trips`
+- `tests/connection-string-crosscheck.test.mjs` — test `server and client parser agree on every valid vector`
+- `tests/tls-mode.test.mjs` — test `TLS mode: a CA-issued certificate in cert.pem is domain mode (no pin)`
+- `tests/admin-connect.test.mjs` — test `admin connect card: non-admin is refused and gets no connection data`
+- `tests/tls-connection-string-cli.test.mjs` — test `tls connection-string: domain mode (no cert.pem) yields the plain origin, no pin`
+- `tests/invites-ui-browser.test.mjs` — test `invite link with a pin parameter: whole fragment is stripped, invite prefilled, pin ignored`
+- `electron-client/tests/connection-string-client.test.mjs` — test `client connection-string copy matches the shared server vectors`
+- `electron-client/tests/connection-string-client.test.mjs` — test `bundled: a connection string with the wrong pin is refused and stores nothing`
+- `electron-client/tests/connection-string-client.test.mjs` — test `bundled: a pin is refused for a certificate the public CA system already trusts`
+- `electron-client/tests/connection-string-client.test.mjs` — test `bundled: an invite survives the pin restart only in memory and loads once as #invite=`
+- `electron-client/tests/connection-string-client.test.mjs` — test `bundled: erase wipes storage, pin/config and this origin only, then restarts once`
+- `electron-client/tests/connection-string-client.test.mjs` — test `AppImage: pin restart uses $APPIMAGE as execPath and keeps the args`
+
+## TOTP: raw-clock verification, replay-proof, encrypted at rest
+
+TOTP codes are verified against the **raw** clock (the phone's clock is the
+reference) with RFC 6238 SHA-1, 6 digits, ±1 step, and accepted only at a
+step strictly greater than the last accepted step — replay and
+older-in-window codes fail. Enrollment secrets are AES-256-GCM-encrypted at
+rest under the independent `TOTP_ENC_KEY` with the user id as AAD, and
+recovery codes are stored only as SHA-256 hashes. Login is fail-closed:
+an account whose enabled method cannot be performed (Email 2FA with email
+off, undecryptable TOTP secret) gets no session.
+
+Login challenge ids are **opaque 256-bit random tokens**, stored only as
+SHA-256 hashes, so a sequential/guessed id can never address a challenge.
+Account failure counting requires a real, unexpired challenge — i.e. proof
+of the password — so unauthenticated junk requests naming a victim's user id
+cannot lock the victim out; the per-IP verify limiter is the control for that
+path. Real failures are counted in a 15-minute window; 5 lock the account
+(effective clock) and one failure after an expired window restarts the count
+instead of re-locking. The password-checked disable/regenerate path counts
+against the same guard and returns `LOCKED`, and the settings TOTP endpoints
+carry a per-user rate limiter.
+
+Honest limits: TOTP is a server-side login gate only. It does **not**
+protect E2EE keys (the identity key is released by the password-derived
+key) and does **not** defend against a malicious server, which supplies the
+web client code. It depends on the raw clock, so a wrong server clock
+breaks it (recovery codes + admin clock fix are the way out). Losing or
+rotating `TOTP_ENC_KEY` breaks every enrollment (fail-closed) until
+recovery/admin reset.
+
+- `services/totp.service.js` — symbol `verifyTotpLogin`
+- `services/totp.service.js` — symbol `isTotpChallengeToken`
+- `services/totp.service.js` — symbol `hashChallengeToken`
+- `services/totp.service.js` — symbol `recordLoginFailure`
+- `services/totp.service.js` — symbol `encryptSecret`
+- `services/auth.service.js` — symbol `authenticateUser`
+- `controllers/auth.controller.js` — symbol `verifyTwoFactor`
+- `tests/totp.test.mjs` — test `RFC 6238 SHA-1 vectors adapted to 6 digits (last 6 of the 8-digit value)`
+- `tests/totp.test.mjs` — test `login challenge: correct code accepted once; replay and older-in-window rejected`
+- `tests/totp.test.mjs` — test `secret at rest: AES-GCM round-trip, wrong-user AAD and tamper fail`
+- `tests/totp-hardening.test.mjs` — test `lockout DoS: 12 junk challenge ids for a victim do not lock the account; the real login still succeeds`
+- `tests/totp-hardening.test.mjs` — test `real-challenge failures still lock after N on the effective clock, and the window resets afterwards`
+- `tests/totp-hardening.test.mjs` — test `challenge ids are opaque 256-bit base64url tokens, stored only as SHA-256 hashes`
+- `tests/totp-hardening.test.mjs` — test `disable/regenerate verification counts failures on the account guard and returns LOCKED`
+- `tests/totp-hardening.test.mjs` — test `settings disable endpoint: wrong codes lock (429), correct code refused until the window passes`
+- `tests/totp-hardening.test.mjs` — test `settings TOTP endpoints are behind a per-user rate limiter`
+- `tests/database/totp-challenge-migration.test.mjs` — test `pre-review totp_challenges is rebuilt and the guard gains window_started_ms`
+- `tests/fail-closed-2fa.test.mjs` — test `fail-closed: email-2FA account with email OFF gets no session token`
+- `tests/totp-ui-browser.test.mjs` — test `TOTP UI: enroll in settings, login with code, login with recovery code, no external requests`
+
 ## Electron: two servers, one install
 
 Two bundled servers use different persistent session partitions, so localStorage
-and IndexedDB are isolated. `server:forget` removes only the server config; it is
-not a wipe of either partition.
+and IndexedDB are isolated. A server's partition is derived from its origin
+only, never from its pin (`partitionNameForServer`). `server:forget` removes
+the saved server URL and its pin, then restarts once; it is not a wipe of the
+partition, and re-adding the same origin reuses the kept data.
 
 - `electron-client/server-session.js` — symbol `partitionNameForServer`
 - `electron-client/server-session.js` — symbol `configureServerSession`
@@ -249,12 +481,83 @@ not a wipe of either partition.
 - `electron-client/e2e/run-e2e-test.js` — test `partitionF:A-token-still-there`
 
 Limits: this covers localStorage and IndexedDB only; cookies were not
-investigated. Forget-is-not-a-wipe is a deliberate design gap, not a claim that
-forget erases data.
+investigated. Forget keeping the partition's data is deliberate, not a claim
+that forget erases data; removal is the separate typed-host "Forget and erase
+local data" action claimed in the TLS section above.
+
+## Registration invites: hash-only codes, one transaction, one refusal
+
+Invite codes are 32 random bytes shown to the admin once and never stored: only
+the SHA-256 hex digest is in the database, no code is accepted from a server log
+or audit row, and the invite link/QR carry the code in the URL fragment (never
+sent in a request path or `Referer`). Consumption is a guarded `UPDATE` inside
+the same transaction as the user INSERT, so `max_uses` cannot be exceeded by a
+race and a later failure (e.g. duplicate username) does not consume the invite.
+Unknown, used-up, revoked, expired and missing codes get one identical
+`403 {"error":"Invalid invite"}`, and the code is checked before the username,
+so invite mode cannot be used to probe account existence. Expiry and revocation
+are compared on the effective clock (`effectiveNowMs`), never the raw wall
+clock. Under the `closed` mode registration is refused without revealing that
+invites exist. New accounts start with no second factor; nothing here changes
+the fail-closed 2FA behaviour of 07.2.
+
+- `services/invite.service.js` — symbol `hashInviteCode`
+- `services/invite.service.js` — symbol `consumeInviteForRegistration`
+- `services/registrationAdmin.service.js` — symbol `createInviteAsAdmin`
+- `services/registrationAdmin.service.js` — symbol `revokeInviteAsAdmin`
+- `services/auth.service.js` — symbol `registerUser`
+- `services/serverSettings.service.js` — symbol `getRegistrationMode`
+- `controllers/admin.controller.js` — symbol `createInviteHandler`
+- `controllers/auth.controller.js` — symbol `getAuthConfig`
+- `utils/clock.js` — symbol `effectiveNowMs`
+- `middleware/rateLimiter.js` — symbol `registerRateLimiter`
+- `public/js/core/auth.js` — symbol `readAndStripInviteFragment`
+- `tests/credentials/invites.test.mjs` — test `admin invites: create returns the code once; DB, logs and audit never store it`
+- `tests/credentials/invites.test.mjs` — test `concurrency: max_uses = 1 admits exactly one of two racing registrations`
+- `tests/credentials/invites.test.mjs` — test `concurrency: max_uses = 3 admits exactly three of five racing registrations`
+- `tests/credentials/invites.test.mjs` — test `invalid invites: unknown, used-up, revoked and expired answers are byte-identical`
+- `tests/credentials/invites.test.mjs` — test `expiry: invites expire on the EFFECTIVE clock, not the raw wall clock`
+- `tests/credentials/invites.test.mjs` — test `modes: in invite mode a missing code cannot reveal whether a username exists`
+- `tests/credentials/invites.test.mjs` — test `modes: closed refuses registration and never hints that invites exist`
+- `tests/credentials/invites.test.mjs` — test `first-run admin never needs an invite, in every mode`
+- `tests/credentials/invites.test.mjs` — test `audit: registration-mode changes and invite lifecycle are recorded`
+- `tests/invites-cli.test.mjs` — test `invite plaintext code is stored nowhere and cannot be recovered by invite list`
+- `tests/invites-cli.test.mjs` — test `admin_audit_log: invite create/revoke and registration-mode set are CLI rows without the code`
+- `tests/invites-ui-browser.test.mjs` — test `admin panel: set invite mode, create an invite (code shown once + local QR), then revoke it`
+- `tests/invites-ui-browser.test.mjs` — test `invite link: opens the register card prefilled, creates a working email-less account`
+- `tests/invites-ui-browser.test.mjs` — test `closed mode: the register card says registration is closed and offers no form`
+
+Limits: the error-identity claim covers status, body and gross timing only; a
+microsecond side channel is not excluded. The rate limit is per IP, so a
+distributed caller is not bounded by it. Invite codes protect who may create an
+account, not what that account can do afterwards.
+
+## Accounts without an email (email feature OFF)
+
+`users.email` is nullable, so an account created while `EMAIL_ENABLED=false` may
+have no address (stored as `NULL`, never `''`). Such an account is fully usable:
+sign-in, TOTP enrolment, and every username-addressed feature. The register card
+states the consequence instead of hiding it: there is no email-based password
+recovery and no admin password reset at all — admins can create accounts
+(temporary password + forced change) and reset 2FA, but a lost password
+cannot be recovered by an admin, and encrypted keys/message history stay
+tied to the password until the Recovery Key stage (roadmap 11, not built). Email 2FA on such an account
+is refused with a documented message rather than silently skipped. With
+`EMAIL_ENABLED=true`, email stays required everywhere it was.
+
+- `services/user.service.js` — symbol `createUser`
+- `tests/credentials/invites.test.mjs` — test `email-optional: an account without an email registers, signs in and stores NULL`
+- `tests/credentials/invites.test.mjs` — test `email-optional: the admin user list shows the missing email as null`
+- `tests/credentials/invites.test.mjs` — test `email-optional: TOTP can be enrolled by an account with no email`
+- `tests/credentials/invites.test.mjs` — test `email-optional: Email 2FA is refused for an email-less account with the documented message`
+- `tests/credentials/invites.test.mjs` — test `email ON: email stays required for registration and admin-created accounts`
 
 ## What is not protected
 
 Metadata, a compromised endpoint, a server that serves modified client
-JavaScript, TOFU first contact, deletion/omission/reordering, post-compromise
-security and per-message forward secrecy are out of scope. The historical
-document records the longer argument; the current limits are unchanged.
+JavaScript (to web clients and default-mode Electron), an uncompared TOFU
+first contact, deletion/omission/reordering, post-compromise security and
+per-message forward secrecy are out of scope, as is any mobile
+(Capacitor/APK) pinning claim. The historical document records the longer
+argument; `docs/TLS_PINNING_DESIGN.md` tabulates, per adversary, exactly what
+a pin does and does not change.

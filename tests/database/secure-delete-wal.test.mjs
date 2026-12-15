@@ -141,6 +141,7 @@ test('config: config/database.js opens connections with secure_delete = ON', () 
         NODE_ENV: 'test',
         JWT_SECRET: 'secure-delete-test-secret-not-for-prod',
         KDF_FAKE_SALT_SECRET: 'secure-delete-test-fake-salt-secret',
+        TOTP_ENC_KEY: 'secure-delete-test-totp-enc-secret',
         DB_PATH: dbPath,
         USER_DATA_ROOT: dir,
         GROUPS_ENABLED: 'false'

@@ -37,6 +37,18 @@ const { auditUsernames } = require('../services/usernameAudit.service');
 const { getDb } = require('../config/database');
 const { clockStatus } = require('../utils/clock');
 
+// Roadmap 07.3: registration invites + registration mode.
+const registrationAdmin = require('../services/registrationAdmin.service');
+const { REGISTRATION_MODES } = require('../services/serverSettings.service');
+
+// Roadmap 10.3: connection strings (address + SPKI pin + optional invite).
+const tlsSetup = require('../utils/tlsSetup');
+const {
+  buildConnectionString,
+  formatReadableSpkiPin,
+  normalizeConnectionOrigin,
+} = require('../utils/connectionString');
+
 // GET /api/admin/usernames/audit  (read-only)
 function usernameAudit(req, res) {
   return res.json(auditUsernames(getDb()));
@@ -621,6 +633,300 @@ function revokePermissionHandler(req, res) {
 
 }
 
+/* =========================================================
+ * Roadmap 07.3: registration invites + registration mode
+ * ========================================================= */
+
+function parseInviteExpiry(raw) {
+  // Accepts epoch milliseconds or an ISO-8601 string. Returns null when the
+  // caller did not set an expiry.
+  if (raw === undefined || raw === null || raw === '') return null;
+
+  const value =
+    typeof raw === 'number'
+      ? raw
+      : typeof raw === 'string' && /^\d+$/.test(raw.trim())
+        ? Number(raw.trim())
+        : Date.parse(String(raw));
+
+  if (!Number.isFinite(value) || value <= 0) {
+    const error = new Error('Invalid invite expiry');
+    error.code = 'INVALID_EXPIRY';
+    throw error;
+  }
+
+  return Math.floor(value);
+}
+
+// GET /api/admin/invites — never includes a code (only hashes are stored).
+function listInvitesHandler(req, res) {
+  return res.json({
+    invites: registrationAdmin.listInvitesForAdmin(),
+  });
+}
+
+// POST /api/admin/invites  { label?, max_uses?, expires_at?, link_base? }
+// The response is the only place the invite code ever appears.
+//
+// `link_base` is the admin's own origin (e.g. "https://chat.example"). It is
+// only used to build the shareable link — `${base}/#invite=<code>` — and its
+// QR image. The code lives in the URL FRAGMENT, so it never reaches the
+// server in a request path or a Referer header. QR generation reuses the
+// pinned `qrcode` dependency exactly like TOTP enrollment does: the SVG is
+// returned as a data: URL, so nothing is fetched from a third party.
+function parseLinkBase(raw) {
+  if (typeof raw !== 'string' || !raw) return null;
+
+  const trimmed = raw.trim().replace(/\/+$/, '');
+
+  if (
+    trimmed.length > 200 ||
+    !/^https?:\/\/[A-Za-z0-9._~:\/\[\]-]+$/.test(trimmed)
+  ) {
+    return null;
+  }
+
+  return trimmed;
+}
+
+function safeDetectTlsMode() {
+  try {
+    return tlsSetup.detectTlsMode();
+  } catch {
+    return { mode: 'unknown', selfSigned: false, warning: 'the TLS certificate could not be inspected' };
+  }
+}
+
+/**
+ * The origin clients use. PUBLIC_BASE_URL (or CLIENT_URL) wins because the
+ * server may be reached through Caddy on a different host/port; otherwise the
+ * request's own host is used. Validated with the same strict origin rules as
+ * the connection string, so a hostile Host header cannot inject a fragment.
+ */
+function publicOriginForRequest(req) {
+  const configured = process.env.PUBLIC_BASE_URL || process.env.CLIENT_URL;
+  const raw = configured
+    ? String(configured).trim().replace(/\/+$/, '')
+    : `${req.protocol}://${req.get('host')}`;
+  return normalizeConnectionOrigin(raw);
+}
+
+function buildConnectInfoForRequest(req) {
+  const origin = publicOriginForRequest(req);
+  const tlsMode = safeDetectTlsMode();
+  const pin = tlsMode.selfSigned && tlsMode.spki ? tlsMode.spki.base64 : null;
+  const connectionString = pin ? buildConnectionString({ origin, pin }) : origin;
+  const readable = pin ? formatReadableSpkiPin(pin) : null;
+  return {
+    origin,
+    mode: tlsMode.mode,
+    self_signed: !!tlsMode.selfSigned,
+    connection_string: connectionString,
+    // No secret here: the SPKI pin and certificate hash are public values.
+    pin: pin,
+    pin_readable: readable ? readable.lines : null,
+    pin_hex: readable ? readable.hex : null,
+    cert_sha256: tlsMode.certFingerprint || null,
+    warnings: tlsMode.warning ? [tlsMode.warning] : [],
+    source_of_truth: 'Run "npm run admin -- tls connection-string" on the server for the authoritative value.',
+  };
+}
+
+// GET /api/admin/connect — admin-only, read-only connection-string card.
+// The invite code is NEVER part of this response (it is shown once by POST
+// /api/admin/invites); the card is safe to display on screen.
+async function getConnectInfoHandler(req, res) {
+  let info;
+  try {
+    info = buildConnectInfoForRequest(req);
+  } catch (err) {
+    return res.status(400).json({
+      error: `cannot determine the public server origin: ${err.message} Set PUBLIC_BASE_URL.`,
+    });
+  }
+
+  let qrDataUrl = null;
+  try {
+    const QRCode = require('qrcode');
+    const svg = await QRCode.toString(info.connection_string, {
+      type: 'svg',
+      margin: 1,
+      width: 240,
+    });
+    qrDataUrl = `data:image/svg+xml;base64,${Buffer.from(svg, 'utf8').toString('base64')}`;
+  } catch {
+    // The string is still shown; the QR is a convenience only.
+    qrDataUrl = null;
+  }
+
+  return res.json({ ...info, qr_data_url: qrDataUrl });
+}
+
+async function createInviteHandler(req, res) {
+  const body = req.body || {};
+
+  try {
+    const invite = registrationAdmin.createInviteAsAdmin({
+      adminId: req.user.id,
+      createdBy: req.user.id,
+      label:
+        typeof body.label === 'string' && body.label.trim()
+          ? body.label.trim()
+          : null,
+      maxUses:
+        body.max_uses === undefined || body.max_uses === null
+          ? 1
+          : Number(body.max_uses),
+      expiresAtMs: parseInviteExpiry(body.expires_at),
+    });
+
+    const linkBase = parseLinkBase(body.link_base);
+    const tlsMode = safeDetectTlsMode();
+
+    // Roadmap 10.3: a self-signed deployment puts the SPKI pin in the invite
+    // link too, so the new member's first connection shows no warning. A
+    // domain (public-CA) deployment must NOT include a pin. The code stays in
+    // the fragment in both cases.
+    let inviteLink = `${linkBase || ''}/#invite=${invite.code}`;
+    let pin = null;
+    if (tlsMode.selfSigned && tlsMode.spki) {
+      let origin = linkBase;
+      if (!origin) {
+        try {
+          origin = publicOriginForRequest(req);
+        } catch {
+          origin = null;
+        }
+      }
+      if (origin && origin.startsWith('https://')) {
+        try {
+          pin = tlsMode.spki.base64;
+          inviteLink = buildConnectionString({ origin, pin, invite: invite.code });
+        } catch {
+          pin = null;
+          inviteLink = `${linkBase || ''}/#invite=${invite.code}`;
+        }
+      }
+    }
+    const readable = pin ? formatReadableSpkiPin(pin) : null;
+
+    let qrDataUrl = null;
+
+    try {
+      const QRCode = require('qrcode');
+      const svg = await QRCode.toString(inviteLink, {
+        type: 'svg',
+        margin: 1,
+        width: 240,
+      });
+      qrDataUrl = `data:image/svg+xml;base64,${Buffer.from(svg, 'utf8').toString('base64')}`;
+    } catch {
+      // The link and code are still shown; the QR is a convenience only.
+      qrDataUrl = null;
+    }
+
+    return res.status(201).json({
+      id: invite.id,
+      label: invite.label,
+      max_uses: invite.max_uses,
+      expires_at: invite.expires_at,
+      // Shown once, never retrievable again.
+      code: invite.code,
+      invite_link: inviteLink,
+      self_signed: !!pin,
+      pin: pin,
+      pin_readable: readable ? readable.lines : null,
+      qr_data_url: qrDataUrl,
+    });
+  } catch (err) {
+    if (
+      err.code === 'INVALID_LABEL' ||
+      err.code === 'INVALID_MAX_USES' ||
+      err.code === 'INVALID_EXPIRY'
+    ) {
+      return res.status(400).json({ error: err.message });
+    }
+
+    console.error(err);
+
+    return res.status(500).json({ error: 'Failed to create invite' });
+  }
+}
+
+// POST /api/admin/invites/:id/revoke
+function revokeInviteHandler(req, res) {
+  const rawId = req.params.id;
+
+  if (typeof rawId !== 'string' || !/^[1-9]\d*$/.test(rawId)) {
+    return res.status(400).json({ error: 'Invalid invite id' });
+  }
+
+  try {
+    const invite = registrationAdmin.revokeInviteAsAdmin({
+      adminId: req.user.id,
+      id: Number(rawId),
+    });
+
+    return res.json({
+      id: invite.id,
+      label: invite.label,
+      max_uses: invite.max_uses,
+      uses: invite.uses,
+      revoked_at: invite.revoked_at,
+    });
+  } catch (err) {
+    if (err.code === 'INVITE_NOT_FOUND') {
+      return res.status(404).json({ error: 'Invite not found' });
+    }
+
+    if (err.code === 'INVITE_ALREADY_REVOKED') {
+      return res.status(409).json({ error: 'Invite already revoked' });
+    }
+
+    if (err.code === 'INVALID_INVITE_ID') {
+      return res.status(400).json({ error: 'Invalid invite id' });
+    }
+
+    console.error(err);
+
+    return res.status(500).json({ error: 'Failed to revoke invite' });
+  }
+}
+
+// GET /api/admin/registration — current mode (+ the allowed values).
+function getRegistrationHandler(req, res) {
+  return res.json(registrationAdmin.getRegistrationStatus());
+}
+
+// PUT /api/admin/registration  { mode }
+function setRegistrationHandler(req, res) {
+  const mode = req.body?.mode;
+
+  try {
+    const result = registrationAdmin.setRegistrationModeAsAdmin({
+      adminId: req.user.id,
+      mode,
+    });
+
+    return res.json({
+      registration_mode: result.to,
+      previous_mode: result.from,
+      registration_modes: REGISTRATION_MODES.slice(),
+    });
+  } catch (err) {
+    if (err.code === 'INVALID_REGISTRATION_MODE') {
+      return res.status(400).json({
+        error: 'Invalid registration mode',
+        code: 'INVALID_REGISTRATION_MODE',
+      });
+    }
+
+    console.error(err);
+
+    return res.status(500).json({ error: 'Failed to set registration mode' });
+  }
+}
+
 module.exports = {
   listUsers: listUsersHandler,
   transferAdmin: asyncHandler(transferAdminHandler),
@@ -639,4 +945,10 @@ module.exports = {
   listPermissions,
   grantPermission: grantPermissionHandler,
   revokePermission: revokePermissionHandler,
+  listInvites: listInvitesHandler,
+  getConnectInfo: asyncHandler(getConnectInfoHandler),
+  createInvite: asyncHandler(createInviteHandler),
+  revokeInvite: revokeInviteHandler,
+  getRegistration: getRegistrationHandler,
+  setRegistration: setRegistrationHandler,
 };

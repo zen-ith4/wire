@@ -1,0 +1,15 @@
+{
+  "description": "Roadmap 11.1 Recovery Key known-answer vectors. Inputs are fixed; expected outputs were derived by an independent Node-crypto oracle from docs/RECOVERY_KEY_DESIGN.md (hkdfSync + createCipheriv + spec CRC/base32/container/AAD framings), not by calling the module under test.",
+  "keyBytesHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "userId": 42,
+  "identityPrivatePkcs8B64": "MC4CAQAwBQYDK2VuBCIEINDNMw6Z8CymjjPtfY0LjTBjT6W8O91h+6H5xtK1U8Ji",
+  "identityPublicKeyB64": "Jcss/ELeq3vRBtR1lM7XSWwU1J0oveaj/0yQUbpVvlI=",
+  "ivHex": "a0a1a2a3a4a5a6a7a8a9aaab",
+  "expected": {
+    "wrapKeyHex": "907a735f61c8423003fddf4e8a380e36512f98b471d055f624a123e2ea101050",
+    "recoveryAuthKeyHex": "a4b142da6a4064fbb2bcd503ddb937f5efa95421d52eadbd0e46a32f7f54f98f",
+    "containerB64": "V1JDMQEAAQEBAAAAMDAuAgEAMAUGAytlbgQiBCDQzTMOmfAspo4z7X2NC40wY0+lvDvdYfuh+cbStVPCYg==",
+    "ciphertextB64": "BtUJ5mVJKs7NHc2C+7NNMH86NtFzF/9Lwo2I7rI1aCjKVujYRwdrIbYOMb4WAHi4KEnSp5p+I+STeq6feHik5ducefbROeGKjQpLZxE=",
+    "textForm": "000G-40R4-0M30-E209-185G-R38E-1W81-24GK-2GAH-C5RR-34D1-P70X-3RFJ-7CR"
+  }
+}

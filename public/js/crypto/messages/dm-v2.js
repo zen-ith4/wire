@@ -1162,8 +1162,8 @@ export function parseDmV3Payload(bytes) {
     };
 }
 
-async function encryptDmV3Common(label, { plaintext, fromUserId, toUserId, senderKeyFp, key, replyToId = 0, iv = null, msgIdBytes = null, revision = 0, keyMaterial = { scheme: DM_V3_KEY_SCHEME } }) {
-    if (typeof plaintext !== 'string' || plaintext.length === 0) {
+async function encryptDmV3Common(label, { plaintext, fromUserId, toUserId, senderKeyFp, key, replyToId = 0, iv = null, msgIdBytes = null, revision = 0, allowEmpty = false, keyMaterial = { scheme: DM_V3_KEY_SCHEME } }) {
+    if (typeof plaintext !== 'string' || (plaintext.length === 0 && !allowEmpty)) {
         throw new DmV2ValidationError('Message cannot be empty');
     }
     const from = requireUserId(fromUserId, 'fromUserId');
@@ -1198,12 +1198,12 @@ async function encryptDmV3Common(label, { plaintext, fromUserId, toUserId, sende
     return { envelope, iv: nonce, aad, msgIdBytes: id, revision: rev };
 }
 
-/** Encrypt one DM text message as a v3 envelope. Not called by production send paths in 12.1. */
+/** Encrypt one DM text message as a v3 envelope (roadmap 12.2 sender path). */
 export async function encryptDmV3(args = {}) {
     return encryptDmV3Common(DM_V3_AAD_LABEL_TEXT, args);
 }
 
-/** Encrypt one attachment-meta JSON string as a v3 envelope. Not called by production send paths in 12.1. */
+/** Encrypt one attachment-meta JSON string as a v3 envelope (roadmap 12.2 sender path). */
 export async function encryptDmAttachmentV3(args = {}) {
     return encryptDmV3Common(DM_V3_AAD_LABEL_META, args);
 }

@@ -10,7 +10,7 @@
 // AEAD and show a placeholder for the wrong reason: the assertion would pass
 // on code that still has the whole v1 read path. This test derives the exact
 // v1 session key (the SAME ECDH, with the v1 HKDF info) from the pinned keys
-// the v2 exchange just established, and encrypts the marker with it. On the old
+// the DM exchange just established, and encrypts the marker with it. On the old
 // code Bob decrypts it and reads the marker, so the test is RED; on the new code
 // the version gate refuses it before any key is derived.
 //
@@ -80,8 +80,9 @@ before(async () => {
     aid = await a.page.evaluate(async () => (await import('/js/core/auth.js')).getCurrentUser().id);
     bid = await b.page.evaluate(async () => (await import('/js/core/auth.js')).getCurrentUser().id);
 
-    // Alice opens the thread and sends ONE real v2 message. Sending pins Bob's
-    // key in Alice's device, which the v1 envelope below is sealed to.
+    // Alice opens the thread and sends ONE real (v3 since 12.2) message.
+    // Sending pins Bob's key in Alice's device, which the v1 envelope below is
+    // sealed to.
     await openDmUi(a.page, bid, BN);
     await sendDmTextUi(a.page, 'pin-before-v1');
 
@@ -93,9 +94,9 @@ before(async () => {
         const rows = await api(`/api/dm/messages/${peerId}/recent`);
         const list = Array.isArray(rows) ? rows : (rows?.messages || []);
         return list.some((r) => {
-            try { return JSON.parse(r.content)?.encryption?.version === 2; } catch { return false; }
+            try { return JSON.parse(r.content)?.encryption?.version === 3; } catch { return false; }
         });
-    }, bid), 30000, 'the server to hold the v2 message');
+    }, bid), 30000, 'the server to hold the v3 message');
 });
 
 after(async () => {
@@ -155,7 +156,8 @@ test('a v1 row inserted straight into the database renders only the fixed placeh
     });
 
     // Insert it exactly as a hostile/rollback server would, as a new row from
-    // Alice to Bob, after the v2 row that proved this device can open v2 here.
+    // Alice to Bob, after the v3 row that proved this device can open the
+    // current envelope here.
     const db = new Database(dbPath, { readonly: false });
     let rowId;
     try {
@@ -206,7 +208,7 @@ test('a v1 row inserted straight into the database renders only the fixed placeh
     assert.ok(!view.bodyHtml.includes(built.ciphertext), 'the v1 ciphertext leaked into the DOM');
     assert.ok(view.bubbleHtml !== null, 'the placeholder must be a real bubble');
 
-    // The good v2 row around it is still readable: one bad row does not blank
+    // The good v3 row around it is still readable: one bad row does not blank
     // the thread.
-    assert.ok(view.threadText.includes('pin-before-v1'), 'the v2 row must still render');
+    assert.ok(view.threadText.includes('pin-before-v1'), 'the v3 row must still render');
 });

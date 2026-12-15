@@ -251,6 +251,13 @@ const ALLOWLIST = [
     "reason": "escaped (via builder): RHS is a builder result; builder audited (see builder sinks in same file)"
   },
   {
+    "file": "public/js/chat/group-settings.js",
+    "fn": "renderPanel",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence)"
+  },
+  {
     "file": "public/js/chat/group.js",
     "fn": "paintGroupList",
     "kind": "innerHTML",
@@ -274,13 +281,6 @@ const ALLOWLIST = [
   {
     "file": "public/js/chat/group.js",
     "fn": "renderActiveGroupShell",
-    "kind": "innerHTML",
-    "count": 1,
-    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence)"
-  },
-  {
-    "file": "public/js/chat/group.js",
-    "fn": "renderPanel",
     "kind": "innerHTML",
     "count": 1,
     "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence)"

@@ -105,6 +105,11 @@ a byte-identical copy (classic script, no module loader), pinned by
 | container | .innerHTML = | escaped (via builder) | RHS is a builder result; builder audited (see builder sinks in same file) |
 | container | .innerHTML = | escaped (via builder) | RHS is a builder result; builder audited (see builder sinks in same file) |
 | container | .innerHTML = | escaped (via builder) | RHS is a builder result; builder audited (see builder sinks in same file) |
+## public/js/chat/group-settings.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| renderPanel | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
 ## public/js/chat/group.js
 
 | Enclosing function | Sink | Class | Evidence |
@@ -118,7 +123,6 @@ a byte-identical copy (classic script, no module loader), pinned by
 | paintPeople | .innerHTML = | constant | literal/empty/icon-only RHS, no interpolation |
 | paintPeople | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
 | toggleRow | .innerHTML = | constant | literal/empty/icon-only RHS, no interpolation |
-| renderPanel | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
 ## public/js/chat/reactions.js
 
 | Enclosing function | Sink | Class | Evidence |

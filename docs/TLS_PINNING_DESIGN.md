@@ -467,7 +467,12 @@ cannot pin. There is no wordlist and no new dependency;
   pass `execPath: process.env.APPIMAGE` when `APPIMAGE` is set, keeping
   `process.argv.slice(1)` as the argument list. Without this, an AppImage
   relaunch re-executes the extracted binary instead of the AppImage and the
-  user loses the packaged entry point.
+  user loses the packaged entry point. Since roadmap 10.5 the `$APPIMAGE`
+  override applies only to a packaged app (`app.isPackaged`): an unpackaged
+  dev run that inherits `APPIMAGE` from a parent AppImage session relaunches
+  its own Electron binary, never the parent's. A real packaged AppImage
+  relaunch is verified manually by the maintainer (see "Manual
+  verification" below), not by the mock-tested unit tests.
 
 ### Forget vs forget and erase
 

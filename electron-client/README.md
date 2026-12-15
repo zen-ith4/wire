@@ -103,8 +103,9 @@ SPKI pinning:
   safeStorage unlock-key records, then restarts once. Other origins are
   untouched. It is unrecoverable and the screen lists what is destroyed.
 - **AppImage relaunch**: applying a pin change relaunches with
-  `execPath: process.env.APPIMAGE` when set (arguments preserved), so an
-  AppImage does not silently become its extracted binary.
+  `execPath: process.env.APPIMAGE` when set on a packaged app (arguments
+  preserved), so an AppImage does not silently become its extracted binary.
+  An unpackaged run ignores an inherited `$APPIMAGE` (roadmap 10.5).
 - Every server-facing request in bundled mode goes through the pinned
   session: window `fetch`/XHR, socket.io over `wss`, media/voice and the
   main-process reachability/version probes. A different host on the same

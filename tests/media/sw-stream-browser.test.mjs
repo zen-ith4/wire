@@ -613,12 +613,14 @@ async function seedAttachment(rs, { bytes, name = 'big.wav', mime = 'audio/wav',
     height,
   });
   const ivB64 = Buffer.from(material.baseIv).toString('base64');
-  const metaEnv = JSON.stringify({ encryption: { version: 2, algorithm: 'AES-GCM', iv: ivB64, ciphertext: Buffer.from(metaPlain).toString('base64'), senderFp: Buffer.alloc(32, 7).toString('base64'), msgId: '0123456789abcdef' }, senderId: alice.id, recipientId: bob.id });
+  const metaEnv = JSON.stringify({ encryption: { version: 3, algorithm: 'AES-GCM', iv: ivB64, ciphertext: Buffer.from(metaPlain).toString('base64'), senderFp: Buffer.alloc(32, 7).toString('base64'), keyMaterial: { scheme: 'ecdh-v2' } }, senderId: alice.id, recipientId: bob.id });
+  const captionEnv = JSON.stringify({ encryption: { version: 3, algorithm: 'AES-GCM', iv: ivB64, ciphertext: Buffer.from('caption', 'utf8').toString('base64'), senderFp: Buffer.alloc(32, 7).toString('base64'), keyMaterial: { scheme: 'ecdh-v2' } }, senderId: alice.id, recipientId: bob.id });
 
   const form = new FormData();
   form.append('file', new Blob([cipherBuf], { type: 'application/octet-stream' }), name + '.enc');
   form.append('recipient_id', String(bob.id));
   form.append('attachment_meta', metaEnv);
+  form.append('content', captionEnv);
   form.append('attachment_iv', ivB64);
   const upRes = await fetch(`${rs.origin}/api/dm/upload`, { method: 'POST', headers: { Authorization: `Bearer ${alice.token}` }, body: form });
   const upJson = await upRes.json();

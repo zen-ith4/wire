@@ -677,7 +677,9 @@ test('d3. an edit made on ANOTHER device refreshes this device through the dm-me
         assert.equal((await recentRows(a.page, bid)).length, 1, 'neither edit may create a new row');
 
         await waitDecrypted(b.page, 1, 'bob to render the final revision');
-        assert.ok((await threadText(b.page)).includes('dev1-final'));
+        await pollUntil(async () => (await threadText(b.page)).includes('dev1-final'), {
+            what: 'bob to receive the revision-2 edit through the push',
+        });
         void aid; void an;
     } finally {
         await a2.page.close();

@@ -463,8 +463,10 @@ itself as last resort, and `Intl.PluralRules` for plural forms.
 `scripts/i18n-remaining.mjs` meters what is left: per file, the prose-like
 literals a wave has not extracted yet (comments, vendor bundles,
 `console.*` arguments, thrown errors and protocol-string comparisons
-excluded; approximate by design; `SENTENCE` candidates are counted after
-interpolations are stripped, and CSS `--` class names are not strings).
+excluded; approximate by design; log-only strings a `console.*` call
+consumes within two lines are excluded too; `SENTENCE` candidates are
+counted after interpolations are stripped, and CSS `--` class names are
+not strings).
 Extracted waves: **1** auth/unlock
 (`core/auth.js`), **2** navigation (`core/app.js` nav/admin arrays,
 `ui/mobile-shell.js` bottom bar + admin more-menu, plus the Electron
@@ -478,10 +480,14 @@ modules (`settings-security.js`, `settings-message-sounds.js`,
 `settings-notifications.js`, `settings-profile.js`), **4a** DM chrome and
 the shared message actions (`chat/dm.js`, `chat/dm-key-trust.js`,
 `chat/dm-layout.js`, `chat/presence.js`, `chat/thread.js`;
-`chat/dm-unencrypted.js` constants became keys resolved at paint time).
+`chat/dm-unencrypted.js` constants became keys resolved at paint time),
+**4b** group chrome (`chat/group.js`, `chat/group-settings.js`,
+`chat/group-key-trust.js`, `chat/group-attachments.js`; the
+unverified-message placeholder and the attachment-unavailable label
+are likewise resolved at render time).
 Theme/accent/background preset names and font stacks stay untranslated by
 design (product names; listed in the meter's `INTENTIONAL`). Later waves:
-group chrome, composer and interactions, files, admin last
+composer and interactions, files, admin last
 (`settings/admin.js` is the only settings file left).
 
 Test note: `node:test` has no server serving `/js/i18n/*.json`, so
@@ -504,7 +510,8 @@ need no seed.
 | Message sounds: preview each kind, upload/replace/remove a custom sound, reset | Labels, preview buttons and status toasts follow the active catalog |
 | Keyboard shortcuts: empty state, reserved-combination toast, conflict confirm, reset all | Text follows the active catalog |
 | Profile: change photo/banner, remove them, save bio; notifications blocked toast (Android) | Text follows the active catalog |
-| Run `node --test tests/i18n.test.mjs` | Passes: fallback chain, params, plurals, missing catalog |
+| Run `node --test tests/i18n.test.mjs` | Passes: fallback chain, params, plurals, missing catalog, `seedCatalog` |
+| Open a group (desktop + phone): thread, member list, add-member picker, group settings (roles, photo, leave), key-trust banner and verify panel, attachment rows | All copy follows the active catalog; with `wire-lang=fa` the group chrome shows Persian; plurals ("Couldn't add N people") pick the right form |
 | Run `node scripts/i18n-remaining.mjs public/js/settings/` | Only `settings/admin.js` remains (admin-last wave) |
 | Run `node scripts/i18n-remaining.mjs` | Prints the remaining per-file counts for later waves |
 | Run `tests/ui/layout-matrix.playwright.mjs` and `tests/ui/dm-list.playwright.mjs` | Pass including the CSP assertion — catalogs fetch under `connect-src 'self'`, nav and settings render through `t()` |

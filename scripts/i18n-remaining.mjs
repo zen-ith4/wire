@@ -180,6 +180,11 @@ function looksUserFacing(entry, stripped) {
   if (/reject\((?:[A-Za-z_$][\w$?.]*\s*\|\|\s*)?new Error\(\s*$/.test(pre)) return false;
   // Server-protocol strings compared with !==/=== are not rendered.
   if (/(!==|===)\s*$/.test(pre)) return false;
+  // Log-only strings: when a console.* call consumes the value within
+  // two lines, the literal is diagnostic, not UI.
+  const afterWindow = stripped.slice(entry.index + entry.raw.length, entry.index + entry.raw.length + 160);
+  const at = afterWindow.search(/console\./);
+  if (at !== -1 && afterWindow.slice(0, at).split('\n').length <= 2) return false;
   // Wire-format / auth-header fragments are not prose.
   if (/^Bearer /.test(v)) return false;
   // Prose never starts with a code delimiter — such fragments are

@@ -11,6 +11,7 @@
 // import cycle. Call sites are unchanged: group.js keeps the
 // window.openGroupSettings entry point and hands it these deps.
 
+import { t } from '../core/i18n.js';
 import { api } from '../core/api.js';
 import { getCurrentUser } from '../core/auth.js';
 import { escapeHtml, showToast } from '../core/utils.js';
@@ -129,7 +130,7 @@ export async function openGroupSettings(groupId, {
 
     let liveEntry = null;
     const { dialog, panel, close } = openDialog({
-        label: 'Group settings',
+        label: t('chat.group.settings_title'),
         className: 'grp-dialog',
         onClose: () => { if (liveEntry) openSettingsDialogs.delete(liveEntry); },
     });
@@ -189,12 +190,12 @@ export async function openGroupSettings(groupId, {
         const targetRole = member.role;
         const actions = [];
         if (targetRole === 'member') {
-            actions.push({ key: 'promote', label: 'Make admin' });
+            actions.push({ key: 'promote', label: t('chat.group.make_admin') });
         } else if (targetRole === 'admin') {
-            actions.push({ key: 'demote', label: 'Remove admin' });
+            actions.push({ key: 'demote', label: t('chat.group.remove_admin') });
         }
         if (targetRole === 'member' || targetRole === 'admin') {
-            actions.push({ key: 'transfer', label: 'Transfer ownership' });
+            actions.push({ key: 'transfer', label: t('chat.group.transfer_ownership') });
         }
         return actions;
     }
@@ -224,7 +225,7 @@ export async function openGroupSettings(groupId, {
                 <div class="grp-field-error" id="grp-transfer-error" role="alert" hidden>Type the group name to confirm.</div>
                 <div class="grp-rename-actions">
                     <button type="button" class="btn btn-ghost" id="grp-transfer-cancel">Cancel</button>
-                    <button type="button" class="btn btn-danger" id="grp-transfer-confirm"${pending.transfer ? ' disabled' : ''}>${pending.transfer ? 'Transferring…' : 'Transfer ownership'}</button>
+                    <button type="button" class="btn btn-danger" id="grp-transfer-confirm"${pending.transfer ? ' disabled' : ''}>${pending.transfer ? t('chat.group.transferring') : t('chat.group.transfer_ownership')}</button>
                 </div>
             </div>
         `;
@@ -372,7 +373,7 @@ export async function openGroupSettings(groupId, {
                 : ''}
             ${deleteConfirmHtml()}
             <div class="grp-settings-footer">
-                <button type="button" class="btn btn-danger" id="leave-group-btn"${pending.leave ? ' disabled' : ''}>${pending.leave ? 'Leaving…' : 'Leave group'}</button>
+                <button type="button" class="btn btn-danger" id="leave-group-btn"${pending.leave ? ' disabled' : ''}>${pending.leave ? t('chat.group.leaving') : t('chat.group.leave')}</button>
                 <button type="button" class="btn btn-ghost" id="group-settings-close">Close</button>
             </div>
         `;
@@ -497,7 +498,7 @@ export async function openGroupSettings(groupId, {
                         body: form,
                     });
                     if (saved?.avatar_path) currentAvatarPath = saved.avatar_path;
-                    showToast('Photo updated', 'success');
+                    showToast(t('chat.group.photo_updated'), 'success');
                 } catch (e) {
                     showToast(e.message, 'error');
                 } finally {
@@ -636,7 +637,7 @@ export async function openGroupSettings(groupId, {
                     });
                     transferTarget = null;
                     transferDraft = '';
-                    showToast('Ownership transferred', 'success');
+                    showToast(t('chat.group.ownership_transferred'), 'success');
                     await loadMembers(groupId);
                     renderMemberBar();
                     renderPanel();
@@ -735,7 +736,7 @@ export async function openGroupSettings(groupId, {
                 if (pending.remove.has(userId)) return;
                 pending.remove.add(userId);
                 try {
-                    const confirmed = await confirmInDialog(panel, 'Remove this member from the group?', { title: 'Remove member' });
+                    const confirmed = await confirmInDialog(panel, t('chat.group.remove_member_confirm'), { title: t('chat.group.remove_member') });
                     if (!confirmed) return;
                     await api(`/api/groups/${groupId}/members/${userId}`, { method: 'DELETE' });
                     await loadMembers(groupId);
@@ -754,11 +755,11 @@ export async function openGroupSettings(groupId, {
         const addBtn = panel.querySelector('#add-member-btn');
         if (addBtn) {
             const picker = wirePicker(panel, 'add-member', {
-                emptyTitle: 'Everyone is already here',
-                emptySubtitle: 'There is no one left to add.',
+                emptyTitle: t('chat.group.everyone_here'),
+                emptySubtitle: t('chat.group.nobody_left'),
                 onChange: (sel) => {
                     addBtn.disabled = sel.size === 0;
-                    addBtn.textContent = sel.size > 1 ? `Add ${sel.size} people` : 'Add';
+                    addBtn.textContent = sel.size > 1 ? t('chat.group.add_people', { count: sel.size }) : 'Add';
                 },
             });
             picker.setUsers(addable);
@@ -783,7 +784,7 @@ export async function openGroupSettings(groupId, {
                             failed.push(e.message);
                         }
                     }
-                    if (failed.length) showToast(failed.length === ids.length ? failed[0] : `Couldn't add ${failed.length} of ${ids.length} people`, 'error');
+                    if (failed.length) showToast(failed.length === ids.length ? failed[0] : t('chat.group.add_partial_failed', { failed: failed.length, total: ids.length }), 'error');
                     try {
                         await loadMembers(groupId);
                         renderMemberBar();
@@ -804,7 +805,7 @@ export async function openGroupSettings(groupId, {
             leaveBtn.disabled = true;
             leaveBtn.textContent = 'Leaving…';
             try {
-                const confirmed = await confirmInDialog(panel, 'Leave this group?', { title: 'Leave group', confirmText: 'Leave' });
+                const confirmed = await confirmInDialog(panel, t('chat.group.leave_confirm'), { title: t('chat.group.leave'), confirmText: 'Leave' });
                 if (!confirmed) return;
                 await api(`/api/groups/${groupId}/leave`, { method: 'POST' });
                 close();

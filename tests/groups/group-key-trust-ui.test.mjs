@@ -9,6 +9,9 @@ import { test, mock, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { JSDOM } from 'jsdom';
+import { seedEnglish } from '../_i18n-seed.mjs';
+
+seedEnglish();
 
 const dom = new JSDOM(`<!doctype html><html><body>
     <div id="group-key-trust-banner"></div>

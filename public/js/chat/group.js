@@ -25,6 +25,7 @@
 // they travel inside the encrypted plaintext (docs/archive/GROUP_ATTACHMENTS_E2EE.md,
 // section "3C").
 
+import { t } from '../core/i18n.js';
 import { api } from '../core/api.js';
 import { getCurrentUser } from '../core/auth.js';
 import { isBlocked } from '../core/blocks.js';
@@ -128,7 +129,7 @@ if (typeof window !== 'undefined' && window.addEventListener) {
     window.addEventListener('wire:update-required', () => {
         if (updateRequiredShown) return;
         updateRequiredShown = true;
-        showToast('This app version is too old for encrypted groups. Please update the app.', 'error');
+        showToast(t('chat.group.too_old'), 'error');
     });
 
     // R2.2: another tab (or this one, after a menu action elsewhere)
@@ -286,8 +287,13 @@ function canDeleteGroupMessage(msg, currentUser) {
 // Phase C3: the quote is verified exactly like a message (its own signature, and the
 // verified owner must be the user the server names as its author). A quote that does not
 // verify shows a static "unverified" label and nothing from the envelope.
-const UNVERIFIED_HTML = '<span class="text-muted">⚠️ Message could not be verified</span>';
-const UNVERIFIED_QUOTE_TEXT = '⚠️ Unverified message';
+function unverifiedHtml() {
+    return `<span class="text-muted">${t('chat.group.unverified_html')}</span>`;
+}
+
+function unverifiedQuoteText() {
+    return t('chat.group.unverified_quote');
+}
 
 async function decryptReplyPreview(groupId, replyTo) {
     if (!replyTo || typeof replyTo.content !== 'string' || replyTo.content === '') {
@@ -317,7 +323,7 @@ async function decryptReplyPreview(groupId, replyTo) {
     } catch (e) {
         return {
             ...replyTo,
-            content: e instanceof UnverifiedMessageError ? UNVERIFIED_QUOTE_TEXT : '🔒 Encrypted message',
+            content: e instanceof UnverifiedMessageError ? unverifiedQuoteText() : t('chat.group.encrypted_message'),
         };
     }
 }
@@ -331,7 +337,7 @@ function unverifiedPlaceholder(raw) {
         content: '',
         reply_to: null,
         __placeholder: true,
-        __placeholderHtml: UNVERIFIED_HTML,
+        __placeholderHtml: unverifiedHtml(),
         __permanent: true,
         __raw: raw,
     };
@@ -465,7 +471,7 @@ async function drainAndRetry(groupId) {
 function onGroupDecorateError(error, rawMsg) {
     // Phase C3: permanent. No drain, no retry, static text only.
     if (error instanceof UnverifiedMessageError) {
-        return { html: UNVERIFIED_HTML, permanent: true };
+        return { html: unverifiedHtml(), permanent: true };
     }
 
     if (error instanceof ReplayedMessageError) {
@@ -538,8 +544,8 @@ function getOrCreateThread(groupId) {
         containerId: 'group-messages',
         emptyStateConfig: () => ({
             icon: ICONS.chat,
-            title: 'No messages yet',
-            subtitle: 'Say hello 👋',
+            title: t('chat.messages.no_messages'),
+            subtitle: t('chat.group.hello'),
         }),
         fetchRecent: (limit) => api(`/api/groups/${groupId}/messages/recent?limit=${limit}`),
         fetchBefore: (before, limit) =>
@@ -677,7 +683,7 @@ function paintGroupList() {
 
     if (shown.length === 0) {
         setListbox(false);
-        list.innerHTML = emptyState(ICONS.search, 'No matches', `No group found for “${escapeHtml(q)}”`);
+        list.innerHTML = emptyState(ICONS.search, t('chat.group.no_matches'), t('chat.group.no_group_found', { query: escapeHtml(q) }));
         list._wireHtml = null;
         return;
     }
@@ -1349,7 +1355,7 @@ function wirePicker(panel, prefix, { emptyTitle, emptySubtitle = '', onChange = 
         const q = searchEl.value.trim().toLowerCase();
         const rows = users.filter((u) => !q || String(u.username || '').toLowerCase().includes(q));
         if (rows.length === 0) {
-            listEl.innerHTML = emptyState(ICONS.users, q ? 'No matches' : emptyTitle, q ? '' : emptySubtitle);
+            listEl.innerHTML = emptyState(ICONS.users, q ? t('chat.group.no_matches') : emptyTitle, q ? '' : emptySubtitle);
             return;
         }
         listEl.innerHTML = rows
@@ -1403,7 +1409,7 @@ function wirePicker(panel, prefix, { emptyTitle, emptySubtitle = '', onChange = 
 // ---------- Create group ----------
 
 window.openCreateGroupDialog = async function () {
-    const { panel, close } = openDialog({ label: 'Create group', className: 'grp-dialog' });
+    const { panel, close } = openDialog({ label: t('chat.group.create'), className: 'grp-dialog' });
     panel.classList.add('grp-dialog-panel');
 
     panel.innerHTML = `
@@ -1426,8 +1432,8 @@ window.openCreateGroupDialog = async function () {
 
     const meId = Number(getCurrentUser()?.id);
     const picker = wirePicker(panel, 'new-group', {
-        emptyTitle: 'No one to add yet',
-        emptySubtitle: 'You can add people later from group settings.',
+        emptyTitle: t('chat.group.nobody_to_add'),
+        emptySubtitle: t('chat.group.add_later_hint'),
     });
     const selected = picker.selected;
 
@@ -1485,7 +1491,7 @@ window.openCreateGroupDialog = async function () {
             // with it). The toast belongs to the groups view, not the dialog.
             close();
 
-            if (failed.length) showToast(`Couldn't add ${failed.length} ${failed.length === 1 ? 'person' : 'people'}`, 'error');
+            if (failed.length) showToast(t('chat.group.add_failed', { count: failed.length }), 'error');
 
             await loadGroupsList();
             await openGroup(group.id);
@@ -1509,7 +1515,7 @@ window.openCreateGroupDialog = async function () {
         const all = await api('/api/share/users');
         picker.setUsers(all.filter((u) => Number(u.id) !== meId));
     } catch (e) {
-        picker.fail('Couldn’t load people', escapeHtml(e.message));
+        picker.fail(t('chat.group.people_failed'), escapeHtml(e.message));
     }
     createBtn.disabled = false;
 };
@@ -1541,7 +1547,7 @@ if (typeof document !== 'undefined') document.addEventListener('click', async (e
             if (opening) {
                 const rendered = await renderGroupVerifyView(
                     peerId,
-                    member?.username || `User ${peerId}`
+                    member?.username || t('chat.group.user_fallback', { id: peerId })
                 );
                 if (!rendered) break;
             }
@@ -1567,7 +1573,7 @@ if (typeof document !== 'undefined') document.addEventListener('click', async (e
                 // An open panel still shows the pre-accept state, with Mark disabled.
                 if (document.getElementById(GROUP_VERIFY_IDS.verify)?.hasAttribute('hidden') === false) {
                     const member = activeGroupMembers.find((m) => Number(m.user_id) === peerId);
-                    await renderGroupVerifyView(peerId, member?.username || `User ${peerId}`);
+                    await renderGroupVerifyView(peerId, member?.username || t('chat.group.user_fallback', { id: peerId }));
                 }
             } catch (err) {
                 console.error('[group] could not accept the new peer key:', err);
@@ -1746,7 +1752,7 @@ export async function handleGroupMembershipChanged(payload) {
             unregisterThreadSearch();
             // The owner's DELETE broadcast carries group_deleted: true --
             // tell the user the group is gone, not that they were removed.
-            showToast(payload.group_deleted ? 'Group deleted' : "You're no longer a member of this group", 'info');
+            showToast(payload.group_deleted ? t('chat.group.deleted') : t('chat.group.left'), 'info');
         }
         await loadGroupsList();
         if (document.getElementById('group-list')) await showGroups();

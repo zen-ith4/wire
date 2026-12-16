@@ -21,6 +21,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { seedEnglish } from '../_i18n-seed.mjs';
+
+seedEnglish();
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const js = (rel) => pathToFileURL(path.join(ROOT, 'public', 'js', rel)).href;

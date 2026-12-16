@@ -19,6 +19,7 @@
 // operator enables it in .env, and GET /api/me carries the value).
 // Receiving is always on.
 
+import { t } from '../core/i18n.js';
 import { getToken } from '../core/auth.js';
 import { api } from '../core/api.js';
 import { resolveServerUrl } from '../core/server.js';
@@ -152,7 +153,9 @@ export const INLINE_IMAGE_MIMES = ['image/png', 'image/jpeg', 'image/gif', 'imag
 
 /** The wording of the per-row placeholder of a file that must not be rendered
  *  (the same wording the DM path uses). */
-export const GROUP_ATTACHMENT_UNAVAILABLE_NAME = 'Attachment unavailable';
+export function groupAttachmentUnavailableName() {
+    return t('chat.group.attachment_unavailable');
+}
 
 /** The audio/* mime types a voice recording may legitimately use - the base
  *  forms of the recorder's MIME_CANDIDATES (public/js/media/voice-recorder.js:
@@ -961,7 +964,7 @@ export function groupAttachmentPlaceholderHtml(msg, { name, size, mime } = {}) {
     const shown = sanitiseGroupFileName(name);
     const bytes = Number(size) > 0 ? Number(size) : 0;
     const type = String(mime || '').slice(0, MAX_GROUP_ATTACHMENT_MIME);
-    const label = `Download (${formatGroupAttachmentSize(bytes)})`;
+    const label = t('chat.group.download_size', { size: formatGroupAttachmentSize(bytes) });
     const sizeText = escapeHtml(formatGroupAttachmentSize(bytes));
     const typeText = type ? escapeHtml(type) : '';
     return `<div class="chat-attachment chat-attachment-lazy" data-group-attachment-id="${id}">
@@ -1012,7 +1015,7 @@ export function groupAttachmentContentHtml(id, received) {
 /** The per-row placeholder for a file that must not be rendered. */
 export function groupAttachmentUnavailableHtml() {
     return `<div class="chat-attachment chat-attachment-unsupported">
-      <span class="chat-attachment-name">${GROUP_ATTACHMENT_UNAVAILABLE_NAME}</span>
+      <span class="chat-attachment-name">${groupAttachmentUnavailableName()}</span>
     </div>`;
 }
 

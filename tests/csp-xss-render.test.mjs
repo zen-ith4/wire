@@ -17,6 +17,9 @@
 import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
+import { seedEnglish } from './_i18n-seed.mjs';
+
+seedEnglish();
 
 const jsPath = (rel) => new URL(`../public/js/${rel}`, import.meta.url).href;
 

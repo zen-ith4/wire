@@ -523,6 +523,18 @@ function getOrCreateThread(groupId) {
             forgetVoiceWaveform(voiceWaveformKey('group', id));
         },
         getComposer: () => groupComposer,
+
+        // R3.2: the shared scroll tracker reports the user's position
+        // after every scroll of the thread — the jump-to-latest button
+        // follows it (same visibility rule as the DM's).
+        onScrollState: () => refreshGroupJumpButton(),
+
+        // R3.2: a received message landed while the user is reading
+        // scrollback — flag the button the same way dm.js flags
+        // #dm-jump-latest, without disturbing their position.
+        onAwayArrival: () => {
+            document.getElementById('group-jump-latest')?.classList.add('has-new');
+        },
     });
 
     groupThreads.set(groupId, thread);
@@ -914,7 +926,13 @@ function renderActiveGroupShell(group) {
             </div>
             <button type="button" class="btn btn-ghost" data-action="mark-verified">Mark as verified</button>
         </section>
-        <div class="chat-messages" id="group-messages">${loadingState()}</div>
+        <div class="chat-messages-wrap">
+            <div class="chat-messages" id="group-messages">${loadingState()}</div>
+            <button type="button" class="jump-to-latest-btn" id="group-jump-latest" title="Jump to latest" aria-label="Jump to latest messages" data-action="group-jump-to-latest">
+                ${ICONS.arrowDown}
+                <span class="unread-dot" aria-hidden="true"></span>
+            </button>
+        </div>
         <div class="typing-indicator" id="group-typing-indicator"></div>
         <div class="composer-wrapper">
             <div class="reply-preview-bar" id="group-reply-preview"></div>
@@ -1102,6 +1120,34 @@ function renderActiveGroupShell(group) {
         });
     };
 }
+
+// ---------- Floating "jump to latest" button (R3.2) ----------
+// DM parity: the button appears while the user is not at the bottom of
+// the thread and snaps them down with the unread indicator cleared.
+// thread.js's scroll tracker (onScrollState) drives the visibility;
+// addLiveMessageInner's onAwayArrival hook adds the "new below" dot.
+
+function refreshGroupJumpButton() {
+    const btn = document.getElementById('group-jump-latest');
+    const cache = groupThreads.get(activeGroupId)?.cache;
+    if (!btn || !cache) return;
+
+    btn.classList.toggle('visible', !cache.atBottom);
+
+    // Reaching the bottom clears any "new messages" indicator — there
+    // is nothing unread left below the fold at that point.
+    if (cache.atBottom) btn.classList.remove('has-new');
+}
+
+window.groupJumpToLatest = function () {
+    const el = document.getElementById('group-messages');
+    const cache = groupThreads.get(activeGroupId)?.cache;
+    if (!el || !cache) return;
+
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    cache.atBottom = true;
+    refreshGroupJumpButton();
+};
 
 function renderMemberBar() {
     const bar = document.getElementById('group-member-bar');
@@ -1445,6 +1491,9 @@ if (typeof document !== 'undefined') document.addEventListener('click', async (e
         }
         case 'group-back':
             document.querySelector('.dm-layout')?.classList.remove('showing-thread');
+            break;
+        case 'group-jump-to-latest':
+            window.groupJumpToLatest();
             break;
         case 'group-attach':
             document.getElementById('group-file-input')?.click();

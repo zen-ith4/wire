@@ -78,6 +78,9 @@ import {
   formatTime,
   formatFullDateTime
 } from './dm-layout.js';
+// R3.2: the auto-load-older observer is shared with thread.js (group
+// threads) — one implementation, both consumers.
+import { createLoadMoreAutoLoader } from './thread.js';
 import { copyText } from '../files/links.js';
 import {
   TAP_IGNORE_SELECTOR,
@@ -157,12 +160,13 @@ let dmPendingSendSeq = 0;
 let dmPreparedConvs = [];
 let dmConvsLoaded = false;
 
-// IntersectionObserver that auto-triggers loadOlderDm() when the
+// Auto-load-older observer: triggers loadOlderDm() when the
 // "Load older messages" row scrolls near the top of #dm-messages —
-// see attachLoadMoreObserver()/observeLoadMoreRowIfPresent() below.
-// One instance per open thread; torn down/recreated whenever the
-// thread is rebuilt (new conversation, or logout).
-let dmLoadMoreObserver = null;
+// the shared factory in chat/thread.js (R3.2), the same code group
+// threads use. attach() points it at the current container and
+// disconnects the previous observer, so a rebuilt thread never leaves
+// a stale root holding its detached subtree alive.
+const dmAutoLoader = createLoadMoreAutoLoader(loadOlderDm);
 
 // ---------- Drafts (roadmap R3.1) ----------
 // Unsent text for the currently open conversation, parked in
@@ -190,8 +194,7 @@ window.addEventListener('wire:logout', () => {
   dmConvsLoaded = false;
   dmActivePeer = null;
   dmEntry = null;
-  dmLoadMoreObserver?.disconnect();
-  dmLoadMoreObserver = null;
+  dmAutoLoader.disconnect();
   dmTopObserver?.disconnect();
   dmTopObserver = null;
 });
@@ -392,40 +395,6 @@ function saveDmScrollState() {
 
   dmEntry.scrollTop = container.scrollTop;
   dmEntry.atBottom = isNearBottom(container);
-}
-
-// ---------- Auto-load older messages on scroll ----------
-// Reuses the exact same "Load older messages" row/click handler
-// (buildLoadMoreEl(loadOlderDm)) as the sentinel: rather than a
-// parallel scroll-position/pixel-threshold system, we just watch that
-// row with IntersectionObserver and invoke the same callback the
-// button already used. loadOlderDm()'s own canLoadMoreDm() guard
-// (entry.loadingOlder / entry.hasMore) is what actually prevents
-// duplicate/concurrent requests — the observer may fire more than
-// once while the row is in view.
-function attachLoadMoreObserver(container) {
-  dmLoadMoreObserver?.disconnect();
-  dmLoadMoreObserver = new IntersectionObserver(
-    (entries) => {
-      for (const entry of entries) {
-        if (entry.isIntersecting) void loadOlderDm();
-      }
-    },
-    // Root margin on top only: fires a bit before the row is actually
-    // on-screen so the next page is ready by the time the user gets
-    // there, without needing a hard-coded scrollTop threshold.
-    { root: container, rootMargin: '200px 0px 0px 0px', threshold: 0 }
-  );
-  observeLoadMoreRowIfPresent(container);
-}
-
-function observeLoadMoreRowIfPresent(container) {
-  if (!dmLoadMoreObserver || !container) return;
-  // There is ever only one load-more row at a time, so disconnecting
-  // before re-observing is enough — no stale targets pile up.
-  dmLoadMoreObserver.disconnect();
-  const row = container.querySelector('#chat-load-more-row');
-  if (row) dmLoadMoreObserver.observe(row);
 }
 
 // ---------- Floating "jump to latest" button ----------
@@ -2284,7 +2253,7 @@ thread.innerHTML = `
     { passive: true }
   );
 
-  attachLoadMoreObserver(container);
+  dmAutoLoader.attach(container);
 
   if (dmEntry.initialized) {
     renderDmMessagesFromCache();
@@ -2375,7 +2344,7 @@ function renderDmMessagesFromCache() {
   container.appendChild(frag);
 
   container.scrollTop = dmEntry.atBottom ? container.scrollHeight : dmEntry.scrollTop;
-  observeLoadMoreRowIfPresent(container);
+  dmAutoLoader.observeRow(container);
   refreshJumpToLatestButton();
 }
 
@@ -2608,7 +2577,7 @@ async function loadRecentDm() {
     container.appendChild(frag);
     container.scrollTop = container.scrollHeight;
     entry.atBottom = true;
-    observeLoadMoreRowIfPresent(container);
+    dmAutoLoader.observeRow(container);
     refreshJumpToLatestButton();
   } catch (e) {
     if (dmEntry !== entry || !container.isConnected) return;
@@ -2643,7 +2612,7 @@ async function loadOlderDm() {
 
     if (messages.length === 0) {
       entry.hasMore = false;
-      observeLoadMoreRowIfPresent(container);
+      dmAutoLoader.observeRow(container);
       return;
     }
 
@@ -2713,7 +2682,7 @@ async function loadOlderDm() {
       });
     }
     container.scrollTop = oldTop + (container.scrollHeight - prevHeight);
-    observeLoadMoreRowIfPresent(container);
+    dmAutoLoader.observeRow(container);
   } catch (e) {
     entry.loadingOlder = false;
     if (dmEntry !== entry) return;
@@ -2723,7 +2692,7 @@ async function loadOlderDm() {
     // call), so the observer would otherwise refire immediately in a
     // retry loop. The visible button is the fallback: a manual click
     // calls loadOlderDm() directly, bypassing the observer entirely.
-    dmLoadMoreObserver?.disconnect();
+    dmAutoLoader.disconnect();
     showToast(e.message, 'error');
   }
 }

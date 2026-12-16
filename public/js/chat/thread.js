@@ -165,6 +165,78 @@ const registry = new Map();
  *   B's visible list (audit F-E). Defaults to true (chat/dm style
  *   single-thread consumers). Cache updates happen either way.
  */
+// ---------- Auto-load older messages on scroll (R3.2) ----------
+// Moved from dm.js so DMs and groups share one implementation. The
+// observer watches the "Load older messages" row (#chat-load-more-row)
+// with IntersectionObserver and invokes the same callback the manual
+// button already uses — rather than a parallel scroll-position/
+// pixel-threshold system. The loader's own reentrancy guard
+// (loadingOlder / hasMore) is what actually prevents duplicate/
+// concurrent requests; the observer may fire more than once while the
+// row is in view.
+//
+// Without IntersectionObserver (old engines, some embedded WebViews)
+// this degrades to the manual button, which stays rendered by the
+// threads regardless — the roadmap keeps that as the explicit
+// fallback.
+export function createLoadMoreAutoLoader(onLoadMore, { rootMargin = '200px 0px 0px 0px' } = {}) {
+    const supported = typeof IntersectionObserver !== 'undefined';
+    let observer = null;
+
+    const onIntersect = (entries) => {
+        for (const entry of entries) {
+            if (entry.isIntersecting) void onLoadMore();
+        }
+    };
+
+    return {
+        /**
+         * Point the observer at a container (root margin on top only:
+         * fires a bit before the row is actually on-screen so the next
+         * page is ready by the time the user gets there) and watch the
+         * row inside it. Re-attaching disconnects the previous observer
+         * first, so a rebuilt container never leaves a stale root
+         * holding its detached subtree alive.
+         */
+        attach(container) {
+            if (!supported || !container) return;
+            observer?.disconnect();
+            observer = new IntersectionObserver(onIntersect, {
+                root: container,
+                rootMargin,
+                threshold: 0,
+            });
+            this.observeRow(container);
+        },
+
+        /**
+         * Re-watch the row after a paint: there is ever only one
+         * load-more row at a time, so disconnecting before re-observing
+         * is enough — no stale targets pile up.
+         */
+        observeRow(container) {
+            if (!observer || !container) return;
+            observer.disconnect();
+            const row = container.querySelector('#chat-load-more-row');
+            if (row) observer.observe(row);
+        },
+
+        disconnect() {
+            observer?.disconnect();
+            observer = null;
+        },
+    };
+}
+
+// Only ONE thread is mounted at a time (same container id, same
+// reasoning as the shared #chat-load-more-row id). activate() must not
+// leave the previously mounted thread's observer attached: its root is
+// a detached container after the switch, and an observer holding a
+// detached root keeps that whole subtree alive.
+let mountedAutoLoader = null;
+
+const NEAR_BOTTOM_PX = 80;
+
 export function createMessageThread(config) {
     const {
         scope,
@@ -180,6 +252,16 @@ export function createMessageThread(config) {
         // group attachment loader uses it to watch a rendered row for
         // visibility (STEP 3D item 2). Absent = nothing happens.
         afterRender = null,
+        // R3.2: called with (atBottom, scrollTop) after every scroll of
+        // the thread's container — the group's jump-to-latest button
+        // follows it. Absent = the position is still tracked in the
+        // cache, nobody else is told.
+        onScrollState = null,
+        // R3.2: called when a RECEIVED message lands while the user is
+        // reading scrollback (not at the bottom, not their own message)
+        // — the group flags its jump-to-latest button from here, the
+        // same indicator dm.js adds to #dm-jump-latest.
+        onAwayArrival = null,
         getSenderId = (m) => m.sender_id,
         getSenderName = (m) => m.sender_username,
         canDelete,
@@ -220,6 +302,32 @@ export function createMessageThread(config) {
 
     function container() {
         return document.getElementById(containerId);
+    }
+
+    // R3.2: the shared auto-load observer (moved from dm.js) and the
+    // scroll-position tracker both hang off this thread; see
+    // createLoadMoreAutoLoader's doc above for the IntersectionObserver
+    // fallback rule.
+    const autoLoader = createLoadMoreAutoLoader(loadOlder);
+
+    function isNearBottom(el) {
+        return (
+            el.scrollHeight - el.scrollTop - el.clientHeight
+        ) <= NEAR_BOTTOM_PX;
+    }
+
+    // The scroll listener survives repaints (innerHTML='' keeps the
+    // same element); a rebuilt container gets a fresh one on its first
+    // paint, and the old listener dies with the old element.
+    function wireScrollTracking(el) {
+        if (!el || el.__threadScrollWired) return;
+        el.__threadScrollWired = true;
+
+        el.addEventListener('scroll', () => {
+            cache.scrollTop = el.scrollTop;
+            cache.atBottom = isNearBottom(el);
+            if (onScrollState) onScrollState(cache.atBottom, cache.scrollTop);
+        }, { passive: true });
     }
 
     const EPOCH_ISO = '1970-01-01T00:00:00.000Z';
@@ -371,12 +479,20 @@ export function createMessageThread(config) {
 
         cleanupImageUrls(el, scope);
 
+        // R3.2: scroll tracking + the shared auto-load observer follow
+        // every paint. attach() is idempotent per container (it only
+        // re-points the observer), and the element survives repaints,
+        // so this runs once per mount in practice.
+        wireScrollTracking(el);
+        autoLoader.attach(el);
+
         if (cache.messages.length === 0) {
             renderEmptyState();
             // A full page may still have had nothing we could decrypt;
             // keep offering older history instead of dead-ending.
             if (cache.hasMore && cache.oldest) el.insertBefore(buildLoadMoreEl(loadOlder), el.firstChild);
             else cache.hasMore = false;
+            autoLoader.observeRow(el);
             return;
         }
 
@@ -399,6 +515,8 @@ export function createMessageThread(config) {
 
         // The elements are in the DOM now, so a row can be observed.
         notifyRendered(built);
+
+        autoLoader.observeRow(el);
 
         el.scrollTop = cache.atBottom ? el.scrollHeight : cache.scrollTop;
     }
@@ -514,12 +632,22 @@ export function createMessageThread(config) {
                 el.insertBefore(frag, el.firstChild);
                 relayout();
                 notifyRendered(built);
+                // R3.2: the row above was just rebuilt — re-point the
+                // auto-load observer at it (or drop it if history is
+                // now exhausted).
+                autoLoader.observeRow(el);
                 el.scrollTop = oldTop + (el.scrollHeight - prevHeight);
             }
         } catch (e) {
             cache.loadingOlder = false;
             const btnRow3 = isMounted() ? document.getElementById('chat-load-more-row') : null;
             if (btnRow3) btnRow3.querySelector('.load-more-btn').textContent = 'Load older messages';
+            // Same as dm.js's loadOlderDm: stop auto-triggering on this
+            // row after a failure — it is still in the viewport (that is
+            // what triggered this call), so the observer would otherwise
+            // refire immediately in a retry loop. The manual button is
+            // the fallback and calls loadOlder() directly.
+            autoLoader.disconnect();
             showToast(e.message, 'error');
         }
     }
@@ -796,6 +924,11 @@ export function createMessageThread(config) {
                 el.scrollTop = el.scrollHeight;
                 cache.atBottom = true;
             }
+        } else if (onAwayArrival) {
+            // R3.2: a received message landed while the user is reading
+            // scrollback — leave their position alone, but let the
+            // consumer flag the jump-to-latest button.
+            onAwayArrival(finalMsg);
         }
     }
 
@@ -997,6 +1130,14 @@ export function createMessageThread(config) {
         // whenever this thread becomes the visible one.
         activate() {
             registry.set(scope, instance);
+
+            // R3.2: only one thread is mounted at a time — the previously
+            // mounted one's auto-load observer must not keep its now-
+            // detached container (and its whole subtree) alive.
+            if (mountedAutoLoader && mountedAutoLoader !== autoLoader) {
+                mountedAutoLoader.disconnect();
+            }
+            mountedAutoLoader = autoLoader;
         },
 
         destroy() {

@@ -295,6 +295,20 @@ Print this list and check off each step on each target platform.
 
 ☐ Chrome ☐ Firefox ☐ Safari ☐ APK ☐ Electron
 
+## 18. Group thread parity: auto-load + jump to latest (R3.2)
+
+| Step | Expected |
+|------|----------|
+| Open a group with more than a page of history | The "Load older messages" row is at the top, as before |
+| Scroll to the top of a group thread | The older page loads automatically (no click); scroll position is preserved — the new content lands above where you were reading |
+| Scroll back down | The "Jump to latest" button appears (bottom-right, same look as in DMs) |
+| Click it | Smooth scroll to the bottom; the button hides |
+| Someone posts while you are reading scrollback | The button shows its unread dot without moving your position |
+| New message lands while you are at the bottom | The thread follows; no dot, no jump |
+| Open a group in a thread you left earlier | Older pages you already loaded are still in view from cache |
+
+☐ Chrome ☐ Firefox ☐ Safari ☐ APK ☐ Electron
+
 ---
 
 ## Sign-off

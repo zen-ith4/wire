@@ -16,8 +16,12 @@
 
 const crypto = require('crypto');
 const { getDb } = require('../config/database');
+const { recordSecurityEvent } = require('./securityEvents.service');
 
 const RECOVERY_RECORD_VERSION = 1;
+// The identity_wrapper version a recovery record may be bound to (v2 is the
+// only format that exists on a fully migrated account; see utils/credentials.js).
+const RECOVERY_IDENTITY_VERSION = 2;
 const RECOVERY_AUTH_KEY_BYTES = 32;
 const RECOVERY_IV_BYTES = 12;
 const RECOVERY_PUBLIC_KEY_BYTES = 32;
@@ -124,9 +128,53 @@ function getRecoveryKeyStatus(userId) {
 // recovery_auth_hash in the same statement, so the previous Recovery
 // Key's auth hash stops being valid atomically with the new record.
 // `createdAt` is the effective-clock SQL timestamp (utils/clock.js).
-function upsertRecoveryKey(userId, { record, publicKey, recoveryAuthHash, createdAt }) {
+//
+// ROADMAP 11.3 follow-up (race fix, the 11.2 review finding): the identity
+// public key is RE-READ and compared with the caller's inside this same
+// transaction, and the stored row takes the public key from that in-
+// transaction read — never from a value the caller or an earlier handler
+// read before an `await`. Otherwise a concurrent identity rotation
+// (me.controller.js:rotateIdentityKey deletes this row in its own
+// transaction) could land in the password-verification window: the
+// handler would then upsert a record bound to the OLD key that survives
+// the rotation, i.e. a Recovery Key pointing at an identity that no
+// longer exists. better-sqlite3 transactions are synchronous, so nothing
+// can interleave between the read and the write here.
+//
+// Returns {ok:true, status} or {ok:false, reason} where reason is one of
+// 'no_identity' | 'identity_v1' | 'public_key_mismatch'. Sends nothing:
+// the controller maps the reason to its frozen error bodies.
+function upsertRecoveryKey(userId, { record, identityPublicKey, recoveryAuthHash, createdAt }) {
   const db = getDb();
   const run = db.transaction(() => {
+    const identity = db
+      .prepare('SELECT public_key, version FROM identity_keys WHERE user_id = ?')
+      .get(userId);
+
+    if (!identity) {
+      return { ok: false, reason: 'no_identity' };
+    }
+    if (identity.version !== RECOVERY_IDENTITY_VERSION) {
+      return { ok: false, reason: 'identity_v1' };
+    }
+
+    const storedPublicKey = strictBase64ToBuffer(identity.public_key, RECOVERY_PUBLIC_KEY_BYTES);
+    const suppliedPublicKey = strictBase64ToBuffer(identityPublicKey, RECOVERY_PUBLIC_KEY_BYTES);
+    if (
+      !storedPublicKey ||
+      !suppliedPublicKey ||
+      !crypto.timingSafeEqual(suppliedPublicKey, storedPublicKey)
+    ) {
+      return { ok: false, reason: 'public_key_mismatch' };
+    }
+
+    // Roadmap 11.3: the security event belongs to the same transaction as
+    // the record it describes, and "set" vs "replaced" is decided from the
+    // row that actually exists right now (inside the transaction).
+    const hadRecord = Boolean(
+      db.prepare('SELECT 1 AS x FROM recovery_keys WHERE user_id = ?').get(userId)
+    );
+
     db.prepare(`
       INSERT INTO recovery_keys (user_id, version, iv, ciphertext, public_key, recovery_auth_hash, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -142,13 +190,21 @@ function upsertRecoveryKey(userId, { record, publicKey, recoveryAuthHash, create
       record.version,
       record.iv,
       record.ciphertext,
-      publicKey,
+      identity.public_key.trim(),
       recoveryAuthHash,
       createdAt
     );
+
+    recordSecurityEvent(
+      db,
+      userId,
+      hadRecord ? 'recovery_key_replaced' : 'recovery_key_set',
+      createdAt
+    );
+
+    return { ok: true, status: { enabled: true, createdAt, version: record.version } };
   });
-  run();
-  return { enabled: true, createdAt, version: record.version };
+  return run();
 }
 
 function deleteRecoveryKeyRow(db, userId) {
@@ -157,12 +213,24 @@ function deleteRecoveryKeyRow(db, userId) {
     .run(userId).changes;
 }
 
+// Removes the record and, ONLY when a row was actually removed, records the
+// security event in the same transaction. Removing a missing record is
+// idempotent and records nothing (11.2 behaviour: DELETE returns success).
 function deleteRecoveryKey(userId) {
-  return deleteRecoveryKeyRow(getDb(), userId) > 0;
+  const db = getDb();
+  const run = db.transaction(() => {
+    const removed = deleteRecoveryKeyRow(db, userId) > 0;
+    if (removed) {
+      recordSecurityEvent(db, userId, 'recovery_key_removed');
+    }
+    return removed;
+  });
+  return run();
 }
 
 module.exports = {
   RECOVERY_RECORD_VERSION,
+  RECOVERY_IDENTITY_VERSION,
   RECOVERY_AUTH_KEY_BYTES,
   RECOVERY_IV_BYTES,
   RECOVERY_PUBLIC_KEY_BYTES,

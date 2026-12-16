@@ -51,6 +51,7 @@ const {
   strictBase64ToBuffer,
 } = require('../services/recoveryKey.service');
 const totpService = require('../services/totp.service');
+const { recordSecurityEvent, listSecurityEvents } = require('../services/securityEvents.service');
 
 
 // GET /me
@@ -929,6 +930,9 @@ async function rotateIdentityKey(req, res) {
     // does (see the atomicity test in tests/recovery-key-server.test.mjs).
     deleteRecoveryKeyRow(db, req.user.id);
 
+    // Roadmap 11.3: the account holder's own event log, same transaction.
+    recordSecurityEvent(db, req.user.id, 'identity_rotated');
+
     return true;
   });
 
@@ -1292,14 +1296,37 @@ async function setRecoveryKey(req, res) {
     return;
   }
 
-  const status = upsertRecoveryKey(req.user.id, {
+  // The authoritative identity read + public-key comparison happens INSIDE
+  // the upsert transaction (services/recoveryKey.service.js), so a rotation
+  // that commits while the password/2FA proof above is awaited cannot be
+  // missed: the record is never written against a stale key.
+  const result = upsertRecoveryKey(req.user.id, {
     record,
-    publicKey: identity.public_key.trim(),
+    identityPublicKey: body.identity_public_key,
     recoveryAuthHash,
     createdAt: effectiveSqlTimestamp()
   });
 
-  return res.json({ success: true, ...status });
+  if (!result.ok) {
+    if (result.reason === 'public_key_mismatch') {
+      return res.status(409).json({
+        error: 'Identity public key does not match the account identity key',
+        code: 'public_key_mismatch'
+      });
+    }
+    if (result.reason === 'identity_v1') {
+      return res.status(409).json({
+        error: 'Log in again to upgrade this account first',
+        code: 'identity_v1'
+      });
+    }
+    return res.status(409).json({
+      error: 'Identity key does not exist',
+      code: 'no_identity'
+    });
+  }
+
+  return res.json({ success: true, ...result.status });
 }
 
 // DELETE /me/recovery-key  (idempotent: removing a missing record is a
@@ -1316,6 +1343,26 @@ async function removeRecoveryKey(req, res) {
   deleteRecoveryKey(req.user.id);
 
   return res.json({ success: true, enabled: false });
+}
+
+
+// ============================================================
+// Security events (roadmap 11.3)
+//
+// GET /me/security-events -> { events: [{kind, createdAt}] } newest
+// first, the CALLER's own rows only (the query is scoped by req.user.id;
+// there is no parameter that could select another user). Nothing else is
+// returned: the table has no IP/free-text columns to leak.
+//
+// Read-only by design: clients cannot write events. Events are written
+// only inside the transactions that perform the action (password change,
+// identity rotation, recovery-key set/replace/remove, recovery completion
+// and a recovery 2FA failure after a valid key), see
+// services/securityEvents.service.js.
+function getSecurityEvents(req, res) {
+  return res.json({
+    events: listSecurityEvents(req.user.id)
+  });
 }
 
 
@@ -1341,5 +1388,6 @@ module.exports = {
   deregisterPushToken,
   getRecoveryKey,
   setRecoveryKey,
-  removeRecoveryKey
+  removeRecoveryKey,
+  getSecurityEvents
 };

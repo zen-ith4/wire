@@ -63,6 +63,124 @@ function ensureCredentialSchema(db) {
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
     );
 
+    -- Roadmap 11.3: the user's own security-event log (services/
+    -- securityEvents.service.js). Purpose: let a person SEE security-relevant
+    -- actions on their own account (the "last recovery / last password
+    -- change" lines, plus a one-time "someone recovered your account"
+    -- notice at login). Deliberately the smallest possible row:
+    --
+    --   * kind: an allowlisted identifier written only by the server
+    --     (the service rejects anything else). The CHECK constrains the
+    --     SHAPE (lowercase letters, digits and underscore, 1..40 chars)
+    --     only; the allowlist lives in the service, as specified, so adding
+    --     a kind is a code change, not a schema change.
+    --   * created_at: bound from the EFFECTIVE clock (utils/clock.js) by
+    --     the service — no DEFAULT, so a raw-clock timestamp cannot leak in.
+    --   * NO IP, NO user agent, NO free text: a log the account holder can
+    --     read must not become a tracking store, and every value here is
+    --     server-controlled.
+    --
+    -- Writes happen ONLY inside the transaction that performs the action
+    -- itself, so an event exists exactly when its action committed. The
+    -- per-kind cap (last 20, pruned in the same transaction) lives in the
+    -- service. Rows cascade away with the user.
+    CREATE TABLE IF NOT EXISTS user_security_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL,
+      kind TEXT NOT NULL CHECK (
+        length(kind) >= 1
+        AND length(kind) <= 40
+        AND kind NOT GLOB '*[^a-z0-9_]*'
+      ),
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_user_security_events_user
+    ON user_security_events(user_id, id);
+
+    -- Roadmap 11.3: per-user state for the Recovery Key recovery LOGIN
+    -- (services/recoveryLogin.service.js). One row per user, created only
+    -- after the caller presented the correct recoveryAuthKey output for
+    -- that account, and deleted when the flow completes (or by account
+    -- deletion via the FK cascade). It holds:
+    --
+    --   * the SECOND-FACTOR challenge (step 2): only the SHA-256 of a
+    --     256-bit opaque token (TOTP path), or the numeric id of the
+    --     existing email_2fa_codes row (email path), plus method and
+    --     effective-clock expiry. One live challenge per user.
+    --   * the TICKET (step 3): only the SHA-256 of a 256-bit opaque token,
+    --     its expiry and used_at. One live ticket per user, single use,
+    --     issued only after the key (and second factor when present)
+    --     verified. The client turns it into a completed recovery in ONE
+    --     request/transaction.
+    --   * the RECOVERY guard counters (same semantics as
+    --     totp_login_guard, services/totp.service.js, but a SEPARATE
+    --     namespace so recovery attempts can never lock out normal login
+    --     and vice versa): fails, locked_until_ms, window_started_ms.
+    --   * recovery_auth_hash: the SHA-256 hex this flow was verified
+    --     against, so completion can CAS-delete exactly that record (a
+    --     Replace during the flow must not delete the NEWER record) and
+    --     the used key stops working atomically.
+    --
+    -- Only hashes are stored — never the Recovery Key, an auth output, a
+    -- challenge token, a ticket or a code. CHECKs pair each hash with its
+    -- expiry so a half-written row cannot exist. All times are the
+    -- EFFECTIVE clock (utils/clock.js), in epoch ms like the TOTP tables.
+    CREATE TABLE IF NOT EXISTS recovery_attempts (
+      user_id INTEGER PRIMARY KEY,
+      challenge_hash TEXT CHECK (
+        challenge_hash IS NULL OR (
+          length(challenge_hash) = 64
+          AND challenge_hash NOT GLOB '*[^0-9a-f]*'
+        )
+      ),
+      challenge_method TEXT CHECK (
+        challenge_method IS NULL OR challenge_method IN ('totp', 'email')
+      ),
+      challenge_expires_at_ms INTEGER,
+      email_challenge_id INTEGER,
+      ticket_hash TEXT CHECK (
+        ticket_hash IS NULL OR (
+          length(ticket_hash) = 64
+          AND ticket_hash NOT GLOB '*[^0-9a-f]*'
+        )
+      ),
+      ticket_expires_at_ms INTEGER,
+      ticket_used_at_ms INTEGER,
+      recovery_auth_hash TEXT CHECK (
+        recovery_auth_hash IS NULL OR (
+          length(recovery_auth_hash) = 64
+          AND recovery_auth_hash NOT GLOB '*[^0-9a-f]*'
+        )
+      ),
+      guard_fails INTEGER NOT NULL DEFAULT 0 CHECK (guard_fails >= 0),
+      guard_locked_until_ms INTEGER NOT NULL DEFAULT 0 CHECK (guard_locked_until_ms >= 0),
+      guard_window_started_ms INTEGER NOT NULL DEFAULT 0 CHECK (guard_window_started_ms >= 0),
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+      -- A challenge is either absent or complete (hash + method + expiry).
+      CHECK (
+        (challenge_hash IS NULL AND challenge_method IS NULL AND challenge_expires_at_ms IS NULL AND email_challenge_id IS NULL)
+        OR (challenge_hash IS NOT NULL AND challenge_method = 'totp' AND challenge_expires_at_ms > 0 AND email_challenge_id IS NULL)
+        OR (challenge_hash IS NULL AND challenge_method = 'email' AND challenge_expires_at_ms > 0 AND email_challenge_id > 0)
+      ),
+      -- A ticket is either absent or complete (hash + expiry).
+      CHECK (
+        (ticket_hash IS NULL AND ticket_expires_at_ms IS NULL AND ticket_used_at_ms IS NULL)
+        OR (ticket_hash IS NOT NULL AND ticket_expires_at_ms > 0)
+      )
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_recovery_attempts_challenge
+    ON recovery_attempts(challenge_hash);
+
+    CREATE INDEX IF NOT EXISTS idx_recovery_attempts_ticket
+    ON recovery_attempts(ticket_hash);
+
+    CREATE INDEX IF NOT EXISTS idx_recovery_attempts_email
+    ON recovery_attempts(email_challenge_id);
+
     -- Audit log of explicit identity key rotations (the public key is write-once
     -- otherwise).
     CREATE TABLE IF NOT EXISTS identity_key_rotations (

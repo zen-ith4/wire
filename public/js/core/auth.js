@@ -707,6 +707,69 @@ export async function initializeIdentity(
       }
     })();
   }
+
+  // Roadmap 11.3: after a recovery the old Recovery Key is spent and the
+  // account has no new one yet. Force setup (blocking, with an explicit
+  // "I understand I will have no way back" escape) before the user settles
+  // in — also on the first reload after recovering. Fire-and-forget: it
+  // must never block or fail login/auto-unlock.
+  void (async () => {
+    try {
+      const {
+        fetchSecurityEvents,
+        takeForcedRecoveryKeyRequirement
+      } = await import(
+        './security-events.js'
+      );
+
+      const {
+        showRecoveryKeySetupRequired
+      } = await import(
+        '../settings/settings-security.js'
+      );
+
+      const events =
+        await fetchSecurityEvents();
+
+      const required =
+        takeForcedRecoveryKeyRequirement(
+          currentUser?.id,
+          events
+        );
+
+      if (required) {
+        await showRecoveryKeySetupRequired(
+          required
+        );
+      }
+    } catch (error) {
+      console.warn(
+        '[Identity] Recovery Key requirement failed:',
+        error?.message || error
+      );
+    }
+  })();
+
+  // Roadmap 11.3: after the app mounts, show a one-time notice when a
+  // recovery event (a completed recovery or a recovery attempt that failed
+  // the second factor) is newer than the last one this browser showed.
+  // Fire-and-forget: it must never block or fail login/auto-unlock.
+  void (async () => {
+    try {
+      const {
+        maybeShowSecurityEventsNotice
+      } = await import(
+        '../settings/settings-security.js'
+      );
+
+      await maybeShowSecurityEventsNotice();
+    } catch (error) {
+      console.warn(
+        '[Identity] Security events notice failed:',
+        error?.message || error
+      );
+    }
+  })();
 }
 
 /*
@@ -1942,6 +2005,521 @@ function renderTwoFactor(
 }
 
 /* =========================================================
+ * Recovery Key login (roadmap 11.3)
+ *
+ * Three cards, all rendered into #login-wrap like the login cards:
+ *   1. username + Recovery Key          (POST /api/auth/recovery/start)
+ *   2. second factor, when the account has one (POST .../verify-2fa)
+ *   3. choose a new password            (POST .../complete)
+ *
+ * The Recovery Key text only ever lives in this closure: it is not put in
+ * the DOM after step 1 (the input is destroyed with the card), not stored,
+ * and not logged. The crypto (unwrap + rewrap under the new password) is in
+ * crypto/recovery-service.js. The forced new-Recovery-Key step after a
+ * successful recovery is hooked from initializeIdentity() below, so a reload
+ * right after recovering still requires it.
+ * ========================================================= */
+
+function recoveryCardShell() {
+  const wrap =
+    document.getElementById(
+      'login-wrap'
+    );
+
+  if (!wrap) {
+    console.error(
+      'Login container not found'
+    );
+    return null;
+  }
+
+  wrap.style.display = 'flex';
+  return wrap;
+}
+
+function renderRecoveryStart(onSuccess) {
+  const wrap = recoveryCardShell();
+  if (!wrap) return;
+
+  wrap.innerHTML = `
+<div class="card login-card">
+
+  <div class="login-mark">
+    <img
+      src="/img/logo.jpg"
+      alt="Wire"
+    />
+  </div>
+
+  <h1>
+    Recover your account
+  </h1>
+
+  <p class="hint">
+    Enter your username and your Recovery Key. Your password will be
+    replaced, every other signed-in device will be signed out, and you will
+    set up a new Recovery Key afterwards.
+  </p>
+
+  <form id="recovery-form">
+
+    <input
+      type="text"
+      id="recovery-username"
+      placeholder="Username"
+      autocomplete="username"
+      autocapitalize="none"
+      spellcheck="false"
+      required
+    >
+
+    <textarea
+      id="recovery-key"
+      placeholder="Recovery Key"
+      autocomplete="off"
+      autocapitalize="characters"
+      spellcheck="false"
+      rows="2"
+      required
+    ></textarea>
+
+    <p class="hint auth-recovery-hint">
+      The key has 55 characters in groups of four. Spaces, dashes and
+      lower-case letters are fine.
+    </p>
+
+    <button
+      type="submit"
+      class="btn btn-primary"
+    >
+      Continue
+    </button>
+
+  </form>
+
+  <div
+    id="recovery-error"
+    class="field-error"
+  ></div>
+
+  <div class="auth-switch">
+
+    <button
+      type="button"
+      id="recovery-back"
+      class="btn btn-ghost btn-sm"
+    >
+      Back to sign in
+    </button>
+
+  </div>
+
+</div>
+`;
+
+  const form = document.getElementById('recovery-form');
+  const usernameInput = document.getElementById('recovery-username');
+  const keyInput = document.getElementById('recovery-key');
+  const errorEl = document.getElementById('recovery-error');
+  const backButton = document.getElementById('recovery-back');
+
+  if (backButton) {
+    backButton.onclick = () => renderLogin(onSuccess);
+  }
+
+  if (!form) return;
+
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+
+    const username = (usernameInput?.value || '').trim();
+    const recoveryKeyText = keyInput?.value || '';
+
+    if (!username) {
+      if (errorEl) errorEl.textContent = 'Enter your username';
+      usernameInput?.focus();
+      return;
+    }
+
+    const button = form.querySelector('button[type="submit"]');
+    if (button) button.disabled = true;
+    if (errorEl) errorEl.textContent = '';
+
+    try {
+      const {
+        beginRecoveryLogin
+      } = await import('../crypto/recovery-service.js');
+
+      const started = await beginRecoveryLogin({
+        username,
+        recoveryKeyText,
+      });
+
+      const ctx = { username, recoveryKeyText };
+
+      if (started.status === 'second_factor_required') {
+        renderRecoveryTwoFactor(started, ctx, onSuccess);
+        return;
+      }
+
+      renderRecoveryNewPassword(started, ctx, onSuccess);
+
+    } catch (error) {
+      console.error('Recovery start failed:', error);
+
+      if (errorEl) {
+        errorEl.textContent =
+          error?.message ||
+          'Recovery failed. Check the username and the Recovery Key.';
+      }
+
+      if (button) button.disabled = false;
+      keyInput?.focus();
+    }
+  };
+
+  usernameInput?.focus();
+}
+
+function renderRecoveryTwoFactor(recovery, ctx, onSuccess) {
+  const wrap = recoveryCardShell();
+  if (!wrap) return;
+
+  const isTotp = recovery.method === 'totp';
+
+  wrap.innerHTML = `
+<div class="card login-card">
+
+  <div class="login-mark">
+    <img
+      src="/img/logo.jpg"
+      alt="Wire"
+    />
+  </div>
+
+  <h1>
+    Two-factor authentication
+  </h1>
+
+  <p class="hint">
+    ${
+      isTotp
+        ? 'Enter the 6-digit code from your authenticator app, or a recovery code.'
+        : 'We sent a 6-digit verification code to the email address on the account.'
+    }
+  </p>
+
+  <form id="recovery-2fa-form">
+
+    <input
+      type="text"
+      id="recovery-2fa-code"
+      inputmode="text"
+      autocomplete="one-time-code"
+      maxlength="19"
+      placeholder="Verification code"
+      required
+    >
+
+    <button
+      type="submit"
+      class="btn btn-primary"
+    >
+      Verify
+    </button>
+
+  </form>
+
+  <div
+    id="recovery-2fa-error"
+    class="field-error"
+  ></div>
+
+  <div class="auth-switch">
+
+    <button
+      type="button"
+      id="recovery-2fa-back"
+      class="btn btn-ghost btn-sm"
+    >
+      Start again
+    </button>
+
+  </div>
+
+</div>
+`;
+
+  const form = document.getElementById('recovery-2fa-form');
+  const codeInput = document.getElementById('recovery-2fa-code');
+  const errorEl = document.getElementById('recovery-2fa-error');
+  const backButton = document.getElementById('recovery-2fa-back');
+
+  if (backButton) {
+    backButton.onclick = () => renderRecoveryStart(onSuccess);
+  }
+
+  if (!form) return;
+
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+
+    const code = codeInput?.value.trim() || '';
+    const codeOk = isTotp
+      ? (/^\d{6}$/.test(code) || /^[A-Za-z2-7]{4}(-[A-Za-z2-7]{4}){3}$/.test(code))
+      : /^\d{6}$/.test(code);
+
+    if (!codeOk) {
+      if (errorEl) {
+        errorEl.textContent = isTotp
+          ? 'Enter the 6-digit code or a recovery code'
+          : 'Enter the 6-digit verification code';
+      }
+      codeInput?.focus();
+      return;
+    }
+
+    const button = form.querySelector('button[type="submit"]');
+    if (button) button.disabled = true;
+    if (errorEl) errorEl.textContent = '';
+
+    try {
+      const {
+        verifyRecoverySecondFactor
+      } = await import('../crypto/recovery-service.js');
+
+      const ticket = await verifyRecoverySecondFactor({
+        challengeId: recovery.challengeId,
+        code,
+      });
+
+      renderRecoveryNewPassword(ticket, ctx, onSuccess);
+
+    } catch (error) {
+      console.error('Recovery second factor failed:', error);
+
+      if (errorEl) {
+        errorEl.textContent =
+          error?.message ||
+          'That code is not valid';
+      }
+
+      if (button) button.disabled = false;
+      if (codeInput) {
+        codeInput.value = '';
+        codeInput.focus();
+      }
+    }
+  };
+
+  codeInput?.focus();
+}
+
+function renderRecoveryNewPassword(ticketBody, ctx, onSuccess) {
+  const wrap = recoveryCardShell();
+  if (!wrap) return;
+
+  wrap.innerHTML = `
+<div class="card login-card">
+
+  <div class="login-mark">
+    <img
+      src="/img/logo.jpg"
+      alt="Wire"
+    />
+  </div>
+
+  <h1>
+    Choose a new password
+  </h1>
+
+  <p class="hint">
+    This password unlocks your encrypted messages on this device. Other
+    devices will have to sign in again. Afterwards you will set up a new
+    Recovery Key — the one you just used is spent.
+  </p>
+
+  <form id="recovery-password-form">
+
+    <input
+      type="password"
+      id="recovery-new-password"
+      placeholder="New password"
+      autocomplete="new-password"
+      required
+    >
+
+    <input
+      type="password"
+      id="recovery-confirm-password"
+      placeholder="Confirm new password"
+      autocomplete="new-password"
+      required
+    >
+
+    <button
+      type="submit"
+      class="btn btn-primary"
+    >
+      Set password and sign in
+    </button>
+
+  </form>
+
+  <div
+    id="recovery-password-error"
+    class="field-error"
+  ></div>
+
+  <div class="auth-switch">
+
+    <button
+      type="button"
+      id="recovery-restart"
+      class="btn btn-ghost btn-sm"
+    >
+      Start again
+    </button>
+
+    <button
+      type="button"
+      id="recovery-signout"
+      class="btn btn-ghost btn-sm"
+    >
+      Back to sign in
+    </button>
+
+  </div>
+
+</div>
+`;
+
+  const form = document.getElementById('recovery-password-form');
+  const passwordInput = document.getElementById('recovery-new-password');
+  const confirmInput = document.getElementById('recovery-confirm-password');
+  const errorEl = document.getElementById('recovery-password-error');
+
+  const restart = document.getElementById('recovery-restart');
+  if (restart) restart.onclick = () => renderRecoveryStart(onSuccess);
+  const signout = document.getElementById('recovery-signout');
+  if (signout) signout.onclick = () => renderLogin(onSuccess);
+
+  if (!form) return;
+
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+
+    const newPassword = passwordInput?.value || '';
+    const confirmPassword = confirmInput?.value || '';
+
+    if (newPassword.length < MIN_PASSWORD_LENGTH) {
+      if (errorEl) errorEl.textContent = `Password must be at least ${MIN_PASSWORD_LENGTH} characters`;
+      passwordInput?.focus();
+      return;
+    }
+
+    if (newPassword !== confirmPassword) {
+      if (errorEl) errorEl.textContent = 'Passwords do not match';
+      confirmInput?.focus();
+      return;
+    }
+
+    const button = form.querySelector('button[type="submit"]');
+    if (button) button.disabled = true;
+    if (errorEl) errorEl.textContent = '';
+
+    let completed = false;
+
+    try {
+      const {
+        completeRecoveryLogin
+      } = await import('../crypto/recovery-service.js');
+
+      const data = await completeRecoveryLogin({
+        recoveryKeyText: ctx.recoveryKeyText,
+        ticket: ticketBody,
+        newPassword,
+      });
+
+      // The spent key is dropped from memory and from the form now.
+      ctx.recoveryKeyText = '';
+      if (passwordInput) passwordInput.value = '';
+      if (confirmInput) confirmInput.value = '';
+
+      setToken(data.token);
+
+      setCurrentUser({
+        id: data.id,
+        username: data.username,
+        email: data.email ?? null,
+        email_verified: Boolean(data.email_verified),
+        is_admin: Boolean(data.is_admin),
+        email_2fa_enabled: Boolean(data.email_2fa_enabled),
+        totp_enabled: Boolean(data.totp_enabled),
+        accent_color: data.accent_color ?? null,
+      });
+
+      pinScheme2(data.username);
+
+      // The user just performed this recovery: do not tell them about it
+      // as if it were someone else's action.
+      try {
+        const {
+          fetchSecurityEvents,
+          markSecurityEventsSeen
+        } = await import('./security-events.js');
+
+        markSecurityEventsSeen(data.id, await fetchSecurityEvents());
+      } catch {
+        // Notice suppression is cosmetic; never block the recovery.
+      }
+
+      completed = true;
+
+      await initializeIdentity(
+        newPassword,
+        async () => {
+          if (typeof onSuccess === 'function') {
+            await onSuccess();
+          }
+        },
+        { rememberMe: false }
+      );
+
+    } catch (error) {
+      console.error('Recovery completion failed:', error);
+
+      if (completed) {
+        // The server already committed the new password and signed the user
+        // in; only local identity restore failed. Say so instead of claiming
+        // nothing changed, and send them to a normal sign-in retry.
+        renderLogin(onSuccess);
+        const retryErrorEl = document.getElementById('auth-error');
+        if (retryErrorEl) {
+          retryErrorEl.textContent =
+            'Your password was changed, but this device could not unlock ' +
+            'your messages. Sign in again with your new password.';
+        }
+        return;
+      }
+
+      if (errorEl) {
+        errorEl.textContent =
+          error?.message ||
+          'Recovery failed. Nothing was changed.';
+      }
+
+      if (button) button.disabled = false;
+      if (passwordInput) passwordInput.value = '';
+      if (confirmInput) confirmInput.value = '';
+      passwordInput?.focus();
+    }
+  };
+
+  passwordInput?.focus();
+}
+
+/* =========================================================
  * Auth UI
  * ========================================================= */
 
@@ -2162,6 +2740,20 @@ async function renderAuthCard(
       }
     </button>
 
+    ${
+      !isRegister
+        ? `
+          <button
+            type="button"
+            id="auth-recovery-link"
+            class="btn btn-ghost btn-sm auth-link-btn auth-recovery-link"
+          >
+            Forgot password? Use your Recovery Key
+          </button>
+        `
+        : ''
+    }
+
   </form>
 
   <div
@@ -2337,6 +2929,16 @@ async function renderAuthCard(
         renderRegister(onSuccess);
       }
     };
+  }
+
+  const recoveryLink =
+    document.getElementById(
+      'auth-recovery-link'
+    );
+
+  if (recoveryLink) {
+    recoveryLink.onclick = () =>
+      renderRecoveryStart(onSuccess);
   }
 
   /* ---------------------------------------------------------

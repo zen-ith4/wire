@@ -1548,6 +1548,41 @@ function renderSecurity(security, privacy) {
         class="settings-row settings-stack"
        >
 
+        <!-- Recent security events (roadmap 11.3). Every dynamic value is
+             inserted by settings-security.js through textContent; nothing
+             is interpolated into this markup. -->
+
+        <div class="settings-row-between-wide">
+
+          <div>
+
+            <div class="settings-row-label">
+              Recent security events
+            </div>
+
+            <div
+              class="settings-row-sublabel"
+              id="security-events-summary">
+
+              Loading...
+
+            </div>
+
+          </div>
+
+        </div>
+
+        <div
+          id="security-events-list"
+          class="security-events-list">
+        </div>
+
+      </div>
+
+      <div
+        class="settings-row settings-stack"
+       >
+
         <div class="settings-row-between-wide">
 
           <div>

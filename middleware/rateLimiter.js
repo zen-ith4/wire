@@ -667,6 +667,64 @@ const recoveryKeySettingsRateLimiter =
     message: 'Too many requests, please try again later'
   });
 
+
+// ============================================================
+// Roadmap 11.3: Recovery Key recovery login (unauthenticated)
+//
+// Three independent, deliberately small budgets. They bound request
+// volume only: account lockout for the second factor lives in the
+// SEPARATE 'recovery' guard namespace (services/totp.service.js), which
+// never touches totp_login_guard. There is deliberately NO hard
+// per-account start lock — a Recovery Key has 256 bits, so a guess
+// cannot succeed, and a hard lock would let an attacker deny recovery to
+// an account it does not own.
+// ============================================================
+
+// Step 1: expensive (one hash + one account query) and the only step an
+// unauthenticated stranger can reach without a valid key.
+const recoveryStartRateLimiter =
+  createRateLimiter({
+    windowMs: 10 * 60 * 1000,
+    max: Number(process.env.RECOVERY_START_MAX_PER_10_MIN) || 20,
+    keyFn: req => `recovery-start:${req.ip}`,
+    message: 'Too many recovery attempts, please try again later'
+  });
+
+// Same step keyed by the submitted username: bounds load per account
+// across source IPs without ever blocking a legitimate single user (100
+// attempts/hour is far above any human recovery flow).
+const recoveryStartUserRateLimiter =
+  createRateLimiter({
+    windowMs: 60 * 60 * 1000,
+    max: Number(process.env.RECOVERY_START_USER_MAX_PER_HOUR) || 100,
+    keyFn: req => {
+      const username = typeof req.body?.username === 'string'
+        ? req.body.username.trim().toLowerCase()
+        : '';
+      return `recovery-start-user:${username}`;
+    },
+    message: 'Too many recovery attempts, please try again later'
+  });
+
+// Step 2: code submission. The account guard (namespace 'recovery')
+// enforces the 5-attempts-then-15-minutes rule on top of this.
+const recoveryVerifyRateLimiter =
+  createRateLimiter({
+    windowMs: 10 * 60 * 1000,
+    max: Number(process.env.RECOVERY_VERIFY_MAX_PER_10_MIN) || 20,
+    keyFn: req => `recovery-verify:${req.ip}`,
+    message: 'Too many recovery attempts, please try again later'
+  });
+
+// Step 3: one bcrypt + one transaction per call; a ticket is single-use.
+const recoveryCompleteRateLimiter =
+  createRateLimiter({
+    windowMs: 10 * 60 * 1000,
+    max: Number(process.env.RECOVERY_COMPLETE_MAX_PER_10_MIN) || 20,
+    keyFn: req => `recovery-complete:${req.ip}`,
+    message: 'Too many recovery attempts, please try again later'
+  });
+
 // Replacing an identity key pair is rare and security-critical.
 const identityRotateRateLimiter =
   createRateLimiter({
@@ -692,7 +750,21 @@ const identityHistoryRateLimiter =
     message: 'Too many requests, please try again later'
   });
 
+// Reading your own security-event log (GET /me/security-events). The
+// client reads it once per login (notice check) and when Settings opens,
+// so a generous per-user budget costs nothing; this exists so a stolen
+// session cannot hammer the DB endpoint. Own namespace, like the other
+// per-feature limiters above.
+const securityEventsRateLimiter =
+  createRateLimiter({
+    windowMs: 10 * 60 * 1000,
+    max: 120,
+    keyFn: req => `security-events:${userOrIpKey(req)}`,
+    message: 'Too many requests, please try again later'
+  });
+
 module.exports = {
+  securityEventsRateLimiter,
   identityRotateRateLimiter,
   identityHistoryRateLimiter,
   kdfParamsRateLimiter,
@@ -700,6 +772,10 @@ module.exports = {
   migrateCredentialsRateLimiter,
   totpSettingsRateLimiter,
   recoveryKeySettingsRateLimiter,
+  recoveryStartRateLimiter,
+  recoveryStartUserRateLimiter,
+  recoveryVerifyRateLimiter,
+  recoveryCompleteRateLimiter,
   loginRateLimiter,
   registerRateLimiter,
   verifyEmailRateLimiter,

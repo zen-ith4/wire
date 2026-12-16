@@ -42,6 +42,15 @@ import {
   dismissRecoveryOffer,
 } from '../crypto/recovery-service.js';
 
+import {
+  fetchSecurityEvents,
+  formatSecurityEventTime,
+  securityEventLabel,
+  latestEventOfKinds,
+  takeSecurityEventsNotice,
+  acknowledgeForcedRecoveryKeyRequirement,
+} from '../core/security-events.js';
+
 
 // ============================================================
 // Password
@@ -1443,6 +1452,306 @@ export async function offerRecoveryKeySetup() {
 }
 
 // ============================================================
+// Recent security events (roadmap 11.3)
+// ============================================================
+
+// "Last recovery / last password change" summary plus the newest events,
+// all inserted with textContent (CSP forbids inline handlers/styles and the
+// XSS rules require textContent for server-influenced text). The log is
+// the account holder's own; nothing here is secret.
+function createSecurityEventsController() {
+  const summaryEl = document.getElementById('security-events-summary');
+  const listEl = document.getElementById('security-events-list');
+  if (!summaryEl && !listEl) return null;
+
+  function makeRow(className, left, right) {
+    const row = document.createElement('div');
+    row.className = className;
+    const leftEl = document.createElement('span');
+    leftEl.textContent = left;
+    const rightEl = document.createElement('span');
+    rightEl.textContent = right;
+    row.append(leftEl, rightEl);
+    return row;
+  }
+
+  async function load() {
+    const token = getToken();
+    if (!token) return;
+
+    try {
+      const events = await fetchSecurityEvents();
+      const lastRecovery = latestEventOfKinds(events, ['recovered']);
+      const lastPassword = latestEventOfKinds(events, ['password_changed']);
+
+      if (summaryEl) {
+        summaryEl.textContent =
+          (lastRecovery
+            ? `Last recovery: ${formatSecurityEventTime(lastRecovery.createdAt)}`
+            : 'Last recovery: never') +
+          ' · ' +
+          (lastPassword
+            ? `Last password change: ${formatSecurityEventTime(lastPassword.createdAt)}`
+            : 'Last password change: not recorded');
+      }
+
+      if (listEl) {
+        listEl.replaceChildren();
+        const shown = events.slice(0, 10);
+        if (shown.length === 0) {
+          const empty = document.createElement('div');
+          empty.className = 'security-events-empty';
+          empty.textContent = 'No security events yet.';
+          listEl.appendChild(empty);
+        } else {
+          for (const event of shown) {
+            listEl.appendChild(
+              makeRow(
+                'security-event-item',
+                securityEventLabel(event.kind),
+                formatSecurityEventTime(event.createdAt)
+              )
+            );
+          }
+        }
+      }
+    } catch {
+      if (summaryEl) summaryEl.textContent = 'Security events unavailable right now.';
+      if (listEl) listEl.replaceChildren();
+    }
+  }
+
+  void load();
+
+  return { load };
+}
+
+// One-time login notice: shown when a `recovered` or `recovery_2fa_failed`
+// event is newer than the last event this browser already showed for the
+// account (the marker lives in localStorage, no secret). Called from
+// core/auth.js after the app mounts; fire-and-forget, never blocks login.
+export async function maybeShowSecurityEventsNotice() {
+  const user = getCurrentUser();
+  const token = getToken();
+  if (!user?.id || !token) return;
+  if (document.getElementById('security-notice')) return;
+
+  let events;
+  try {
+    events = await fetchSecurityEvents();
+  } catch {
+    return;
+  }
+
+  const notice = takeSecurityEventsNotice(user.id, events);
+  if (!notice) return;
+
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text != null) node.textContent = text;
+    return node;
+  }
+
+  const when = formatSecurityEventTime(notice.event.createdAt);
+  const root = el('div', 'security-notice');
+  root.id = 'security-notice';
+  root.appendChild(el('h2', null, 'Security notice'));
+
+  root.appendChild(
+    el(
+      'p',
+      null,
+      notice.event.kind === 'recovered'
+        ? `Your account was recovered with a Recovery Key on ${when}. If that was not you, someone may have your Recovery Key: change your password now and set up a new Recovery Key.`
+        : `A recovery attempt presented your Recovery Key but failed the second factor on ${when}. If that was not you, someone may have your Recovery Key: change your password now and set up a new Recovery Key.`
+    )
+  );
+  root.appendChild(
+    el('p', null, 'If this was you, dismiss this notice.')
+  );
+
+  const actions = el('div', 'confirm-modal-actions');
+  const dismiss = el('button', 'btn btn-sm', 'Dismiss');
+  dismiss.type = 'button';
+  dismiss.id = 'security-notice-dismiss';
+  dismiss.addEventListener('click', () => root.remove());
+  actions.appendChild(dismiss);
+  root.appendChild(actions);
+
+  // Same non-blocking in-flow placement as the Recovery Key offer.
+  const mainColumn = document.querySelector('.main');
+  if (mainColumn) {
+    mainColumn.insertBefore(root, mainColumn.firstChild);
+  } else {
+    document.body.appendChild(root);
+  }
+}
+
+/**
+ * Roadmap 11.3: forced new-Recovery-Key step after a successful recovery.
+ *
+ * Blocking by design (unlike the 11.2 first-identity offer): the key that
+ * was just used is spent, so continuing without a new one means the user has
+ * no way back in if they forget their password. The ONLY way past without a
+ * key is the explicit "I understand I will have no way back" acknowledgement,
+ * remembered for that recovery event so it does not nag on every login; a
+ * later recovery forces again. Resolves once the step is dismissed or the key
+ * is saved; never throws at the caller.
+ */
+export async function showRecoveryKeySetupRequired(recoveryEvent) {
+  const user = getCurrentUser();
+  const token = getToken();
+  if (!user?.id || !token) return;
+  if (document.getElementById('recovery-key-required')) return;
+
+  // Already re-enrolled (e.g. in another tab): nothing to force. Not an
+  // acknowledgement — if the user ever removes the key again after a later
+  // recovery, the requirement is derived from the event log again.
+  try {
+    const status = await fetchRecoveryKeyStatus(token);
+    if (status.enabled) return;
+  } catch {
+    return;
+  }
+
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text != null) node.textContent = text;
+    return node;
+  }
+
+  const modal = el('div', 'modal active');
+  modal.id = 'recovery-key-required';
+
+  const box = el('div', 'modal-content confirm-modal-content');
+
+  box.appendChild(el('h3', null, 'Set up a new Recovery Key'));
+  box.appendChild(el('p', null,
+    'You recovered your account with your Recovery Key, so that key is spent. Set up a new one now: if you forget your password and you have no Recovery Key, your encrypted history cannot be recovered by anyone, including the admin.'));
+  box.appendChild(el('p', null,
+    'The new key is shown only once. Save it offline somewhere safe.'));
+
+  const setupPanel = el('div', 'settings-2fa-panel-flush');
+  setupPanel.id = 'recovery-key-required-panel';
+  box.appendChild(setupPanel);
+
+  const codeEl = el('input');
+  codeEl.type = 'text';
+  codeEl.id = 'recovery-key-required-code';
+  codeEl.inputMode = 'numeric';
+  codeEl.autocomplete = 'one-time-code';
+  codeEl.placeholder = 'Authenticator or recovery code';
+  codeEl.style.display = 'none';
+  setupPanel.appendChild(codeEl);
+  void api('/api/settings/security').then((s) => {
+    if (s?.totp_enabled) codeEl.style.display = '';
+  }).catch(() => {});
+
+  const authPanel = el('div', 'settings-2fa-panel-flush');
+  authPanel.id = 'recovery-key-required-auth';
+  authPanel.style.display = 'flex';
+  const passwordEl = el('input');
+  passwordEl.type = 'password';
+  passwordEl.id = 'recovery-key-required-password';
+  passwordEl.placeholder = 'Your new password';
+  passwordEl.autocomplete = 'current-password';
+  const beginBtn = el('button', 'btn btn-primary btn-sm settings-self-start', 'Continue');
+  beginBtn.type = 'button';
+  beginBtn.id = 'recovery-key-required-begin';
+  authPanel.appendChild(passwordEl);
+  authPanel.appendChild(beginBtn);
+  setupPanel.appendChild(authPanel);
+
+  const showPanel = el('div', 'settings-2fa-panel-flush');
+  showPanel.id = 'recovery-key-required-show';
+  showPanel.appendChild(el('div', 'settings-row-sublabel',
+    'Save this Recovery Key now. It will not be shown again. Keep it offline somewhere safe: anyone who has it plus a copy of the server data can read everything your identity key can read.'));
+  const keyTextEl = el('textarea');
+  keyTextEl.id = 'recovery-key-required-text';
+  keyTextEl.rows = 3;
+  keyTextEl.readOnly = true;
+  showPanel.appendChild(keyTextEl);
+  const copyRow = el('div', 'settings-row-between-wide');
+  const copyBtn = el('button', 'btn btn-sm', 'Copy');
+  copyBtn.type = 'button';
+  copyBtn.id = 'recovery-key-required-copy';
+  const downloadBtn = el('button', 'btn btn-sm', 'Download');
+  downloadBtn.type = 'button';
+  downloadBtn.id = 'recovery-key-required-download';
+  copyRow.appendChild(copyBtn);
+  copyRow.appendChild(downloadBtn);
+  showPanel.appendChild(copyRow);
+  const checksEl = el('div');
+  checksEl.id = 'recovery-key-required-checks';
+  showPanel.appendChild(checksEl);
+  const confirmRow = el('div', 'settings-row-between-wide');
+  const confirmBtn = el('button', 'btn btn-primary btn-sm', 'Save Recovery Key');
+  confirmBtn.type = 'button';
+  confirmBtn.id = 'recovery-key-required-confirm';
+  confirmRow.appendChild(confirmBtn);
+  showPanel.appendChild(confirmRow);
+  setupPanel.appendChild(showPanel);
+
+  const errorEl = el('div', 'field-error');
+  errorEl.id = 'recovery-key-required-error';
+  setupPanel.appendChild(errorEl);
+
+  const flow = createRecoveryEnrolmentFlow({
+    passwordEl,
+    codeEl,
+    errorEl,
+    authPanelEl: authPanel,
+    showPanelEl: showPanel,
+    keyTextEl,
+    checksEl,
+    copyBtnEl: copyBtn,
+    downloadBtnEl: downloadBtn,
+    beginBtnEl: beginBtn,
+    confirmBtnEl: confirmBtn,
+    onSaved: async () => {
+      flow.clearKeyDisplay();
+      dismissRecoveryOffer(user.id);
+      modal.remove();
+      showToast('Recovery Key saved', 'success');
+    },
+  });
+
+  flow.reset();
+
+  const actions = el('div', 'confirm-modal-actions');
+  const setupIntroBtn = el('button', 'btn btn-primary btn-sm', 'Set up Recovery Key');
+  setupIntroBtn.type = 'button';
+  setupIntroBtn.id = 'recovery-key-required-setup';
+  const ackBtn = el('button', 'btn btn-ghost btn-sm', 'I understand I will have no way back');
+  ackBtn.type = 'button';
+  ackBtn.id = 'recovery-key-required-ack';
+  actions.appendChild(setupIntroBtn);
+  actions.appendChild(ackBtn);
+  box.appendChild(actions);
+
+  // Blocking: no backdrop click, no Escape. The step ends only by saving a
+  // key or by the explicit acknowledgement above.
+  setupIntroBtn.addEventListener('click', () => {
+    actions.style.display = 'none';
+    setupPanel.style.display = 'flex';
+    passwordEl.focus();
+  });
+
+  ackBtn.addEventListener('click', () => {
+    acknowledgeForcedRecoveryKeyRequirement(user.id, recoveryEvent);
+    flow.clearKeyDisplay();
+    modal.remove();
+  });
+
+  setupPanel.style.display = 'none';
+
+  modal.appendChild(box);
+  document.body.appendChild(modal);
+}
+
+// ============================================================
 // Public binder
 // ============================================================
 
@@ -1452,6 +1761,8 @@ export function bindSecuritySettings() {
   createTotpController();
 
   createRecoveryKeyController();
+
+  createSecurityEventsController();
 
   createPrivacyController();
 }

@@ -406,6 +406,27 @@ const ALLOWLIST = [
   },
   {
     "file": "public/js/core/auth.js",
+    "fn": "renderRecoveryStart",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: literal markup only; all dynamic text goes through textContent/value"
+  },
+  {
+    "file": "public/js/core/auth.js",
+    "fn": "renderRecoveryTwoFactor",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: ternary picks one of two literal hint sentences; no interpolation"
+  },
+  {
+    "file": "public/js/core/auth.js",
+    "fn": "renderRecoveryNewPassword",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: literal markup only; all dynamic text goes through textContent/value"
+  },
+  {
+    "file": "public/js/core/auth.js",
     "fn": "renderUnlock",
     "kind": "innerHTML",
     "count": 1,

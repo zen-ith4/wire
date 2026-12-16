@@ -493,6 +493,59 @@ test('recovery server: rotation rollback leaves identity and recovery record unt
     assert.equal(dbRead('SELECT COUNT(*) AS n FROM recovery_keys WHERE user_id = ?', s.userId).n, 0);
 });
 
+/* ---------------------------------------------------- race: rotation during proof */
+
+// Roadmap 11.3 follow-up (11.2 review finding): setRecoveryKey used to read
+// the identity public key, await the password comparison, and then write the
+// key it had read BEFORE the await. A rotation committing in that window
+// (rotation deletes the recovery row in its own transaction) let the upsert
+// recreate a record bound to the OLD identity key, surviving the rotation.
+//
+// The window is widened deterministically: the account's stored bcrypt hash
+// is replaced with a 14-round hash, so the handler spends ~1 s in
+// comparePassword (native bcrypt is async and yields the event loop). While
+// it waits, the rotation's database effects are applied on a second
+// connection. The write transaction must then re-read the CURRENT key and
+// refuse the stale one.
+test('recovery server: a rotation during the password proof cannot leave a record bound to the old key', async () => {
+    const s = await makeScheme2User('rk-race');
+
+    const bcrypt = require('bcrypt');
+    const slowHash = await bcrypt.hash(s.authKey, 14);
+    dbWrite((d) => d.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(slowHash, s.userId));
+
+    const rotated = await makeIdentityMaterial();
+
+    // Start the enrol request (the old public key travels in the body) and
+    // let the handler reach the awaited password comparison.
+    const pending = srv.call('PUT', '/api/me/recovery-key', {
+        token: s.token,
+        body: recoveryPutBody(s),
+    });
+    await sleep(200);
+
+    // Inject the rotation's database effects while the handler is awaiting.
+    dbWrite((d) => d.prepare(
+        'UPDATE identity_keys SET public_key = ? WHERE user_id = ?'
+    ).run(rotated.publicKeyB64, s.userId));
+
+    const put = await pending;
+    assert.equal(put.status, 409, JSON.stringify(put.body));
+    assert.equal(put.body.code, 'public_key_mismatch');
+
+    // Nothing may have been written against the stale key.
+    assert.equal(dbRead('SELECT COUNT(*) AS n FROM recovery_keys WHERE user_id = ?', s.userId).n, 0);
+    assert.equal(dbRead('SELECT public_key FROM identity_keys WHERE user_id = ?', s.userId).public_key, rotated.publicKeyB64);
+
+    // And an enrolment against the CURRENT key succeeds and stores it.
+    const fresh = await srv.call('PUT', '/api/me/recovery-key', {
+        token: s.token,
+        body: recoveryPutBody(s, { identity_public_key: rotated.publicKeyB64 }),
+    });
+    assert.equal(fresh.status, 200, JSON.stringify(fresh.body));
+    assert.equal(dbRead('SELECT public_key FROM recovery_keys WHERE user_id = ?', s.userId).public_key, rotated.publicKeyB64);
+});
+
 test('recovery server: user deletion cascades to the recovery record', async () => {
     const s = await makeScheme2User('rk-cascade');
     assert.equal((await srv.call('PUT', '/api/me/recovery-key', { token: s.token, body: recoveryPutBody(s) })).status, 200);

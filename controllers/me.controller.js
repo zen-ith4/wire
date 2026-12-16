@@ -1292,14 +1292,37 @@ async function setRecoveryKey(req, res) {
     return;
   }
 
-  const status = upsertRecoveryKey(req.user.id, {
+  // The authoritative identity read + public-key comparison happens INSIDE
+  // the upsert transaction (services/recoveryKey.service.js), so a rotation
+  // that commits while the password/2FA proof above is awaited cannot be
+  // missed: the record is never written against a stale key.
+  const result = upsertRecoveryKey(req.user.id, {
     record,
-    publicKey: identity.public_key.trim(),
+    identityPublicKey: body.identity_public_key,
     recoveryAuthHash,
     createdAt: effectiveSqlTimestamp()
   });
 
-  return res.json({ success: true, ...status });
+  if (!result.ok) {
+    if (result.reason === 'public_key_mismatch') {
+      return res.status(409).json({
+        error: 'Identity public key does not match the account identity key',
+        code: 'public_key_mismatch'
+      });
+    }
+    if (result.reason === 'identity_v1') {
+      return res.status(409).json({
+        error: 'Log in again to upgrade this account first',
+        code: 'identity_v1'
+      });
+    }
+    return res.status(409).json({
+      error: 'Identity key does not exist',
+      code: 'no_identity'
+    });
+  }
+
+  return res.json({ success: true, ...result.status });
 }
 
 // DELETE /me/recovery-key  (idempotent: removing a missing record is a

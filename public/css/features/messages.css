@@ -2939,3 +2939,102 @@ input.conv-search-input:focus{
 #forward-selected-count:empty{
   display:none;
 }
+
+/* ---------- In-conversation search (R3.4) ---------- */
+
+/* The bar sits directly under the thread header (inserted after
+   .chat-top-bar), spanning the thread width. */
+.thread-search-bar{
+  display:flex;
+  flex-direction:column;
+  gap:calc(6px * var(--wire-density-scale));
+  padding:calc(8px * var(--wire-density-scale)) calc(12px * var(--wire-density-scale));
+  border-bottom:1px solid var(--border);
+  background:var(--ink2);
+}
+
+.thread-search-bar[hidden]{
+  display:none;
+}
+
+.thread-search-row{
+  display:flex;
+  align-items:center;
+  gap:calc(6px * var(--wire-density-scale));
+}
+
+.thread-search-input{
+  flex:1;
+  min-width:0;
+  padding:calc(7px * var(--wire-density-scale)) calc(10px * var(--wire-density-scale));
+  border-radius:var(--radius);
+  border:1px solid var(--border);
+  background:var(--ink);
+  color:var(--text);
+  font-size:calc(13px * var(--wire-font-scale));
+  font-family:inherit;
+  outline:none;
+}
+
+.thread-search-input::placeholder{
+  color:var(--muted2);
+}
+
+.thread-search-input:focus{
+  border-color:var(--accent-border);
+  box-shadow:0 0 0 3px var(--accent-bg);
+}
+
+.thread-search-count{
+  font-size:calc(11px * var(--wire-font-scale));
+  color:var(--muted2);
+  white-space:nowrap;
+  min-width:calc(52px * var(--wire-font-scale));
+  text-align:center;
+}
+
+.thread-search-count:empty{
+  display:none;
+}
+
+.thread-search-older{
+  display:flex;
+  align-items:center;
+  gap:calc(4px * var(--wire-density-scale));
+  white-space:nowrap;
+  font-size:calc(11px * var(--wire-font-scale));
+  padding:calc(5px * var(--wire-density-scale)) calc(8px * var(--wire-density-scale));
+}
+
+.thread-search-older svg{
+  width:13px;
+  height:13px;
+}
+
+.thread-search-older:disabled{
+  opacity:.5;
+  cursor:default;
+}
+
+/* On narrow phones the wordy "Search older" label gives way to just
+   the icon; the title/aria-label keep it discoverable. */
+@media (max-width:480px){
+  .thread-search-older-text{
+    display:none;
+  }
+}
+
+/* A highlighted match. The base tint marks every occurrence; the
+   active one (the one prev/next/Enter is on) gets the solid accent
+   fill so the user can see where they are. */
+mark.search-hit{
+  background:var(--accent-hover-bg);
+  color:inherit;
+  border-radius:3px;
+  padding:0 1px;
+}
+
+mark.search-hit-active{
+  background:rgb(var(--accent));
+  color:var(--accent-contrast);
+}

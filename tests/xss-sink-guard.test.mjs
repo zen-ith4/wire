@@ -125,6 +125,13 @@ const ALLOWLIST = [
     "reason": "escaped: name via escapeHtml, ids numeric, kind enum, ICONS; empty state escapes the filter (R3.3 forward picker)"
   },
   {
+    "file": "public/js/chat/search.js",
+    "fn": "buildBar",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped + constant: title via escapeHtml, ICONS constants only; match marks wrap text nodes, never rewrite HTML (R3.4 search bar)"
+  },
+  {
     "file": "public/js/chat/composer.js",
     "fn": "renderEditPreview",
     "kind": "innerHTML",

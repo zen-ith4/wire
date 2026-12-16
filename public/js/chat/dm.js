@@ -27,6 +27,14 @@ import { ICONS } from '../icons.js';
 // convention (label + content strip) is the import-free forward-marker.js.
 import { openForwardPicker } from './forward.js';
 import { splitForwardedText } from './forward-marker.js';
+// R3.4: in-conversation search — the bar/matching/highlighting live in
+// search.js; this file registers the open thread's decrypted cache and
+// its loadOlderDm pager as the search provider.
+import {
+  registerThreadSearch,
+  unregisterThreadSearch,
+  openThreadSearch
+} from './search.js';
 import {
   showToast,
   emptyState,
@@ -199,6 +207,7 @@ window.addEventListener('wire:logout', () => {
   dmActivePeer = null;
   dmEntry = null;
   dmAutoLoader.disconnect();
+  unregisterThreadSearch();
   dmTopObserver?.disconnect();
   dmTopObserver = null;
 });
@@ -231,6 +240,20 @@ function canLoadMoreDm() {
     dmEntry.hasMore &&
     !dmEntry.loadingOlder
   );
+}
+
+// R3.4: the rows the search provider may index — decrypted text only.
+// Held rows never reach this cache (see decryptDmMessages), and
+// undecryptable placeholders carry ciphertext that must never be
+// matched; the forwarded marker is stripped so the search text is
+// exactly what the bubble shows.
+function searchableDmMessages() {
+  return (dmEntry?.messages || [])
+    .filter((m) => !m.undecryptable)
+    .map((m) => ({
+      id: m.id,
+      text: splitForwardedText(m.content ?? '').text
+    }));
 }
 
 function getOrCreateDmCacheEntry(peerId, username) {
@@ -1042,6 +1065,7 @@ export async function renderDm(openPeerId, opts) {
   flushDmDraft();
   dmActivePeer = null;
   dmEntry = null;
+  unregisterThreadSearch();
   dmTopObserver?.disconnect();
   dmTopObserver = null;
 
@@ -1933,6 +1957,7 @@ thread.innerHTML = `
             }</div>
           </div>
         </div>
+        <button type="button" class="icon-btn dm-search-btn" id="dm-search-open" title="Search messages" aria-label="Search messages" data-action="dm-search">${ICONS.search}</button>
         <button type="button" class="dm-verify-btn" id="dm-key-verify-open" data-peer-id="${peerId}" data-verified="false" aria-controls="dm-key-verify" aria-expanded="false" title="Verify encryption keys">Verify</button>
         ${muteControlHtml('dm', peerId)}
       </div>
@@ -2259,6 +2284,20 @@ thread.innerHTML = `
 
   dmAutoLoader.attach(container);
 
+  // R3.4: register this thread as the search provider. getMessages
+  // reads dmEntry at call time, so registering before the messages
+  // load is fine — the cache fills underneath the provider.
+  registerThreadSearch({
+    scope: `dm:${peerId}`,
+    title: username,
+    barMountEl: document.getElementById('dm-thread-top'),
+    containerEl: container,
+    keyScopeEl: thread,
+    getMessages: searchableDmMessages,
+    hasMore: canLoadMoreDm,
+    loadMore: () => loadOlderDm()
+  });
+
   if (dmEntry.initialized) {
     renderDmMessagesFromCache();
     void syncDmMessagesSince();
@@ -2308,6 +2347,7 @@ window.closeDmThreadMobile = function () {
 
   dmActivePeer = null;
   dmEntry = null;
+  unregisterThreadSearch();
 
   document
     .querySelectorAll('.dm-conv')
@@ -3615,6 +3655,7 @@ function wirePasteImage(inputId, addFn) {
 registerActions({
   'dm-close-new-picker': () => window.closeNewDmPicker(),
   'dm-back-from-thread': () => window.backFromDmThread(),
+  'dm-search': () => openThreadSearch(),
   'dm-open-profile-card': (el) => {
     const id = Number(el.dataset.peerId);
     if (!Number.isFinite(id)) return;

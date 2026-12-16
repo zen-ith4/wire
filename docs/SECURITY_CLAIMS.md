@@ -176,6 +176,37 @@ gets the R0.2 explanation instead of a generic failure.
 - `tests/groups/group-forward.test.mjs` — test `a group text forwarded to a DM arrives decrypted, labelled, marker-stripped`
 - `tests/chat-forward.test.mjs` — test `a recipient without a key gets the R0.2 explanation, not a generic failure`
 
+## Search indexes decrypted text only, on the device (R3.4)
+
+In-conversation search (`chat/search.js`) matches against the
+decrypted in-memory cache of the open thread. The module makes no
+network calls: the query and every matched text stay on the device,
+and no server-side search endpoint or persistent index exists —
+persistence is deferred to R6.4, which will need a sealed-at-rest
+design first (the same rule drafts follow).
+
+Ciphertext never becomes searchable. Undecryptable and placeholder
+rows are filtered out of the provider's row list before matching, so
+a row the device cannot read contributes neither a match nor a count
+(`searchableGroupMessages` in `chat/group.js`, `searchableDmMessages`
+in `chat/dm.js`).
+
+The forwarded marker (R3.3) is stripped before indexing, so search
+matches exactly the text the bubble shows; the "Forwarded" label is
+presentation outside the searchable bodies. The conversation title
+reaches the bar only through `escapeHtml` and an attribute, never as
+markup. Matching wraps text nodes — message HTML is never rewritten —
+and clearing the query unwinds every highlight back to the original
+DOM.
+
+- `public/js/chat/search.js` — symbols `registerThreadSearch`, `openThreadSearch`, `searchBarHtml`
+- `public/js/chat/group.js` — symbol `searchableGroupMessages`
+- `public/js/chat/dm.js` — symbol `searchableDmMessages`
+- `tests/chat-search.test.mjs` — test `the conversation title only ever lands in an attribute, never as markup`
+- `tests/chat-search.test.mjs` — test `empty query unwinds every highlight and restores the text`
+- `tests/groups/group-search.test.mjs` — test `a forwarded copy is indexed by the text it shows, not by its marker`
+- `tests/groups/group-search.test.mjs` — test `the DM search provider indexes stripped text too (via a forwarded DM)`
+
 ## Group KDM key continuity (TOFU)
 
 A group member's identity key substituted after first contact is detected: the

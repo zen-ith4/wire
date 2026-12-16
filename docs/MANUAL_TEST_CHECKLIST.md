@@ -327,6 +327,29 @@ Print this list and check off each step on each target platform.
 
 ☐ Chrome ☐ Firefox ☐ Safari ☐ APK ☐ Electron
 
+## 20. Search within the conversation (R3.4)
+
+Works in both DM threads and group threads.
+
+| Step | Expected |
+|------|----------|
+| Click the search icon in the thread header | A search bar opens directly under the header; the input has focus |
+| Press Ctrl+F (Cmd+F on Mac) while a thread is open | Same bar opens and focuses |
+| Type a query | Every occurrence is highlighted; the count reads "<current> of <total>", starting at the newest match |
+| Press Enter / Shift+Enter, or ArrowUp/ArrowDown, or the ‹ › buttons | The active highlight moves one match at a time; it scrolls into view; the count follows; prev/next disable at the ends |
+| Type a word that is not in the conversation | "No messages"; both nav buttons disabled |
+| Clear the input | All highlights unwrap; the message text is exactly as before; the count empties |
+| Press Escape (in the input or anywhere in the bar) | The bar closes and every highlight unwinds |
+| Reopen the bar and search again | No doubled highlights; the bar starts empty |
+| Click "Search older" with no query | Older pages load until the searchable cap or the end of history; the bar stays where it was |
+| "Search older" with an active match | Paging keeps you on the same match; the count is unchanged |
+| Search for a word inside a forwarded message | It matches the text the bubble shows; searching for the word "Forwarded" finds nothing — the label is not content |
+| Open a conversation where some messages are undecryptable | Those rows are never matched or counted; ciphertext is not searchable |
+| Search on a phone | The bar fits above the thread; the input is keyboard-reachable; the buttons are big enough to tap |
+| Tab through the bar | Input → prev → next → older → close, in order, with screen-reader labels on each control |
+
+☐ Chrome ☐ Firefox ☐ Safari ☐ APK ☐ Electron
+
 ---
 
 ## Sign-off

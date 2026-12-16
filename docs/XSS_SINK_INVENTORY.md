@@ -144,6 +144,12 @@ a byte-identical copy (classic script, no module loader), pinned by
 |---|---|---|---|
 | updateMessageReactions | .outerHTML = | escaped (via builder) | RHS is a builder result; builder audited (see builder sinks in same file) |
 | updateMessageReactions | insertAdjacentHTML( | escaped (via builder) | RHS is a builder result; builder audited (see builder sinks in same file) |
+## public/js/chat/search.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| buildBar | .innerHTML = | escaped + constant | searchBarHtml(): title via escapeHtml, ICONS constants only, no user data elsewhere; match marks wrap text-node contents via fragments and never rewrite message HTML (R3.4) |
+
 ## public/js/chat/swipe-reply.js
 
 | Enclosing function | Sink | Class | Evidence |

@@ -36,6 +36,17 @@ import {
 } from '../core/utils.js';
 import { ICONS } from '../icons.js';
 import { avatarHtml, invalidateGroupAvatar } from '../ui/avatar.js';
+// R3.4: in-conversation search — the bar/matching/highlighting live in
+// search.js; this file registers the open group thread's decrypted
+// cache and its loadOlder pager as the search provider.
+import {
+    registerThreadSearch,
+    unregisterThreadSearch,
+    openThreadSearch,
+} from './search.js';
+// R3.3: the forwarded-copy marker convention (search must index the
+// text the bubble shows, marker stripped).
+import { splitForwardedText } from './forward-marker.js';
 import { openDialog } from '../files/dialog.js';
 import {
     openGroupSettings as openGroupSettingsDialog,
@@ -167,6 +178,7 @@ window.addEventListener('wire:logout', () => {
     activeGroupId = null;
     activeGroupMembers = [];
     groupThreads.clear();
+    unregisterThreadSearch();
     // STEP 3D item 2: every blob URL of a loaded attachment is revoked when
     // the threads go away.
     revokeAllGroupAttachments();
@@ -486,6 +498,20 @@ function onGroupMessageArrived(msg, groupId) {
     if (!isMuted('group', groupId)) {
         messageSoundManager.playReceived(msg.id);
     }
+}
+
+// R3.4: the rows the search provider may index — decrypted text only.
+// Undecryptable/placeholder rows carry ciphertext that must never be
+// matched, and the forwarded marker is stripped so the search text is
+// exactly what the bubble shows.
+function searchableGroupMessages(groupId) {
+    const msgs = groupThreads.get(Number(groupId))?.cache?.messages || [];
+    return msgs
+        .filter((m) => !m.__placeholder && !m.undecryptable)
+        .map((m) => ({
+            id: m.id,
+            text: splitForwardedText(m.content ?? '').text,
+        }));
 }
 
 function getOrCreateThread(groupId) {
@@ -909,6 +935,7 @@ function renderActiveGroupShell(group) {
                 <div class="chat-top-status" id="group-member-bar"></div>
             </div>
             <button type="button" class="btn btn-ghost btn-icon" title="Manage group" data-action="group-settings" data-group-id="${Number(group?.id)}">${ICONS.settings || '⚙'}</button>
+            <button type="button" class="icon-btn group-search-btn" title="Search messages" aria-label="Search messages" data-action="group-search">${ICONS.search}</button>
             ${muteControlHtml('group', group?.id)}
         </div>
         <div class="dm-key-trust-host" id="group-key-trust-host">
@@ -1105,6 +1132,25 @@ function renderActiveGroupShell(group) {
 
     // R2.2: the mute control lives in the header, next to Manage group.
     bindMuteControl('group', group?.id, panel);
+
+    // R3.4: register this group's thread as the search provider. The
+    // thread instance is created by openGroup AFTER this shell renders,
+    // so every callback reads groupThreads at call time.
+    registerThreadSearch({
+        scope: `group:${Number(group?.id)}`,
+        title: group?.name || 'Group',
+        barMountEl: panel,
+        containerEl: document.getElementById('group-messages'),
+        keyScopeEl: panel,
+        getMessages: () => searchableGroupMessages(group?.id),
+        hasMore: () => {
+            const cache = groupThreads.get(Number(group?.id))?.cache;
+            return !!(cache?.hasMore && !cache?.loadingOlder);
+        },
+        loadMore: async () => {
+            await groupThreads.get(Number(group?.id))?.loadOlder();
+        },
+    });
 
     window.sendGroupMessage = () => groupComposer?.send();
 
@@ -1506,6 +1552,10 @@ if (typeof document !== 'undefined') document.addEventListener('click', async (e
         }
         case 'group-back':
             document.querySelector('.dm-layout')?.classList.remove('showing-thread');
+            unregisterThreadSearch();
+            break;
+        case 'group-search':
+            openThreadSearch();
             break;
         case 'group-jump-to-latest':
             window.groupJumpToLatest();
@@ -1668,6 +1718,7 @@ export async function handleGroupMembershipChanged(payload) {
         membershipByGroupId.delete(group_id);
         if (activeGroupId === group_id) {
             activeGroupId = null;
+            unregisterThreadSearch();
             // The owner's DELETE broadcast carries group_deleted: true --
             // tell the user the group is gone, not that they were removed.
             showToast(payload.group_deleted ? 'Group deleted' : "You're no longer a member of this group", 'info');

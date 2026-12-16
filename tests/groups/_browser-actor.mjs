@@ -85,8 +85,8 @@ function makeIsolatedCopy(label, actorKey) {
         `const window = __A.window, document = __A.document, navigator = __A.navigator, ` +
         `localStorage = __A.localStorage, indexedDB = __A.indexedDB, IDBKeyRange = __A.IDBKeyRange, ` +
         `fetch = __A.fetch, HTMLElement = __A.window.HTMLElement, Element = __A.window.Element, ` +
-        `Node = __A.window.Node, Image = __A.Image, requestAnimationFrame = __A.requestAnimationFrame, ` +
-        `cancelAnimationFrame = __A.cancelAnimationFrame;\n`;
+        `Node = __A.window.Node, NodeFilter = __A.window.NodeFilter, Image = __A.Image, ` +
+        `requestAnimationFrame = __A.requestAnimationFrame, cancelAnimationFrame = __A.cancelAnimationFrame;\n`;
 
     (function walk(d) {
         for (const ent of fs.readdirSync(d, { withFileTypes: true })) {

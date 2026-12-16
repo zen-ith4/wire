@@ -1,9 +1,12 @@
-# Forward secrecy decision: pending
+# Forward secrecy decision: decided 2026-12-16
 
-The decision is pending; see roadmap file 08.
+The decision was made on 2026-12-16; see roadmap file 08 and the decision record
+below.
 
 The decision document is `docs/FORWARD_SECRECY_AND_SECRET_KEY_DECISION.md`
-(status: PROPOSED — owner decision pending).
+(status: DECIDED 2026-12-16 — stage 13 = Secret Key (A); forward secrecy (B) =
+"not now", not "no"). The implementation-ready design is
+`docs/SECRET_KEY_DESIGN.md` (status: DESIGN ONLY, NOT BUILT).
 
 The draft RFC is at `git show docs-archive-2026-12:docs/archive/PHASE3_RFC.md`.
 
@@ -15,8 +18,12 @@ Scope decision: forward secrecy applies only to the bundled Electron client. The
 
 Roadmap 10.2 shipped SPKI certificate pinning for the bundled Electron client only; the default (server-loaded) client still relies on normal CA validation and ignores pins. The forward-secrecy scope is unchanged: bundled client only.
 
-## 2026-12-16
+## 2026-12-16 (before the decision)
 
 The decision document exists at `docs/FORWARD_SECRECY_AND_SECRET_KEY_DECISION.md`, status PROPOSED — owner decision pending (no code, wire, crypto, schema or test change). It compares the Secret Key (A), forward secrecy via a rotating signed prekey (B), both (C) and neither (D), recommends A now with B as "not now", and lists the owner questions with defaults.
 
 The 2026-12-12 scope note (bundled client only; web out of scope because the server supplies its code; order 09, 07, 11/12 aligned with v3, then FS) and the 2026-12-14 note (10.2 SPKI pinning for the bundled client only; default server-loaded client uses normal CA validation; FS scope unchanged) are unchanged.
+
+## 2026-12-16 decision
+
+The owner decided: stage 13 = Secret Key (option A); forward secrecy (B) = "not now" with the return conditions in §4 of the decision document, not "no". The ten owner decisions, recorded verbatim, are in `docs/FORWARD_SECRECY_AND_SECRET_KEY_DECISION.md`, now status DECIDED 2026-12-16; the implementation-ready design is `docs/SECRET_KEY_DESIGN.md`, status DESIGN ONLY, NOT BUILT. The earlier `## 2026-12-16 (before the decision)` note above records the state before the decision and is unchanged. The 2026-12-12/2026-12-14 scope notes stand for forward secrecy, with one narrow change for the Secret Key (decision 5): an account that already has a Secret Key may type it on the web to log in, with the honest database-dump-only label; the web client never stores it. Nothing was implemented by this decision: code, wire format, crypto, schema and tests are unchanged.

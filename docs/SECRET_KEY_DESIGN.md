@@ -1,0 +1,1813 @@
+# Secret Key design (ROADMAP 08b)
+
+**Status: DESIGN ONLY — NOT BUILT.** Nothing in this document is implemented,
+tested, or claimed as shipped. The owner decision it implements is recorded
+verbatim in `docs/FORWARD_SECRECY_AND_SECRET_KEY_DECISION.md` (§ "Decision
+(2026-12-16)"). Every constant, label, endpoint, error code, markup string and
+test name below is a **proposal** for ROADMAP 13.1–13.3 unless it is explicitly
+cited to existing code or an existing named test. No SECURITY_CLAIMS entry is
+added for the Secret Key until the code exists and a named test pins it
+(ROADMAP 13.2/13.3, in the same commit, per CLAUDE.md).
+
+The proposal keeps the existing design of `docs/RECOVERY_KEY_DESIGN.md`
+unchanged: the Recovery Key container (`WRC1`), its labels
+(`Wire-Recovery-Wrap-v1`, `Wire-Recovery-Auth-v1`, `Wire-Recovery-Key-v1`), its
+32-byte key, its 55-character text and its format version 1 are **not** touched
+by the Secret Key work.
+
+---
+
+## 1. What the owner decided (2026-12-16)
+
+The decision is reproduced here for readers of this design; the authoritative,
+verbatim record is in `docs/FORWARD_SECRECY_AND_SECRET_KEY_DECISION.md`.
+
+| # | Decision | Where this document covers it |
+|---|---|---|
+| 2 | Secret Key is **optional per account** (opt-in). All new accounts use scheme 3, clean break; no scheme-1/2 migration. **One code path**: an account without a Secret Key uses a 16-byte all-zero slot. | §4, §5, §7, §8 |
+| 3 | The Secret Key enters derivation **before** the HKDF split, so **both** `authKey` and `wrapKey` depend on it. | §5 |
+| 4 | 128 random bits, Crockford base32 (26 chars) + CRC-16 (4 chars), groups of 4; visually distinct from the Recovery Key; separate HKDF info strings; typed-entry parser rejects the wrong kind with a clear message; no QR (roadmap rule 8). | §3, §5, §11 |
+| 5 | Bundled client offers it prominently after the Recovery Key step, not forced. Web: an account with a Secret Key can log in by typing it, with an honest label; web **never** stores it. Bundled stores it per username in `safeStorage` **only** when the backend is protected (refuse `basic_text`/unprotected storage, as for the unlock key); otherwise typed each login. | §10 |
+| 6 | Non-enumeration: the server never serves a "has Secret Key" flag; `/api/auth/kdf-params`, `/api/auth/login`, recovery `/start` are indistinguishable for accounts with and without it (fake-salt path unchanged). The login form always has an optional Secret Key field (or reveals it after a first failure); credential failures return one generic message. | §9 |
+| 7 | Enabling/disabling/rotating ("upgrade") requires the current password + 2FA if enabled, and a Recovery Key must already exist (else refuse). The change is **one atomic transaction**: new `authKey` hash + re-wrapped identity (CAS on old hash and public key) + `token_version + 1`. Never leave `authKey` and wrapper disagreeing; describe rollback and the client-side round-trip self-check before commit. | §7 |
+| 8 | Recovery: if the account had a Secret Key, completing recovery **forces creation of a new Secret Key** (old password and old Secret Key become invalid; other devices must enter the new one). The recovery container needs no new entry. "Show Secret Key again" only behind the password (+2FA). | §8, §10 |
+| 9 | Loss: password + Secret Key + no Recovery Key = E2EE is lost; state it plainly. UI warning as strong as the Recovery Key warning; settings show whether a Recovery Key exists. | §11, §12 |
+| 10 | Review: before the **first real user** (not "never"): internal checklist with known-answer vectors + an independent oracle, plus a light external review of the construction. Not required before that for dev use. | §15 |
+
+Decision 1 (Stage 13 = Secret Key, option A; forward secrecy is "not now" with
+the return conditions listed) is recorded in the same decision doc and is not
+re-argued here.
+
+---
+
+## 2. What the Secret Key is, and what it is not
+
+The Secret Key is a second secret that the user holds and types. It is **not**
+sent to the server, not stored on the server, and not recoverable from the
+server. When the account has one, the client folds it into the account key
+derivation before the `authKey` / `wrapKey` split (§5). Consequently:
+
+- To **log in**, an attacker with a copy of the database must guess the password
+  **and** the Secret Key. The server only ever sees `authKey` (as today), and
+  stores `bcrypt(authKey)`, the KDF salt, and the wrapped identity key.
+- To **decrypt the wrapped identity key** offline, the attacker needs the
+  password **and** the Secret Key, because `wrapKey` also depends on the Secret
+  Key. The wrapped identity key is what decrypts the user's E2EE data.
+- A password-only dump attacker can still run `PBKDF2` guesses against the
+  account's salt when the account has **no** Secret Key (same work factor as
+  scheme 2, 600000 iterations). Enabling a Secret Key is what makes a dump
+  attack infeasible even when the password is guessable: with a 128-bit random
+  Secret Key, the attacker must also guess 128 bits, not just a password.
+
+The threat boundary, honest and explicit (matching the owner's decision 5 and 9):
+
+- **Protects against:** an attacker who obtains a copy of the server database
+  (password hashes, salts, wrapped identity keys, encrypted messages) or a
+  backup of it, and who does not have the user's password **and** Secret Key.
+  Both the login credential and the identity wrap key change.
+- **Does not protect against:** a malicious or compromised server (it serves
+  the client code that reads the password and Secret Key); a compromised
+  device, malware, a keylogger, a malicious browser extension, XSS in the
+  served page, screen capture, or someone who already has the user's unlocked
+  session; a user who gives away the Secret Key; the Recovery Key (which is a
+  separate, 256-bit bypass designed for account recovery; an attacker who has
+  it can recover the account without the password or Secret Key, by design).
+- **Does not cover:** message metadata the server already sees (who talks to
+  whom, when, sizes, group membership), already-plaintext local data, or data
+  the user exported/backed up in plaintext.
+- **Not a guarantee about a hostile server.** The web label says so in plain
+  words (§12).
+
+Because the server never learns the Secret Key, it **cannot verify** that a
+client actually used one. The `secret_key_enabled` column is a client-attested
+bit (the client says "I enabled it" while proving the current password and
+sending a new `authKey` and wrapper). A modified or buggy client can bypass the
+Secret Key protection for itself; that is self-harm by the user's own client,
+not an attack the server can prevent. Recovery's "must create a new Secret Key"
+contract (§8) is enforced with a 409 and a client contract for the same reason;
+a modified client can still complete recovery without creating one. This
+limitation is recorded in §14.
+
+---
+
+## 3. Secret Key text format
+
+The format is chosen to be visually and mechanically distinct from the
+Recovery Key: the Recovery Key is 55 Crockford characters (68 with hyphens) in
+groups of 4 with no prefix; the Secret Key has a `WSK1` prefix, is shorter (30
+payload characters), and carries a split CRC block. A Secret Key can never be mistaken
+for a Recovery Key at a glance, and the two parsers refuse each other's text
+with a specific message.
+
+Proposed constants (new, in `public/js/crypto/secret-key.js`; **not** existing
+constants, so **not** entries in `docs/facts.json` until 13.1 lands):
+
+| Name | Value | Meaning |
+|---|---|---|
+| `SECRET_KEY_BYTES` | 16 | random key bytes (128 bits) |
+| `SECRET_KEY_CHARS` | 26 | Crockford base32 chars for the 16 key bytes (2 pad bits) |
+| `SECRET_KEY_CRC_CHARS` | 4 | Crockford base32 chars for the 2-byte CRC (4 pad bits) |
+| `SECRET_KEY_DATA_CHARS` | 30 | `SECRET_KEY_CHARS + SECRET_KEY_CRC_CHARS` |
+| `SECRET_KEY_PREFIX` | `WSK1` | version/kind prefix |
+| `SECRET_KEY_GROUP_SIZE` | 4 | display grouping |
+| `SECRET_KEY_DISPLAY_LENGTH` | 42 | prefix 4 + 30 payload + 8 hyphens |
+
+Text shape: `WSK1-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XX` (7 groups of 4, then a
+final group of 2; 42 characters including hyphens). The normalised payload
+(prefix and separators removed) is 30 characters; `WSK1` + 30 = 34 data
+characters.
+
+Encoding rules (mirroring the Recovery Key's conventions):
+
+- Alphabet: Crockford base32 `0123456789ABCDEFGHJKMNPQRSTVWXYZ` (no I, L, O, U).
+- CRC-16: CRC-16/CCITT-FALSE — polynomial `0x1021`, init `0xFFFF`, no bit
+  reflection, no final XOR — computed over the **16 key bytes only**, stored
+  big-endian in 2 bytes, then base32-encoded into 4 characters with the final
+  4 pad bits **zero**.
+- Key bytes are base32-encoded into 26 characters with the final 2 pad bits
+  **zero**.
+- Typed input is normalised ASCII-only, exactly like
+  `parseRecoveryKey`: strip ASCII hyphen-minus (`-`) and ASCII whitespace
+  (` `, `\t`, `\n`, `\r`, `\f`, `\v`), reject any non-ASCII code point with a
+  character error (so Unicode look-alikes and characters that uppercase into
+  the alphabet are **not** silently repaired), ASCII-uppercase only. There is
+  **no** Crockford alias substitution (no `I`/`L` → `1`, no `O` → `0`) and no
+  U-omission handling: typed `I`, `L`, `O`, `U` are character errors. This is
+  the same strictness the Recovery Key parser already has.
+- Parser verifies, in order: prefix kind, normalised length, alphabet, zero pad
+  bits on both blocks, CRC match, and finally that the key bytes are not all
+  zero. The all-zero 16-byte value is the "no Secret Key" slot sentinel (§5)
+  and must never be representable as a real Secret Key.
+- Generation: 16 bytes from a CSPRNG (`crypto.getRandomValues` in the browser,
+  `crypto.randomBytes` in Node tests), retry if all-zero (probability 2^-128;
+  the retry is for totality, not a practical loop).
+
+Proposed error codes (new, thrown locally before any network request):
+
+| Code | Trigger | Proposed user-facing message |
+|---|---|---|
+| `ERR_SECRET_KEY_LENGTH` | normalised length ≠ 30, or text is not a Secret Key and not a Recovery Key | "That does not look like a Secret Key. Check it for typos and try again." |
+| `ERR_SECRET_KEY_CHARACTER` | non-ASCII, or a character outside the Crockford alphabet (including I, L, O, U) | "That does not look like a Secret Key. Check it for typos and try again." |
+| `ERR_SECRET_KEY_CHECKSUM` | CRC mismatch, or non-zero pad bits | "That does not look like a Secret Key. Check it for typos and try again." |
+| `ERR_SECRET_KEY_WRONG_KIND` | the text parses as a valid Recovery Key | "That looks like a Recovery Key, not a Secret Key. Enter the Secret Key you saved when you turned it on, or leave this field blank if you don't use one." |
+| `ERR_SECRET_KEY_ZERO` | the 16 decoded bytes are all zero | "That is not a valid Secret Key." |
+
+Wrong-kind detection in both directions:
+
+- `secret-key.js` detects a Recovery Key by one-way import of
+  `parseRecoveryKey` from `recovery-key.js`: if the text does not start with
+  `WSK1` and parses as a valid Recovery Key, `parseSecretKey` throws
+  `ERR_SECRET_KEY_WRONG_KIND`. (`secret-key.js` → `recovery-key.js` is acyclic;
+  `recovery-key.js` does not import `secret-key.js`.)
+- `recovery-key.js` adds a prefix check in `parseRecoveryKey`: after
+  normalisation, text starting with `WSK1` throws
+  `ERR_RECOVERY_KEY_WRONG_KIND` ("This looks like a Secret Key, not a Recovery
+  Key."). `recoveryKeyTextError` in `public/js/crypto/recovery-service.js`
+  maps that code to: "That looks like a Secret Key, not a Recovery Key. Enter
+  your Recovery Key on this screen, or use the Secret Key field when signing
+  in."
+- The parsers expose typed local errors; the UI service layer maps them to
+  copy. Nothing is sent to the server when parsing fails, so local typos do not
+  consume login or settings rate-limit budget.
+
+The new module `public/js/crypto/secret-key.js` is self-contained for base32,
+CRC and format (no change to the Recovery Key's encoding helpers except the
+`WSK1` prefix check and error code in `recovery-key.js`). Tests cross-check the
+two implementations so a shared refactor is possible later without changing
+the wire format.
+
+**Worked example** (draft vector — not a frozen test vector until
+ROADMAP 13.1 adds the fixture; computed with Node `crypto` and an independent
+Python implementation that agree, see §5.3):
+
+- Secret Key bytes hex: `f0e1d2c3b4a5968778695a4b3c2d1e0f`
+  (base64 `8OHSw7Sllod4aVpLPC0eDw==`)
+- Crockford key chars (26): `Y3GX5GXMMPB8EY39B95KRB8Y1W`
+- CRC-16/CCITT-FALSE over the 16 bytes: `0xb81e` → chars `Q0F0`
+- Display: `WSK1-Y3GX-5GXM-MPB8-EY39-B95K-RB8Y-1WQ0-F0`
+
+The Recovery Key is a 32-byte key, 55 characters (68 with hyphens), no prefix;
+the Secret Key is 16 bytes, 42 characters including `WSK1-` and hyphens, and
+the two start with different shapes. The Recovery Key container (`WRC1`) is unchanged and
+has **no** Secret Key entry: recovery never needs the old Secret Key (§8).
+
+---
+
+## 4. Account scheme 3 and the one code path
+
+All new accounts use `auth_scheme = 3`. Scheme 3 has exactly one derivation
+path, with the Secret Key slot being either the real 16 bytes or 16 zero bytes:
+
+```
+slot = account has a Secret Key ? 16 Secret Key bytes : 16 zero bytes
+```
+
+There is no branch in the derivation and no scheme-3 "without Secret Key"
+variant that differs beyond the slot. The client obtains the slot from one of
+three places:
+
+1. a Secret Key the user typed (login field, upgrade prompt);
+2. the bundled app's per-username `safeStorage` record (protected backend
+   only, §10);
+3. 16 zero bytes when there is no Secret Key / none was entered.
+
+Everything after the slot is identical. Scheme 2 (password → `PBKDF2` →
+direct HKDF split, no slot) is retired by the clean break (§6). Scheme 1 (raw
+password login) is retired with it.
+
+The server keeps one internal bit, `users.secret_key_enabled` (0/1, default
+0), added in ROADMAP 13.2. It is **never** returned by any endpoint (§9); it
+exists so recovery `/complete` can enforce the forced-new-Secret-Key contract
+and so the upgrade endpoints can CAS the expected state. A database dump still
+reveals "this account opted in" through that column; it is not inferable from
+the KDF fields (all accounts are scheme 3) and is recorded as a residual in §9
+and §14.
+
+`auth_scheme = 3` is a new value in the existing `users.auth_scheme` column;
+the monotonic trigger `trg_users_auth_scheme_monotonic` keeps its meaning. The
+scheme-2 parameter trigger `trg_users_scheme2_params_insert/update` is replaced
+by a scheme-3 equivalent (any row with `auth_scheme = 3` must have
+`kdf_salt`, `kdf_iterations`), plus a boolean trigger for
+`secret_key_enabled`. Because `ensureCredentialSchema` uses
+`CREATE TRIGGER IF NOT EXISTS`, 13.2 must either use new trigger names
+(`trg_users_scheme3_params_insert/update`, `trg_users_secret_key_enabled_boolean`)
+or explicitly `DROP TRIGGER` the old scheme-2 triggers before recreating;
+renaming alone would leave the old triggers in existing databases. Existing scheme-1/2 rows remain in old databases as
+inert rows (clean break: they cannot log in and get no migration path); a
+fresh database only creates scheme-3 rows. No schema column is dropped in
+13.2; unused legacy tables/columns are left in place for a later cleanup.
+
+---
+
+## 5. Proposed derivation for scheme 3
+
+### 5.1 Exact construction
+
+The master construction is five lines (line 1 is the existing PBKDF2 step,
+unchanged):
+
+```
+kdfOutput = PBKDF2-HMAC-SHA-256(password, accountSalt, kdfIterations, 32)
+slot      = 16-byte Secret Key, or 16 zero bytes when the account has none
+master    = HKDF-SHA-256(ikm = kdfOutput, salt = slot, info = "Wire-KDF-Mix-v1", 32)
+authKey   = HKDF-SHA-256(ikm = master, salt = 32 zero bytes, info = "Wire-Auth-v3", 32)
+wrapKey   = HKDF-SHA-256(ikm = master, salt = 32 zero bytes, info = "Wire-Identity-Wrap-v3", 32)
+```
+
+`authKey` is sent to the server as base64url (43 characters, existing
+`isValidAuthKey` shape) and is the only derived value that leaves the client.
+`wrapKey` never leaves the client; it encrypts the identity private key
+(existing AES-GCM wrapper) and, with "Remember me on this device", may be
+cached locally as the identity unlock key (§10.4). Neither `kdfOutput`,
+`master`, nor `slot` is stored or sent.
+
+Parameter meanings:
+
+- `accountSalt`: 16 random bytes (existing `KDF_SALT_BYTES`), base64 in
+  `kdf_salt`, fresh on every password change / recovery / upgrade.
+- `kdfIterations`: the account's stored iteration count, default and floor
+  600000 (existing `KDF_ITERATIONS`, `isValidIterations`).
+- `slot`: exactly 16 bytes; the zero slot is a valid, fixed value.
+- `Wire-KDF-Mix-v1`: new mixing-stage info string.
+- `Wire-Auth-v3`, `Wire-Identity-Wrap-v3`: new per-output info strings; the
+  scheme-2 labels `Wire-Auth-v1` and `Wire-Identity-Wrap-v1` must **never** be
+  used with scheme 3 (and are retired from the code in 13.2).
+- The zero salt of 32 bytes for the final HKDF steps is the codebase's
+  existing zero-salt convention (`deriveCredentialsNode`,
+  `deriveRecoveryKeys`); it is not a secret.
+
+Proposed constants (new in scheme 3; the final names are in the table; 13.1
+may introduce them under `SCHEME3_`-prefixed names while scheme 2 still exists,
+and 13.2 renames to these final names when the old path is removed):
+
+| Name | Proposed value | Notes |
+|---|---|---|
+| `KDF_NAME` / `IDENTITY_KDF_NAME` | `PBKDF2-SHA-256+HKDF-SHA-256+SK-v1` | stored in `identity_keys.kdf` and validated by `validateIdentityV3`; `+SK` is part of the name even for the zero slot because the construction is the same |
+| `IDENTITY_VERSION` | `3` | stored in `identity_keys.version`; v1/v2 wrappers refused by `assertKnownIdentityFormat` and `validateIdentityV3` |
+| `AUTH_INFO` | `Wire-Auth-v3` | authKey HKDF info |
+| `WRAP_INFO` | `Wire-Identity-Wrap-v3` | wrapKey HKDF info |
+| `KDF_MIX_INFO` | `Wire-KDF-Mix-v1` | mixing-stage HKDF info |
+| `SECRET_KEY_SLOT_BYTES` | `16` | slot length; zero slot is `new Uint8Array(16)` |
+| `KDF_SALT_BYTES` | `16` | existing, unchanged |
+| `KDF_ITERATIONS` | `600000` | existing, unchanged |
+
+Why "v3": the existing account labels are v1; the DM key schedule keeps
+historical `v2` names (`docs/DM_ENVELOPE_V3.md`), so `v3` avoids any label
+collision across the product and clearly marks a new construction. No label
+in this design reuses an existing one.
+
+### 5.2 Justification
+
+- **Both outputs depend on the Secret Key.** `master` is the only IKM for both
+  `authKey` and `wrapKey`, and `master` depends on the secret `slot`. Changing
+  the slot changes both outputs; there is no way to derive either without the
+  slot. If the Secret Key were mixed only into `wrapKey`, a database-dump
+  attacker who guessed the password could still compute `authKey`, log in, and
+  control the account (including changing the password and re-wrapping the
+  identity); both outputs must move together.
+- **The slot is a secret, so HKDF-Extract is the natural mixing point.**
+  HKDF-Extract computes `PRK = HMAC-SHA-256(salt = slot, IKM = kdfOutput)`;
+  HMAC keys are padded to the 64-byte block size, so a 16-byte secret slot is
+  handled without weakness. Both inputs are secret; there is no need for the
+  slot to be public. Alternatively, concatenating `kdfOutput || slot` as IKM
+  with a domain-separated salt would also bind both; using the slot as the
+  "salt" parameter is simpler, keeps the mixing step to one HKDF call, and
+  keeps the salt parameter in its usual role of a per-derivation non-secret—
+  here, a per-account secret. The domain separation comes from the fixed
+  `info` string.
+- **Domain separation.** Fresh `Wire-KDF-Mix-v1`, `Wire-Auth-v3` and
+  `Wire-Identity-Wrap-v3` labels mean the scheme-3 outputs cannot collide with
+  scheme-2 outputs or with recovery/DM/group labels, even if a salt and
+  password were reused across schemes.
+- **128 bits is the right Secret Key size.** It is high enough that guessing
+  it after a database dump is infeasible (2^128), and low enough for a typed
+  text (30 payload characters). 256 bits would make the typed text longer
+  without a meaningful gain over a strong password plus PBKDF2; 128 bits makes
+  the Secret Key alone a hard floor regardless of password guessing.
+- **Zero slot keeps one code path.** A separate "no Secret Key" derivation
+  would double the tested surface and create branch-dependent bugs. With the
+  zero slot, scheme 3 is one function; the only difference is the 16-byte
+  input. The all-zero value is rejected as typed Secret Key text (§3), so it
+  cannot be accidentally entered as a real key.
+- **The server's work is unchanged.** The server still stores
+  `bcrypt(authKey)` and compares it; `authKey` is 32 bytes / 43 base64url
+  chars, same shape as scheme 2. Online login still gets bcrypt cost, login
+  rate limiting, and 2FA; the Secret Key adds no new server-side secret to
+  protect and no new unauthenticated oracle (the authenticated recovery
+  `409` residual is covered in §9).
+- **Recovery Key design is untouched.** The Recovery Key still wraps a
+  recovery container around the identity private key and authenticates with
+  its own `Wire-Recovery-Auth-v1` derivation. It can recover the account
+  without the password or Secret Key, by design; after recovery, a Secret Key
+  account must create a new Secret Key (§8).
+
+### 5.3 Draft known-answer vectors
+
+Draft only; they become frozen test fixtures in ROADMAP 13.1
+(`tests/fixtures/secret-key-vectors.json` or inline in
+`tests/secret-key-vectors.test.mjs`). Inputs: password
+`correct horse battery staple`, salt hex `000102030405060708090a0b0c0d0e0f`
+(base64 `AAECAwQFBgcICQoLDA0ODw==`), iterations `600000`. Node's `crypto`
+(PBKDF2 + HKDF) and an independent Python implementation agree on these
+values; the independent oracle in the tests must reproduce them (§15).
+
+| Step | No Secret Key (zero slot) | Secret Key hex `f0e1d2c3b4a5968778695a4b3c2d1e0f` |
+|---|---|---|
+| `kdfOutput` (PBKDF2, hex) | `ef177144eec9420cbc1093d2a8b344a92bc506d0d4ec9c028dd19f8324d8c1e6` | same |
+| `master` (HKDF mix, hex) | `1274099fcfc503cb52e5536c3319430944e68d9aa4d06534331d4410deb68546` | `444acf26e96c57c96f1b691e7649b3b19d2a0896b643b26eb20d3063792d3f06` |
+| `authKey` (hex) | `6fc4bc0c74b01734e5e327c613414658d456da3f4064302447aab5e68bdb9f28` | `534346caee26dcb282af0cf149be5b01734771316a79e0c40c6080d756b9a9f7` |
+| `authKey` (base64url, 43 chars) | `b8S8DHSwFzTl4yfGE0FGWNRW2j9AZDAkR6q15ovbnyg` | `U0NGyu4m3LKCrwzxSb5bAXNHcTFqeeDEDGCA11a5qfc` |
+| `wrapKey` (hex) | `3fd75c66b016b8605552f44affc7492bfab8764026b51a9f9dad8119f3d80079` | `581e503ee5ba19364d2fc85f24c23ca50a5b2c3d59e62c7d00ae68aa8a3c0933` |
+
+PBKDF2 takes 32 bytes; the HKDF outputs are 32 bytes each; the three labels
+are encoded as ASCII strings. The zero-slot row is what every account
+currently (scheme 2) would become after switching construction; its `authKey`
+differs from any scheme-2 value because the labels and mixing step differ.
+
+### 5.4 Functions that change (and how)
+
+No change is made in 08b. 13.1 adds the v3 derivation alongside the current
+one; 13.2 replaces the callers in place and removes the old path, as follows:
+
+- `public/js/crypto/credentials.js`: 13.1 adds `deriveCredentialsV3(password,
+  saltB64, iterations = KDF_ITERATIONS, secretKeyBytes = null)`; 13.2 moves
+  its body into `deriveCredentials(password, saltB64, iterations =
+  KDF_ITERATIONS, secretKeyBytes = null)` and deletes the scheme-2 body. It
+  returns `{ authKey, wrapKeyBytes, ... }` as today. The new body performs the
+  five lines above and zeroes `master` and `kdfOutput` after use. In 13.2
+  `KDF_NAME`, `IDENTITY_VERSION`, `AUTH_INFO`, `WRAP_INFO` become the v3
+  values; `KDF_MIX_INFO` and `SECRET_KEY_SLOT_BYTES` are added.
+- `utils/credentials.js`: 13.1 adds `deriveCredentialsNodeV3(password,
+  saltB64, iterations, secretKeyBytes)` (using `crypto.pbkdf2Sync` and
+  `crypto.hkdfSync`); 13.2 makes it the only `deriveCredentialsNode` and
+  removes the old body. `KDF_NAME`/`IDENTITY_KDF_NAME`/`IDENTITY_VERSION`/
+  `AUTH_INFO`/`WRAP_INFO` become the v3 values in 13.2. New
+  `validateIdentityV3` replaces `validateIdentityV2` (checks version 3,
+  `IDENTITY_KDF_NAME`, iterations, salt/iterations equal to the account,
+  non-empty `encryptedPrivateKey`/`iv`, hash `SHA-256`). `isValidAuthKey`,
+  `isValidKdfSalt`, `isValidIterations`, `fakeKdfSalt` and `newKdfSalt` keep
+  their signatures; `fakeKdfSalt` (HMAC with `KDF_FAKE_SALT_SECRET` over
+  `wire-fake-kdf-salt-v1|` + lowercase username) is unchanged.
+- `public/js/crypto/identity.js`: 13.2 makes `deriveIdentityUnlockKey`
+  `(password, salt, kdfParams, version = IDENTITY_VERSION, secretKeyBytes =
+  null)` (or an options object; the 13.2 PR picks one and updates the two
+  callers in `identity-service.js` and the test) and it returns the base64
+  `wrapKey` for v3 (so the unlock key depends on the Secret Key);
+  `encryptIdentityPkcs8` / `decryptIdentityPkcs8` pass the slot through to
+  `deriveCredentials`; `assertKnownIdentityFormat` accepts only v3;
+  `decryptIdentityPrivateKeyWithDerivedKey` is unchanged (it uses the cached
+  `wrapKey`, no Secret Key needed — that is the point of "remember me").
+- `public/js/crypto/account-kdf.js`: `fetchPublicKdfParams` expects scheme 3;
+  `fetchOwnKdfParams` expects scheme 3; `check()` accepts only scheme 3 and
+  refuses a missing/weak iteration floor as today; `deriveOwnAuthKey(password,
+  secretKeyBytes)` passes the slot; the scheme-2 pin helpers
+  (`isScheme2Pinned`, `pinScheme2`, `DowngradeRefusedError`) and the
+  `migrate_first` branch are removed in 13.2 (clean break, §6).
+- `public/js/crypto/identity-service.js`: `createIdentity`, `restoreIdentity`,
+  `prepareCredentialChange`, `initializeIdentity`, `migrateLegacyAccount`
+  (removed) thread the optional `secretKeyBytes`; `restoreIdentityWithUnlockKey`
+  does not need it. `initializeIdentity` accepts the slot once for both the
+  authKey and the wrapper; it must zero its copy after use.
+- `services/user.service.js`, `services/auth.service.js`,
+  `services/recoveryLogin.service.js`, `controllers/auth.controller.js`,
+  `controllers/me.controller.js`, `controllers/recovery.controller.js`,
+  `controllers/settings.controller.js`, `database/migrations.js`,
+  `database/credentialSchema.js`, `database/seed.js`,
+  `scripts/admin-cli.mjs`: the scheme-3 switch and the new endpoints, detailed
+  in §6–§9 and §13.
+
+---
+
+## 6. Clean break (scheme 1/2 removal) and what it deletes
+
+ROADMAP 13.2 removes the old schemes rather than migrating them. There are no
+deployed users (recorded in the decision doc); dev databases are recreated.
+The concrete removals:
+
+- Server login: `authenticateUser` accepts only `auth_scheme = 3` with an
+  `auth_key`; the scheme-1 raw-password branch, `isLegacy`,
+  `legacy_last_login_at` updates and the legacy login response are removed.
+  Unknown, inactive, malformed, scheme-1 and scheme-2 accounts all go through
+  the same dummy-bcrypt path before the generic 401 (§9).
+- Registration: `registerUser` accepts only the v2-style object
+  (`auth_key`, `kdf_salt`, `kdf_iterations`) and writes
+  `auth_scheme = 3`; the raw-password registration path is removed. The
+  `POST /api/auth/register` wire shape is unchanged (the client already sends
+  `auth_key`, `kdf_salt`, `kdf_iterations` for scheme 2). Registration never
+  creates a Secret Key; the client always registers with the zero slot and
+  `secret_key_enabled = 0`.
+- Admin creation and seed: `createUser` and the default admin seed write
+  `auth_scheme = 3`; `scripts/admin-cli.mjs create-user` derives zero-slot
+  credentials and still sets `must_change_password = 1`. The admin
+  `create-user` command still accepts a temporary password only to derive the
+  initial zero-slot `authKey`; it is not stored in plaintext and is still
+  forced to change at first login.
+- Deleted/retired: `POST /api/auth/migrate-credentials`,
+  `services/credentialMigration.service.js`, `services/credentialAdmin.service.js`
+  and its `/admin/credentials/*` routes and `controllers/admin.controller.js`
+  legacy handlers, the `auth_migration_tickets` table (left in old DBs,
+  unused), `public/js/crypto/credential-migration.js`, the scheme-2 pin
+  helpers, `migrateLegacyAccount`, and every `migrate_first` branch
+  (`controllers/me.controller.js`, `controllers/settings.controller.js`,
+  `controllers/admin.controller.js`, `identity-service.js`, `account-kdf.js`).
+  These paths are unreachable after the clean break; removing them in the same
+  PR keeps one live account scheme.
+- `/api/auth/kdf-params`: active scheme-3 account → `{scheme: 3, salt,
+  iterations}`; **every other case** (unknown username, inactive account,
+  scheme-1 or scheme-2 row) → `{scheme: 3, salt: fakeKdfSalt(username),
+  iterations: KDF_ITERATIONS}`. The scheme-1 `{scheme: 1}` response and the
+  scheme-2 real-salt response for legacy rows are removed, so every response
+  has the same shape and `scheme: 3`. `docs/FAKE_SALT_SECRET_DESIGN.md`'s
+  fake-salt rule is unchanged; in 13.2 its description is extended to say
+  "including accounts on retired schemes 1 and 2".
+- `/api/me/kdf-params` (own, authenticated): scheme-3 → `{scheme: 3, salt,
+  iterations}`. A legacy row that somehow still holds a token → 409
+  `{error: "This account uses an older login scheme that is no longer
+  supported. Create a new account.", code: "scheme_unsupported"}`. In normal
+  operation this is unreachable because login refuses legacy rows; the branch
+  exists as a fail-closed guard.
+- `GET /api/me/identity-key` and the identity wrapper: `kdf` = new name,
+  `version` = 3, `kdfParams.iterations` = account iterations. `saveIdentityKey`
+  validates with `validateIdentityV3` and defaults `version` to 3 only via the
+  v3 validator (no default-1 fallback); `changeCredentialsV3` and recovery
+  validate v3 wrappers only. `assertKnownIdentityFormat` accepts v3 only, so a
+  stale v1/v2 wrapper is refused with a clear "re-create identity" error
+  rather than being silently accepted.
+- Client: `login`, `register`, `initializeIdentity`, recovery and password
+  change no longer have a scheme-2/raw-password split; `pinScheme2` and
+  `pendingMigration` are removed. In 13.2 the client derives with the zero
+  slot only (no Secret Key UI yet); 13.3 adds the Secret Key surface. That
+  keeps every merged commit runnable: zero-slot accounts work end to end in
+  13.2, and 13.3 adds the opt-in key without another scheme change.
+- `token_version` and `must_change_password` semantics are unchanged.
+  `changePassword` still bumps `token_version`, returns a fresh token and
+  disconnects sockets; for a Secret Key account it keeps
+  `secret_key_enabled` unchanged and uses the current Secret Key for both the
+  old and new derivation (fresh salt).
+
+Clean-break consequences for dev data: old scheme-1/2 accounts in `data/`
+cannot log in and are not migrated; delete/recreate the dev database or
+re-register. This is intentional per the decision and is stated in the 13.2
+PR description.
+
+---
+
+## 7. Upgrade: enable, rotate, disable
+
+"Upgrade" means any change to the Secret Key state for an authenticated
+account: **enable** (none → new key), **rotate** (old key → new key),
+**disable** (key → none). All three require the current password, 2FA when
+enrolled, and an existing Recovery Key (enable and rotate require a valid
+Recovery Key record; disable does not, since it only removes a protection —
+see below). The client re-derives with the old credentials, re-wraps the
+identity with the new credentials, self-checks, and sends one request; the
+server commits all writes in one transaction.
+
+### 7.1 Preconditions and 2FA
+
+- **Current credentials:** `current_auth_key` must match the account's stored
+  bcrypt hash. For enable, this is the zero-slot key derived from the current
+  password and current salt. For rotate/disable, it is the key derived from
+  the current password, current salt and the current Secret Key. The server
+  never learns the Secret Key; it only compares `bcrypt(current_auth_key)`.
+- **2FA if enabled:** when `users.totp_enabled` is set, a valid TOTP code (or
+  a recovery code, via the existing `verifyTotpOrRecovery` guard and its
+  lockout/`429`/`503` behaviour) is required in the request body as `code`.
+- **Email-2FA gap (open, must be resolved before 13.2):** the existing code's
+  "password + 2FA" pattern for sensitive actions gates only TOTP
+  (`verifyRecoveryKeyActionAuth` in `controllers/me.controller.js`), and
+  email-2FA-only accounts are password-only there (the same convention as
+  `disableEmail2FA`, which also checks the password only). The owner decision
+  says "2FA if enabled". Two options:
+  - **(a) Follow the existing convention** — TOTP when enrolled; a
+    password-only account with only email 2FA gets password-only verification
+    for Secret Key actions. Smaller, consistent with recovery-key actions.
+  - **(b) Enforce email 2FA too** — add a purpose-bound email code (see
+    below) for Secret Key actions.
+  This document assumes **(a)** for the baseline design and treats **(b)** as
+  an option requiring an owner decision before 13.2. If (b): add a purpose to
+  `email_2fa_codes` (or a new table), a challenge endpoint, and send/verify
+  helpers via `createAndSendTwoFactorCode`/`verifyTwoFactorCode`; existing
+  login codes must not be replayable as action codes. This is a deviation from
+  the literal "2FA if enabled" and is flagged in the 08b report.
+- **Recovery Key prerequisite:** for enable and rotate, a Recovery Key row
+  must exist for the account and be bound to the current identity public key
+  (`recovery_keys.user_id = users.id`, `recovery_keys.public_key =
+  expected_identity_public_key`). If it does not exist, refuse with 409
+  `recovery_key_required` and leave state untouched. This guarantees that
+  enabling a Secret Key never removes the user's only way back in: with a
+  Recovery Key, forgetting the Secret Key is recoverable; without one it would
+  be permanent. The client checks `GET /api/me/recovery-key` first and
+  enables the "Turn on Secret Key" button only when `enabled` is true; the
+  server enforces the same rule regardless. The new Secret Key is generated
+  and shown **after** the Recovery Key step, not before.
+- **Disable** does not require a Recovery Key: removing the Secret Key lowers
+  protection and leaves the existing Recovery Key (if any) valid. The client
+  still shows the loss warning if no Recovery Key exists, because the account
+  will then be password-only.
+- **Already-on / not-on guards:** enable on a flag-1 account → 409
+  `already_enabled`; rotate/disable on a flag-0 account → 409 `not_enabled`.
+  These are state checks after re-authentication so they cannot be used as an
+  unauthenticated oracle.
+- **Identity required:** the account must have an identity row (`identity_keys`)
+  for the re-wrap; no identity → 409 `no_identity`. In the product both
+  registration and first login create the identity before the user can reach
+  Settings, so this is a guard, not a normal path.
+- **No Secret Key during registration:** registration, email verification,
+  forced password change and initial identity creation always use the zero
+  slot. The Secret Key can only be turned on by an authenticated upgrade
+  request. A client that registers with a non-zero slot (a modified client)
+  would create an account with `auth_scheme = 3`, `secret_key_enabled = 0`
+  that only that client's Secret-Key-derived login can open: the normal client's
+  zero-slot login fails with the generic 401, the flag says off, and
+  registration creates no Recovery Key, so the account is effectively wedged.
+  This is unsupported self-harm and is documented in §14; the server cannot
+  verify the slot.
+
+### 7.2 Endpoints and request shapes
+
+All three endpoints require a normal authenticated session (`Authorization:
+Bearer`), not the restricted password-change token. They are rate-limited by
+a new `secretKeySettingsRateLimiter` modelled on
+`recoveryKeySettingsRateLimiter`: window 10 minutes, max 10, key
+`secret-key-settings:${userOrIpKey(req)}`, message "Too many requests, please
+try again later". A separate limiter keeps the Recovery Key settings budget
+independent.
+
+Proposed routes (new, in `routes/me.routes.js`):
+
+| Method + path | Action |
+|---|---|
+| `POST /api/me/secret-key` | enable (none → new Secret Key) |
+| `PUT /api/me/secret-key` | rotate (old → new Secret Key) |
+| `DELETE /api/me/secret-key` | disable (Secret Key → none); body carries the same re-wrap fields, so it is a body-bearing DELETE |
+| `POST /api/me/reauth` | re-authenticate current password (+TOTP) for "Show Secret Key" (§8.3); no state change |
+| `GET /api/me/secret-key` | **not** proposed; no Secret Key state is served (§9). Settings uses `GET /api/me/recovery-key` for the Recovery Key prerequisite/status. The client's view of "on/off" comes from the slot it used for a successful login in this session, or from the manage flow's re-authentication/`409` outcomes; a device that has neither shows "Not checked on this device" rather than asking the server for a flag. |
+
+Client-side state inference (no server flag):
+
+- After a successful password login, the client knows which slot it used: a
+  real Secret Key means "on"; the zero slot means "off" (a zero-slot login on
+  an account that has a Secret Key fails with the generic 401). The client
+  keeps that fact in memory for the session; it is not persisted on the web.
+- On a restored/auto-unlocked session where no login happened in this
+  process, the state is unknown. Settings shows "Secret Key: Not checked on
+  this device" with a "Check status" action: ask for the password and the
+  optional current Secret Key, derive the matching candidate and call
+  `POST /api/me/reauth`. Success with a real key → on; success with the zero
+  slot → off; both fail → wrong password. At most two requests, subject to
+  `secretKeySettingsRateLimiter`; this requires the owner's own credentials
+  and is not an enumeration surface.
+- The manage flow resolves the state before offering an action: if the state
+  is unknown it runs the Check-status re-authentication (password + optional
+  current Secret Key; up to the zero-slot and real-slot candidates) and then
+  shows "Turn on" or "Change / Turn off" for the answer. If the user picks an
+  action directly, a generic 401 after a zero-slot attempt means "enter the
+  current Secret Key if this account has one"; the check is re-run, and the
+  server's post-re-auth `already_enabled` / `not_enabled` is the final guard
+  ("This account already has a Secret Key — enter it to change or turn it
+  off" / "This account has no Secret Key — turn one on instead").
+- A saved local Secret Key record is **not** proof that the account currently
+  has one (another device may have disabled or rotated it); presence alone
+  must never render "On". Only the session's login slot, a successful
+  re-authentication, or a server `409` after re-auth may set the display.
+
+Request body (enable, rotate, disable):
+
+```
+{
+  "current_auth_key": "<base64url 43 chars>",
+  "code": "<TOTP or recovery code, only when TOTP is enrolled>",
+  "new_auth_key": "<base64url 43 chars>",
+  "new_kdf_salt": "<base64 16 bytes>",
+  "new_kdf_iterations": 600000,
+  "expected_identity_public_key": "<base64 32 bytes>",
+  "identity": {
+    "encryptedPrivateKey": "<base64 AES-GCM ciphertext>",
+    "kdf": "PBKDF2-SHA-256+HKDF-SHA-256+SK-v1",
+    "kdfParams": { "iterations": 600000 },
+    "salt": "<base64 16 bytes, equals new_kdf_salt>",
+    "iv": "<base64 12 bytes>",
+    "version": 3
+  }
+}
+```
+
+- `identity` is the existing nested wrapper shape used by
+  `changePassword`, `rotateIdentityKey` and recovery `/complete`; the flat
+  shape of `POST /api/me/identity-key` is unchanged for initial creation.
+- `new_kdf_salt` must differ from the account's current salt (fresh salt; 400
+  `salt_reuse`). `new_auth_key` must differ from `current_auth_key` (400
+  `credentials_unchanged`).
+- `expected_identity_public_key` is the identity public key the client
+  re-wrapped under; the server CASes both `users.password_hash` and
+  `identity_keys.public_key` against it. It must equal the stored
+  `identity_keys.public_key` (409 `conflict` otherwise).
+- `identity.salt` must equal `new_kdf_salt`, `identity.kdfParams.iterations`
+  must equal `new_kdf_iterations`, and both must match the account's current
+  iteration rules (`isValidIterations`).
+- Raw password fields (`password`, `current_password`, `new_password`) are
+  rejected with 400 `{error: "Raw passwords are not accepted. Update the
+  app.", code: "raw_password_rejected"}`, matching `changePassword`.
+- On success: `200 { success: true, token }`, where the token is freshly
+  signed with the new `token_version`; all sockets for the user are
+  disconnected via `disconnectUserSockets(userId)`. The caller's client
+  replaces its stored token. A client that loses the response still holds the
+  new Secret Key it generated; it can sign in with the new credentials.
+
+Why DELETE carries a body: disabling still needs the old credentials, the new
+zero-slot credentials, and the fresh wrapper; a body-bearing DELETE is valid
+HTTP and avoids a second two-step flow. If a proxy strips DELETE bodies, a
+13.3 implementation may fall back to `POST /api/me/secret-key/disable` with the
+same body; the server can expose both aliases during 13.2 if needed. This is
+an implementation detail to settle in the 13.2 PR, not a wire guarantee.
+
+### 7.3 The atomic transaction
+
+The route handler resolves everything it can before the transaction, then the
+service writes in one SQLite transaction (synchronous, better-sqlite3). Bcrypt
+hashing of `new_auth_key` happens **before** the transaction starts, so the
+database is not locked during bcrypt.
+
+Pre-transaction checks (no writes): body shape; raw-password rejection;
+authenticated user and `must_change_password` (403 `password_change_required`);
+`auth_scheme = 3` (else 409 `scheme_unsupported`); current password compare
+(401 generic); TOTP when enrolled (400/429/503 via the shared guard); then the
+state checks (`already_enabled`, `not_enabled`, `no_identity`) and the wrapper
+validation. State-dependent errors occur only after the password/TOTP check so
+they cannot be probed without credentials.
+
+Inside one transaction:
+
+1. Load the account fresh (`id, password_hash, kdf_salt, kdf_iterations,
+   auth_scheme, secret_key_enabled, is_active, must_change_password`).
+2. Re-check current state (enable: `secret_key_enabled = 0`; rotate/disable:
+   `secret_key_enabled = 1`). If the world changed since the pre-check,
+   return 409 `conflict` without writing.
+3. For enable and rotate, require the Recovery Key row
+   (`SELECT public_key FROM recovery_keys WHERE user_id = ?`); missing or
+   public key ≠ `expected_identity_public_key` → return 409
+   `recovery_key_required` (missing) or `conflict` (mismatch). No writes yet.
+4. CAS the user row:
+
+```
+UPDATE users
+SET password_hash = ?, kdf_salt = ?, kdf_iterations = ?,
+    secret_key_enabled = ?, updated_at = ?, token_version = token_version + 1
+WHERE id = ? AND auth_scheme = 3 AND password_hash = ? AND secret_key_enabled = ?
+```
+
+   with the **old** `password_hash` and **old** flag as the CAS predicates.
+   `must_change_password` is left as-is (this endpoint is refused for restricted
+   passwords, so it is 0). `changes !== 1` → throw/return `conflict` (no writes
+   have happened if the CAS failed; if the update matched, proceed).
+5. CAS the identity row:
+
+```
+UPDATE identity_keys
+SET encrypted_private_key = ?, kdf = ?, kdf_params = ?, salt = ?, iv = ?,
+    version = 3, updated_at = ?
+WHERE user_id = ? AND public_key = ?
+```
+
+   `changes !== 1` → **throw**, which rolls back step 4 as well (the account
+   keeps the old hash, old salt, old flag, old token_version and the old
+   wrapper; the transaction leaves no partial state). A concurrent identity
+   rotation wins; the client gets 409 `conflict`.
+6. Record a security event in the same transaction:
+   `secret_key_enabled`, `secret_key_rotated`, or `secret_key_disabled`
+   (new kinds added to the allowlist in `services/securityEvents.service.js`;
+   per-kind cap 20 unchanged). The event never contains the Secret Key or any
+   derived value.
+7. Read back `token_version` for the fresh token.
+
+After commit: `disconnectUserSockets(user.id)`; sign the new token; return
+`{success: true, token}`. There is no window in which `password_hash` and the
+wrapper disagree: both rows commit together or neither does.
+
+What stays unchanged by an upgrade:
+
+- The Recovery Key record (container, `WRC1`, its public key) is not modified.
+  It was bound to the identity's **public** key, which does not change during
+  an upgrade; the identity's private key is re-wrapped under the new
+  `wrapKey`, but it is the same key pair. The Recovery Key remains valid after
+  enable, rotate and disable (the container wraps the same private key; the
+  recovery flow does not use the account password, salt or Secret Key).
+  Recovery completion deletes the record, as today.
+- `must_change_password`, `is_admin`, email/2FA settings, `totp_enabled`,
+  `token_version` semantics (bumped by 1) and all other account fields.
+- `identity_keys.public_key`; only the wrapper columns and `updated_at`
+  change.
+
+Failure/rollback matrix (proposed responses):
+
+| Condition | HTTP | Body (code) | Writes | Notes |
+|---|---|---|---|---|
+| raw password field present | 400 | `raw_password_rejected` | none | same message as `changePassword` |
+| malformed body / bad authKey shape / bad salt / iterations below floor / bad wrapper | 400 | `invalid_request` or existing specific error | none | local client validates first; server re-checks |
+| `must_change_password = 1` | 403 | `password_change_required` | none | restricted token; client forces password change |
+| legacy scheme (`auth_scheme != 3`) | 409 | `scheme_unsupported` | none | unreachable normally; a missing account is the auth middleware's 401 |
+| wrong current password or current Secret Key | 401 | "Current password or Secret Key is incorrect." | none | one generic body; no state leaked |
+| TOTP missing/wrong | 400 | "Invalid verification code" | none | existing guard counts attempts |
+| TOTP locked | 429 | "Too many verification attempts" | none | existing guard |
+| TOTP secret unreadable | 503 | existing `SECRET_UNREADABLE` message | none | existing guard |
+| enable, no Recovery Key | 409 | `recovery_key_required` | none | after re-auth |
+| enable, already on | 409 | `already_enabled` | none | after re-auth |
+| rotate/disable, not on | 409 | `not_enabled` | none | after re-auth |
+| no identity row | 409 | `no_identity` | none | after re-auth |
+| `new_kdf_salt` equals current salt | 400 | `salt_reuse` | none | after re-auth |
+| `new_auth_key` equals current | 400 | `credentials_unchanged` | none | after re-auth |
+| identity public key ≠ expected / concurrent change | 409 | `conflict` | none or rolled back | CAS failed |
+| SQLite error after user update | 500 | "Secret Key change failed" | rolled back | transaction rollback |
+| rate limit | 429 | "Too many requests, please try again later" | none | `secretKeySettingsRateLimiter` |
+| success | 200 | `{success: true, token}` | committed | sockets disconnected |
+
+Client-side round-trip self-check before the request (mandatory in 13.3):
+
+1. Generate the new Secret Key (enable/rotate) or use the zero slot (disable);
+   generate a fresh salt; derive old credentials (password + old slot) and new
+   credentials (password + new slot).
+2. Fetch the current identity. Decrypt the identity private key with the old
+   password/salt/old slot; if that fails, stop locally — do not send anything
+   (the user mistyped the current password or Secret Key; no server call, no
+   rate-limit spend).
+3. Re-encrypt the private key with the new password/salt/new slot (the
+   existing `encryptIdentityPkcs8` flow). Decrypt the newly encrypted wrapper
+   with the new credentials and compare the recovered public key to
+   `expected_identity_public_key`; also check that the new authKey equals a
+   fresh re-derivation. Only then send the request.
+4. Hold the new Secret Key (and new token) in memory; on success, commit the
+   local "saved Secret Key" record (bundled, protected backend only) and
+   replace the token. If the server returns an error, keep the old password,
+   old Secret Key and old token; show the mapped message; zero the generated
+   new key bytes unless the user asks to see/retry.
+5. If the request fails ambiguously (network error after send, timeout), the
+   outcome is unknown. Keep **both** candidate credentials and the new Secret
+   Key in memory for the app session (never written to disk); do not delete
+   anything; tell the user to try signing in with the new password and Secret
+   Key, and if that fails, the old ones still apply. Never lose the newly
+   generated Secret Key before the outcome is known. Do not auto-retry: a
+   retry after an unknown outcome could send a second, different key. If the
+   user chooses to retry, reuse the same pending new Secret Key and salt, and
+   treat a 401 as "the earlier attempt may have committed — try the new
+   credentials". The bundled app keeps the pending candidate until a login
+   confirms one of them or the user discards it explicitly.
+
+Enable/rotate ordering with the onboarding UI: the Secret Key is generated and
+shown **before** the request is sent; the user must confirm "I have saved my
+Secret Key" (the button stays disabled until they do), then the request is
+sent. The server commit may still fail; the UI then says nothing changed and
+the user still has the new key in front of them (they can discard it; the
+account still uses the old credentials). This matches the loss warning: a key
+shown but not committed is harmless; a key committed but not saved would be
+fatal, so save-confirmation gates the commit.
+
+---
+
+## 8. Recovery with a Secret Key
+
+### 8.1 Container and `/start` / `/verify-2fa` unchanged
+
+The Recovery Key itself is unchanged in every way: a 32-byte key, 55
+characters, `WRC1` container, existing labels (`Wire-Recovery-Wrap-v1`,
+`Wire-Recovery-Auth-v1`, `Wire-Recovery-Key-v1`), no Secret Key entry.
+Recovery `/start` and `/verify-2fa` are unchanged and indistinguishable for
+accounts with and without a Secret Key: no flag is returned, the same
+`Recovery failed` generic errors apply, and the same rate limiters and TOTP
+guard apply. The recovery flow cannot use the Secret Key, by design: the point
+of the Recovery Key is to get back in when the password and/or Secret Key are
+lost, and the record is bound to the identity key pair, not to the account's
+KDF password/salt/Secret Key.
+
+### 8.2 `/complete`: forced NEW Secret Key
+
+`POST /api/auth/recovery/complete` keeps its existing body and adds one field:
+
+```
+{
+  "ticket": "...",
+  "new_auth_key": "<base64url>",
+  "new_kdf_salt": "<base64>",
+  "new_kdf_iterations": 600000,
+  "identity": { ... version 3 ... },
+  "new_secret_key_created": false | true
+}
+```
+
+`new_secret_key_created` must be a boolean if present; absent is treated as
+`false`; any other value is 400 `invalid_request`. The client always sends the
+field explicitly (our client sends `false` on the first attempt).
+
+Inside `completeRecovery`'s transaction, after the existing ticket, user,
+fresh-salt, record, identity and CAS checks, before the ticket is consumed and
+before any write:
+
+- If the account's `secret_key_enabled = 1`:
+  - `new_secret_key_created === true` → proceed with the new Secret Key the
+    client used to derive `new_auth_key` and the wrapper.
+  - otherwise → return 409 `{error: "This account has a Secret Key. Create a
+    new one to finish recovering.", code: "secret_key_required"}`. **The
+    ticket is not consumed and no state changes**; the user can retry with a
+    new Secret Key within the ticket lifetime.
+- If the account's `secret_key_enabled = 0`:
+  - `new_secret_key_created === false` → proceed.
+  - `true` → return 409 `{error: "This account does not use a Secret Key.
+    Leave it off; you can turn one on later in Settings.", code:
+    "secret_key_not_enabled"}`; ticket not consumed, no state changes. Our
+    client never sends `true` after a `false` attempt succeeded. Under
+    decision 8 the new Secret Key is forced only when the account had one; a
+    no-SK account can opt in after recovery in Settings.
+
+On success, the existing single transaction commits: new password hash, new
+salt, new iterations, `must_change_password = 0`, `token_version + 1`, the
+identity rewrite with CAS on the old hash and public key, ticket consumed, the
+recovery record deleted, and the `recovered` security event. For an account
+with a Secret Key, the new `authKey` and the wrapper are both derived with the
+new Secret Key (the client already derived them with the new slot); the flag
+stays `1`, and `secret_key_recovery_reset` is recorded in the same transaction
+(so "the old Secret Key is no longer valid" is auditable). The response shape
+is unchanged (user + fresh token). The old password and old Secret Key no
+longer work; other devices' tokens are revoked and they must enter the new
+Secret Key on next login.
+
+Recovery never enables a Secret Key on an account that did not have one, and
+never leaves one on without the client having used a new one. The `409` is
+enforced before ticket consumption; if the ticket expires while the user is
+creating the new key, the retry fails with the existing `invalid_ticket` and
+the flow restarts (the user still holds the new key in memory; it is shown to
+them with the "new Secret Key" screen; see §12 for copy).
+
+Client sequence (13.3):
+
+1. User completes `/start`, `/verify-2fa`, enters a new password; the client
+   derives new credentials with the zero slot (it does not know the account
+   state) and re-wraps the identity.
+2. Sends `/complete` with `new_secret_key_created: false`.
+3. If 409 `secret_key_required`: generate a new Secret Key, derive new
+   credentials with it, re-wrap again (self-check first), show the forced-new
+   Secret Key screen with the loss warning and save confirmation, then retry
+   `/complete` with `true`. The ticket from `/start` is reused; no new
+   `/start` is needed. If the retry gets `invalid_ticket`/`stale_ticket`, tell
+   the user to start recovery again; the client keeps the pending new Secret
+   Key in memory and reuses it when the restarted flow reaches the forced-new
+   key step, so the user does not have to save a second key. If the page is
+   reloaded, a fresh key is generated and the old pending one never becomes
+   active (it was never committed).
+4. Other 409/401 outcomes are mapped as today.
+5. After a successful `/complete`, the existing forced "new Recovery Key" step
+   runs (the old Recovery Key was consumed by recovery). The order is: new
+   Secret Key (if forced) → new Recovery Key. Both are forced; the Recovery
+   Key is the existing behaviour (`docs/RECOVERY_KEY_DESIGN.md`).
+6. The new Secret Key is stored on the bundled app if the backend is protected
+   (§10); the web never stores it. The user's old Secret Key is not reused.
+
+### 8.3 "Show Secret Key again"
+
+The Secret Key is shown only on explicit request, and only after
+re-authentication:
+
+- `POST /api/me/reauth` body `{current_auth_key, code?}` → `200 {success:
+  true}`; wrong credentials → 401 with the same generic "Current password or
+  Secret Key is incorrect."; TOTP rules as in §7.1; rate-limited by
+  `secretKeySettingsRateLimiter`. No state changes, no token rotation.
+- The server does not store the Secret Key, so it cannot return it. "Show" is
+  a **local** operation: bundled app on a protected backend reads its stored
+  record for the current origin and username, and only after `/reauth`
+  succeeds reveals the text in a modal. If there is no stored record (web,
+  unprotected backend, another device, or the user forgot it), the action is
+  unavailable and the UI says so: "Your Secret Key is not stored on this
+  device. It can only be shown where the bundled app saved it; enter it when
+  asked, or use your Recovery Key."
+- The reveal modal auto-hides after a short timeout and on close; the value is
+  never put in the URL, logs, clipboard automatically, or persisted in web
+  storage. Copying is a user action.
+- On the web, Show is not offered; the honest label explains that the browser
+  never stores it.
+- The enable/rotate/disable endpoints perform the same current-credential
+  check themselves; `/reauth` does not issue a reusable re-authentication
+  token. It exists for the show case (and any future sensitive read), and 08b
+  only specifies that use.
+
+### 8.4 Other credential actions with a Secret Key
+
+Every existing endpoint whose body carries `current_auth_key` needs the client
+to derive it with the current Secret Key when the account has one. The wire
+shapes do not change; the v3 wrapper fields and the generic current-credential
+message do:
+
+- **Password change** (`PUT /api/me/password`, `changePassword`): keeps the
+  current Secret Key (the slot is unchanged), uses a fresh salt, re-wraps the
+  identity under the new password + same Secret Key, bumps `token_version`,
+  causes the client to clear its cached unlock key (the old `wrapKey`; see
+  `public/js/settings/settings-security.js`), and does not change
+  `secret_key_enabled`. The
+  client's `prepareCredentialChange` takes the Secret Key and derives both old
+  and new credentials with it. Forced password change (`must_change_password`,
+  restricted token) follows the same derivation; an account with a Secret Key
+  in forced-change state is not reachable through the product (registration
+  and admin creation use the zero slot), and the client will use the zero slot
+  if it has no stored/typed key; server-side validation would then fail the
+  current-auth check, which is the safe outcome.
+- **Identity rotation** (`POST /api/me/identity-key/rotate`): uses the current
+  Secret Key for the wrapper (the wrapper is re-encrypted under the same
+  `wrapKey`, since the password, salt and Secret Key do not change). The
+  identity public key changes, so the Recovery Key record is deleted (existing
+  behaviour) and the user is warned; `secret_key_enabled` stays as it was. The
+  client warning must state that recovery is now unavailable until a new
+  Recovery Key is set up (and that this is a reason to re-enrol before relying
+  on recovery). The existing rotation tests' guarantees are preserved.
+- **Recovery Key set / replace / remove** (`PUT/DELETE /api/me/recovery-key`):
+  the current-auth check uses the current Secret Key; the container contents
+  and labels are unchanged; `verifyRecoveryKeyActionAuth` still requires the
+  current password and TOTP where enrolled (email-2FA-only convention as in
+  §7.1). Removing a Recovery Key while a Secret Key is on leaves the account
+  with no recovery path; the client warns before removing and the server's
+  `recovery_key_removed` event is unchanged.
+- **Upgrade** (enable/rotate/disable): §7.
+- **Other endpoints** that require `current_auth_key`: search the codebase in
+  13.2 for `current_auth_key` and update each client caller to supply the
+  Secret Key slot and each server 401 to the single generic message. The
+  existing list is `changePassword`, `rotateIdentityKey`, recovery-key
+  PUT/DELETE and their helpers; the upgrade/reauth endpoints are new.
+
+`migrate_first` is removed with the clean break; none of these endpoints has a
+scheme check left beyond "the session is scheme 3" (and in practice only
+scheme-3 accounts can hold a session).
+
+---
+
+## 9. Non-enumeration
+
+The server must not let an observer (or a logged-out client) learn whether an
+account has a Secret Key. Concretely, in the 13.2 implementation:
+
+- **No flag is served.** `secret_key_enabled` is never selected into a
+  response, never included in `/api/me`, login responses, `/api/auth/kdf-params`,
+  `/api/me/kdf-params`, `/api/me/identity-key`, recovery `/start` or
+  `/verify-2fa`, recovery status, admin user listings, or any error message.
+  It is read only by the server-side checks in §7 and §8. Tests assert its
+  absence from the serialized responses they inspect.
+- **`/api/auth/kdf-params`**: one response shape `{scheme: 3, salt, iterations}`
+  for every input; a real account gets its real salt and iterations, every
+  unknown/inactive/retired account gets `fakeKdfSalt(username)` and
+  `KDF_ITERATIONS`. A Secret Key account and a no-Secret-Key account on the
+  same scheme are indistinguishable here (and the fake-salt rule is unchanged
+  from `docs/FAKE_SALT_SECRET_DESIGN.md`). Iterations are not a Secret Key
+  signal: the same account's iteration count is returned for both states (the
+  default is 600000; a higher custom count is not SK-dependent).
+- **`/api/auth/login`**: the request carries `username` and `auth_key` only;
+  there is no Secret Key field on the wire (the client never sends it). The
+  server cannot tell whether `auth_key` was derived with the zero slot or a
+  real Secret Key. All credential failures (unknown user, inactive account,
+  malformed `auth_key`, scheme-1/2 row, wrong password, wrong Secret Key)
+  return the same `401 {error: "Username, password or Secret Key is wrong."}`.
+  Unknown/inactive/malformed/legacy accounts go through a dummy bcrypt compare
+  (`authenticateUser`'s existing dummy-bcrypt pattern) so timing does not
+  separate "no such account" from "wrong credentials"; a real scheme-3
+  account does one bcrypt compare. Login rate limiting is unchanged and
+  keyed by IP/username, not by SK state.
+- **Registration**: `POST /api/auth/register` responses are unchanged and
+  carry no Secret Key state; registration always creates flag 0. The client
+  is required to register with the zero slot; the server cannot verify the
+  slot it receives (§14), so the registration response still cannot reveal
+  anything beyond "account created".
+- **Recovery `/start` and `/verify-2fa`**: unchanged requests and responses
+  for accounts with and without a Secret Key; no flag appears in the ticket
+  response (`status: "ticket"`, `userId`, `identityPublicKey`, `record`,
+  ...). The same generic 401 and rate limits apply.
+- **Recovery `/complete`**: the only state-dependent signal is the 409
+  `secret_key_required` (or `secret_key_not_enabled`) returned **only after**
+  a valid ticket, Recovery Key and second factor are proven. This residual is
+  unavoidable if recovery must force a new Secret Key: the server must tell a
+  valid recovery holder whether a new key is required. It is not an
+  unauthenticated oracle: without a valid ticket the answer is the generic
+  `invalid_ticket`; the ticket is single-use and short-lived; and the holder
+  already knows the account's Recovery Key and 2FA. A `true` sent on a no-SK
+  account also gets `secret_key_not_enabled`, which reveals "no SK" to the
+  same valid ticket holder; our client never sends `true` first. Both checks
+  occur before the ticket is consumed.
+- **Login UI**: the form always shows the optional Secret Key field (bundled
+  and web), or reveals it after a first failure, rather than asking "does
+  this account have a Secret Key?"; the field's presence is not a signal.
+  Stored-SK indicators in the bundled app are keyed by the locally typed
+  username and are local only.
+- **Bundled saved-SK lookup**: reading a saved record is a local operation
+  after the user types a username; the server is not asked whether one
+  exists. A failed login never says "no Secret Key saved" or "wrong Secret
+  Key"; it is the same generic message.
+- **Timing of Secret Key verification**: the server never verifies the Secret
+  Key itself; it verifies `authKey` with bcrypt. PBKDF2 and the HKDF mix are
+  client-side and constant-time with respect to the slot's value (HMAC/HKDF
+  are not data-dependent in a way that leaks the slot through the server; the
+  client is the user's own device).
+- **Database**: a database dump reveals the opt-in flag
+  (`users.secret_key_enabled`) — that is the only SK-specific metadata leak;
+  every account uses scheme 3, so the KDF/salt/wrapper do not distinguish an
+  SK account from a no-SK account. It does not reveal the Secret Key, any
+  derived key, or whether the password is weak. That flag leak is recorded in
+  §14.
+- **Security events**: the owner can see their own `secret_key_enabled`,
+  `secret_key_rotated`, `secret_key_disabled`, `secret_key_recovery_reset`
+  events via `/api/me/security-events` (existing authenticated, own-events
+  endpoint); this is not visible to other users. Event labels are added to
+  `public/js/core/security-events.js` in 13.3.
+
+Proposed non-enumeration tests (names; 13.2/13.3):
+
+- `tests/secret-key-server.test.mjs`:
+  - `secret key: kdf-params, login and recovery start are byte-identical for accounts with and without a Secret Key`
+  - `secret key: no response in the account API family ever contains secret_key_enabled`
+  - `secret key: wrong password and wrong Secret Key return the same generic 401 body`
+  - `secret key: unknown, inactive, legacy and malformed auth keys share the dummy-bcrypt 401 path`
+  - `secret key: recovery complete refuses a missing new Secret Key before consuming the ticket`
+  - `secret key: recovery complete refuses a new Secret Key for an account that did not have one`
+  - `secret key: state errors on the upgrade endpoints only appear after the current password and TOTP are accepted`
+- `tests/secret-key-ui-browser.test.mjs`:
+  - `secret key UI: the login form always offers the optional Secret Key field and shows one generic credential error`
+  - `secret key UI: the web client never writes the Secret Key to local, session or IndexedDB storage`
+  - `secret key UI: Settings shows On/Off only from the session login slot, never from a saved record or a server flag`
+- `tests/secret-key-client.test.mjs`:
+  - `secret key client: a local format error is never sent to the server`
+  - `secret key client: a saved key that fails login is not deleted until the user chooses to forget it`
+  - `secret key client: Settings never calls a Secret Key status endpoint`
+
+---
+
+## 10. Client behaviour and storage
+
+### 10.1 Login form (bundled and web)
+
+- The login form always has an optional "Secret Key (optional)" field (or
+  reveals it after a first failed attempt; the field is always present in the
+  baseline so its presence says nothing about the account). The placeholder
+  is the `WSK1-...` shape.
+- On submit, the client parses the field locally: empty → zero slot; valid →
+  16 key bytes; invalid → show the local message, clear the field's error, and
+  **do not call the server** (no login limiter budget spent). A Recovery Key
+  pasted here gets the wrong-kind message.
+- The client then fetches `/api/auth/kdf-params`, derives `authKey` with the
+  slot (zero or real), sends `{username, auth_key}`. No Secret Key is ever
+  sent. A 401 is shown as the server's generic message; the form does not
+  distinguish wrong password from wrong Secret Key, and does not reveal
+  whether the account has a Secret Key.
+- After successful login, the client must still hold the 16 key bytes (or a
+  local copy) in memory through email verification and 2FA so
+  `initializeIdentity` can decrypt/create the wrapper with the same slot. The
+  bytes live only in module memory (`pendingVerification`-style), are zeroed
+  after identity init or on failure/logout, and are never placed in
+  localStorage/sessionStorage/IndexedDB (web) or web storage (Electron).
+  The password itself is already held in memory this way for 2FA and email
+  verification.
+- The client remembers for this session whether the successful login used a
+  real Secret Key or the zero slot. That memory — not a server flag — is the
+  source for the Settings "On/Off" display (§7.2, §11.2); it is not persisted
+  on the web.
+- For the web, the field is followed by the honest label: "A Secret Key
+  protects against a database dump, not against a malicious server. This
+  browser never stores it."
+- The "Forgot password? Use your Recovery Key" link is unchanged. An account
+  with a Secret Key recovers through the Recovery Key; the recovery flow
+  forces a new Secret Key (§8.2). There is no "forgot Secret Key" flow other
+  than recovery: the server cannot reset it.
+
+### 10.2 Bundled storage
+
+- **One record per `(origin, lowercased username)`**, in a new
+  `identity-secret-keys.json` under Electron's `userData` (the unlock key uses
+  `identity-unlock-keys.json`; do not reuse that file). The store is a JSON
+  map keyed `<origin>::<lowercased username>`; the value is the
+  `safeStorage.encryptString(secretKeyText)` ciphertext. The v10 prefix check,
+  `pruneUnprotectedRecords`, and the trusted-sender/current-origin checks are
+  reused from `electron-client/identity-unlock-keys.js` /
+  `electron-client/security-policy.js`. Unlike the unlock-key store (keyed
+  `<origin>::<userId>` because it is written after login), the username is part
+  of the key here: the Secret Key is needed *before* login, when the user id is
+  not known. Normalise the key with ASCII trim + lowercase, matching the
+  server's username lookup.
+- **Protected backend only.** Before storing or reading, the main process
+  checks `isUnprotectedStorageBackend(platform, selectedStorageBackend())
+  (from electron-client/security-policy.js) and refuses on `basic_text`/
+  `unknown`, exactly as the unlock-key handlers refuse `basic_text`. Existing
+  `hasUnprotectedStorage` logic in `electron-client/main.js` is reused. On an
+  unprotected Linux backend (or any platform where storage is not protected),
+  the field is typed each login and never saved; the UI says so.
+- **Per username, per origin.** The value is stored only after a successful
+  login with that Secret Key (typed or already stored), and only for the
+  username that succeeded; a failed attempt never overwrites or deletes an
+  existing record. When the user enables/rotates a Secret Key from Settings,
+  the new key is saved (protected backend) on success. On disable, the
+  record for that username is removed. On "Forget Secret Key on this device",
+  it is removed. "Erase local data" and origin changes clear records for the
+  erased origin via a new `clearSecretKeysForOrigin` handler in
+  `electron-client/secret-keys.js`, wired alongside the existing
+  `clearUnlockKeysForOrigin` in `electron-client/main.js`.
+- **It persists across sign-out.** Unlike the identity unlock key (which is
+  cleared on logout because it exists only to auto-unlock a session), the
+  saved Secret Key exists so the next login does not need it typed; clearing
+  it on sign-out would defeat that. Signing out does not remove it; the
+  Settings screen states this and offers "Forget Secret Key on this device".
+  On a shared machine, the device owner should use that action (and OS-level
+  login protection is the only protection for the keyring).
+- **After a failed login with a saved key**, do not auto-delete it on the
+  first failure (the server may be unreachable, or the password may be wrong,
+  not the key). Show a choice: "Use a different Secret Key" (replace on the
+  next success; do not clear yet) and "Sign in without the saved Secret Key"
+  (clear the saved record and retry with the zero slot). This covers the case
+  where another device rotated/disabled the key: the old saved key no longer
+  works, and the user can sign in with the new key or without it, then the
+  stored value is replaced/removed on success. Never silently overwrite a
+  saved key with an unverified new one.
+- **New IPC surface** (naming consistent with the existing
+  `identity:*` channels): `identity:store-secret-key`,
+  `identity:get-secret-key`, `identity:clear-secret-key`, wired in
+  `electron-client/main.js` and exposed in `electron-client/preload.js` with
+  the same trusted-sender check (`senderIsTrusted`) and origin check as the
+  unlock-key handlers. The handler logic lives in a testable
+  `electron-client/secret-keys.js` (mirroring `identity-unlock-keys.js`, with
+  injected `safeStorage`, store load/save, trusted-sender and
+  `hasUnprotectedStorage`). The renderer receives the key bytes/text only on
+  explicit get, only for the current origin, and never for a non-trusted
+  frame.
+- **Web never stores.** No localStorage, sessionStorage, IndexedDB, cookie,
+  Cache API, or service-worker storage; the Secret Key lives in JS memory only
+  for derivation/identity init and is zeroed after. `public/sw-manifest.js`
+  and service-worker caching must not cache any Secret Key material (the key
+  never appears in a URL, request body, response, or static asset). The bundle
+  includes no key value; static tests assert that no `localStorage`/`indexedDB`
+  write path receives Secret Key data.
+
+### 10.3 Login with a saved Secret Key (bundled)
+
+- When the bundled app opens the login form, it does not fetch a saved key
+  until the user submits or types the username; after the username is known it
+  may read the local record (protected backend only) and show: "Using the
+  Secret Key saved for this username on this device." with "Use a different
+  Secret Key" and "Forget saved Secret Key". This is local information and is
+  not a server signal.
+- On submit, a typed key overrides the saved one; an empty field uses the
+  saved one if present; with neither, the zero slot. On success, a typed key
+  is stored (protected backend) replacing the old record. The key is not
+  shown again in the login form after success.
+- If the login fails and a saved key was used, show the choice described in
+  §10.2; the error text itself remains the generic server message.
+- An account that never had a Secret Key never has a saved record; its login
+  sends the zero-slot `authKey` and succeeds with no field input.
+
+### 10.4 Unlock key ("Remember me") interaction
+
+- The cached identity unlock key is the base64 `wrapKey`; under scheme 3 it
+  depends on the Secret Key. `deriveIdentityUnlockKey(password, salt,
+  kdfParams, version, secretKeyBytes)` must receive the same slot so the
+  cached value matches the wrapper. `restoreIdentityWithUnlockKey` still uses
+  the cached value directly and needs no Secret Key.
+- After **enable**, **rotate**, **disable**, or **password change**, the
+  wrapper changes; any cached unlock key is stale. The client clears the
+  persisted unlock key (`clearPersistedUnlockKey`) before/after the change. For
+  enable/rotate/disable, if "Remember me on this device" was on, the client
+  re-persists the new `wrapKey` only after a successful commit (the Settings
+  flow holds the current password and the new credentials); for password
+  change, the existing behaviour is kept — clear the cached unlock key, and
+  the next launch asks for the new password (the `changePassword` response
+  carries `{success, token}` only). On failure, the old cached unlock key (if
+  any) remains valid for the old wrapper.
+- On other devices, `token_version + 1` forces sign-out; logout clears that
+  device's unlock key as today (`logout()` clears it, and stale unlock keys
+  auto-fail and are cleared in `attemptAutoUnlock`). On next login those
+  devices must enter the new Secret Key (rotate/recovery) or no key (disable).
+  If a stored Secret Key exists on another device, it is now stale: login with
+  it fails generically, and the user follows §10.2's "Use a different Secret
+  Key"/"Sign in without the saved Secret Key" path.
+- Recovery completion is equivalent to a password change for unlock keys:
+  `token_version + 1`, old unlock keys cleared; the client clears its own
+  persisted unlock key on recovery completion, and the new Secret Key
+  derivation feeds the new unlock key only if "Remember me" is re-enabled
+  after recovery.
+- Clean break: a v1/v2 cached unlock key can never match a v3 wrapper; it
+  fails `restoreIdentityWithUnlockKey`, is cleared, and the user is asked for
+  the password (and Secret Key if any). The unlock key format/record is not
+  versioned for scheme 3; the derived value simply differs. On a dev database
+  switch, clear old records or let the auto-fail path clear them.
+
+### 10.5 Client self-check and failure recovery
+
+Covered in §7.3 (round-trip self-check, rollback, ambiguous network outcome).
+Additional client rules:
+
+- All Secret Key bytes/key text are zeroed as soon as no longer needed
+  (`fill(0)` on the `Uint8Array`; typed text in the DOM is cleared on submit
+  and on modal close). Zeroing JS strings is not possible; the implementation
+  should avoid retaining the display string longer than needed and must not
+  log it.
+- Never log, analytics-report, or include the Secret Key, `authKey`, `wrapKey`,
+  `master` or `kdfOutput` in errors. Error objects carry codes and generic
+  messages only.
+- A wrong-kind paste on the Recovery Key screen and on the Secret Key field is
+  rejected locally with the specific message and no request.
+- If the account has no Recovery Key, the onboarding "Create Secret Key"
+  action is replaced by "Set up a Recovery Key first"; Settings shows the
+  same. `GET /api/me/recovery-key` is cached; after setting/removing a Recovery
+  Key the cache refreshes. Opening Settings repeatedly should not exhaust the
+  recovery-key status limiter: treat 429 as "couldn't check now" and still
+  attempt the action (the enable endpoint re-checks server-side).
+
+---
+
+## 11. UX copy (proposed; the owner may edit wording before 13.3)
+
+All strings below are proposals. The loss warning is deliberately as strong as
+the existing Recovery Key warning (`docs/RECOVERY_KEY_DESIGN.md`). Bracketed
+bits are placeholders.
+
+### 11.1 Onboarding (bundled; after the Recovery Key step, before/after DM setup as the wizard orders it)
+
+- Heading: "Add a Secret Key (recommended)"
+- Body: "Your Secret Key is a second secret that only you hold. It is mixed
+  into your account key, so someone who copies the server's database still
+  cannot guess your password or unlock your messages. It is optional, and you
+  can turn it on later in Settings."
+- Primary: "Create Secret Key" · Secondary: "Not now"
+- If no Recovery Key exists: "Set up a Recovery Key first. You need it to
+  recover your account if you lose your Secret Key or password." Button: "Set
+  up Recovery Key". The onboarding does not offer Secret Key before the
+  Recovery Key step; if the user skipped Recovery Key, show this prerequisite
+  state, not an enabled Create button.
+- Save-once screen: "Your Secret Key" · "Save this now. It will not be shown
+  again unless you ask for it from Settings on this device." · "Secret Keys
+  start with WSK1 and look like WSK1-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XX."
+  · checkbox "I have saved my Secret Key" · button "Turn on Secret Key"
+  (disabled until checked).
+- Loss warning (same weight as the Recovery Key warning): "If you lose your
+  Secret Key and your password and you have no Recovery Key, your encrypted
+  messages cannot be recovered — not by you and not by the server operator."
+- Success: "Secret Key is on. Other devices will be signed out and will need
+  the new Secret Key."
+- Enable failed: "Nothing was changed. You can keep signing in without a
+  Secret Key."
+- Enable ambiguous: "We could not confirm whether the change was saved. Try
+  signing in with your new Secret Key. If that fails, your old credentials
+  still work."
+
+### 11.2 Settings → Security → Secret Key
+
+- Status: "Secret Key: On (this session)" / "Secret Key: Off (this session)" /
+  "Secret Key: Not checked on this device" + "Check status". The status is the
+  session's knowledge (§7.2), never a server-served flag; a saved local record
+  alone must not show "On".
+- Buttons: "Turn on Secret Key" (off) · "Change Secret Key" / "Turn off Secret
+  Key" / "Show Secret Key" (on, where stored) · "Check status" (unknown)
+- Prerequisite (off, no Recovery Key): "Set up a Recovery Key before turning
+  on a Secret Key." + "Set up Recovery Key"
+- Recovery status row: "Recovery Key: Set up on [date]" / "Recovery Key: Not
+  set up"
+- Loss warning when on and no Recovery Key: "You have a Secret Key but no
+  Recovery Key. If you lose your Secret Key and your password, your encrypted
+  messages cannot be recovered by anyone."
+- Storage note (bundled, protected backend, saved): "This device saved this
+  username's Secret Key using the operating system's secure storage. Signing
+  out does not remove it." + button "Forget Secret Key on this device"
+- Storage note (bundled, unprotected backend): "This device cannot store a
+  Secret Key securely, so you will enter it each time you sign in." (no save
+  attempt; no Forget button)
+- Storage note (web): "This browser never stores your Secret Key. You will
+  enter it each time you sign in and when an action needs it."
+- Enable/rotate/disable confirmation (password + TOTP if enrolled): "Enter
+  your current password and verification code." (For enable: "Enter your
+  password and verification code to turn on a Secret Key."; for rotate/disable
+  the equivalent.)
+- Rotate confirmation: "Changing your Secret Key signs out your other devices.
+  They will need the new Secret Key to sign in. Your Recovery Key is not
+  changed."
+- Rotate success: "Secret Key changed. Other devices will need the new Secret
+  Key."
+- Rotate failed: "Nothing was changed. Keep using your password and your old
+  Secret Key."
+- Disable confirmation: "Turning off the Secret Key signs out your other
+  devices. They will be able to sign in with your password only. Your Recovery
+  Key is not changed."
+- Disable success: "Secret Key is off. Other devices will need your password
+  only."
+- Disable failed: "Nothing was changed. Keep using your Secret Key."
+- Show: "Enter your password and verification code to show your Secret Key."
+  After success: the key in the save-once card; "Close" hides it. No stored
+  record: "Your Secret Key is not stored on this device. It can only be shown
+  on the device where the bundled app saved it; enter it when asked, or use
+  your Recovery Key."
+- Format wrong-kind on the login field: §3 table. Wrong-kind on the Recovery
+  Key screen: §3.
+
+### 11.3 Web login and credential prompts
+
+- Field: "Secret Key (optional)"; placeholder `WSK1-XXXX-XXXX-XXXX-XXXX-XXXX-
+  XXXX-XXXX-XX`
+- Hint: "Only enter a Secret Key if you turned one on for this account."
+- Honest label: "A Secret Key protects against a database dump, not against a
+  malicious server. This browser never stores it."
+- Generic failure: "Username, password or Secret Key is wrong."
+- Local format error: §3.
+- When a web action needs the current password (change password, recovery key
+  set/replace/remove, identity rotation), the form re-asks for the current
+  password and, if the account has one, the Secret Key (optional field with
+  the same hint); a wrong combination shows "Current password or Secret Key is
+  incorrect." Bundled uses its stored key when available and asks only when
+  it does not have one.
+- The web Settings page shows "Secret Key: On (this session)" when the
+  current login used a real Secret Key, "Off (this session)" when it used the
+  zero slot, and "Not checked on this device" otherwise (e.g. a page reload
+  with a still-valid session, when the in-memory slot knowledge was lost). It
+  does not ask the server for a flag, does not store
+  anything, and does not offer enable/rotate/disable/show. It shows the honest
+  label and instructions to change it in the bundled app. (Open point for
+  13.3: whether the web should expose enable/rotate at all; the owner decision
+  says web can log in by typing it and never stores it, and Settings can show
+  status/instructions — the baseline is enable/rotate only in the bundled
+  app, with web typed entry for login and credential actions.)
+
+### 11.4 Recovery
+
+- Forced new Secret Key screen (when `/complete` returns `secret_key_required`):
+  - Heading: "This account had a Secret Key. Create a new one."
+  - Body: "Your old Secret Key no longer works. Your old password no longer
+    works either. Create a new Secret Key to finish recovering your account."
+  - Save-once card with the same warning and checkbox as §11.1.
+  - Button: "Create new Secret Key" (disabled until saved confirmation).
+  - After it: the existing forced "new Recovery Key" step, unchanged.
+- If the ticket expires after the 409: "Recovery took too long. Start again;
+  we will reuse this new Secret Key when you do. If you close this page, you
+  will create a new one." (The pending key stays in memory and on screen until
+  the user leaves; the user must still create a new Recovery Key after a
+  successful retry.)
+- Wrong-kind: see §3.
+- The existing Recovery Key copy, forced-new-Recovery-Key dialog and loss
+  warnings are unchanged.
+
+### 11.5 Login with a saved Secret Key (bundled)
+
+- Indicator: "Using the Secret Key saved for this username on this device."
+- Actions: "Use a different Secret Key" · "Forget saved Secret Key"
+- After a failure with a saved key: "Sign in without the saved Secret Key"
+  (clears and retries blank) as the explicit path; no automatic deletion.
+- If another device disabled the key, the same path lets the user sign in
+  without it.
+
+---
+
+## 12. Loss and honest labels
+
+The loss statement is stated in the UI (onboarding, Settings, recovery) and
+must be part of the 13.3 browser tests:
+
+> If you lose your Secret Key and your password and you have no Recovery Key,
+> your encrypted messages cannot be recovered — not by you and not by the
+> server operator.
+
+Settings always shows whether a Recovery Key exists next to the Secret Key
+state, so the user can see the combination that loses data. A Secret Key does
+not replace the Recovery Key; it raises protection while the Recovery Key
+remains the recovery path. Existing guarantees for DM/group encryption,
+recovery and the server's inability to read message content are unchanged; the
+Secret Key adds no server-side decryption path and stores no escrow.
+
+---
+
+## 13. ROADMAP 13.1 / 13.2 / 13.3 PR split
+
+Each PR keeps `npm run test:docs`, `node scripts/build-sw-manifest.mjs
+--check`, and the full test suite green (the docs claims/facts tests are
+updated in the same commit as the code they describe). The split is ordered so
+that each merged commit runs the app.
+
+### 13.1 — Secret Key format + scheme-3 derivation primitives (no account switch)
+
+Scope:
+
+- New `public/js/crypto/secret-key.js`: constants, generation, formatting,
+  parsing, CRC-16, Crockford base32, typed error codes, wrong-kind detection
+  (one-way import of `parseRecoveryKey`); `recovery-key.js` gains the `WSK1`
+  prefix → `ERR_RECOVERY_KEY_WRONG_KIND` check; `recovery-service.js` maps
+  that code to its message.
+- Scheme-3 derivation added additively: `deriveCredentialsV3` (browser) and
+  `deriveCredentialsNodeV3` (Node) implementing §5.1 with the new labels and
+  `KDF_MIX_INFO`; existing `deriveCredentials`/`deriveCredentialsNode`
+  (scheme 2) remain untouched and are what the running app uses.
+- Frozen known-answer vectors + independent oracle: client WebCrypto
+  derivation vs Node `crypto` oracle (and the draft vectors of §5.3) in
+  `tests/secret-key-vectors.test.mjs`; format/parser tests in
+  `tests/secret-key-format.test.mjs`, including the wrong-kind cases and the
+  recovery-key parser's `WSK1` rejection.
+- `docs/CRYPTO_CONSTANTS.md` updated for the new constants/labels when they
+  exist in code; `docs/facts.json` entries for the new constants (they become
+  real code constants in this PR); `docs/SECRET_KEY_DESIGN.md` status note:
+  format + derivation primitives built, account switch and UI not yet.
+- Run `npm run test:docs`. Because `public/js/crypto/` is touched, check
+  `docs/SECURITY_CLAIMS.md` and `.claude/skills/group-e2ee-sender-keys/` in the
+  same commit (CLAUDE.md (b)); this PR adds primitives and should not change a
+  stated guarantee, so no new claim is made until 13.2/13.3 pin it with named
+  tests.
+- Rebuild `public/sw-manifest.js` with `node scripts/build-sw-manifest.mjs`
+  (new file under `public/js`) and pass `--check`.
+
+Must not break:
+
+- Existing scheme-2 `deriveCredentials` / `deriveCredentialsNode` outputs,
+  labels and wrappers; the running login/registration/recovery flows.
+- Recovery Key format, parser, vectors, `WRC1` container, labels, and the
+  existing `tests/recovery-key*.test.mjs` / recovery login tests.
+- DM/group key schedules and envelopes (`Wire-E2EE-DM-v2-*` and group labels),
+  `docs/DM_ENVELOPE_V3.md` kept-names rule.
+- `docs/claims` and `docs/facts` checks.
+
+### 13.2 — Scheme 3 live + clean break + upgrade/recovery server changes (client uses zero slot only)
+
+Scope:
+
+- Server: scheme 3 everywhere (§4–§9): `utils/credentials.js` (`KDF_NAME`,
+  `IDENTITY_VERSION=3`, labels, `deriveCredentialsNode`, `validateIdentityV3`),
+  `services/auth.service.js` (`authenticateUser`, `registerUser`),
+  `controllers/auth.controller.js` (`getKdfParams`, `login`, `register`),
+  `controllers/me.controller.js` (`getOwnKdfParams`, `changePassword`,
+  `saveIdentityKey`, `rotateIdentityKey`, generic current-credential message,
+  `verifyRecoveryKeyActionAuth`), `controllers/settings.controller.js` and
+  `controllers/admin.controller.js` legacy branches,
+  `services/recoveryLogin.service.js` + `controllers/recovery.controller.js`
+  (409 contract, `new_secret_key_created`, `secret_key_recovery_reset`),
+  `services/user.service.js` (`changeCredentialsV3`, `createUser`,
+  `changeSecretKey`), new `services/secretKey.service.js`,
+  `database/migrations.js` (`secret_key_enabled`), `database/credentialSchema.js`
+  (scheme-3 triggers, boolean trigger), `database/seed.js`,
+  `scripts/admin-cli.mjs`, `services/securityEvents.service.js` (new kinds),
+  `routes/me.routes.js` (new endpoints), `middleware/rateLimiter.js`
+  (`secretKeySettingsRateLimiter`).
+- Clean break: delete scheme-1/2 login, migration tickets,
+  `/api/auth/migrate-credentials`, credential admin endpoints, scheme pin
+  helpers, `migrateLegacyAccount`, `migrate_first` branches (§6).
+- Client: `public/js/crypto/credentials.js` switches to the scheme-3
+  derivation (renaming the 13.1 additive function to the canonical
+  `deriveCredentials`; the zero slot when no key is passed),
+  `identity.js`, `identity-service.js`, `account-kdf.js`, `core/auth.js`
+  login/register/change-password/recovery derivation; `pendingMigration` and
+  scheme branches removed; recovery `/complete` sends
+  `new_secret_key_created: false` and surfaces the 409 code; initial identity
+  upload sends v3 wrapper; `core/api.js` comment/`isSessionError` reference to
+  the old `Invalid credentials` text updated (the new generic login 401 carries
+  no `Unauthorized` message and must not be treated as a dead session). No
+  Secret Key fields/UI/storage yet: all client derivations use the zero slot.
+- Tests: `tests/secret-key-server.test.mjs` (scheme 3, endpoints, atomic
+  transaction/CAS/rollback, events, limiter, non-enumeration, recovery 409
+  before ticket consumption, no flag served); update/retire `tests/credentials/
+  f12-*` tests and all scheme-1/2 tests in the same commit; update
+  `docs/SECURITY_CLAIMS.md` and the skill in `.claude/skills/
+  group-e2ee-sender-keys/` for the scheme-3 account guarantee (named tests);
+  update `docs/CRYPTO_CONSTANTS.md`, `docs/FAKE_SALT_SECRET_DESIGN.md`,
+  `docs/RECOVERY_KEY_DESIGN.md`, `docs/SECRET_KEY_DESIGN.md` status, and
+  `docs/facts.json`; rebuild `public/sw-manifest.js`.
+
+Must not break:
+
+- Zero-slot registration, login, email verification, email/TOTP 2FA, forced
+  password change, password change, recovery (for no-SK accounts, including
+  forced new Recovery Key), Recovery Key set/replace/remove, identity
+  creation/restore/unlock, identity rotation, token revocation, admin
+  create/seed, rate limits, must-change-password restrictions.
+- Non-enumeration, fake-salt behaviour for unknown/inactive/retired accounts,
+  one generic credential error, no raw-password acceptance.
+- Recovery container/format compatibility (`WRC1`, 32-byte, 55 chars),
+  DM/group envelopes, the Recovery Key guarantees in `docs/SECURITY_CLAIMS.md`.
+- Existing recovery-key/settings limiter budgets and tests.
+
+### 13.3 — Secret Key product surface (client, storage, recovery forced key, web typed entry)
+
+Scope:
+
+- Client: new `public/js/crypto/secret-key-service.js` (SK operations:
+  generate, parse/format error mapping, enable/rotate/disable API calls,
+  reauth, show), login form optional SK field (bundled + web), saved-SK UX,
+  passing the slot through login → 2FA/email verification → identity init,
+  through password change, recovery-key set/replace/remove, identity rotation
+  and recovery; forced new Secret Key in recovery (409 retry, save-once,
+  then forced new Recovery Key); unlock-key cache clearing/re-persist; loss
+  warnings; Settings Secret Key section + Recovery Key status + forget/show;
+  onboarding offer after the Recovery Key step; honest web label; local
+  format errors; security-event labels.
+- Bundled: new `electron-client/secret-keys.js` + IPC channels
+  (`identity:store-secret-key` / `get` / `clear`) + preload wiring + main.js
+  wiring + erase-data/origin clearing; `safeStorage` protected-backend only
+  (`basic_text` refusal); per-origin/per-username records; never on web.
+- Recovery: forced-new-Secret-Key UI and 409 handling, order (new SK → new
+  Recovery Key), old key invalid, other devices need new key; `new_secret_key_
+  created: true` retry; ticket-expiry copy.
+- Web: typed SK for login and credential actions, always field present,
+  generic errors, never stored (no localStorage/sessionStorage/IndexedDB/
+  cookies); honest label; no enable/rotate/show in web Settings (status/
+  instructions only), re-prompt for credential actions.
+- Tests: `tests/secret-key-client.test.mjs`,
+  `tests/secret-key-ui-browser.test.mjs`, `electron-client/tests/
+  secret-keys.test.mjs`, additions to `electron-client/tests/
+  main-wiring.test.mjs`, `trust-model.test.mjs`, `security-policy.test.mjs`
+  and the recovery UI/client tests; keep every named test in
+  `docs/SECURITY_CLAIMS.md` passing and add the new claims in the same
+  commit (plus the skill); update `docs/RECOVERY_KEY_DESIGN.md` "what is
+  still NOT built", `docs/ELECTRON_BUNDLED_CLIENT_DESIGN.md` /
+  `docs/ELECTRON_SECURITY_AUDIT.md` storage inventory, `docs/
+  MANUAL_TEST_CHECKLIST.md` if it lists security settings, `docs/
+  SECRET_KEY_DESIGN.md` (status → BUILT, record deviations and review
+  status), `docs/facts.json`; rebuild `public/sw-manifest.js`.
+
+Must not break:
+
+- The existing recovery flow for no-SK accounts, including the forced new
+  Recovery Key step and its browser tests.
+- `safeStorage` rules: `basic_text`/unprotected refusal, v10 prefix checks,
+  prune behaviour, trusted-sender/origin checks; the unlock-key record and
+  behaviour.
+- Web no-storage and the web honest label; non-enumeration (generic error,
+  no flag, same `/start`, login field always present).
+- Recovery container `WRC1` and its labels; DM/group envelopes; existing
+  scheme-3 zero-slot login/registration/password-change/recovery tests from
+  13.2.
+- No Secret Key material in logs, URLs, analytics, or static assets.
+
+### Review gate (owner decision 10; not a code PR unless review requires changes)
+
+Before the **first real user** — not before dev use — do the internal
+checklist (§15): known-answer vectors + independent oracle already landed in
+13.1; a fresh audit of the construction, format, atomic upgrade, recovery
+contract, non-enumeration and client storage; and a light external review of
+the construction. Record the outcome in this doc and `docs/SECURITY_CLAIMS.md`.
+Until then, the Secret Key is dev-only; no external review is claimed.
+
+---
+
+## 14. What is not grounded in current code (proposed / unverified)
+
+Everything in this section is a design choice or a limitation, not an existing
+behaviour. The 08b docs must not be read as claiming these are built:
+
+- **No scheme-3, Secret Key, upgrade, flag or forced-recovery code exists.**
+  All constants, labels, KDF names, endpoint paths, error codes, copy, test
+  names, table/column names and the `WSK1` layout are proposals. The only
+  existing anchors are scheme-2 derivation, the Recovery Key format/container,
+  `safeStorage` handling for the unlock key, the generic non-enumeration
+  patterns of `/api/auth/kdf-params`/`/api/auth/login`/recovery, and the
+  account/identity/recovery-key endpoints cited by symbol in this doc.
+- **Proposed vector values** (§5.3) and the example Secret Key (§3) are draft
+  arithmetic computed with Node and Python; they are not frozen fixtures until
+  13.1 adds them and its tests pin them.
+- **Server cannot verify the Secret Key or the slot.** The upgrade's
+  `secret_key_enabled` flag is client-attested; a modified client can enable
+  or rotate without using a key, and recovery's forced-new-key contract is a
+  409 + client contract. There is no cryptographic proof of Secret Key use on
+  the server, and this doc does not claim one.
+- **The 409 `secret_key_required` reveals SK presence to a valid Recovery
+  Key + 2FA + ticket holder.** This is unavoidable for forced new keys; it is
+  not an unauthenticated oracle, but it is a residual.
+- **A database dump reveals the opt-in flag** (`users.secret_key_enabled`),
+  the only SK-specific metadata; scheme 3 is universal, so the KDF fields do
+  not distinguish SK from no-SK accounts. It does not reveal the key. The dump
+  attacker can still guess passwords for no-SK accounts (PBKDF2 600000), and
+  for SK accounts only if they somehow obtain the Secret Key; the Secret Key is
+  not a password-quality substitute.
+- **Email-2FA "2FA if enabled" gap** (§7.1): the baseline follows the
+  existing convention (TOTP only; email-2FA-only accounts are password-only
+  for sensitive actions), which deviates from a literal reading of decision 7.
+  Enforcing email 2FA needs new purpose-bound email challenges; this requires
+  an owner decision before 13.2.
+- **"Show Secret Key again" works only where a local record exists** (bundled
+  app, protected backend, same origin/device, after `/reauth`). The server
+  cannot show it; the web cannot show it; another device cannot show it. This
+  matches decision 8 ("allowed only behind password (+2FA)") but is narrower
+  than "show it anywhere".
+- **Settings status without a server flag**: the On/Off display is inferred
+  from the slot used for the session's successful login or from a
+  re-authentication check; a device that has neither cannot know and shows
+  "Not checked". This follows decision 6 literally (no flag served), but the
+  UI cannot always show a definitive state without asking the user for
+  credentials. An owner who wants a server-served status for the authenticated
+  owner only would relax decision 6's wording; the baseline does not.
+- **Recovery Key prerequisite scope**: decision 7 lists the Recovery Key
+  prerequisite for the upgrade group (enable/disable/rotate). This design
+  requires it for **enable and rotate** but not **disable**: disabling lowers
+  protection, and refusing it would trap an account that is on without a
+  Recovery Key (it could not go back to off). If the owner intended the
+  prerequisite for disable too, the endpoint must refuse and the UI must offer
+  Recovery Key setup first; flag before 13.2.
+- **Bundled Secret Key storage is automatic on a protected backend** (after a
+  successful login or upgrade), with an explicit "Forget Secret Key on this
+  device". Decision 5 requires protected-backend storage and does not ask for a
+  separate opt-in checkbox like "Remember me on this device". If the owner
+  prefers opt-in, add a checkbox default off; the record/prune path is
+  unchanged.
+- **Identity rotation deletes the Recovery Key** (existing behaviour,
+  `rotateIdentityKey`). With a Secret Key on, that leaves no recovery path
+  until the user re-enrols; the design keeps the existing behaviour and
+  requires a warning, not a behaviour change. Confirming whether rotation
+  should instead refuse while recovery has no replacement is an open owner
+  question; the baseline is warn-and-delete (unchanged) plus re-enrol
+  guidance.
+- **External review policy/budget** is not specified by the code or repo; the
+  gate is a process commitment (before the first real user), not a CI check.
+- **Web Settings scope**: whether the web may enable/rotate a Secret Key
+  (typed, never stored) or only show status/instructions is a product choice;
+  the baseline puts enable/rotate/show in the bundled app and limits web to
+  typed login/credential actions.
+- **"Sign out does not remove the saved Secret Key"** is a deliberate storage
+  choice (§10.2); it differs from the unlock key's logout behaviour and is
+  stated in the Settings copy. A reviewer may require an explicit "remember
+  Secret Key on this device" toggle instead; that would be a small UX change
+  in 13.3.
+- **DELETE-with-body / alias endpoint** and exact field names
+  (`expected_identity_public_key`, `new_secret_key_created`) are proposals;
+  the 13.2 PR may rename before merging as long as the design contract is
+  kept.
+- **Existing test names for the old schemes** will be updated/removed in
+  13.2 because the clean break removes their subject; the docs-claims checks
+  are updated in the same commit. No existing scheme-1/2 test is claimed to
+  keep passing unchanged through 13.2, except the recovery/DM/group guarantees
+  listed in §13.
+
+---
+
+## 15. Review checklist (owner decision 10)
+
+Before the first real user (not required for dev use), and in parallel with
+13.1–13.3 as the code lands:
+
+1. **Construction and vectors**
+   - Recompute §5.3 from scratch in a second implementation (the test oracle
+     is `node:crypto` vs WebCrypto; the external reviewer receives the
+     construction, labels and vectors, not the code only).
+   - Verify `authKey` and `wrapKey` both change when the slot changes; verify
+     zero-slot and SK-slot outputs are stable; verify scheme-2 outputs cannot
+     be reproduced with scheme-3 labels; grep the tree for duplicate labels
+     (`Wire-KDF-Mix-v1`, `Wire-Auth-v3`, `Wire-Identity-Wrap-v3`,
+     `PBKDF2-SHA-256+HKDF-SHA-256+SK-v1`) — each must have one definition.
+   - Verify the labels and `KDF_NAME` are in `docs/CRYPTO_CONSTANTS.md` and
+     `docs/facts.json`, and that every constant repeated in docs is pinned.
+2. **Format and parser**
+   - Known-answer format/parse round trips, CRC and zero-pad checks, all-zero
+     rejection, ASCII-only normalisation (no Unicode look-alike repair), typed
+     errors, wrong-kind rejection in both directions, no QR anywhere.
+   - Confirm the Recovery Key is unchanged: vectors, `WRC1`, 55 chars,
+     labels, container fields; `tests/recovery-key*.test.mjs` still pass.
+3. **Server and transaction**
+   - Atomic upgrade: forced failure in the identity update rolls back the user
+     row; CAS on old hash, old flag and old public key; fresh salt required;
+     token_version bump; sockets disconnected; events in the same
+     transaction; no flag served; non-enumeration tests; recovery 409 before
+     ticket consumption and ticket still usable after; recovery `true` on a
+     no-SK account; rate limits; TOTP guard; raw-password rejection;
+     must-change-password restrictions; clean-break deletions leave no live
+     scheme-1/2 route.
+   - Verify no response, log, event or error includes the Secret Key or any
+     derived value.
+4. **Client and storage**
+   - Both paths (zero slot and key) in login, 2FA/email verification, identity
+     init/restore, password change, recovery-key actions, identity rotation
+     and recovery.
+   - Loss/rollback/ambiguous-outcome handling; round-trip self-check before
+     commit; no auto-delete of a saved key on first failure; clear on
+     forget/disable/erase; unlock-key invalidation/re-persist.
+   - Web: static and runtime checks that nothing persists the Secret Key;
+     honest label; generic error; optional field always present.
+   - Bundled: `basic_text`/unprotected refusal (same rule as unlock key),
+     v10 prefix, trusted-sender/origin checks, per-origin/per-username
+     records, erase-data clearing.
+   - Loss warning shown wherever the key is created and in Settings; Recovery
+     Key status shown next to it.
+5. **Docs and claims**
+   - `docs/SECURITY_CLAIMS.md` and the skill updated in the same commit as the
+     code (CLAUDE.md (b)); every new guarantee has a named test; no line
+     numbers; `SECRET_KEY_DESIGN.md` status and deviations updated;
+     `RECOVERY_KEY_DESIGN.md`, `FAKE_SALT_SECRET_DESIGN.md`,
+     `CRYPTO_CONSTANTS.md`, `ELECTRON_BUNDLED_CLIENT_DESIGN.md` /
+     `ELECTRON_SECURITY_AUDIT.md` and `docs/facts.json` reflect what exists;
+     `docs-claims`/`docs-facts` pass; `sw-manifest --check` passes.
+6. **External review**
+   - Light external review of the construction (HKDF usage and labels, 16-byte
+     slot, zero-slot sentinel, both-outputs dependency, recovery/rotation
+     semantics, non-enumeration residual, client storage boundary).
+   - Record reviewer, date, findings and disposition in this doc and
+     `docs/SECURITY_CLAIMS.md`; fix findings before the first real user.
+
+---
+
+## 16. Grounding index (what existing code this design builds on)
+
+Cited by file and symbol (or existing test title); no line numbers, per
+CLAUDE.md (c).
+
+- **Scheme-2 derivation and constants:** `public/js/crypto/credentials.js`
+  (`KDF_ITERATIONS`, `KDF_SALT_BYTES`, `KDF_NAME`, `IDENTITY_VERSION`,
+  `AUTH_INFO`, `WRAP_INFO`, `deriveCredentials`); `utils/credentials.js`
+  (`deriveCredentialsNode`, `IDENTITY_KDF_NAME`, `isValidAuthKey`,
+  `isValidKdfSalt`, `isValidIterations`, `fakeKdfSalt`, `validateIdentityV2`,
+  `newKdfSalt`).
+- **Account login/registration/kdf:** `controllers/auth.controller.js`
+  (`getKdfParams`, `login`, `register`); `services/auth.service.js`
+  (`authenticateUser`, `registerUser`); `routes/auth.routes.js`; fake-salt
+  rule in `docs/FAKE_SALT_SECRET_DESIGN.md`.
+- **Identity:** `public/js/crypto/identity.js` (`encryptIdentityPkcs8`,
+  `decryptIdentityPkcs8`, `encryptIdentityPrivateKey`,
+  `decryptIdentityPrivateKey`, `createEncryptedIdentity`,
+  `assertKnownIdentityFormat`, `restoreIdentityFromServer`,
+  `deriveIdentityUnlockKey`, `decryptIdentityPrivateKeyWithDerivedKey`);
+  `public/js/crypto/identity-service.js` (`createIdentity`,
+  `restoreIdentity`, `restoreIdentityWithUnlockKey`, `prepareCredentialChange`,
+  `initializeIdentity`, `migrateLegacyAccount`);
+  `public/js/crypto/account-kdf.js` (`MIN_PASSWORD_LENGTH`,
+  `fetchPublicKdfParams`, `fetchOwnKdfParams`, `deriveOwnAuthKey`,
+  `isScheme2Pinned`, `pinScheme2`, `DowngradeRefusedError`);
+  `controllers/me.controller.js` (`getIdentityKey`, `saveIdentityKey`,
+  `rotateIdentityKey`, `changePassword`, `getOwnKdfParams`).
+- **Account changes and events:** `services/user.service.js`
+  (`createUser`, `changeCredentialsV2`); `services/securityEvents.service.js`
+  (allowlist including `password_changed`, `identity_rotated`,
+  `recovery_key_set`, `recovery_key_replaced`, `recovery_key_removed`,
+  `recovered`); `controllers/me.controller.js` (`readRecoveryKeyAccount`,
+  `verifyRecoveryKeyActionAuth`); `routes/me.routes.js`; `middleware/
+  rateLimiter.js` (`recoveryKeySettingsRateLimiter`,
+  `recoveryCompleteRateLimiter`).
+- **Recovery Key (unchanged):** `public/js/crypto/recovery-key.js`
+  (`RECOVERY_KEY_BYTES`, `RECOVERY_KEY_TEXT_LENGTH`, `RECOVERY_FORMAT_VERSION`,
+  `RECOVERY_WRAP_INFO_LABEL`, `RECOVERY_AUTH_INFO_LABEL`,
+  `RECOVERY_AAD_PURPOSE`, `RECOVERY_CONTAINER_MAGIC`, `RECOVERY_ENTRY_*`,
+  `recoveryKeyCrc16`, `parseRecoveryKey`, `formatRecoveryKeyText`,
+  `buildRecoveryContainer`, `parseRecoveryContainer`, `deriveRecoveryKeys`,
+  `wrapRecoveryContainer`, `unwrapRecoveryKey`);
+  `public/js/crypto/recovery-service.js` (`recoveryKeyTextError`,
+  `beginRecoveryLogin`, `verifyRecoverySecondFactor`, `completeRecoveryLogin`,
+  `beginRecoveryEnrolment`, `submitRecoveryKeyEnrolment`,
+  `removeRecoveryKey`, `fetchRecoveryKeyStatus`);
+  `services/recoveryLogin.service.js` (`completeRecovery`); `services/
+  recoveryKey.service.js` (`getRecoveryKeyStatus`, `getRecoveryKeyRow`,
+  `upsertRecoveryKey`, `deleteRecoveryKey`); `controllers/
+  recovery.controller.js`; `docs/RECOVERY_KEY_DESIGN.md`.
+  Existing guarantees are pinned by `tests/recovery-login-server.test.mjs`
+  (`recovery login: the identity public key cannot be changed by recovery`),
+  `tests/recovery-login-client.test.mjs` (`client recovery login: complete
+  rewraps the SAME identity under the new password and sends no public key`)
+  and `tests/recovery-login-ui-browser.test.mjs` (`recovery login UI: fresh
+  profile recovers with the key, keeps DM/group history, forces a new key`).
+- **Schema:** `database/migrations.js` (`VALID_COLUMNS.users`),
+  `database/credentialSchema.js` (`MIN_KDF_ITERATIONS`, scheme triggers,
+  `trg_users_auth_scheme_monotonic`, `trg_users_scheme2_params_insert/update`,
+  `trg_identity_keys_version_monotonic`,
+  `trg_recovery_keys_public_key_write_once`, tables `identity_keys`,
+  `recovery_keys`, `recovery_attempts`, `user_security_events`,
+  `identity_key_rotations`, `auth_migration_tickets`); `database/seed.js`;
+  `scripts/admin-cli.mjs`.
+- **Client auth and storage:** `public/js/core/auth.js` (`login`, `register`,
+  `initializeIdentity` call sites, `renderLogin`, `persistUnlockKey`,
+  `attemptAutoUnlock`, `clearPersistedUnlockKey`, `logout`);
+  `public/js/core/security-events.js`; `public/js/settings/settings-security.js`;
+  `electron-client/identity-unlock-keys.js` (`createUnlockKeyHandlers`,
+  `unlockKeyRecordId`, `clearUnlockKeysForOrigin`);
+  `electron-client/security-policy.js` (`isUnprotectedStorageBackend`,
+  `hasV10Prefix`, `pruneUnprotectedRecords`); `electron-client/main.js`
+  (unlock-key IPC wiring and erase-data path); `electron-client/preload.js`.
+- **Docs context:** `docs/FORWARD_SECRECY_AND_SECRET_KEY_DECISION.md` (the
+  verbatim 2026-12-16 decision and alternatives);
+  `docs/FORWARD_SECRECY_DECISION_PENDING.md` (decision record);
+  `docs/RECOVERY_KEY_DESIGN.md`; `docs/FAKE_SALT_SECRET_DESIGN.md`;
+  `docs/DM_ENVELOPE_V3.md` (kept v2 names); `docs/SECURITY_CLAIMS.md`;
+  `docs/CRYPTO_CONSTANTS.md`; `docs/ELECTRON_BUNDLED_CLIENT_DESIGN.md`;
+  `docs/ELECTRON_SECURITY_AUDIT.md`; `docs/MANUAL_TEST_CHECKLIST.md`.

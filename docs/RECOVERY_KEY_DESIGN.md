@@ -2,18 +2,29 @@
 
 Status: **11.1 (format + crypto module), 11.2 (enrolment: server table,
 authenticated status/set/replace/remove endpoints, client service, and
-Settings UI) and the 11.3 server half (recovery start / verify-2fa /
-complete endpoints, `recovery_attempts` table, recovery guard namespace,
-per-endpoint limiters) are implemented.** The login-page recovery UI and
-the forced new-key step are the remaining 11.3 client work. The security
-claims for what exists are in `docs/SECURITY_CLAIMS.md` ("Recovery Key
-(11.2 enrolment)", "Recovery Key login (11.3)"), each with named tests.
+Settings UI) and 11.3 (recovery start / verify-2fa / complete endpoints,
+`recovery_attempts` table, recovery guard namespace, per-endpoint limiters,
+the login-page recovery UI and the forced "set up a new Recovery Key" step)
+are implemented.** The security claims for what exists are in
+`docs/SECURITY_CLAIMS.md` ("Recovery Key (11.2 enrolment)", "Recovery Key
+login (11.3)"), each with named tests. The 11.3 client work is pinned by
+`tests/recovery-login-client.test.mjs` — test `client recovery login:
+complete rewraps the SAME identity under the new password and sends no
+public key` — and `tests/recovery-login-ui-browser.test.mjs` — test
+`recovery login UI: fresh profile recovers with the key, keeps DM/group
+history, forces a new key`; the server-side invariant that recovery cannot
+change the identity public key is pinned by
+`tests/recovery-login-server.test.mjs` — test `recovery login: the identity
+public key cannot be changed by recovery`.
 
 ## What is still NOT built
 
-- No login-page recovery UI and no forced "create a new Recovery Key"
-  step yet (remaining 11.3 client work), no password-reset flow, and no
-  admin reset of a Recovery Key (or admin password reset at all).
+- No password-reset flow, and no admin reset of a Recovery Key (or admin
+  password reset at all).
+- No Secret Key (stage 13). `docs/SECRET_KEY_DESIGN.md` is DESIGN ONLY, NOT
+  BUILT: the account's key derivation, login, recovery and Settings are
+  unchanged by that design. The recovery container deliberately gains no
+  Secret Key entry (it wraps the identity independently).
 - No QR code for the Recovery Key at any stage (roadmap rule 8: the only
   QR in the product is the server-generated TOTP enrolment QR; there is no
   client QR library). The key text is shown once, with copy and a

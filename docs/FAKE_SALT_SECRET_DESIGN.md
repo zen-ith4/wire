@@ -39,16 +39,26 @@ salt happens to be public anyway; it hides the absence of one.
 - Served by `controllers/auth.controller.js` — symbol `getKdfParams`, on the
   `unknown / inactive` branch.
 - Derived by `utils/credentials.js` — symbol `fakeKdfSalt`:
-  `key = SHA-256("wire-fake-kdf-salt|" + constants.JWT_SECRET)`, then
-  `HMAC-SHA256(key, lowercase(username))`, first 16 bytes, standard base64.
-- Pinned by two tests, both comparing against the in-process helper rather than
-  a hardcoded digest:
+  `HMAC-SHA256(KDF_FAKE_SALT_SECRET, FAKE_KDF_SALT_LABEL + lowercase(username))`,
+  first 16 bytes, standard base64, where `FAKE_KDF_SALT_LABEL` is
+  `wire-fake-kdf-salt-v1|` and the key is the independent
+  `KDF_FAKE_SALT_SECRET` validated in `config/constants.js` — **it never reads
+  `JWT_SECRET`** (see the status header and `tests/fake-salt-secret.test.mjs`).
+  The `SHA-256("wire-fake-kdf-salt|" + JWT_SECRET)` derivation written in the
+  original investigation was never implemented.
+- Pinned by the tests below, all comparing against the in-process helper rather
+  than a hardcoded digest:
+  - `tests/fake-salt-secret.test.mjs` — test `fake salt: stable for a fixed
+    KDF_FAKE_SALT_SECRET, independent of JWT_SECRET` and test `fakeKdfSalt never
+    reads JWT_SECRET (static guard)`; the same file covers first-run/pre-flight
+    generation of the key.
   - `tests/credentials/f12-usernames.test.mjs` — test `kdf-params resolves mixed-case accounts case-insensitively and still hides unknown ones`
     (asserts `cred.fakeKdfSalt('nobody-here')`).
   - `tests/credentials/f12-server-legacy.test.mjs` — test `kdf-params: legacy -> {scheme:1}; unknown/inactive -> deterministic fake scheme-2 salt`
     (asserts `cred.fakeKdfSalt('erin')`).
-  - `tests/credentials/_server.mjs` starts the child server with the **same**
-    `JWT_SECRET` as the test process, precisely so the HMAC matches.
+  - `tests/credentials/_server.mjs` starts the child server with the same
+    `JWT_SECRET` as the test process for the credential tests as a whole; the
+    fake salt itself does not depend on it.
 
 No other code calls `fakeKdfSalt`. No database column stores it. It is not part
 of any envelope, AAD, key schedule or on-disk format.

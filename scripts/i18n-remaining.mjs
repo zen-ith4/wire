@@ -72,7 +72,9 @@ function looksUserFacing(entry, stripped) {
 }
 
 const targets = process.argv[2]
-  ? [path.resolve(ROOT, process.argv[2])]
+  ? (fs.statSync(path.resolve(ROOT, process.argv[2])).isDirectory()
+      ? walk(path.resolve(ROOT, process.argv[2]))
+      : [path.resolve(ROOT, process.argv[2])])
   : walk(JS_ROOT);
 
 const skip = (p) =>

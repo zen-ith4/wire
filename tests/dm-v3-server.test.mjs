@@ -1,9 +1,9 @@
 // tests/dm-v3-server.test.mjs
 //
-// Roadmap 12.1: the REAL server accepts v3 envelope SHAPES on every route
-// that stores encrypted DM text (text send, edit, attachment meta/caption)
-// and refuses malformed v3 shapes strictly — even with
-// DM_E2EE_TEXT_ENFORCED=false, where plaintext is accepted again.
+// Roadmap 12.1/12.3: the REAL server accepts only strict v3 envelope
+// SHAPES on every route that stores encrypted DM text (text send, edit,
+// attachment meta/caption); plaintext, malformed v3, and v1/v2 envelopes
+// are refused (the DM_E2EE_TEXT_ENFORCED rollback switch no longer exists).
 //
 // 12.1 still sends v2 from the client; these requests are hand-built v3
 // envelopes (no crypto is performed here: the server treats the envelope as
@@ -160,11 +160,16 @@ test('send: a well-formed v3 envelope is accepted and stored byte-identically', 
     assert.equal(readRow(res.body.id).content, env, 'the server must not rewrite a v3 envelope');
 });
 
-test('send: a v2 envelope is still accepted unchanged (positive control)', async () => {
+test('send: a v2 envelope is refused with DM_V2_REJECTED and nothing is stored (12.3)', async () => {
+    const beforeRows = rowCount();
     const env = v2Envelope(alice, bob, 'feedfacecafebeef');
     const res = await send(alice, bob, env);
-    assert.equal(res.status, 200, JSON.stringify(res.body));
-    assert.equal(readRow(res.body.id).content, env);
+    assert.equal(res.status, 400, JSON.stringify(res.body));
+    assert.deepEqual(res.body, {
+        error: 'This message uses the legacy DM encryption format (v2), which is no longer accepted',
+        code: 'DM_V2_REJECTED',
+    });
+    assert.equal(rowCount(), beforeRows);
 });
 
 const INVALID_V3 = [
@@ -208,17 +213,19 @@ test('send: v1 is still refused unconditionally with DM_V1_REJECTED', async () =
     assert.equal(rowCount(), beforeRows);
 });
 
-test('send: with DM_E2EE_TEXT_ENFORCED=false plaintext returns, but invalid v3 and v1 are still refused', async () => {
+test('send: leftover DM_E2EE_TEXT_ENFORCED=false changes nothing (plaintext, v2, invalid v3 and v1 refused; v3 accepted)', async () => {
     const previous = process.env.DM_E2EE_TEXT_ENFORCED;
     process.env.DM_E2EE_TEXT_ENFORCED = 'false';
     try {
-        // Positive control that the rollback switch is really active here.
-        const plain = await send(alice, bob, 'plain text under rollback');
-        assert.equal(plain.status, 200, JSON.stringify(plain.body));
-        const v2 = await send(alice, bob, v2Envelope(alice, bob, 'aaaabbbbccccdddd'));
-        assert.equal(v2.status, 200, JSON.stringify(v2.body));
+        // The switch was removed in 12.3: setting it must have no effect.
+        const plain = await send(alice, bob, 'plain text under leftover flag');
+        assert.equal(plain.status, 400, JSON.stringify(plain.body));
+        assert.equal(plain.body.code, 'DM_NOT_ENCRYPTED');
+        const v2res = await send(alice, bob, v2Envelope(alice, bob, 'aaaabbbbccccdddd'));
+        assert.equal(v2res.status, 400, JSON.stringify(v2res.body));
+        assert.equal(v2res.body.code, 'DM_V2_REJECTED');
 
-        // A malformed v3 must never be stored under plaintext-era leniency.
+        // A malformed v3 must never be stored.
         for (const [label, overrides] of INVALID_V3) {
             const beforeRows = rowCount();
             const res = await send(alice, bob, assertInvalidShape(label, overrides));
@@ -227,7 +234,7 @@ test('send: with DM_E2EE_TEXT_ENFORCED=false plaintext returns, but invalid v3 a
             assert.equal(rowCount(), beforeRows, `${label}: nothing may be stored`);
         }
 
-        // A well-formed v3 is still accepted with the switch off.
+        // A well-formed v3 is still accepted.
         const v3 = await send(alice, bob, v3Envelope(alice, bob));
         assert.equal(v3.status, 200, JSON.stringify(v3.body));
         assert.equal(JSON.parse(readRow(v3.body.id).content).encryption.version, 3);
@@ -246,8 +253,8 @@ test('send: with DM_E2EE_TEXT_ENFORCED=false plaintext returns, but invalid v3 a
  * edit
  * ================================================================ */
 
-test('edit: a v3 envelope replaces a v2 message and is stored verbatim', async () => {
-    const sent = await send(alice, bob, v2Envelope(alice, bob, '1111222233334444'));
+test('edit: a v3 envelope replaces a message and is stored verbatim', async () => {
+    const sent = await send(alice, bob, v3Envelope(alice, bob, { ciphertext: Buffer.from('original-content', 'utf8').toString('base64') }));
     assert.equal(sent.status, 200, JSON.stringify(sent.body));
     const env = v3Envelope(alice, bob, { ciphertext: Buffer.from('edited-content', 'utf8').toString('base64') });
 
@@ -259,7 +266,7 @@ test('edit: a v3 envelope replaces a v2 message and is stored verbatim', async (
 });
 
 test('edit: malformed v3 shapes are refused and leave the stored row byte-identical', async () => {
-    const original = v2Envelope(alice, bob, '5555666677778888');
+    const original = v3Envelope(alice, bob, { ciphertext: Buffer.from('5555-original', 'utf8').toString('base64') });
     const sent = await send(alice, bob, original);
     assert.equal(sent.status, 200);
 
@@ -273,20 +280,18 @@ test('edit: malformed v3 shapes are refused and leave the stored row byte-identi
     }
 });
 
-test('edit: with DM_E2EE_TEXT_ENFORCED=false a malformed v3 edit is still refused; v1 edit too', async () => {
-    const sent = await send(alice, bob, v2Envelope(alice, bob, '9999aaaabbbbcccc'));
+test('edit: leftover DM_E2EE_TEXT_ENFORCED=false changes nothing (plaintext, malformed v3 and v1 edits refused)', async () => {
+    const sent = await send(alice, bob, v3Envelope(alice, bob, { ciphertext: Buffer.from('9999-original', 'utf8').toString('base64') }));
     assert.equal(sent.status, 200);
     const original = readRow(sent.body.id).content;
 
     const previous = process.env.DM_E2EE_TEXT_ENFORCED;
     process.env.DM_E2EE_TEXT_ENFORCED = 'false';
     try {
-        // Positive control: plaintext edits are allowed under the rollback switch.
-        const plain = await edit(alice, sent.body.id, 'plain edit under rollback');
-        assert.equal(plain.status, 200, JSON.stringify(plain.body));
-        // Put the v2 envelope back so later assertions have a known original.
-        const back = await edit(alice, sent.body.id, original);
-        assert.equal(back.status, 200);
+        const plain = await edit(alice, sent.body.id, 'plain edit under leftover flag');
+        assert.equal(plain.status, 400, JSON.stringify(plain.body));
+        assert.equal(plain.body.code, 'DM_NOT_ENCRYPTED');
+        assert.equal(readRow(sent.body.id).content, original);
 
         const bad = await edit(alice, sent.body.id, v3Envelope(alice, bob, { __headerMsgId: '0123456789abcdef' }));
         assert.equal(bad.status, 400, JSON.stringify(bad.body));
@@ -296,6 +301,11 @@ test('edit: with DM_E2EE_TEXT_ENFORCED=false a malformed v3 edit is still refuse
         const v1 = await edit(alice, sent.body.id, v1Envelope(alice, bob));
         assert.equal(v1.status, 400);
         assert.equal(v1.body.code, 'DM_V1_REJECTED');
+        assert.equal(readRow(sent.body.id).content, original);
+
+        const v2res = await edit(alice, sent.body.id, v2Envelope(alice, bob, '9999aaaabbbbcccc'));
+        assert.equal(v2res.status, 400);
+        assert.equal(v2res.body.code, 'DM_V2_REJECTED');
         assert.equal(readRow(sent.body.id).content, original);
     } finally {
         if (previous === undefined) delete process.env.DM_E2EE_TEXT_ENFORCED;
@@ -322,35 +332,37 @@ test('upload: v3 meta and a v3 caption are accepted and stored verbatim', async 
     assert.equal(JSON.parse(row.content).encryption.version, 3);
 });
 
-test('upload: a v3 meta requires a v3 caption; a missing caption or mixed versions are refused', async () => {
+test('upload: a v3 meta requires a v3 caption; missing caption refused, any v2 field refused with DM_V2_REJECTED', async () => {
     const v3Meta = v3Envelope(alice, carol);
     const v3Caption = v3Envelope(alice, carol);
     const v2Meta = v2Envelope(alice, carol, 'feedfacecafebeef');
     const v2Caption = v2Envelope(alice, carol, 'feedfacecafebeef');
 
-    const refusals = [
-        ['v3 meta, no caption', { attachment_meta: v3Meta }],
+    // Missing caption for a v3 meta: the pair-rule error.
+    {
+        const beforeRows = rowCount();
+        const res = await upload(carol, { attachment_meta: v3Meta });
+        assert.equal(res.status, 400, JSON.stringify(res.body));
+        assert.equal(res.body.error, 'Caption must be end-to-end encrypted');
+        assert.equal(rowCount(), beforeRows);
+    }
+
+    // Any v2 field (meta or caption): the frozen v2 refusal, checked first.
+    for (const [label, fields] of [
         ['v3 meta + v2 caption', { attachment_meta: v3Meta, content: v2Caption }],
         ['v2 meta + v3 caption', { attachment_meta: v2Meta, content: v3Caption }],
-    ];
-    for (const [label, fields] of refusals) {
+        ['v2 meta, no caption', { attachment_meta: v2Meta }],
+        ['v2 meta + v2 caption', { attachment_meta: v2Meta, content: v2Caption }],
+    ]) {
         const beforeRows = rowCount();
         const res = await upload(carol, fields);
         assert.equal(res.status, 400, `${label}: ${JSON.stringify(res.body)}`);
-        assert.equal(res.body.error, 'Caption must be end-to-end encrypted', `${label}: wrong error`);
+        assert.equal(res.body.code, 'DM_V2_REJECTED', `${label}: wrong code`);
         assert.equal(rowCount(), beforeRows, `${label}: nothing may be stored`);
     }
 
-    // Legacy v2 acceptance is unchanged: caption optional, v2 caption accepted.
-    const legacyNoCaption = await upload(carol, { attachment_meta: v2Meta });
-    assert.equal(legacyNoCaption.status, 200, JSON.stringify(legacyNoCaption.body));
-    assert.equal(readRow(legacyNoCaption.body.id).content, '');
-    const legacyWithCaption = await upload(carol, { attachment_meta: v2Meta, content: v2Caption });
-    assert.equal(legacyWithCaption.status, 200, JSON.stringify(legacyWithCaption.body));
-    assert.equal(readRow(legacyWithCaption.body.id).content, v2Caption);
-
-    // Empty-plaintext v3 captions are indistinguishable shape-wise from any
-    // other v3 envelope, and are accepted (the receiver still binds msgIds).
+    // A v3 meta with its v3 caption is accepted (empty-plaintext captions
+    // are indistinguishable shape-wise; the receiver still binds msgIds).
     const ok = await upload(carol, { attachment_meta: v3Meta, content: v3Caption });
     assert.equal(ok.status, 200, JSON.stringify(ok.body));
     assert.equal(readRow(ok.body.id).attachment_meta, v3Meta);
@@ -382,7 +394,7 @@ test('upload: malformed v3 meta or caption is refused and nothing is stored', as
     assert.equal(res.body.error, 'Invalid attachment_meta');
 });
 
-test('upload: v1 in either field is still refused with DM_V1_REJECTED; valid v3 passes while enforcement is off', async () => {
+test('upload: v1 in either field is still refused with DM_V1_REJECTED; valid v3 passes with leftover flag set', async () => {
     const expected = {
         error: 'This message uses the legacy DM encryption format (v1), which is no longer accepted',
         code: 'DM_V1_REJECTED',
@@ -401,7 +413,7 @@ test('upload: v1 in either field is still refused with DM_V1_REJECTED; valid v3 
             assert.equal(rowCount(), beforeRows);
         }
 
-        // Positive control: valid v3 uploads remain accepted with the switch off.
+        // Positive control: valid v3 uploads remain accepted.
         const ok = await upload(carol, { attachment_meta: v3Envelope(alice, carol), content: v3Envelope(alice, carol) });
         assert.equal(ok.status, 200, JSON.stringify(ok.body));
     } finally {

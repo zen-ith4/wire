@@ -139,6 +139,21 @@ group id — never ciphertext, which the server cannot read anyway.
 - `tests/groups/group-mute-sync.test.mjs` — test `a local mute mirrors to the server and a fresh device picks it up on login (R2.3)`
 - `tests/conversation-mutes.test.mjs` — test `expiry is evaluated on read, never by a timer`
 
+## Drafts: plaintext in memory only, wiped at logout (R3.1)
+
+An unsent draft IS message content, so R3.1 keeps it in memory only:
+`chat/drafts.js` is a `Map` keyed `dm:<peer>` / `group:<id>`, never
+written to localStorage, IndexedDB or anything else at rest, and
+cleared on `wire:logout`. A page reload therefore loses drafts by
+design — persistence across reloads is deferred to R6.4, which will
+need a sealed-at-rest design before any draft reaches disk. Nothing
+renders a draft: dm.js/group.js read values from the store and hand
+them to the composer, so the only path from a draft to the DOM is the
+composer that will send it.
+
+- `public/js/chat/drafts.js` — symbol `clearAllDrafts`
+- `tests/chat-drafts.test.mjs` — test `wire:logout wipes the store`
+
 ## Group KDM key continuity (TOFU)
 
 A group member's identity key substituted after first contact is detected: the

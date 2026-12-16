@@ -45,6 +45,15 @@ import {
 import { groupAvatarHtml } from './group-avatar.js';
 import { muteControlHtml, bindMuteControl, muteRowIconHtml, rowMutedClass } from './mute-menu.js';
 import { isMuted } from './mute.js';
+import {
+    draftKey,
+    flushDraft,
+    watchDraft,
+    captureSentDraft,
+    clearDraft,
+    restoreDraftText,
+    restoreDraftReply,
+} from './drafts.js';
 import { newChatFabHtml, bindNewChatFab } from '../ui/new-chat-fab.js';
 import { isUserOnline } from './presence.js';
 import { createTypingEmitter, createTypingIndicator, wireTypingInput } from './typing.js';
@@ -121,6 +130,23 @@ let groupsLoaded = false;
 let activeGroupId = null;
 let activeGroupMembers = []; // members of the currently-open group
 let groupComposer = null;
+
+// ---------- Drafts (roadmap R3.1) ----------
+// Unsent text for the currently open group, parked in chat/drafts.js
+// (memory only, cleared on logout) whenever the group is left — a
+// switch to another group, a re-open that rebuilds the composer, or
+// losing membership — and restored when it is reopened. The composer
+// captures what is going out at send time and clears on success.
+
+function flushGroupDraft(groupId) {
+    if (!groupId) return;
+
+    flushDraft({
+        key: draftKey('group', groupId),
+        inputEl: document.getElementById('group-input'),
+        composer: groupComposer,
+    });
+}
 
 // One thread.js instance per group, created lazily and kept for the
 // session so switching back to a group already visited this session
@@ -746,6 +772,11 @@ function refreshGroupKeyTrustBanner(groupId = activeGroupId) {
 export async function openGroup(groupId) {
     if (!Number.isInteger(groupId) || groupId <= 0) return;
 
+    // R3.1: park the group being left — a different group, or a
+    // re-open whose renderActiveGroupShell below is about to destroy
+    // its composer — before anything replaces its DOM.
+    flushGroupDraft(activeGroupId);
+
     // Typing indicators are broadcast to the socket room
     // `group:<id>` (see sockets/group.socket.js) — join the new
     // group's room and leave the previous one, mirroring how DM
@@ -833,6 +864,15 @@ export async function openGroup(groupId) {
         if (activeGroupId === groupId) abortDetachedGroupAttachments();
         // The thread cache now holds this group's latest messages: refresh its list preview.
         if (document.getElementById('group-list')) paintGroupList();
+        // R3.1: reply target back once this group's thread is painted and
+        // the target can be checked against loaded messages. The text was
+        // restored earlier (renderActiveGroupShell), before any of these
+        // awaits; a reply to a message that is no longer loaded stays out.
+        if (activeGroupId === groupId) {
+            restoreDraftReply(draftKey('group', groupId), groupComposer, (reply) =>
+                (thread.cache.messages || []).some((m) => m.id === reply.id)
+            );
+        }
     }
 }
 
@@ -986,11 +1026,17 @@ function renderActiveGroupShell(group) {
         // double-delivery harmless, and the HTTP response gives us the
         // confirmation to reconcile the placeholder with.
         onSendStart: (preview) => {
+            // R3.1: snapshot the outgoing text + reply target into the
+            // session draft store BEFORE the composer clears the input,
+            // so a send that fails later leaves the words recoverable.
+            captureSentDraft(draftKey('group', group.id), preview);
             const thread = groupThreads.get(group.id);
             // null => composer falls back to a plain (non-optimistic) send
             return thread ? thread.renderPendingSend(preview) : null;
         },
         onMessage: (message, pendingKey) => {
+            // R3.1: the send landed — the snapshot above is no longer a draft.
+            clearDraft(draftKey('group', group.id));
             const thread =
                 pendingKey != null
                     ? groupThreads.get(group.id)
@@ -1027,6 +1073,14 @@ function renderActiveGroupShell(group) {
 
     wirePasteImage('group-input', () => {}); // no-op: pasted images aren't supported without an upload path yet
     wireTypingInput('group-input', groupTypingEmitter);
+
+    // R3.1: restore this group's session draft. Text goes back
+    // immediately (setInputText dispatches no 'input' event, so the
+    // typing emitter stays quiet); the reply target waits until
+    // openGroup's thread is painted, so it can be checked against
+    // real messages before being re-attached.
+    restoreDraftText(draftKey('group', group?.id), groupComposer);
+    watchDraft(draftKey('group', group?.id), document.getElementById('group-input'));
 
     // R2.2: the mute control lives in the header, next to Manage group.
     bindMuteControl('group', group?.id, panel);
@@ -1541,8 +1595,10 @@ export async function handleGroupMembershipChanged(payload) {
         // An open settings dialog for this group (including any hosted
         // Remove/Leave confirmation) must not survive the loss of
         // membership: close it before anything else, then run the usual
-        // key-forgetting cleanup.
+        // key-forgetting cleanup. R3.1: park any unsent text first — the
+        // composer and its input die with the panel below.
         closeOpenGroupSettings(group_id);
+        flushGroupDraft(group_id);
         await forgetGroupKeys(group_id);
         groupThreads.delete(group_id);
         membershipByGroupId.delete(group_id);

@@ -281,6 +281,20 @@ Print this list and check off each step on each target platform.
 
 ☐ Chrome ☐ Firefox ☐ Safari ☐ APK ☐ Electron
 
+## 17. Session drafts (R3.1)
+
+| Step | Expected |
+|------|----------|
+| Type in DM A, switch to DM B, switch back to A | A's text (and reply target, if one was set) is back in the composer |
+| Type in a group, switch groups, come back | Same for the group |
+| Type, switch, and DON'T come back, then log out and back in | The draft is gone — drafts live in memory for one session only |
+| Reload the page with a draft open | The draft is gone BY DESIGN (documented: drafts are plaintext message content; persistence is deferred to R6.4) |
+| Type, hit Send | The draft is cleared (a failed send keeps the words in the draft instead) |
+| Set a reply, type, switch away and back, then send | The reply target is restored and the sent message quotes it |
+| Switch away from a conversation mid-debounce (type then instantly switch) | The last keystroke is captured — the switch flushes the input synchronously |
+
+☐ Chrome ☐ Firefox ☐ Safari ☐ APK ☐ Electron
+
 ---
 
 ## Sign-off

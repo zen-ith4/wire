@@ -117,6 +117,15 @@ import { messageSoundManager } from '../notifications/message-sounds.js';
 import { muteControlHtml, bindMuteControl, muteRowIconHtml, rowMutedClass } from './mute-menu.js';
 import { isMuted } from './mute.js';
 import {
+  draftKey,
+  flushDraft,
+  watchDraft,
+  captureSentDraft,
+  clearDraft,
+  restoreDraftText,
+  restoreDraftReply,
+} from './drafts.js';
+import {
   pushEntry as pushNavEntry,
   peekEntry as peekNavEntry,
   pushOverlay,
@@ -154,6 +163,24 @@ let dmConvsLoaded = false;
 // One instance per open thread; torn down/recreated whenever the
 // thread is rebuilt (new conversation, or logout).
 let dmLoadMoreObserver = null;
+
+// ---------- Drafts (roadmap R3.1) ----------
+// Unsent text for the currently open conversation, parked in
+// chat/drafts.js (memory only, cleared on logout) whenever the
+// conversation is left — a switch to another peer, back to the
+// conversation list, or a tab switch — and restored when it is
+// reopened. The composer captures what is going out at send time and
+// clears on success, so a failed send does not lose the words either.
+
+function flushDmDraft() {
+  if (!dmActivePeer) return;
+
+  flushDraft({
+    key: draftKey('dm', dmActivePeer.id),
+    inputEl: document.getElementById('dm-input'),
+    composer: dmComposer,
+  });
+}
 
 window.addEventListener('wire:logout', () => {
   dmCache.clear();
@@ -1037,6 +1064,9 @@ export async function renderDm(openPeerId, opts) {
   bindDmMobileSwipeBack(main);
 
   saveDmScrollState();
+  // R3.1: a tab switch away from an open thread parks its unsent text
+  // before this render nulls the active peer and rebuilds the view.
+  flushDmDraft();
   dmActivePeer = null;
   dmEntry = null;
   dmTopObserver?.disconnect();
@@ -1855,6 +1885,11 @@ window.openDmConversation = async function (peerId, username, opts = {}) {
     return;
   }
 
+  // R3.1: park the conversation being left (a switch to another peer,
+  // or a back-to-list that is re-entering) in the session draft store
+  // BEFORE its DOM is replaced below.
+  flushDmDraft();
+
   dmTypingEmitter.stop();
   dmTypingIndicator.clearAll();
   saveDmScrollState();
@@ -1989,6 +2024,12 @@ thread.innerHTML = `
 
   if (dmComposer) dmComposer.destroy();
 
+  // R3.1: the composer's send hooks close over THIS conversation's
+  // draft key, not dmActivePeer — a send still in flight must not
+  // capture into (or clear) a draft key a later switch has moved on
+  // to.
+  const composerPeerId = peerId;
+
   // A previous conversation's optimistic rows die with its container
   // (rebuilt below); clear their bookkeeping so a late-arriving
   // confirmation for them can't match a stale key.
@@ -2078,11 +2119,21 @@ thread.innerHTML = `
     // onMessage swaps it for the real message in place, onSendFailed
     // flips it to a retry affordance, and retryPendingSend re-runs the
     // failed send with the exact payload that failed.
-    onSendStart: (preview) => renderPendingDmSend(preview),
+    //
+    // R3.1: onSendStart also snapshots the outgoing text + reply target
+    // into the session draft store BEFORE the composer clears the
+    // input, so a send that fails later leaves the words recoverable
+    // instead of gone with a cleared box.
+    onSendStart: (preview) => {
+      captureSentDraft(draftKey('dm', composerPeerId), preview);
+      return renderPendingDmSend(preview);
+    },
     onSendFailed: (key) => {
       markDmPendingSendFailed(key);
     },
     onMessage: (message, pendingKey) => {
+      // R3.1: the send landed — the snapshot above is no longer a draft.
+      clearDraft(draftKey('dm', composerPeerId));
       addDmMessage(
         message,
         pendingKey != null
@@ -2146,6 +2197,14 @@ thread.innerHTML = `
 
   wirePasteImage('dm-input', (file) => dmComposer.addFiles([file]));
   wireTypingInput('dm-input', dmTypingEmitter);
+
+  // R3.1: restore this conversation's session draft. Text goes back
+  // immediately (no 'input' event is dispatched, so the typing
+  // emitter stays quiet); the reply target waits until the thread's
+  // messages are loaded below, so it can be checked against real
+  // messages before being re-attached.
+  restoreDraftText(draftKey('dm', composerPeerId), dmComposer);
+  watchDraft(draftKey('dm', composerPeerId), document.getElementById('dm-input'));
 
   // ---------- Peer key trust (Phase 2) ----------
   //
@@ -2234,6 +2293,17 @@ thread.innerHTML = `
     await loadRecentDm();
   }
 
+  // R3.1: reply target back once the thread's messages are loaded and
+  // the target can be checked against them. If the user switched
+  // conversations while the load was running, this composer belongs
+  // to the peer that was open at creation time — check the draft
+  // key, not dmActivePeer, and bail if the thread has moved on.
+  if (dmActivePeer && dmActivePeer.id === composerPeerId) {
+    restoreDraftReply(draftKey('dm', composerPeerId), dmComposer, (reply) =>
+      (dmEntry?.messages || []).some((m) => m.id === reply.id)
+    );
+  }
+
   void loadDmConversations();
   void refreshUnreadBadge();
 };
@@ -2257,6 +2327,12 @@ window.closeDmThreadMobile = function () {
 
   dmTypingEmitter.stop();
   dmTypingIndicator.clearAll();
+
+  // R3.1: leaving the thread parks its unsent text (a later reopen of
+  // this peer — or any other, since closeDmThreadMobile is also the
+  // navigation deactivate hook — restores it).
+  flushDmDraft();
+
   dmActivePeer = null;
   dmEntry = null;
 

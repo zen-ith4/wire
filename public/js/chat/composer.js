@@ -1353,6 +1353,16 @@ export function createComposer(
     renderReplyPreview();
   }
 
+  /**
+   * The reply target currently shown (null when none). Read-only
+   * accessor for the session draft store (R3.1): leaving a
+   * conversation snapshots it together with the input's value so a
+   * reopen can put both back.
+   */
+  function getReplyPreview() {
+    return currentReply;
+  }
+
   // ==========================================================
   // EDIT MODE
   // ==========================================================
@@ -1613,6 +1623,29 @@ export function createComposer(
 
     el.style.overflowY =
       'hidden';
+  }
+
+  /**
+   * Programmatic value setter (roadmap R3.1, draft restore). Same
+   * treatment as any other programmatic text change — bidi caret
+   * state cleared, height re-grown — but deliberately NO 'input'
+   * event dispatch: that would run the typing emitter and tell the
+   * peer "…is typing…" while nothing is being typed.
+   */
+  function setInputText(
+    text
+  ) {
+    const el =
+      getInput();
+
+    if (!el) return;
+
+    el.value =
+      text != null ? String(text) : '';
+
+    clearBidiCaretState();
+
+    autoGrow();
   }
 
   // ==========================================================
@@ -4611,6 +4644,10 @@ export function createComposer(
     retryPendingSend,
     setReplyTo,
     clearReply,
+    // R3.1 draft support: read the current reply target, write text
+    // programmatically (with the composer's own height/bidi handling).
+    getReplyPreview,
+    setInputText,
     setEditMessage,
     cancelEdit,
     destroy

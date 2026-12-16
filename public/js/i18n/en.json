@@ -386,5 +386,18 @@
   "settings.media.banner_removed": "Banner removed",
   "settings.notifications.blocked_android": "Notifications are blocked for Wire in Android system settings",
   "settings.notifications.blocked_browser": "Notifications are blocked for Wire in your browser settings",
-  "settings.profile.bio_saved": "Bio saved"
+  "settings.profile.bio_saved": "Bio saved",
+  "ui.confirm.title_default": "Are you sure?",
+  "ui.confirm.delete": "Delete",
+  "ui.confirm.cancel": "Cancel",
+  "ui.emoji_picker.aria": "Emoji picker",
+  "ui.image_validation.wrong_type": "Please choose a JPG, PNG, WEBP, or GIF image.",
+  "ui.image_validation.too_large": "Image is too large (max {mb}MB).",
+  "ui.blocked.unblocked": "Unblocked {name}",
+  "ui.blocked.confirm_body": "Block {name}? They cannot message you, and they are hidden from your people list. Their messages in shared groups stay hidden on this device only.",
+  "ui.blocked.confirm_title": "Block {name}",
+  "ui.blocked.block": "Block",
+  "ui.blocked.unblock": "Unblock",
+  "ui.blocked.blocked": "{name} blocked",
+  "ui.action_failed": "Action failed"
 }

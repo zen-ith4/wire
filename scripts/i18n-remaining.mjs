@@ -37,21 +37,127 @@ function walk(dir, out = []) {
 const SENTENCE = /\b[A-Z][a-z]+(?:'|\b)/;
 const NOISE = /^(https?:|\/|\.\.|#|\.[a-z-]+$|\[[a-z-]+\][a-z-]*$|\.?[a-z][a-z0-9_-]*$)/i;
 
-function stripComments(src) {
-  // Comments are not user-facing: strip block comments first, then
-  // line comments (apostrophes in prose would otherwise pair up
-  // across lines and swallow comment text as "literals").
-  return src
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/^[ \t]*\/\/.*$/gm, '');
-}
+// ---- JS scanner ----------------------------------------------------
+// One pass over a source file: strips comments, collects string and
+// template literals (the meter's unit of work) and skips regex
+// literals, so quotes inside them never break string pairing. A
+// regex-based approach cannot do this safely: string literals may
+// contain "/*" or "//" (URL patterns, bidi control chars, regex
+// source), and blindly stripping from the first "/*" to the next "*/"
+// eats real code — and its literals — along with the comment.
+// Regex-vs-division is decided from the last significant character,
+// which is accurate enough for a progress heuristic.
+function scanJs(src) {
+  const n = src.length;
+  const chunks = [];
+  const literals = [];
+  let len = 0;
+  let prev = ''; // last significant (non-whitespace) character
+  let i = 0;
 
-function literalsOf(stripped) {
-  const out = [];
-  const re = /`(?:[^`\\]|\\.)*`|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g;
-  let m;
-  while ((m = re.exec(stripped))) out.push({ raw: m[0], index: m.index });
-  return out;
+  const add = (s) => { len += s.length; chunks.push(s); };
+  const sig = (ch) => { if (!/\s/.test(ch)) prev = ch; };
+  const regexOk = () => prev !== '' && '([!=:=+-*/%<>~^&|?{};,'.includes(prev);
+
+  function skipLineComment() {
+    while (i < n && src[i] !== '\n') i++;
+  }
+
+  function skipBlockComment() {
+    i += 2;
+    while (i < n && !(src[i] === '*' && src[i + 1] === '/')) i++;
+    i += 2;
+  }
+
+  function skipRegex() {
+    i++; // opening /
+    let inClass = false;
+    while (i < n) {
+      const ch = src[i];
+      if (ch === '\\') { i += 2; continue; }
+      if (inClass) {
+        if (ch === ']') inClass = false;
+      } else if (ch === '[') {
+        inClass = true;
+      } else if (ch === '/') {
+        i++;
+        break;
+      }
+      i++;
+    }
+    while (i < n && /[gimsuy]/.test(src[i])) i++; // flags
+  }
+
+  function scanString(quote) {
+    const start = i;
+    i++;
+    while (i < n && src[i] !== quote) {
+      if (src[i] === '\\') i++;
+      i++;
+    }
+    i++; // closing quote (or EOF)
+    return src.slice(start, i);
+  }
+
+  function scanTemplate() {
+    const start = i;
+    i++; // opening `
+    while (i < n) {
+      const ch = src[i];
+      if (ch === '\\') { i += 2; continue; }
+      if (ch === '`') { i++; break; }
+      if (ch === '$' && src[i + 1] === '{') {
+        i += 2;
+        let depth = 1;
+        while (i < n && depth > 0) {
+          const c = src[i];
+          if (c === '{') { depth++; i++; }
+          else if (c === '}') { depth--; i++; }
+          else if (c === '"' || c === "'") { scanString(c); sig(c); }
+          else if (c === '`') { scanTemplate(); }
+          else if (c === '/' && regexOk()) { skipRegex(); }
+          else { sig(c); i++; }
+        }
+        // The interpolation advanced past its closing }, so do NOT run
+        // the outer i++ below — otherwise the next character (often the
+        // template's closing backtick) gets skipped and the scan runs
+        // away to the next backtick in the file.
+        continue;
+      }
+      sig(ch);
+      i++;
+    }
+    return src.slice(start, i);
+  }
+
+  while (i < n) {
+    const c = src[i];
+    if (c === '/' && src[i + 1] === '/') {
+      skipLineComment();
+      continue;
+    }
+    if (c === '/' && src[i + 1] === '*') {
+      skipBlockComment();
+      continue;
+    }
+    if (c === '/' && regexOk()) {
+      skipRegex();
+      add('/'); // placeholder: keeps indices aligned, cannot pair quotes
+      sig(')');
+      continue;
+    }
+    if (c === '"' || c === "'" || c === '`') {
+      const raw = c === '`' ? scanTemplate() : scanString(c);
+      literals.push({ raw, index: len });
+      add(raw);
+      continue;
+    }
+    sig(c);
+    add(c);
+    i++;
+  }
+
+  return { code: chunks.join(''), literals };
 }
 
 function looksUserFacing(entry, stripped) {
@@ -60,9 +166,15 @@ function looksUserFacing(entry, stripped) {
   if (!v.includes(' ')) return false;
   if (/<[a-z>]/.test(v) || /<!/.test(v)) return false;
   if (NOISE.test(v)) return false;
-  // Developer-facing logs and thrown errors are not user-facing.
+  // Developer-facing logs, thrown errors and internal error plumbing
+  // (Error-subclass constructors, reject(new Error(...)) in helpers
+  // with no UI consumer) are not user-facing.
   const pre = stripped.slice(Math.max(0, entry.index - 120), entry.index);
   if (/console\.|debug|throw new Error\(|throw Error\(/.test(pre)) return false;
+  // Error-subclass constructors: super(`msg`) or super(`a` + 'b').
+  const STR = '(?:`[^`]*`|\'[^\']*\'|"[^"]*")';
+  if (new RegExp(`super\\(\\s*(?:${STR}(?:\\s*\\+\\s*)?)*\\s*$`).test(pre)) return false;
+  if (/reject\((?:[A-Za-z_$][\w$?.]*\s*\|\|\s*)?new Error\(\s*$/.test(pre)) return false;
   // Server-protocol strings compared with !==/=== are not rendered.
   if (/(!==|===)\s*$/.test(pre)) return false;
   // Wire-format / auth-header fragments are not prose.
@@ -108,8 +220,8 @@ const rows = [];
 for (const file of targets.sort()) {
   if (!file.endsWith('.js') || skip(file)) continue;
   const src = fs.readFileSync(file, 'utf8');
-  const stripped = stripComments(src);
-  const hits = literalsOf(stripped).filter((e) => looksUserFacing(e, stripped));
+  const { code: stripped, literals } = scanJs(src);
+  const hits = literals.filter((e) => looksUserFacing(e, stripped));
   if (hits.length) {
     rows.push([path.relative(ROOT, file), hits]);
     total += hits.length;

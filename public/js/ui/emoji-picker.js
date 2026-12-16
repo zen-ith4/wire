@@ -1,5 +1,6 @@
 import { applyDynamicVars } from './dynamic-vars.js';
 import { escapeHtml } from '../core/utils.js';
+import { t } from '../core/i18n.js';
 // ============================================================
 // Emoji picker
 // ------------------------------------------------------------
@@ -326,7 +327,7 @@ function buildPicker() {
 
   el.setAttribute(
     'aria-label',
-    'Emoji picker'
+    t('ui.emoji_picker.aria')
   );
 
   el.innerHTML = `

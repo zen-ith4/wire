@@ -8,6 +8,8 @@
 // Usage: const ok = await showConfirm('Delete this message?');
 // ============================================================
 
+import { t } from '../core/i18n.js';
+
 let resolvePending = null;
 
 let bound = false;
@@ -28,9 +30,9 @@ function bindOnce(modal) {
 
 export function showConfirm(message, opts = {}) {
   const {
-    title = 'Are you sure?',
-    confirmText = 'Delete',
-    cancelText = 'Cancel',
+    title = t('ui.confirm.title_default'),
+    confirmText = t('ui.confirm.delete'),
+    cancelText = t('ui.confirm.cancel'),
     danger = true,
   } = opts;
 

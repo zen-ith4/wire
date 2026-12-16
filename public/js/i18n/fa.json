@@ -386,5 +386,18 @@
   "settings.media.banner_removed": "بنر حذف شد",
   "settings.notifications.blocked_android": "اعلان‌ها برای Wire در تنظیمات سیستم اندروید مسدود شده‌اند",
   "settings.notifications.blocked_browser": "اعلان‌ها برای Wire در تنظیمات مرورگر مسدود شده‌اند",
-  "settings.profile.bio_saved": "بیو ذخیره شد"
+  "settings.profile.bio_saved": "بیو ذخیره شد",
+  "ui.confirm.title_default": "مطمئنی؟",
+  "ui.confirm.delete": "حذف",
+  "ui.confirm.cancel": "لغو",
+  "ui.emoji_picker.aria": "انتخاب‌گر ایموجی",
+  "ui.image_validation.wrong_type": "لطفاً یک تصویر JPG، PNG، WEBP یا GIF انتخاب کنید.",
+  "ui.image_validation.too_large": "تصویر بیش از حد بزرگ است (حداکثر {mb} مگابایت).",
+  "ui.blocked.unblocked": "«{name}» رفع مسدودیت شد",
+  "ui.blocked.confirm_body": "«{name}» مسدود شود؟ پیام مستقیم نمی‌توانند برای شما بفرستند و در فهرست افراد شما پنهان می‌شوند. پیام‌هایشان در گروه‌های مشترک فقط روی همین دستگاه پنهان می‌مانند.",
+  "ui.blocked.confirm_title": "مسدود کردن «{name}»",
+  "ui.blocked.block": "مسدود کردن",
+  "ui.blocked.unblock": "رفع مسدودیت",
+  "ui.blocked.blocked": "«{name}» مسدود شد",
+  "ui.action_failed": "عملیات ناموفق بود"
 }

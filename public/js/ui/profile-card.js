@@ -10,6 +10,7 @@
 
 import { api } from '../core/api.js';
 import { escapeHtml, loadingState, formatBytes, showToast } from '../core/utils.js';
+import { t } from '../core/i18n.js';
 import { registerActions } from './actions.js';
 import { avatarHtml, bannerHtml } from './avatar.js';
 import { isBlocked, loadBlocks } from '../core/blocks.js';
@@ -156,14 +157,14 @@ window.profileCardToggleBlock = async function (btnEl) {
       });
 
       await loadBlocks();
-      showToast(`Unblocked ${username}`, 'success');
+      showToast(t('ui.blocked.unblocked', { name: username }), 'success');
     } else {
       const confirmed = await showConfirm(
-        `Block ${username}? They cannot message you, and they are hidden from your people list. Their messages in shared groups stay hidden on this device only.`,
+        t('ui.blocked.confirm_body', { name: username }),
         {
-          title: `Block ${username}`,
-          confirmText: 'Block',
-          cancelText: 'Cancel',
+          title: t('ui.blocked.confirm_title', { name: username }),
+          confirmText: t('ui.blocked.block'),
+          cancelText: t('ui.confirm.cancel'),
           danger: true,
         }
       );
@@ -179,12 +180,14 @@ window.profileCardToggleBlock = async function (btnEl) {
       });
 
       await loadBlocks();
-      showToast(`${username} blocked`, 'success');
+      showToast(t('ui.blocked.blocked', { name: username }), 'success');
     }
 
-    btnEl.textContent = isBlocked(userId) ? 'Unblock' : 'Block';
+    btnEl.textContent = isBlocked(userId)
+      ? t('ui.blocked.unblock')
+      : t('ui.blocked.block');
   } catch (e) {
-    showToast(e.message || 'Action failed', 'error');
+    showToast(e.message || t('ui.action_failed'), 'error');
   }
 };
 

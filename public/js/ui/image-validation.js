@@ -3,6 +3,8 @@
 // the 5 MB default AVATAR_MAX_MB so obviously invalid picks fail before the
 // request; the server still enforces the real limit.
 
+import { t } from '../core/i18n.js';
+
 export const AVATAR_IMAGE_TYPES = [
     'image/jpeg',
     'image/png',
@@ -23,13 +25,13 @@ export function validateImageFile(file, maxBytes) {
         !AVATAR_IMAGE_TYPES.includes(file?.type) ||
         !AVATAR_IMAGE_EXTENSIONS.includes(ext)
     ) {
-        return 'Please choose a JPG, PNG, WEBP, or GIF image.';
+        return t('ui.image_validation.wrong_type');
     }
 
     if (file.size > maxBytes) {
-        return `Image is too large (max ${Math.round(
-            maxBytes / (1024 * 1024)
-        )}MB).`;
+        return t('ui.image_validation.too_large', {
+            mb: Math.round(maxBytes / (1024 * 1024)),
+        });
     }
 
     return null;

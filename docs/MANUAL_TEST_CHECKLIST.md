@@ -352,6 +352,29 @@ Works in both DM threads and group threads.
 
 ---
 
+## 21. Blocking a user (R4.1)
+
+Blocks are DM-only on the server: group messages from a blocked person
+are still stored and delivered, and are hidden on the BLOCKER's device
+only. Test as two accounts, each in a desktop and a phone viewport.
+
+| Step | Expected |
+|------|----------|
+| Open a person's profile card (avatar click) and press "Block" | A confirmation names the person and says their group messages stay hidden on this device only; Cancel does nothing |
+| Confirm the block | Toast "blocked"; the card button now reads "Unblock"; pressing it again removes the block without a confirmation |
+| Try to DM the blocked person | The send fails exactly as if the account did not exist — "User not found"; there is no "blocked" wording anywhere |
+| Send a DM as the blocked person | The message is stored nowhere and the sender sees the same "User not found" refusal |
+| Open the new-chat picker / people list as the blocker | The blocked person is not listed |
+| Open the people list as the blocked person | The blocker is also not listed (they cannot learn they were blocked) |
+| In a shared group, the blocked person sends a message | The blocker's device does not show it, does not notify, and does not ring; the group list still shows unread counts as normal |
+| Unblock from Settings → Security → Blocked users | The list row disappears; the group message reappears in the thread on next open (it was only never drawn, never deleted) |
+| Block on the desktop, open the group on the phone | The hidden message is hidden there too (the block is account state, pulled at login) |
+| Tab through the DM header, profile card and blocked-users list | Every block/unblock control is keyboard-reachable with a screen-reader name; blocking always goes through the confirm dialog |
+
+☐ Chrome ☐ Firefox ☐ Safari ☐ APK ☐ Electron
+
+---
+
 ## Sign-off
 
 | Platform | Tester | Date | All checks passed? |

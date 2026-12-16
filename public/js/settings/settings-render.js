@@ -1318,7 +1318,7 @@ function renderProfile(me) {
 // Security
 // ============================================================
 
-function renderSecurity(security, privacy) {
+function renderSecurity(security, privacy, blocks) {
   const emailFeatureEnabled =
     Boolean(
       security?.email_enabled
@@ -1838,6 +1838,67 @@ function renderSecurity(security, privacy) {
       </div>
 
     </div>
+
+
+    <!-- ============================================================
+         Blocked users (R4.1)
+         ============================================================ -->
+
+    <div class="settings-section">
+
+      <div class="settings-section-title">
+        Blocked users
+      </div>
+
+      <div class="settings-row settings-stack">
+
+        <div class="settings-row-label">
+          Blocking
+        </div>
+
+        <div class="settings-row-sublabel">
+          Blocking someone stops their direct messages — they get the
+          same “user not found” as any missing account, so they cannot
+          tell that you blocked them. They are hidden from your people
+          list and the new-chat picker too. Their messages in shared
+          groups are hidden on this device only: the server cannot
+          filter group messages per person without breaking group
+          encryption, so a blocked person can still see your messages
+          in groups.
+        </div>
+
+      </div>
+
+      ${(blocks || []).length === 0 ? `
+        <div class="settings-row">
+
+          <div class="settings-row-sublabel">
+            No blocked users.
+          </div>
+
+        </div>
+      ` : (blocks || []).map((u) => `
+        <div class="settings-row settings-row-between-wide">
+
+          <div class="settings-row-label">
+            ${escapeHtml(u.username)}
+          </div>
+
+          <button
+            type="button"
+            class="btn btn-ghost btn-sm"
+            data-action="settings-unblock-user"
+            data-user-id="${Number(u.id)}"
+            data-username="${escapeHtml(u.username)}">
+
+            Unblock
+
+          </button>
+
+        </div>
+      `).join('')}
+
+    </div>
   `;
 }
 
@@ -2032,6 +2093,7 @@ export function renderCategoryBodyHtml(
     me,
     security,
     privacy,
+    blocks,
     hardwareAccelerationEnabled
   }
 ) {
@@ -2067,7 +2129,7 @@ export function renderCategoryBodyHtml(
       return renderMessageSounds();
 
     case 'security':
-      return renderSecurity(security, privacy);
+      return renderSecurity(security, privacy, blocks);
 
     case 'keyboard-shortcuts':
       return renderShortcuts();
@@ -2103,6 +2165,7 @@ export function renderSettingsHtml({
   me,
   security,
   privacy,
+  blocks,
   hardwareAccelerationEnabled,
   activeCategoryId
 }) {
@@ -2119,6 +2182,7 @@ export function renderSettingsHtml({
             me,
             security,
             privacy,
+            blocks,
             hardwareAccelerationEnabled
           }
         )

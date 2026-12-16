@@ -9,9 +9,11 @@
 // ============================================================
 
 import { api } from '../core/api.js';
-import { escapeHtml, loadingState, formatBytes } from '../core/utils.js';
+import { escapeHtml, loadingState, formatBytes, showToast } from '../core/utils.js';
 import { registerActions } from './actions.js';
 import { avatarHtml, bannerHtml } from './avatar.js';
+import { isBlocked, loadBlocks } from '../core/blocks.js';
+import { showConfirm } from './confirm.js';
 import { isUserOnline, setUserOnline, setLastSeenAt, onPresenceChange, getPresenceStatusText } from '../chat/presence.js';
 import { getCurrentUser } from '../core/auth.js';
 import { navigate } from '../core/router.js';
@@ -117,9 +119,65 @@ function renderProfileCard(profile) {
         data-username="${escapeHtml(profile.username)}">
         Send Message
       </button>
+      <button class="btn btn-ghost btn-sm profile-card-block-btn"
+        data-action="profile-card-block"
+        data-user-id="${profile.id}"
+        data-username="${escapeHtml(profile.username)}">
+        ${isBlocked(profile.id) ? 'Unblock' : 'Block'}
+      </button>
     ` : ''}
   `;
 }
+
+// R4.1: Block/Unblock from the card. Blocking asks for confirmation
+// (it is the action with consequences); unblocking does not — its end
+// state, "not blocked", needs no confirmation. After either, the
+// client block list is reloaded and the clicked button's label
+// follows; the card itself stays open (closing it is the user's
+// choice, same as after Send Message).
+window.profileCardToggleBlock = async function (btnEl) {
+  const userId = Number(btnEl.dataset.userId);
+  const username = btnEl.dataset.username;
+  if (!Number.isInteger(userId) || userId <= 0) return;
+
+  try {
+    if (isBlocked(userId)) {
+      await api(`/api/blocks/${userId}`, {
+        method: 'DELETE',
+      });
+
+      await loadBlocks();
+      showToast(`Unblocked ${username}`, 'success');
+    } else {
+      const confirmed = await showConfirm(
+        `Block ${username}? They cannot message you, and they are hidden from your people list. Their messages in shared groups stay hidden on this device only.`,
+        {
+          title: `Block ${username}`,
+          confirmText: 'Block',
+          cancelText: 'Cancel',
+          danger: true,
+        }
+      );
+
+      if (!confirmed) return;
+
+      await api('/api/blocks', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ user_id: userId }),
+      });
+
+      await loadBlocks();
+      showToast(`${username} blocked`, 'success');
+    }
+
+    btnEl.textContent = isBlocked(userId) ? 'Unblock' : 'Block';
+  } catch (e) {
+    showToast(e.message || 'Action failed', 'error');
+  }
+};
 
 window.messageFromProfileCard = function(btnEl) {
   const userId = Number(btnEl.dataset.userId);
@@ -154,6 +212,7 @@ registerActions({
     if (!e.target.closest('[data-stop]')) window.closeProfileCard();
   },
   'profile-card-message': (el) => window.messageFromProfileCard(el),
+  'profile-card-block': (el) => window.profileCardToggleBlock(el),
 });
 
 // Escape-to-close. Registered once (not per-open) and simply checks

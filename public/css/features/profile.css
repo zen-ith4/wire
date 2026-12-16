@@ -15,4 +15,5 @@
 .profile-card-meta-item{display:flex;flex-direction:column;gap:calc(2px * var(--wire-density-scale));font-size:calc(13px * var(--wire-font-scale));}
 .profile-card-meta-label{font-size:calc(10.5px * var(--wire-font-scale));color:var(--muted2);text-transform:uppercase;letter-spacing:.04em;}
 .profile-card-message-btn{width:100%;justify-content:center;}
+.profile-card-block-btn{width:100%;justify-content:center;}
 /* Entrance comes from the shared .modal-content animation (modal.css). */

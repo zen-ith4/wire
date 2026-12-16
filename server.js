@@ -127,6 +127,10 @@ async function startServer() {
     );
     app.use('/api/files', require('./routes/files.routes'));
     app.use('/api/dm', require('./routes/dm.routes'));
+    // R4.1: block management (the block LIST itself — enforcement
+    // lives in the DM send paths, the socket guard and the directory;
+    // see controllers/blocks.controller.js).
+    app.use('/api/blocks', require('./routes/blocks.routes'));
     app.use('/api/groups', require('./routes/groups.routes'));
     app.use('/api/share', require('./routes/share.routes'));
     app.use('/api/admin', require('./routes/admin.routes'));

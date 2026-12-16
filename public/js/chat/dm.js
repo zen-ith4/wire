@@ -69,6 +69,7 @@ import {
 } from '../media/voice-waveform.js';
 import { avatarHtml } from '../ui/avatar.js';
 import { getCurrentUser } from '../core/auth.js';
+import { isBlocked, loadBlocks } from '../core/blocks.js';
 import { claimRender } from '../core/view-session.js';
 import { showConfirm } from '../ui/confirm.js';
 import { openEmojiPicker } from '../ui/emoji-picker.js';
@@ -219,6 +220,20 @@ window.addEventListener('wire:mute-changed', () => {
   if (!document.getElementById('dm-conv-list') || !dmConvsLoaded) return;
   const filter = document.getElementById('dm-conv-search')?.value || '';
   void renderConvListRows(Array.from(dmConvMap.values()), filter);
+});
+
+// R4.1: a block/unblock made elsewhere (profile card, settings,
+// another device pulled at login) — keep the open thread's
+// Block/Unblock button label in step with the block list.
+window.addEventListener('wire:blocks-changed', () => {
+  const btn = document.getElementById('dm-block-btn');
+  const peer = dmActivePeer;
+  if (!btn || !peer) return;
+  const label = isBlocked(peer.id)
+    ? `Unblock ${peer.username}`
+    : `Block ${peer.username}`;
+  btn.title = label;
+  btn.setAttribute('aria-label', label);
 });
 
 // Keep cached DM messages in step with reaction changes so reopening a
@@ -1365,7 +1380,14 @@ window.openNewDmPicker = async function () {
   requestAnimationFrame(() => searchInput.focus());
 
   try {
-    dmPickerUsers = await api('/api/share/users');
+    // R4.1: the server already excludes both directions of a block
+    // (services/user.service.js's listUsersExcept backs this
+    // endpoint); this filter is defence in depth, so a stale
+    // client-side block list can never make a blocked person
+    // selectable.
+    dmPickerUsers = (await api('/api/share/users')).filter(
+      (u) => !isBlocked(u.id)
+    );
   } catch (e) {
     dmPickerUsers = null;
     list.innerHTML = emptyState(ICONS.empty, 'Couldn’t load people', e.message);
@@ -1940,6 +1962,13 @@ window.openDmConversation = async function (peerId, username, opts = {}) {
     thread.style.transition = 'none';
     thread.style.transform = '';
 
+  // R4.1: Block/Unblock for this peer. The label is computed at paint
+  // time from core/blocks.js (loaded at app start); the
+  // wire:blocks-changed listener above keeps it in step afterwards.
+  const peerBlockLabel = isBlocked(peerId)
+    ? `Unblock ${username}`
+    : `Block ${username}`;
+
 playDmThreadEnter();
 
 thread.innerHTML = `
@@ -1958,6 +1987,7 @@ thread.innerHTML = `
           </div>
         </div>
         <button type="button" class="icon-btn dm-search-btn" id="dm-search-open" title="Search messages" aria-label="Search messages" data-action="dm-search">${ICONS.search}</button>
+        <button type="button" class="icon-btn dm-block-btn" id="dm-block-btn" title="${escapeHtml(peerBlockLabel)}" aria-label="${escapeHtml(peerBlockLabel)}" data-action="dm-toggle-block">${ICONS.shield}</button>
         <button type="button" class="dm-verify-btn" id="dm-key-verify-open" data-peer-id="${peerId}" data-verified="false" aria-controls="dm-key-verify" aria-expanded="false" title="Verify encryption keys">Verify</button>
         ${muteControlHtml('dm', peerId)}
       </div>
@@ -3074,6 +3104,20 @@ export async function addDmMessage(msg, opts = {}) {
     return;
   }
 
+  // R4.1, defence in depth: the server refuses DM sends into a block
+  // and never delivers them (dm.controller.js's generic 404 and
+  // socket.service.js's delivery guard), so this normally never
+  // fires — it covers a stale client-side block list or any future
+  // delivery path. Only INBOUND events from a blocked sender are
+  // dropped: a message this user sent themselves must still land
+  // (blocking never hides the blocker's own outgoing messages).
+  if (
+    Number(msg.sender_id) !== Number(currentUser.id) &&
+    isBlocked(peerId)
+  ) {
+    return;
+  }
+
   // Optimistic-send swap: when this message was the confirmation of an
   // optimistic "sending…" row, that row's key comes in here so the
   // placeholder can be replaced in place (send order preserved) instead
@@ -3615,6 +3659,58 @@ window.deleteDmMessage = async function (id) {
   }
 };
 
+// ---------- Block / unblock (R4.1) ----------
+// Header toggle for the open thread. Blocking asks for confirmation
+// (it is the action with consequences); unblocking does not — its end
+// state, "not blocked", needs no confirmation, and a confirm dialog
+// that could only be answered with "no" would be noise. Both paths
+// refresh core/blocks.js, whose wire:blocks-changed event drives the
+// button label, the picker filter and the group repaint.
+window.toggleDmBlock = async function () {
+  const peer = dmActivePeer;
+  if (!peer || !Number.isInteger(Number(peer.id))) return;
+
+  const peerId = Number(peer.id);
+  const username = peer.username;
+
+  try {
+    if (isBlocked(peerId)) {
+      await api(`/api/blocks/${peerId}`, {
+        method: 'DELETE',
+      });
+
+      await loadBlocks();
+      showToast(`Unblocked ${username}`, 'success');
+      return;
+    }
+
+    const confirmed = await showConfirm(
+      `Block ${username}? They cannot message you, and they are hidden from your people list. Their messages in shared groups stay hidden on this device only.`,
+      {
+        title: `Block ${username}`,
+        confirmText: 'Block',
+        cancelText: 'Cancel',
+        danger: true,
+      }
+    );
+
+    if (!confirmed) return;
+
+    await api('/api/blocks', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ user_id: peerId }),
+    });
+
+    await loadBlocks();
+    showToast(`${username} blocked`, 'success');
+  } catch (e) {
+    showToast(e.message || 'Action failed', 'error');
+  }
+};
+
 // ---------- Send message ----------
 window.sendDm = function () {
   if (dmComposer) dmComposer.send();
@@ -3656,6 +3752,7 @@ registerActions({
   'dm-close-new-picker': () => window.closeNewDmPicker(),
   'dm-back-from-thread': () => window.backFromDmThread(),
   'dm-search': () => openThreadSearch(),
+  'dm-toggle-block': () => window.toggleDmBlock(),
   'dm-open-profile-card': (el) => {
     const id = Number(el.dataset.peerId);
     if (!Number.isFinite(id)) return;

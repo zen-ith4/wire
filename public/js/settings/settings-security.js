@@ -25,6 +25,10 @@ import {
 } from '../core/socket.js';
 
 import {
+  loadBlocks
+} from '../core/blocks.js';
+
+import {
   renderSettings
 } from './settings.js';
 
@@ -962,6 +966,31 @@ export function bindSecuritySettings() {
   createPrivacyController();
 }
 
+// R4.1: Unblock from the blocked-users list in Security. The write
+// itself changes nothing locally that a repaint needs — core/blocks.js's
+// loadBlocks() announces the change, and settings.js's
+// wire:blocks-changed listener refetches and repaints this screen, so
+// this handler deliberately does not re-render on its own.
+async function unblockUserFromSettings(el) {
+  const userId = Number(el.dataset.userId);
+
+  if (!Number.isInteger(userId) || userId <= 0) return;
+
+  try {
+    await api(
+      `/api/blocks/${userId}`,
+      {
+        method: 'DELETE',
+      }
+    );
+
+    await loadBlocks();
+  } catch (e) {
+    showToast(e.message || 'Failed to unblock', 'error');
+  }
+}
+
 registerActions({
   'settings-change-password': () => changePassword(),
+  'settings-unblock-user': (el) => unblockUserFromSettings(el),
 });

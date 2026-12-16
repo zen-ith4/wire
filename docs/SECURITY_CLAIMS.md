@@ -207,6 +207,46 @@ DOM.
 - `tests/groups/group-search.test.mjs` — test `a forwarded copy is indexed by the text it shows, not by its marker`
 - `tests/groups/group-search.test.mjs` — test `the DM search provider indexes stripped text too (via a forwarded DM)`
 
+## Blocking a user (R4.1)
+
+Blocking is one-directional server state (`blocks`, one row per
+blocker/blocked pair) that refuses DM sends and hides the blocked
+person from discovery — it never reveals itself as a block.
+
+A send into a block is answered with the byte-identical `404`
+`'User not found'` the send already gives for an unknown or
+deactivated recipient, in both the text and the attachment path, and
+the check runs before the encryption check and before any row is
+written. The picker (`/api/share/users` via `listUsersExcept`)
+excludes BOTH directions — people the viewer blocked AND people who
+blocked the viewer — so neither side can tell from the list whether
+they were blocked. The socket layer is a second wall: a DM envelope
+for a blocked recipient's room is never emitted (the sender's own
+echo still is).
+
+Group chats deliberately do not consult the table: per-recipient
+filtering would break the shared group-key model, so a blocked
+person's GROUP messages are still stored and delivered, and are
+hidden on the blocker's device only — cached (unblocking restores
+them) but never drawn, never announced, never notified, and never
+indexed by search. The UI says this wherever a block is made.
+
+- `database/tables/blocks.tabels.js` — symbol `blocks`
+- `services/block.service.js` — symbols `isBlocked`, `blockUser`, `unblockUser`, `listBlocks`, `listBlockedBy`
+- `controllers/dm.controller.js` — symbols `sendMessage`, `sendMessageWithAttachment`
+- `services/socket.service.js` — symbol `emitNewDirectMessage`
+- `services/user.service.js` — symbol `listUsersExcept`
+- `public/js/core/blocks.js` — symbols `loadBlocks`, `isBlocked`
+- `public/js/chat/thread.js` — symbols `isHiddenMessage`, `repaint`
+- `tests/blocks.test.mjs` — test `the real DM send controller refuses a blocked recipient with the same generic 404 a missing account gets — and writes no row`
+- `tests/blocks.test.mjs` — test `the directory/picker excludes both directions of a block — neither side can discover who blocked whom`
+- `tests/blocks.test.mjs` — test `the socket delivery guard hands a blocked recipient nothing — not the event, not the push path’s caller`
+- `tests/client-blocks.test.mjs` — test `a live message from a blocked sender is cached but never drawn and never announced`
+- `tests/client-blocks.test.mjs` — test `unblocking repaints the hidden rows back — the cache kept them`
+- `tests/groups/group-block.test.mjs` — test `a DM send into a block is refused with the exact 404 an unknown account gets — and stores nothing`
+- `tests/groups/group-block.test.mjs` — test `the directory/picker hides both directions of a block — and unblocking brings the pair back`
+- `tests/groups/group-block.test.mjs` — test `a block made on this device hides the other’s group messages here — the server still delivers them, and unblocking restores them`
+
 ## Group KDM key continuity (TOFU)
 
 A group member's identity key substituted after first contact is detected: the

@@ -30,6 +30,7 @@ import { initDragDrop } from '../files/dragdrop.js';
 import { initKeyboardShortcuts } from './shortcuts.js';
 
 import { syncMutesFromServer } from '../chat/mute.js';
+import { loadBlocks } from './blocks.js';
 
 import {
   initAccent,
@@ -546,6 +547,12 @@ async function startApplication(
   // change pushes the merged store back (chat/mute.js). The function
   // catches internally and never throws; sync failure is non-fatal.
   syncMutesFromServer();
+
+  // R4.1: pull the block list once per session, so a block made on
+  // another device hides that person here too (picker filtering,
+  // event dropping, group-message hiding). Like the mute sync above,
+  // it catches internally and never throws; a failure is non-fatal.
+  void loadBlocks();
 
 
   try {

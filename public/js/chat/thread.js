@@ -266,6 +266,16 @@ export function createMessageThread(config) {
         // — the group flags its jump-to-latest button from here, the
         // same indicator dm.js adds to #dm-jump-latest.
         onAwayArrival = null,
+        // R4.1: a message this user should not SEE (its sender is
+        // blocked — group threads only; DM blocking is enforced
+        // server-side, so dm.js never uses this hook). Hidden
+        // messages stay in the cache — pagination cursors, the seen
+        // marker and unblock-restores-them all depend on the cache
+        // staying complete — but are never DRAWN, so they appear
+        // neither in the thread nor in in-conversation search, and
+        // group.js gates their notification/sound from here too.
+        // Default: nothing is hidden.
+        isHiddenMessage = () => false,
         getSenderId = (m) => m.sender_id,
         getSenderName = (m) => m.sender_username,
         canDelete,
@@ -516,9 +526,21 @@ export function createMessageThread(config) {
         }
 
         for (const msg of cache.messages) {
+            // R4.1: blocked senders' rows are cached but never drawn.
+            if (isHiddenMessage(msg)) continue;
             const node = buildMessageEl(msg);
             frag.appendChild(node);
             built.push([msg, node]);
+        }
+
+        if (built.length === 0) {
+            // Every cached row is hidden (a block made since the last
+            // paint). Keep the empty state honest, and "load older"
+            // still pages through history when there is more.
+            renderEmptyState();
+            if (cache.hasMore && cache.oldest) el.insertBefore(buildLoadMoreEl(loadOlder), el.firstChild);
+            autoLoader.observeRow(el);
+            return;
         }
 
         el.innerHTML = '';
@@ -630,8 +652,12 @@ export function createMessageThread(config) {
             const built = [];
 
             for (const msg of fresh) {
+                // R4.1: the cache stays complete (hidden rows keep the
+                // cursors and come back on unblock) — only the DOM
+                // skips blocked senders' rows.
                 cache.ids.add(msg.id);
                 cache.byId.set(msg.id, msg);
+                if (isHiddenMessage(msg)) continue;
                 const node = buildMessageEl(msg);
                 frag.appendChild(node);
                 built.push([msg, node]);
@@ -640,7 +666,7 @@ export function createMessageThread(config) {
             cache.messages = [...fresh, ...cache.messages];
 
             if (el && isMounted()) {
-                if (fresh.length > 0) el.querySelector('.empty-state')?.remove();
+                if (built.length > 0) el.querySelector('.empty-state')?.remove();
                 el.insertBefore(frag, el.firstChild);
                 relayout();
                 notifyRendered(built);
@@ -860,6 +886,14 @@ export function createMessageThread(config) {
         cache.ids.add(rawMsg.id);
         cache.byId.set(rawMsg.id, finalMsg);
         cache.messages.push(finalMsg);
+
+        // R4.1: cached (above) but never drawn AND never announced —
+        // a blocked sender's message must not reach the notification
+        // hook (group.js gates sound/notification from here, and
+        // skipping the hook means a blocked sender cannot make this
+        // device ring even if a future consumer forgets its own
+        // gate). Unblocking repaints the thread from the cache.
+        if (isHiddenMessage(finalMsg)) return;
 
         // R2.1: the owning scope gets one callback per successfully
         // decrypted live message -- group.js runs the notification
@@ -1133,6 +1167,18 @@ export function createMessageThread(config) {
             } catch (e) {
                 showToast(e.message, 'error');
             }
+        },
+
+        /**
+         * R4.1: re-draw the thread from cache after the hidden set
+         * changed — a block/unblock made on this device or pulled at
+         * login. paintFromCache is a no-op when this thread is not
+         * the one on screen (its cache is already complete and the
+         * next open repaints it), so callers may fire this for every
+         * cached thread.
+         */
+        repaint() {
+            paintFromCache();
         },
 
         // The registry has ONE slot per scope, but group.js keeps one

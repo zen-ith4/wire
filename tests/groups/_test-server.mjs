@@ -43,6 +43,10 @@ export async function startTestServer() {
     // add-people picker fetches /api/share/users, so a test that drives the
     // picker needs the real route instead of a silent 404.
     app.use('/api/share', require('../../routes/share.routes'));
+    // R4.1: block management — group-block tests drive a real block
+    // list through it (the picker hides blocked users, the settings
+    // list renders, unblocking resumes DMs).
+    app.use('/api/blocks', require('../../routes/blocks.routes'));
 
     app.use((req, res) => res.status(404).json({ error: 'Not found' }));
     app.use(errorHandler);

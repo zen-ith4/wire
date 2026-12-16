@@ -27,6 +27,7 @@
 
 import { api } from '../core/api.js';
 import { getCurrentUser } from '../core/auth.js';
+import { isBlocked } from '../core/blocks.js';
 import {
     escapeHtml,
     emptyState,
@@ -134,6 +135,17 @@ if (typeof window !== 'undefined' && window.addEventListener) {
     // changed a mute -- repaint the list so the row markers follow.
     window.addEventListener('wire:mute-changed', () => {
         if (document.getElementById('group-list')) paintGroupList();
+    });
+
+    // R4.1: a block/unblock made on this device (profile card, DM
+    // header, settings) or pulled at login changes the hidden set.
+    // Cached threads keep their full history, so repainting the ones
+    // on screen is enough — every cached thread gets the call, the
+    // thread.js repaint is a no-op for threads that are not mounted.
+    window.addEventListener('wire:blocks-changed', () => {
+        for (const thread of groupThreads.values()) {
+            thread.repaint();
+        }
     });
 }
 
@@ -502,12 +514,15 @@ function onGroupMessageArrived(msg, groupId) {
 
 // R3.4: the rows the search provider may index — decrypted text only.
 // Undecryptable/placeholder rows carry ciphertext that must never be
-// matched, and the forwarded marker is stripped so the search text is
-// exactly what the bubble shows.
+// matched, the forwarded marker is stripped so the search text is
+// exactly what the bubble shows, and blocked senders' rows never
+// appear here either — a block hides their messages, search results
+// included (the cache itself keeps them, so unblocking restores
+// everything).
 function searchableGroupMessages(groupId) {
     const msgs = groupThreads.get(Number(groupId))?.cache?.messages || [];
     return msgs
-        .filter((m) => !m.__placeholder && !m.undecryptable)
+        .filter((m) => !m.__placeholder && !m.undecryptable && !isBlocked(m.sender_id))
         .map((m) => ({
             id: m.id,
             text: splitForwardedText(m.content ?? '').text,
@@ -537,10 +552,20 @@ function getOrCreateThread(groupId) {
         afterRender: (msg, node) => registerGroupAttachmentRow(msg, node),
         isMounted: () => activeGroupId === groupId,
         onDecorateError: onGroupDecorateError,
+        // R4.1: blocked senders' messages are cached but never drawn —
+        // and never notified or sounded about either (the gate below).
+        // DMs are NOT filtered this way: server-side blocking refuses
+        // those sends outright, so dm.js has no hidden rows to hide.
+        isHiddenMessage: (m) => isBlocked(m.sender_id),
         // R2.1: the thread decrypts once per live message; the hook runs
         // with the decrypted row after the cache update (never for bulk
         // loads or silent reconnect catch-up -- see thread.js).
-        onDecrypted: (msg) => onGroupMessageArrived(msg, groupId),
+        onDecrypted: (msg) => {
+            // R4.1: a blocked sender's group message must not make this
+            // device notify or sound — hiding the row is half of that.
+            if (isBlocked(msg.sender_id)) return;
+            onGroupMessageArrived(msg, groupId);
+        },
         canDelete: canDeleteGroupMessage,
         deleteMessage: (id) => api(`/api/groups/${groupId}/messages/${id}`, { method: 'DELETE' }),
         // A deleted group message must not leave its decrypted attachment

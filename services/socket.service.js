@@ -1,6 +1,7 @@
 let ioInstance = null;
 
 const { sendDmPush, sendGroupPush } = require('./push.service');
+const { isBlocked } = require('./block.service');
 
 function setIo(io) {
   ioInstance = io;
@@ -31,28 +32,42 @@ function disconnectUserSockets(userId) {
 }
 
 function emitNewDirectMessage(message) {
+  // R4.1, defence in depth: the DM send paths already refuse sends
+  // into a block (dm.controller.js answers with the generic 'User not
+  // found' 404), so this guard should never fire on its own — it
+  // covers any future delivery path that reaches a DM row. The
+  // recipient's room gets nothing (and no push) when the recipient
+  // has blocked the sender; the sender's own room still gets the echo
+  // (blocking never hides a message the blocker themselves sent).
+  const blockedRecipient = isBlocked(
+    message.recipient_id,
+    message.sender_id
+  );
+
   emit(
     `user:${message.sender_id}`,
     'new-dm-message',
     message
   );
 
-  emit(
-    `user:${message.recipient_id}`,
-    'new-dm-message',
-    message
-  );
+  if (!blockedRecipient) {
+    emit(
+      `user:${message.recipient_id}`,
+      'new-dm-message',
+      message
+    );
 
-  // Fire-and-forget: an FCM push (for the recipient's backgrounded/
-  // killed Android devices — see services/push.service.js) is
-  // additional delivery alongside the Socket.IO emit above, never a
-  // replacement for it, and must never delay or break it. Whether a
-  // sender should also get a push on their own other devices isn't
-  // needed here — sendDmPush only ever looks up tokens for
-  // message.recipient_id.
-  sendDmPush(message).catch((e) => {
-    console.error('[Push] sendDmPush threw:', e.message);
-  });
+    // Fire-and-forget: an FCM push (for the recipient's backgrounded/
+    // killed Android devices — see services/push.service.js) is
+    // additional delivery alongside the Socket.IO emit above, never a
+    // replacement for it, and must never delay or break it. Whether a
+    // sender should also get a push on their own other devices isn't
+    // needed here — sendDmPush only ever looks up tokens for
+    // message.recipient_id.
+    sendDmPush(message).catch((e) => {
+      console.error('[Push] sendDmPush threw:', e.message);
+    });
+  }
 }
 
 // Read receipts ("seen" ticks) — told only to the original sender

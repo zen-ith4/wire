@@ -63,6 +63,42 @@ function ensureCredentialSchema(db) {
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
     );
 
+    -- Roadmap 11.3: the user's own security-event log (services/
+    -- securityEvents.service.js). Purpose: let a person SEE security-relevant
+    -- actions on their own account (the "last recovery / last password
+    -- change" lines, plus a one-time "someone recovered your account"
+    -- notice at login). Deliberately the smallest possible row:
+    --
+    --   * kind: an allowlisted identifier written only by the server
+    --     (the service rejects anything else). The CHECK constrains the
+    --     SHAPE (lowercase letters, digits and underscore, 1..40 chars)
+    --     only; the allowlist lives in the service, as specified, so adding
+    --     a kind is a code change, not a schema change.
+    --   * created_at: bound from the EFFECTIVE clock (utils/clock.js) by
+    --     the service — no DEFAULT, so a raw-clock timestamp cannot leak in.
+    --   * NO IP, NO user agent, NO free text: a log the account holder can
+    --     read must not become a tracking store, and every value here is
+    --     server-controlled.
+    --
+    -- Writes happen ONLY inside the transaction that performs the action
+    -- itself, so an event exists exactly when its action committed. The
+    -- per-kind cap (last 20, pruned in the same transaction) lives in the
+    -- service. Rows cascade away with the user.
+    CREATE TABLE IF NOT EXISTS user_security_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL,
+      kind TEXT NOT NULL CHECK (
+        length(kind) >= 1
+        AND length(kind) <= 40
+        AND kind NOT GLOB '*[^a-z0-9_]*'
+      ),
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_user_security_events_user
+    ON user_security_events(user_id, id);
+
     -- Audit log of explicit identity key rotations (the public key is write-once
     -- otherwise).
     CREATE TABLE IF NOT EXISTS identity_key_rotations (

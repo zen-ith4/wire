@@ -707,6 +707,27 @@ export async function initializeIdentity(
       }
     })();
   }
+
+  // Roadmap 11.3: after the app mounts, show a one-time notice when a
+  // recovery event (a completed recovery or a recovery attempt that failed
+  // the second factor) is newer than the last one this browser showed.
+  // Fire-and-forget: it must never block or fail login/auto-unlock.
+  void (async () => {
+    try {
+      const {
+        maybeShowSecurityEventsNotice
+      } = await import(
+        '../settings/settings-security.js'
+      );
+
+      await maybeShowSecurityEventsNotice();
+    } catch (error) {
+      console.warn(
+        '[Identity] Security events notice failed:',
+        error?.message || error
+      );
+    }
+  })();
 }
 
 /*

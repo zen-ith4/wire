@@ -627,6 +627,36 @@ roadmap 11.3 and is not built.
 - `tests/recovery-key-server.test.mjs` — test `recovery server: identity rotation deletes the recovery record`
 - `tests/recovery-key-server.test.mjs` — test `recovery server: rotation rollback leaves identity and recovery record untouched`
 
+## Security events (11.3)
+
+Each account has its own small security-event log, readable by that
+account only (`GET /api/me/security-events`). A row carries an allowlisted
+event kind and a server-effective-clock timestamp and nothing else: no IP
+address, user agent, request path or free text is stored, so the log cannot
+become a tracking store. Clients cannot write events. An event is written
+inside the same transaction as the action it describes (recovery-key
+set/replace/remove, password change, identity rotation, recovery
+completion, a recovery second-factor failure after a valid Recovery Key),
+so the event exists exactly when the action committed: a failed action
+leaves no event, and if the event write itself fails the action rolls back.
+A rolled-back recovery-key or identity-rotation transaction therefore
+leaves the log untouched as well. The log is bounded per account: the
+newest 20 rows per kind, pruned in the same transaction as the insert (one
+kind cannot evict another), and reads are capped. Only authenticated
+requests are recorded — a failed, unauthenticated attempt records nothing.
+This is not an administrator audit trail (that is `admin_audit`, with a
+different actor model) and it does not record message or file content.
+Rows are deleted with the account (foreign-key cascade).
+
+- `services/securityEvents.service.js` — symbol `recordSecurityEvent`
+- `tests/security-events-server.test.mjs` — test `security events: the read endpoint requires auth, returns own rows and nothing else`
+- `tests/security-events-server.test.mjs` — test `security events: the service allowlist rejects unknown and malformed kinds`
+- `tests/security-events-server.test.mjs` — test `security events: a rolled-back rotation leaves no identity_rotated event`
+- `tests/security-events-server.test.mjs` — test `security events: if the event write fails the action itself rolls back`
+- `tests/security-events-server.test.mjs` — test `security events: the per-kind cap keeps the newest 20 and cannot evict another kind`
+- `tests/security-events-server.test.mjs` — test `security events: rows cascade away with the user`
+
+
 ## What is not protected
 
 Metadata, a compromised endpoint, a server that serves modified client

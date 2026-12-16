@@ -4,7 +4,7 @@ const router = express.Router();
 const { authenticate, authenticatePasswordChange } = require('../middleware/authenticate');
 const { avatarMediaAuth } = require('../middleware/mediaAuth');
 const { asyncHandler } = require('../middleware/asyncHandler');
-const { pushTokenLimiter, identityRotateRateLimiter, identityHistoryRateLimiter, recoveryKeySettingsRateLimiter } = require('../middleware/rateLimiter');
+const { pushTokenLimiter, identityRotateRateLimiter, identityHistoryRateLimiter, recoveryKeySettingsRateLimiter, securityEventsRateLimiter } = require('../middleware/rateLimiter');
 
 const {
     getIdentityKey,
@@ -13,7 +13,8 @@ const {
     getIdentityKeyHistory,
     getRecoveryKey,
     setRecoveryKey,
-    removeRecoveryKey
+    removeRecoveryKey,
+    getSecurityEvents
 } = require('../controllers/me.controller');
 
 const {
@@ -164,6 +165,15 @@ router.delete(
     authenticate,
     recoveryKeySettingsRateLimiter,
     asyncHandler(removeRecoveryKey)
+);
+
+// Roadmap 11.3: the caller's own security-event log (newest first). Read-only,
+// authenticated, own rows only — see getSecurityEvents in me.controller.js.
+router.get(
+    '/security-events',
+    authenticate,
+    securityEventsRateLimiter,
+    getSecurityEvents
 );
 
 router.post(

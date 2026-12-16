@@ -16,6 +16,7 @@
 
 const crypto = require('crypto');
 const { getDb } = require('../config/database');
+const { recordSecurityEvent } = require('./securityEvents.service');
 
 const RECOVERY_RECORD_VERSION = 1;
 // The identity_wrapper version a recovery record may be bound to (v2 is the
@@ -167,6 +168,13 @@ function upsertRecoveryKey(userId, { record, identityPublicKey, recoveryAuthHash
       return { ok: false, reason: 'public_key_mismatch' };
     }
 
+    // Roadmap 11.3: the security event belongs to the same transaction as
+    // the record it describes, and "set" vs "replaced" is decided from the
+    // row that actually exists right now (inside the transaction).
+    const hadRecord = Boolean(
+      db.prepare('SELECT 1 AS x FROM recovery_keys WHERE user_id = ?').get(userId)
+    );
+
     db.prepare(`
       INSERT INTO recovery_keys (user_id, version, iv, ciphertext, public_key, recovery_auth_hash, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -187,6 +195,13 @@ function upsertRecoveryKey(userId, { record, identityPublicKey, recoveryAuthHash
       createdAt
     );
 
+    recordSecurityEvent(
+      db,
+      userId,
+      hadRecord ? 'recovery_key_replaced' : 'recovery_key_set',
+      createdAt
+    );
+
     return { ok: true, status: { enabled: true, createdAt, version: record.version } };
   });
   return run();
@@ -198,8 +213,19 @@ function deleteRecoveryKeyRow(db, userId) {
     .run(userId).changes;
 }
 
+// Removes the record and, ONLY when a row was actually removed, records the
+// security event in the same transaction. Removing a missing record is
+// idempotent and records nothing (11.2 behaviour: DELETE returns success).
 function deleteRecoveryKey(userId) {
-  return deleteRecoveryKeyRow(getDb(), userId) > 0;
+  const db = getDb();
+  const run = db.transaction(() => {
+    const removed = deleteRecoveryKeyRow(db, userId) > 0;
+    if (removed) {
+      recordSecurityEvent(db, userId, 'recovery_key_removed');
+    }
+    return removed;
+  });
+  return run();
 }
 
 module.exports = {

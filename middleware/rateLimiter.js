@@ -692,7 +692,21 @@ const identityHistoryRateLimiter =
     message: 'Too many requests, please try again later'
   });
 
+// Reading your own security-event log (GET /me/security-events). The
+// client reads it once per login (notice check) and when Settings opens,
+// so a generous per-user budget costs nothing; this exists so a stolen
+// session cannot hammer the DB endpoint. Own namespace, like the other
+// per-feature limiters above.
+const securityEventsRateLimiter =
+  createRateLimiter({
+    windowMs: 10 * 60 * 1000,
+    max: 120,
+    keyFn: req => `security-events:${userOrIpKey(req)}`,
+    message: 'Too many requests, please try again later'
+  });
+
 module.exports = {
+  securityEventsRateLimiter,
   identityRotateRateLimiter,
   identityHistoryRateLimiter,
   kdfParamsRateLimiter,

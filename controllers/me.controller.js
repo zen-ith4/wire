@@ -51,6 +51,7 @@ const {
   strictBase64ToBuffer,
 } = require('../services/recoveryKey.service');
 const totpService = require('../services/totp.service');
+const { recordSecurityEvent, listSecurityEvents } = require('../services/securityEvents.service');
 
 
 // GET /me
@@ -929,6 +930,9 @@ async function rotateIdentityKey(req, res) {
     // does (see the atomicity test in tests/recovery-key-server.test.mjs).
     deleteRecoveryKeyRow(db, req.user.id);
 
+    // Roadmap 11.3: the account holder's own event log, same transaction.
+    recordSecurityEvent(db, req.user.id, 'identity_rotated');
+
     return true;
   });
 
@@ -1342,6 +1346,26 @@ async function removeRecoveryKey(req, res) {
 }
 
 
+// ============================================================
+// Security events (roadmap 11.3)
+//
+// GET /me/security-events -> { events: [{kind, createdAt}] } newest
+// first, the CALLER's own rows only (the query is scoped by req.user.id;
+// there is no parameter that could select another user). Nothing else is
+// returned: the table has no IP/free-text columns to leak.
+//
+// Read-only by design: clients cannot write events. Events are written
+// only inside the transactions that perform the action (password change,
+// identity rotation, recovery-key set/replace/remove, recovery completion
+// and a recovery 2FA failure after a valid key), see
+// services/securityEvents.service.js.
+function getSecurityEvents(req, res) {
+  return res.json({
+    events: listSecurityEvents(req.user.id)
+  });
+}
+
+
 module.exports = {
   getMe,
   updateBio,
@@ -1364,5 +1388,6 @@ module.exports = {
   deregisterPushToken,
   getRecoveryKey,
   setRecoveryKey,
-  removeRecoveryKey
+  removeRecoveryKey,
+  getSecurityEvents
 };

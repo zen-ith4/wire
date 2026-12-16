@@ -42,6 +42,14 @@ import {
   dismissRecoveryOffer,
 } from '../crypto/recovery-service.js';
 
+import {
+  fetchSecurityEvents,
+  formatSecurityEventTime,
+  securityEventLabel,
+  latestEventOfKinds,
+  takeSecurityEventsNotice,
+} from '../core/security-events.js';
+
 
 // ============================================================
 // Password
@@ -1443,6 +1451,143 @@ export async function offerRecoveryKeySetup() {
 }
 
 // ============================================================
+// Recent security events (roadmap 11.3)
+// ============================================================
+
+// "Last recovery / last password change" summary plus the newest events,
+// all inserted with textContent (CSP forbids inline handlers/styles and the
+// XSS rules require textContent for server-influenced text). The log is
+// the account holder's own; nothing here is secret.
+function createSecurityEventsController() {
+  const summaryEl = document.getElementById('security-events-summary');
+  const listEl = document.getElementById('security-events-list');
+  if (!summaryEl && !listEl) return null;
+
+  function makeRow(className, left, right) {
+    const row = document.createElement('div');
+    row.className = className;
+    const leftEl = document.createElement('span');
+    leftEl.textContent = left;
+    const rightEl = document.createElement('span');
+    rightEl.textContent = right;
+    row.append(leftEl, rightEl);
+    return row;
+  }
+
+  async function load() {
+    const token = getToken();
+    if (!token) return;
+
+    try {
+      const events = await fetchSecurityEvents();
+      const lastRecovery = latestEventOfKinds(events, ['recovered']);
+      const lastPassword = latestEventOfKinds(events, ['password_changed']);
+
+      if (summaryEl) {
+        summaryEl.textContent =
+          (lastRecovery
+            ? `Last recovery: ${formatSecurityEventTime(lastRecovery.createdAt)}`
+            : 'Last recovery: never') +
+          ' · ' +
+          (lastPassword
+            ? `Last password change: ${formatSecurityEventTime(lastPassword.createdAt)}`
+            : 'Last password change: not recorded');
+      }
+
+      if (listEl) {
+        listEl.replaceChildren();
+        const shown = events.slice(0, 10);
+        if (shown.length === 0) {
+          const empty = document.createElement('div');
+          empty.className = 'security-events-empty';
+          empty.textContent = 'No security events yet.';
+          listEl.appendChild(empty);
+        } else {
+          for (const event of shown) {
+            listEl.appendChild(
+              makeRow(
+                'security-event-item',
+                securityEventLabel(event.kind),
+                formatSecurityEventTime(event.createdAt)
+              )
+            );
+          }
+        }
+      }
+    } catch {
+      if (summaryEl) summaryEl.textContent = 'Security events unavailable right now.';
+      if (listEl) listEl.replaceChildren();
+    }
+  }
+
+  void load();
+
+  return { load };
+}
+
+// One-time login notice: shown when a `recovered` or `recovery_2fa_failed`
+// event is newer than the last event this browser already showed for the
+// account (the marker lives in localStorage, no secret). Called from
+// core/auth.js after the app mounts; fire-and-forget, never blocks login.
+export async function maybeShowSecurityEventsNotice() {
+  const user = getCurrentUser();
+  const token = getToken();
+  if (!user?.id || !token) return;
+  if (document.getElementById('security-notice')) return;
+
+  let events;
+  try {
+    events = await fetchSecurityEvents();
+  } catch {
+    return;
+  }
+
+  const notice = takeSecurityEventsNotice(user.id, events);
+  if (!notice) return;
+
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text != null) node.textContent = text;
+    return node;
+  }
+
+  const when = formatSecurityEventTime(notice.event.createdAt);
+  const root = el('div', 'security-notice');
+  root.id = 'security-notice';
+  root.appendChild(el('h2', null, 'Security notice'));
+
+  root.appendChild(
+    el(
+      'p',
+      null,
+      notice.event.kind === 'recovered'
+        ? `Your account was recovered with a Recovery Key on ${when}. If that was not you, someone may have your Recovery Key: change your password now and set up a new Recovery Key.`
+        : `A recovery attempt presented your Recovery Key but failed the second factor on ${when}. If that was not you, someone may have your Recovery Key: change your password now and set up a new Recovery Key.`
+    )
+  );
+  root.appendChild(
+    el('p', null, 'If this was you, dismiss this notice.')
+  );
+
+  const actions = el('div', 'confirm-modal-actions');
+  const dismiss = el('button', 'btn btn-sm', 'Dismiss');
+  dismiss.type = 'button';
+  dismiss.id = 'security-notice-dismiss';
+  dismiss.addEventListener('click', () => root.remove());
+  actions.appendChild(dismiss);
+  root.appendChild(actions);
+
+  // Same non-blocking in-flow placement as the Recovery Key offer.
+  const mainColumn = document.querySelector('.main');
+  if (mainColumn) {
+    mainColumn.insertBefore(root, mainColumn.firstChild);
+  } else {
+    document.body.appendChild(root);
+  }
+}
+
+// ============================================================
 // Public binder
 // ============================================================
 
@@ -1452,6 +1597,8 @@ export function bindSecuritySettings() {
   createTotpController();
 
   createRecoveryKeyController();
+
+  createSecurityEventsController();
 
   createPrivacyController();
 }

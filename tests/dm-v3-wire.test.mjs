@@ -175,8 +175,8 @@ const {
     DM_V2_IV_REPLAY,
     checkDmV3Revision,
     recordDmV3Revision,
-    openDmV2Envelope,
-    openDmV2AttachmentEnvelope,
+    openDmEnvelope,
+    openDmAttachmentEnvelope,
 } = wire;
 
 /* ---------------------------------------------------------------- helpers */
@@ -222,8 +222,8 @@ async function v3Envelope(sender, fromId, toId, plaintext, opts = {}) {
         msgIdBytes: opts.msgIdBytes ?? seqMsgId(),
         iv: opts.iv ?? ivBytes(nextRowId),
     };
-    if (opts.attachment) return (await v2.encryptDmAttachmentV3(args)).envelope;
-    return (await v2.encryptDmV3(args)).envelope;
+    if (opts.attachment) return (await v2.encryptDmAttachment(args)).envelope;
+    return (await v2.encryptDm(args)).envelope;
 }
 
 /** A v3 row from `sender` (peer id `fromId`) to ALICE. */
@@ -233,7 +233,7 @@ async function v3RowFrom(sender, fromId, plaintext, opts = {}) {
 
 async function open(payload, peerId, opts = {}) {
     const rowId = opts.rowId ?? nextRowId++;
-    const out = await openDmV2Envelope({
+    const out = await openDmEnvelope({
         payload,
         peerId,
         ownUserId: ALICE,
@@ -244,7 +244,7 @@ async function open(payload, peerId, opts = {}) {
 }
 
 async function openMeta(payload, peerId, opts = {}) {
-    return openDmV2AttachmentEnvelope({
+    return openDmAttachmentEnvelope({
         payload,
         peerId,
         ownUserId: ALICE,
@@ -572,7 +572,7 @@ test('v3 receive: a row forged as our OWN does not open under a key the server s
     // The server seals a row "from Alice" with its own key (Alice's public key,
     // Mallory's private key), then names that key as the peer's.
     const forgedKey = await v2.deriveDmV2Key(ALICE, peer.id, mallory.priv, alice.pub);
-    const { envelope: forged } = await v2.encryptDmV3({
+    const { envelope: forged } = await v2.encryptDm({
         plaintext: 'I never sent this',
         fromUserId: ALICE,
         toUserId: peer.id,
@@ -629,14 +629,14 @@ test('v3 receive: altering the AAD-bound keyMaterial / senderFp / iv fails the o
  * 4. message-crypto receive gate and onEnvelopeInfo
  * ================================================================ */
 
-test('message-crypto: decryptDmTextV2 opens v3 and reports {version:3, msgIdHex, revision} through onEnvelopeInfo', async () => {
+test('message-crypto: decryptDmText opens v3 and reports {version:3, msgIdHex, revision} through onEnvelopeInfo', async () => {
     const peer = await pinnedPeer();
     const msgId = seqMsgId();
     const env = await v3RowFrom(peer.keys, peer.id, 'via message-crypto', { msgIdBytes: msgId, revision: 1, iv: ivBytes(50) });
     const rowId = nextRowId++;
     const seen = [];
 
-    const plaintext = await messageCrypto.decryptDmTextV2(env, peer.id, {
+    const plaintext = await messageCrypto.decryptDmText(env, peer.id, {
         rowId,
         onEnvelopeInfo: (info) => seen.push(info),
     });
@@ -644,12 +644,12 @@ test('message-crypto: decryptDmTextV2 opens v3 and reports {version:3, msgIdHex,
     assert.deepEqual(seen, [{ version: 3, msgIdHex: Buffer.from(msgId).toString('hex'), revision: 1 }]);
 });
 
-test('message-crypto: decryptDmTextV2 refuses v2 before any key work (12.3)', async () => {
+test('message-crypto: decryptDmText refuses v2 before any key work (12.3)', async () => {
     const peer = await pinnedPeer();
     const envelope = await v2TextEnvelope(peer.keys, peer.id, 'plain v2', {});
     const seen = [];
     await assert.rejects(
-        () => messageCrypto.decryptDmTextV2(envelope, peer.id, {
+        () => messageCrypto.decryptDmText(envelope, peer.id, {
             rowId: nextRowId++,
             onEnvelopeInfo: (info) => seen.push(info),
         }),
@@ -666,19 +666,19 @@ test('message-crypto: v1 is still refused before any key work, and onEnvelopeInf
     const msgId = seqMsgId();
     const rowId = nextRowId++;
     const rev1 = await v3RowFrom(peer.keys, peer.id, 'newer', { msgIdBytes: msgId, revision: 1, iv: ivBytes(60) });
-    await messageCrypto.decryptDmTextV2(rev1, peer.id, { rowId });
+    await messageCrypto.decryptDmText(rev1, peer.id, { rowId });
 
     const seen = [];
     const rolled = await v3RowFrom(peer.keys, peer.id, 'older', { msgIdBytes: msgId, revision: 0, iv: ivBytes(61) });
     await assert.rejects(
-        () => messageCrypto.decryptDmTextV2(rolled, peer.id, { rowId: nextRowId++, onEnvelopeInfo: (i) => seen.push(i) }),
+        () => messageCrypto.decryptDmText(rolled, peer.id, { rowId: nextRowId++, onEnvelopeInfo: (i) => seen.push(i) }),
         isStale,
     );
     assert.deepEqual(seen, [], 'onEnvelopeInfo must not fire when the open fails');
 
     const v1 = { encryption: { version: 1, algorithm: 'AES-GCM', iv: b64(ivBytes(62)), ciphertext: b64(new Uint8Array(20)) }, senderId: peer.id, recipientId: ALICE };
     await assert.rejects(
-        () => messageCrypto.decryptDmTextV2(v1, peer.id, { rowId: nextRowId++ }),
+        () => messageCrypto.decryptDmText(v1, peer.id, { rowId: nextRowId++ }),
         (e) => e instanceof messageCrypto.UnsupportedDmEnvelopeError && e.code === 'DM_ENVELOPE_UNSUPPORTED',
     );
 });
@@ -710,7 +710,7 @@ test('v3 attachment: caption and meta with the same msgId render; a swapped meta
     // then open the metadata expecting that msgId.
     const caption = await v3RowFrom(peer.keys, peer.id, 'caption A', { msgIdBytes: msgIdA, revision: 0, iv: ivBytes(70) });
     let info = null;
-    assert.equal(await messageCrypto.decryptDmTextV2(caption, peer.id, { rowId, onEnvelopeInfo: (i) => { info = i; } }), 'caption A');
+    assert.equal(await messageCrypto.decryptDmText(caption, peer.id, { rowId, onEnvelopeInfo: (i) => { info = i; } }), 'caption A');
     assert.equal(info.version, 3);
 
     const metaA = await v3Envelope(peer.keys, peer.id, ALICE, metaPlain('photo.png'), { msgIdBytes: msgIdA, revision: 0, iv: ivBytes(71), attachment: true });
@@ -727,7 +727,7 @@ test('v3 attachment: caption and meta with the same msgId render; a swapped meta
     const msgIdA2 = seqMsgId();
     const caption2 = await v3RowFrom(peer.keys, peer.id, 'caption A2', { msgIdBytes: msgIdA2, revision: 0, iv: ivBytes(72) });
     let info2 = null;
-    assert.equal(await messageCrypto.decryptDmTextV2(caption2, peer.id, { rowId: row2, onEnvelopeInfo: (i) => { info2 = i; } }), 'caption A2');
+    assert.equal(await messageCrypto.decryptDmText(caption2, peer.id, { rowId: row2, onEnvelopeInfo: (i) => { info2 = i; } }), 'caption A2');
     const metaB = await v3Envelope(peer.keys, peer.id, ALICE, metaPlain('other.bin', 'application/octet-stream'), { msgIdBytes: msgIdB, revision: 0, iv: ivBytes(73), attachment: true });
     const swapped = await e2ee.applyAttachmentMeta(
         { id: row2, reply_to_id: 0, attachment_meta: JSON.stringify(metaB), attachment_size: 123 },
@@ -847,13 +847,13 @@ async function v2TextEnvelope(sender, fromId, plaintext, opts = {}) {
 
 async function openAsSenderRecipient(envelope, peer, replyToId = 0) {
     const key = await v2.deriveDmV2Key(ALICE, peer.id, peer.keys.priv, alice.pub);
-    return v2.decryptDmV3({ envelope, senderKeyFp: await fpBytes(alice), key, replyToId });
+    return v2.decryptDm({ envelope, senderKeyFp: await fpBytes(alice), key, replyToId });
 }
 
 test('12.2 sender: text mints a FRESH v3 msgId at revision 0, and an edit reuses it at revision+1 with a fresh iv', async () => {
     const peer = await pinnedPeer();
 
-    const first = await messageCrypto.encryptDmTextV3('hello peer', ALICE, peer.id);
+    const first = await messageCrypto.encryptDmText('hello peer', ALICE, peer.id);
     assert.equal(first.version, 3);
     assert.match(first.msgIdHex, /^[0-9a-f]{32}$/);
     assert.equal(first.revision, 0);
@@ -864,11 +864,11 @@ test('12.2 sender: text mints a FRESH v3 msgId at revision 0, and an edit reuses
     assert.equal(Buffer.from(opened.msgIdBytes).toString('hex'), first.msgIdHex);
     assert.equal(opened.revision, 0);
 
-    const second = await messageCrypto.encryptDmTextV3('another message', ALICE, peer.id);
+    const second = await messageCrypto.encryptDmText('another message', ALICE, peer.id);
     assert.notEqual(second.msgIdHex, first.msgIdHex, 'every NEW message gets a fresh msgId');
     assert.equal(second.revision, 0);
 
-    const edit = await messageCrypto.encryptDmTextV3('hello peer edited', ALICE, peer.id, 0, {
+    const edit = await messageCrypto.encryptDmText('hello peer edited', ALICE, peer.id, 0, {
         msgIdHex: first.msgIdHex,
         revision: first.revision + 1,
     });
@@ -884,7 +884,7 @@ test('12.2 sender: text mints a FRESH v3 msgId at revision 0, and an edit reuses
 
 test('12.2 sender: a reply binds replyToId in the v3 AAD', async () => {
     const peer = await pinnedPeer();
-    const reply = await messageCrypto.encryptDmTextV3('a reply', ALICE, peer.id, 4242);
+    const reply = await messageCrypto.encryptDmText('a reply', ALICE, peer.id, 4242);
     assert.equal(reply.revision, 0);
     const opened = await openAsSenderRecipient(JSON.parse(reply.content), peer, 4242);
     assert.equal(opened.plaintext, 'a reply');
@@ -893,9 +893,9 @@ test('12.2 sender: a reply binds replyToId in the v3 AAD', async () => {
 
 test('12.2 sender: only the caption encoder allows empty plaintext; text and meta do not', async () => {
     const peer = await pinnedPeer();
-    await assert.rejects(() => messageCrypto.encryptDmTextV3('', ALICE, peer.id), /empty/i);
-    await assert.rejects(() => messageCrypto.encryptDmAttachmentMetaV3('', ALICE, peer.id), /empty/i);
-    const emptyCaption = await messageCrypto.encryptDmCaptionV3('', ALICE, peer.id);
+    await assert.rejects(() => messageCrypto.encryptDmText('', ALICE, peer.id), /empty/i);
+    await assert.rejects(() => messageCrypto.encryptDmAttachmentMeta('', ALICE, peer.id), /empty/i);
+    const emptyCaption = await messageCrypto.encryptDmCaption('', ALICE, peer.id);
     assert.equal(emptyCaption.version, 3);
     assert.equal(emptyCaption.revision, 0);
     const opened = await openAsSenderRecipient(JSON.parse(emptyCaption.content), peer, 0);
@@ -912,7 +912,7 @@ test('12.3 receiver: v2 meta is refused with its v2 caption and caption-less ("A
     // The v2 caption itself no longer opens.
     const caption = await v2TextEnvelope(peer.keys, peer.id, 'legacy caption', { iv: ivBytes(120), msgId: seqV2MsgId() });
     await assert.rejects(
-        () => messageCrypto.decryptDmTextV2(caption, peer.id, { rowId: nextRowId++ }),
+        () => messageCrypto.decryptDmText(caption, peer.id, { rowId: nextRowId++ }),
         (e) => e instanceof messageCrypto.UnsupportedDmEnvelopeError && e.code === 'DM_ENVELOPE_UNSUPPORTED',
     );
 
@@ -945,7 +945,7 @@ test('12.3 receiver: v3 meta + v2 caption, v2 meta + v3 caption and v3 meta with
     const v2caption = await v2TextEnvelope(peer.keys, peer.id, 'v2 caption', { iv: ivBytes(131), msgId: seqV2MsgId() });
     // 12.3: a v2 caption no longer opens at all, so no binding can be formed.
     await assert.rejects(
-        () => messageCrypto.decryptDmTextV2(v2caption, peer.id, { rowId: nextRowId++ }),
+        () => messageCrypto.decryptDmText(v2caption, peer.id, { rowId: nextRowId++ }),
         (e) => e instanceof messageCrypto.UnsupportedDmEnvelopeError && e.code === 'DM_ENVELOPE_UNSUPPORTED',
     );
 
@@ -965,7 +965,7 @@ test('12.3 receiver: v3 meta + v2 caption, v2 meta + v3 caption and v3 meta with
     // v2 meta + v3 caption: open the v3 caption first, then bind it to a v2 meta.
     const v3caption = await v3RowFrom(peer.keys, peer.id, 'v3 caption', { msgIdBytes: seqMsgId(), revision: 0, iv: ivBytes(132) });
     let v3info = null;
-    assert.equal(await messageCrypto.decryptDmTextV2(v3caption, peer.id, { rowId: nextRowId++, onEnvelopeInfo: (i) => { v3info = i; } }), 'v3 caption');
+    assert.equal(await messageCrypto.decryptDmText(v3caption, peer.id, { rowId: nextRowId++, onEnvelopeInfo: (i) => { v3info = i; } }), 'v3 caption');
     assert.equal(v3info.version, 3);
     const v2meta = await v2AttachmentMetaEnvelope(peer.keys, peer.id, metaPlain('v2.png'), { iv: ivBytes(133), msgId: seqV2MsgId() });
     const mixedB = await e2ee.applyAttachmentMeta(

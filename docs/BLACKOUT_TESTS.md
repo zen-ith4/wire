@@ -46,7 +46,7 @@ deliberately not part of `npm test`.
 - `tests/remote-two-origin-groups-drive.test.mjs`, only the
   `group: created through the UI` test — creates a group through the real
   New-group dialog and delivers text live.
-- `tests/dm-v2-wire-browser.test.mjs` — the v2 DM happy path on the
+- `tests/dm-v2-wire-browser.test.mjs` — the DM happy path (v3 sender) on the
   acceptance harness, so both `launchBrowser()` paths are measured.
 - `tests/_blackout-electron-connect.mjs` — the Electron connect screen. It is
   blackout-only (its name does not end in `.test.mjs`, so `npm test` does not

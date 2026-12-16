@@ -1,23 +1,21 @@
 // public/js/crypto/messages/dm-v2.js
 //
-// DM envelopes v2 and v3: directional keys and authenticated envelopes.
+// DM envelope v3 crypto: directional keys and authenticated envelopes.
 //
-// v2 (below, unchanged since STEP 1B/2A wiring): header msgId unauthenticated
-// by design, replay accounting on the AAD-bound IV. Attachment meta has its
-// own AAD label ('dm-att-v2') since STEP 2A.2 and IS wired (see the attachment
-// section below).
+// Roadmap 12.3 removed the v2 envelope built here in STEP 1B/2A (header
+// msgId unauthenticated by design; own AAD label since STEP 2A.2). This
+// file now contains only the v3 envelope (spec: docs/DM_ENVELOPE_V3.md) —
+// msgId inside the ciphertext, a keyMaterial slot bound into the AAD, and
+// a revision the receiver checks against a device-local store
+// (dm-v2-wire.js) — plus the directional key derivation v3 reuses
+// unchanged from the v2 era (`deriveDmV2Key`, labels unchanged by design).
+// The file name is historical and intentionally not renamed.
 //
-// v3 (roadmap 12.1, further below): spec in docs/DM_ENVELOPE_V3.md. The
-// sender still produces v2 in 12.1; v3 encoders have no production caller
-// yet. v3 moves msgId inside the ciphertext, binds a keyMaterial slot into
-// the AAD, and adds a revision the receiver checks against a device-local
-// store (dm-v2-wire.js) so edit rollback and caption/meta swaps are caught.
-//
-// Why v2 exists at all: v1 used ONE symmetric key per pair, so a server that
-// rewrites senderId/recipientId to reflect an alice->bob message as
-// bob->alice produced a message both sides accept. Two directional keys plus
-// an AAD that commits to every header field makes that a cryptographic
-// impossibility rather than a server mislabelling.
+// Why directional keys at all: v1 used ONE symmetric key per pair, so a
+// server that rewrites senderId/recipientId to reflect an alice->bob
+// message as bob->alice produced a message both sides accept. Two
+// directional keys plus an AAD that commits to every header field makes
+// that a cryptographic impossibility rather than a server mislabelling.
 
 import {
     deriveSessionKeyFromPeer
@@ -30,9 +28,8 @@ import {
 /* =========================================================
  * Constants
  *
- * The four HKDF infos named in section 3.1. The two v1/group ones are exported
- * so a test can assert all four are distinct and that none is a prefix of
- * another; this module never derives anything with them.
+ * The directional HKDF infos. The labels are frozen: v3 derives the exact
+ * same directional keys as v2 did (roadmap 12.3 changed no key schedule).
  * ========================================================= */
 
 export const DM_V2_ALGORITHM = 'AES-GCM';
@@ -233,11 +230,12 @@ export async function senderKeyFingerprint(rawPublicKey) {
 /* =========================================================
  * Envelope v3 (roadmap 12.1) — spec: docs/DM_ENVELOPE_V3.md
  *
- * Same directional key derivation as v2. Differences: header msgId removed
- * (msgId moves inside the ciphertext, 16 random bytes), an authenticated
- * keyMaterial slot in header+AAD, and a payload prefix carrying msgId and a
- * revision the receiver checks (dm-v2-wire.js revision store). Senders do
- * NOT call these encoders in 12.1; a static test pins that.
+ * Same directional key derivation as the retired v2. Differences: header
+ * msgId removed (msgId moves inside the ciphertext, 16 random bytes), an
+ * authenticated keyMaterial slot in header+AAD, and a payload prefix
+ * carrying msgId and a revision the receiver checks (dm-v2-wire.js
+ * revision store). These encoders are the only production DM sender path
+ * since the 12.2 switch; 12.3 deleted the v2 encoders that were here.
  * ========================================================= */
 
 export const DM_V3_VERSION = 3;
@@ -545,12 +543,12 @@ async function encryptDmV3Common(label, { plaintext, fromUserId, toUserId, sende
 }
 
 /** Encrypt one DM text message as a v3 envelope (roadmap 12.2 sender path). */
-export async function encryptDmV3(args = {}) {
+export async function encryptDm(args = {}) {
     return encryptDmV3Common(DM_V3_AAD_LABEL_TEXT, args);
 }
 
 /** Encrypt one attachment-meta JSON string as a v3 envelope (roadmap 12.2 sender path). */
-export async function encryptDmAttachmentV3(args = {}) {
+export async function encryptDmAttachment(args = {}) {
     return encryptDmV3Common(DM_V3_AAD_LABEL_META, args);
 }
 
@@ -595,12 +593,12 @@ async function decryptDmV3Common(label, { envelope, senderKeyFp, key, replyToId 
 }
 
 /** Decrypt a v3 text envelope. Returns the payload msgId/revision alongside plaintext. */
-export async function decryptDmV3(args = {}) {
+export async function decryptDm(args = {}) {
     return decryptDmV3Common(DM_V3_AAD_LABEL_TEXT, args);
 }
 
 /** Decrypt a v3 attachment-meta envelope. */
-export async function decryptDmAttachmentV3(args = {}) {
+export async function decryptDmAttachment(args = {}) {
     return decryptDmV3Common(DM_V3_AAD_LABEL_META, args);
 }
 

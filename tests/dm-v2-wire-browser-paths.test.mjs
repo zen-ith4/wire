@@ -6,8 +6,10 @@
 // key rotation - had no coverage at all, and
 // those are precisely the seams that broke twice already:
 //
-//   BUG 1 (1D) buildDmV2Content() did not return `content` -> every v2 send posted
-//   BUG 2 (1E) openDmV2Envelope() handed decryptDmV2() the FLAT normalised
+//   BUG 1 (1D) the v2 content builder did not return `content` -> every send
+//          posted an empty body (historical; the v3 seam equivalent is
+//          pinned in tests/dm-v2-seam.test.mjs).
+//   BUG 2 (1E) the v2 opener handed decryptDmV2() the FLAT normalised
 //          envelope -> every v2 decrypt threw "Missing encryption payload"
 //
 // Both shipped because the tests called helpers directly or asserted on the
@@ -208,7 +210,7 @@ const envelopeOf = (row) => JSON.parse(row.content);
 const rowEnvelopeInfo = (page, peerId, row) => page.evaluate(async ({ peerId, row }) => {
     const mc = await import('/js/crypto/messages/message-crypto.js');
     let info = null;
-    const plaintext = await mc.decryptDmTextV2(JSON.parse(row.content), peerId, {
+    const plaintext = await mc.decryptDmText(JSON.parse(row.content), peerId, {
         replyToId: row.reply_to_id || 0,
         rowId: row.id,
         onEnvelopeInfo: (v) => { info = v; },

@@ -12,10 +12,10 @@
 // `Wire-E2EE-DM-v2-a2b`/`-b2a`) exactly as-is.
 
 import {
-    buildDmV3Content,
-    buildDmV3AttachmentMetaContent,
-    openDmV2Envelope,
-    openDmV2AttachmentEnvelope,
+    buildDmContent,
+    buildDmAttachmentMetaContent,
+    openDmEnvelope,
+    openDmAttachmentEnvelope,
     assertDmPeerKeyUsable,
     envelopeVersion
 } from './dm-v2-wire.js';
@@ -120,7 +120,7 @@ async function encryptDmV3TextCommon(plaintext, senderId, recipientId, replyToId
     requireDmUserIds(senderId, recipientId);
 
     const v3Options = v3SenderOptions(options);
-    const result = await buildDmV3Content({
+    const result = await buildDmContent({
         plaintext,
         senderId: Number(senderId),
         recipientId: Number(recipientId),
@@ -144,7 +144,7 @@ async function encryptDmV3TextCommon(plaintext, senderId, recipientId, replyToId
  *
  * `options.msgIdHex` + `options.revision` continue an existing message
  * chain (an edit); omitting them mints one fresh 16-byte msgId at revision 0.
- * Empty plaintext is refused here; only encryptDmCaptionV3 allows it.
+ * Empty plaintext is refused here; only encryptDmCaption allows it.
  *
  * @param {string} plaintext
  * @param {number} senderId
@@ -153,7 +153,7 @@ async function encryptDmV3TextCommon(plaintext, senderId, recipientId, replyToId
  * @param {{msgIdHex?: string, revision?: number}} [options]
  * @returns {Promise<{version: number, content: string, msgIdHex: string, msgIdBytes: Uint8Array, revision: number}>}
  */
-export async function encryptDmTextV3(plaintext, senderId, recipientId, replyToId = 0, options = {}) {
+export async function encryptDmText(plaintext, senderId, recipientId, replyToId = 0, options = {}) {
     return encryptDmV3TextCommon(plaintext, senderId, recipientId, replyToId, options, false);
 }
 
@@ -164,7 +164,7 @@ export async function encryptDmTextV3(plaintext, senderId, recipientId, replyToI
  *
  * @returns {Promise<{version: number, content: string, msgIdHex: string, msgIdBytes: Uint8Array, revision: number}>}
  */
-export async function encryptDmCaptionV3(caption, senderId, recipientId, replyToId = 0, options = {}) {
+export async function encryptDmCaption(caption, senderId, recipientId, replyToId = 0, options = {}) {
     return encryptDmV3TextCommon(caption, senderId, recipientId, replyToId, options, true);
 }
 
@@ -173,7 +173,7 @@ export async function encryptDmCaptionV3(caption, senderId, recipientId, replyTo
  *
  * @returns {Promise<{version: number, content: string, msgIdHex: string, msgIdBytes: Uint8Array, revision: number}>}
  */
-export async function encryptDmAttachmentMetaV3(metaPlain, senderId, recipientId, replyToId = 0, options = {}) {
+export async function encryptDmAttachmentMeta(metaPlain, senderId, recipientId, replyToId = 0, options = {}) {
     if (typeof metaPlain !== 'string' || !metaPlain.length) {
         throw new Error(
             'Attachment metadata cannot be empty'
@@ -183,7 +183,7 @@ export async function encryptDmAttachmentMetaV3(metaPlain, senderId, recipientId
     requireDmUserIds(senderId, recipientId);
 
     const v3Options = v3SenderOptions(options);
-    const result = await buildDmV3AttachmentMetaContent({
+    const result = await buildDmAttachmentMetaContent({
         plaintext: metaPlain,
         senderId: Number(senderId),
         recipientId: Number(recipientId),
@@ -239,14 +239,14 @@ function hexToBytesLower(hex) {
  * @param {{replyToId?: number, rowId?: number, onEnvelopeInfo?: Function}} [ctx]
  * @returns {Promise<string>}
  */
-export async function decryptDmTextV2(payload, peerId, ctx = {}) {
+export async function decryptDmText(payload, peerId, ctx = {}) {
     const version = payload && payload.encryption ? Number(payload.encryption.version) : null;
 
     if (version !== 3) {
         throw new UnsupportedDmEnvelopeError(version);
     }
 
-    const opened = await openDmV2Envelope({
+    const opened = await openDmEnvelope({
         payload,
         peerId: Number(peerId),
         ownUserId: Number(getCurrentUser()?.id),
@@ -300,7 +300,7 @@ function dmV3BindingMismatch(message) {
  * caption) is refused BEFORE any key derivation, exactly like text.
  *
  * The caller MUST supply the stored row's `reply_to_id` and id, exactly like
- * decryptDmTextV2: the AAD binds replyToId and the replay check needs the row id.
+ * decryptDmText: the AAD binds replyToId and the replay check needs the row id.
  *
  * Binding rule (docs/DM_ENVELOPE_V3.md): v3 meta requires the row's caption
  * to be a v3 envelope, and the meta's payload msgId must equal the
@@ -313,7 +313,7 @@ function dmV3BindingMismatch(message) {
  * @param {{replyToId?: number, rowId?: number, captionVersion?: 3|null, expectedMsgIdHex?: string|null}} [ctx]
  * @returns {Promise<string>}
  */
-export async function decryptDmAttachmentMetaV2(payload, peerId, ctx = {}) {
+export async function decryptDmAttachmentMeta(payload, peerId, ctx = {}) {
     const metaVersion = envelopeVersion(payload);
 
     if (metaVersion !== 3) {
@@ -331,7 +331,7 @@ export async function decryptDmAttachmentMetaV2(payload, peerId, ctx = {}) {
     if (!expectedBytes || expectedBytes.length !== 16) {
         throw dmV3BindingMismatch('v3 attachment metadata is missing its caption message ID.');
     }
-    const { plaintext } = await openDmV2AttachmentEnvelope({
+    const { plaintext } = await openDmAttachmentEnvelope({
         payload,
         peerId: Number(peerId),
         ownUserId: Number(getCurrentUser()?.id),

@@ -151,7 +151,7 @@ const encryptUnderPlantedKey = (page, fromId, toId, plaintext) => page.evaluate(
     const recipient = await crypto.subtle.importKey(
         'raw', base64ToBytes(getCurrentIdentity().publicKey), { name: 'X25519' }, true, []
     );
-    const { envelope } = await v2.encryptDmV3({
+    const { envelope } = await v2.encryptDm({
         plaintext: text,
         fromUserId: from,
         toUserId: to,

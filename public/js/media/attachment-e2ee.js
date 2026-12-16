@@ -18,10 +18,10 @@ import { getToken, logout } from '../core/auth.js';
 import { api } from '../core/api.js';
 import { resolveServerUrl } from '../core/server.js';
 import {
-  encryptDmCaptionV3,
+  encryptDmCaption,
   resolveDmAttachmentVersion,
-  encryptDmAttachmentMetaV3,
-  decryptDmAttachmentMetaV2,
+  encryptDmAttachmentMeta,
+  decryptDmAttachmentMeta,
 } from '../crypto/messages/message-crypto.js';
 import { computeImageDimensions } from '../crypto/messages/attachment-crypto.js';
 import {
@@ -123,7 +123,7 @@ export async function decryptAttachmentMetaEnvelope(envelopeString, peerId, ctx 
     if (!payload || !payload.encryption || Number(payload.encryption.version) !== 3) {
       return null;
     }
-    const plaintext = await decryptDmAttachmentMetaV2(payload, peerId, ctx);
+    const plaintext = await decryptDmAttachmentMeta(payload, peerId, ctx);
     if (typeof plaintext !== 'string') return null;
     return parseAttachmentMeta(plaintext);
   } catch {
@@ -402,7 +402,7 @@ export async function prepareDmAttachmentUpload({ file, caption, isVoice, sender
   if (version !== 3) {
     throw new Error('attachment meta version must be 3');
   }
-  const metaEnvelope = await encryptDmAttachmentMetaV3(metaPlain, senderId, recipientId, replyToId, {
+  const metaEnvelope = await encryptDmAttachmentMeta(metaPlain, senderId, recipientId, replyToId, {
     revision: 0,
   });
   if (metaEnvelope.version !== 3) {
@@ -413,7 +413,7 @@ export async function prepareDmAttachmentUpload({ file, caption, isVoice, sender
   // text: an empty-plaintext v3 envelope carries the SAME msgId and revision 0
   // so the receiver can bind meta and caption. A caption without text is
   // never omitted from the wire.
-  const captionEnvelope = await encryptDmCaptionV3(caption || '', senderId, recipientId, replyToId, {
+  const captionEnvelope = await encryptDmCaption(caption || '', senderId, recipientId, replyToId, {
     msgIdHex: metaEnvelope.msgIdHex,
     revision: 0,
   });

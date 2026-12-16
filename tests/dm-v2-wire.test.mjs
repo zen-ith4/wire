@@ -81,7 +81,7 @@ const {
     DM_V2_IV_NEW,
     DM_V2_IV_SAME_ROW,
     DM_V2_IV_REPLAY,
-    openDmV2Envelope,
+    openDmEnvelope,
     envelopeVersion
 } = await import('../public/js/crypto/messages/dm-v2-wire.js');
 
@@ -89,8 +89,8 @@ const { setCurrentUser } = await import('../public/js/core/auth.js');
 const { api } = await import('../public/js/core/api.js');
 
 // dm-v2.js is pure WebCrypto; import for the envelope validation tests.
-const { encryptDmV3, decryptDmV3, validateDmV3Envelope } = await import('../public/js/crypto/messages/dm-v2.js');
-const { decryptDmTextV2, UnsupportedDmEnvelopeError } = await import('../public/js/crypto/messages/message-crypto.js');
+const { encryptDm, decryptDm, validateDmV3Envelope } = await import('../public/js/crypto/messages/dm-v2.js');
+const { decryptDmText, UnsupportedDmEnvelopeError } = await import('../public/js/crypto/messages/message-crypto.js');
 
 // ---------------------------------------------------------------- dmScopeKey
 test('dmScopeKey: format is endpoint|ownUserId|peerId', () => {
@@ -148,12 +148,12 @@ test('validateDmV3Envelope: v1, v2, header-msgId v3 and missing encryption all t
 });
 
 // ---------------------------------------------------------------- non-v2 text envelopes are refused before any key work
-test('decryptDmTextV2 on a v1 payload throws UnsupportedDmEnvelopeError', async () => {
+test('decryptDmText on a v1 payload throws UnsupportedDmEnvelopeError', async () => {
     const iv = Buffer.alloc(12).toString('base64');
     const ct = Buffer.from('aa', 'hex').toString('base64');
     const p = { encryption: { version: 1, algorithm: 'AES-GCM', iv, ciphertext: ct }, senderId: 12, recipientId: 34 };
     await assert.rejects(
-        () => decryptDmTextV2(p, 34, { rowId: 100 }),
+        () => decryptDmText(p, 34, { rowId: 100 }),
         (e) => e instanceof UnsupportedDmEnvelopeError && e.code === 'DM_ENVELOPE_UNSUPPORTED'
     );
 });
@@ -271,7 +271,7 @@ test('2A.1 (was 2A.0, flipped): a row COPIED to a new id is dropped (v3: msgId i
     const keyBytes = crypto.getRandomValues(new Uint8Array(32));
     const key = await crypto.subtle.importKey('raw', keyBytes, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
     const fp = crypto.getRandomValues(new Uint8Array(32));
-    const { envelope } = await encryptDmV3({
+    const { envelope } = await encryptDm({
         plaintext: 'hello',
         fromUserId: 12,
         toUserId: 34,
@@ -283,7 +283,7 @@ test('2A.1 (was 2A.0, flipped): a row COPIED to a new id is dropped (v3: msgId i
     });
     const copied = JSON.parse(JSON.stringify(envelope));
     assert.equal(
-        (await decryptDmV3({ envelope: copied, senderKeyFp: fp, key, replyToId: 0 })).plaintext,
+        (await decryptDm({ envelope: copied, senderKeyFp: fp, key, replyToId: 0 })).plaintext,
         'hello',
         'the copied envelope itself is perfectly valid - only the store drops it'
     );
@@ -312,7 +312,7 @@ test('2A.1: the iv IS bound - a server that swaps it fails the AEAD, so it is th
     const keyBytes = crypto.getRandomValues(new Uint8Array(32));
     const key = await crypto.subtle.importKey('raw', keyBytes, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
     const fp = crypto.getRandomValues(new Uint8Array(32));
-    const { envelope } = await encryptDmV3({
+    const { envelope } = await encryptDm({
         plaintext: 'hello',
         fromUserId: 12,
         toUserId: 34,
@@ -324,14 +324,14 @@ test('2A.1: the iv IS bound - a server that swaps it fails the AEAD, so it is th
     });
 
     // Positive control: the untouched envelope opens.
-    assert.equal((await decryptDmV3({ envelope, senderKeyFp: fp, key, replyToId: 0 })).plaintext, 'hello');
+    assert.equal((await decryptDm({ envelope, senderKeyFp: fp, key, replyToId: 0 })).plaintext, 'hello');
 
     // Swap the iv for another 12-byte one: the AAD and the GCM nonce change,
     // so this is an authentication failure, not a replay verdict.
     const swapped = JSON.parse(JSON.stringify(envelope));
     swapped.encryption.iv = Buffer.from(crypto.getRandomValues(new Uint8Array(12))).toString('base64');
     await assert.rejects(
-        () => decryptDmV3({ envelope: swapped, senderKeyFp: fp, key, replyToId: 0 }),
+        () => decryptDm({ envelope: swapped, senderKeyFp: fp, key, replyToId: 0 }),
         (e) => !/replay/i.test(String(e && e.message)),
         'a swapped iv must fail as an AEAD error, not be excused as a replay'
     );
@@ -357,7 +357,7 @@ test('2A.1: the store key is versioned; the old msgId-keyed store is never read'
     assert.equal(ls.has('wire.dm.v2.replay.v2'), true, 'the new store is written under the versioned key');
 });
 
-test('2A.1 seam (no mocks): openDmV2Envelope drops a copied v3 row before any key derivation', async () => {
+test('2A.1 seam (no mocks): openDmEnvelope drops a copied v3 row before any key derivation', async () => {
     ls.clear();
     setCurrentUser({ id: 9, groups_enabled: true });
     globalThis.window.location.origin = 'http://127.0.0.1:5000';
@@ -378,7 +378,7 @@ test('2A.1 seam (no mocks): openDmV2Envelope drops a copied v3 row before any ke
     // Positive control: the first sighting passes the replay check and reaches
     // the key stage, which fails only because node has no unlocked identity.
     await assert.rejects(
-        () => openDmV2Envelope({ payload, peerId: 34, ownUserId: 9, rowId: 100 }),
+        () => openDmEnvelope({ payload, peerId: 34, ownUserId: 9, rowId: 100 }),
         (e) => /Identity is not unlocked/.test(String(e && e.message)),
         'a fresh iv must reach key selection'
     );
@@ -387,7 +387,7 @@ test('2A.1 seam (no mocks): openDmV2Envelope drops a copied v3 row before any ke
     // unchanged. Same iv on a different row: dropped, and dropped BEFORE the
     // key stage (the error is the replay error, not the identity error).
     await assert.rejects(
-        () => openDmV2Envelope({ payload, peerId: 34, ownUserId: 9, rowId: 101 }),
+        () => openDmEnvelope({ payload, peerId: 34, ownUserId: 9, rowId: 101 }),
         (e) => e && e.code === 'DM_V2_REPLAY',
         'the copied row must be dropped as a replay'
     );
@@ -395,7 +395,7 @@ test('2A.1 seam (no mocks): openDmV2Envelope drops a copied v3 row before any ke
     // The same row again is NOT a replay (a reload or a scroll back): it must
     // get past the replay check to the identity stage again.
     await assert.rejects(
-        () => openDmV2Envelope({ payload, peerId: 34, ownUserId: 9, rowId: 100 }),
+        () => openDmEnvelope({ payload, peerId: 34, ownUserId: 9, rowId: 100 }),
         (e) => /Identity is not unlocked/.test(String(e && e.message)),
         're-reading the same row must not be treated as a replay'
     );
@@ -409,7 +409,7 @@ test('2A.1 seam (no mocks): openDmV2Envelope drops a copied v3 row before any ke
     const ct = tamperedCopy.encryption.ciphertext;
     tamperedCopy.encryption.ciphertext = (ct[0] === 'A' ? 'B' : 'A') + ct.slice(1);
     await assert.rejects(
-        () => openDmV2Envelope({ payload: tamperedCopy, peerId: 34, ownUserId: 9, rowId: 102 }),
+        () => openDmEnvelope({ payload: tamperedCopy, peerId: 34, ownUserId: 9, rowId: 102 }),
         (e) => e && e.code === 'DM_V2_REPLAY',
         'a copied row (even tampered) must still be dropped as a replay'
     );

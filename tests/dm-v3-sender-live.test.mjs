@@ -103,7 +103,7 @@ const recentRows = (page, peerId) => page.evaluate(async (id) => {
 const rowEnvelopeInfo = (page, peerId, row) => page.evaluate(async ({ peerId, row }) => {
     const mc = await import('/js/crypto/messages/message-crypto.js');
     let info = null;
-    const plaintext = await mc.decryptDmTextV2(JSON.parse(row.content), peerId, {
+    const plaintext = await mc.decryptDmText(JSON.parse(row.content), peerId, {
         replyToId: row.reply_to_id || 0,
         rowId: row.id,
         onEnvelopeInfo: (v) => { info = v; },

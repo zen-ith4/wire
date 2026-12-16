@@ -89,7 +89,7 @@ test('12.3 refusal: v2 text is refused with DM_ENVELOPE_UNSUPPORTED and zero der
     deriveCalls = 0;
     const seen = [];
     await assert.rejects(
-        () => messageCrypto.decryptDmTextV2(v2Payload(), 12, { rowId: 100, onEnvelopeInfo: (i) => seen.push(i) }),
+        () => messageCrypto.decryptDmText(v2Payload(), 12, { rowId: 100, onEnvelopeInfo: (i) => seen.push(i) }),
         (e) => e instanceof UnsupportedDmEnvelopeError && e.code === 'DM_ENVELOPE_UNSUPPORTED' && e.version === 2,
     );
     assert.deepEqual(seen, []);
@@ -99,7 +99,7 @@ test('12.3 refusal: v2 text is refused with DM_ENVELOPE_UNSUPPORTED and zero der
 test('12.3 refusal: v2 attachment meta is refused and zero derivations happen', async () => {
     deriveCalls = 0;
     await assert.rejects(
-        () => messageCrypto.decryptDmAttachmentMetaV2(v2Payload(), 12, {
+        () => messageCrypto.decryptDmAttachmentMeta(v2Payload(), 12, {
             rowId: 101,
             captionVersion: 3,
             expectedMsgIdHex: 'ab'.repeat(16),
@@ -112,7 +112,7 @@ test('12.3 refusal: v2 attachment meta is refused and zero derivations happen', 
 test('12.3 refusal: v1 behaviour is unchanged (same refusal, zero derivations)', async () => {
     deriveCalls = 0;
     await assert.rejects(
-        () => messageCrypto.decryptDmTextV2(v1Payload(), 12, { rowId: 102 }),
+        () => messageCrypto.decryptDmText(v1Payload(), 12, { rowId: 102 }),
         (e) => e instanceof UnsupportedDmEnvelopeError && e.code === 'DM_ENVELOPE_UNSUPPORTED' && e.version === 1,
     );
     assert.equal(deriveCalls, 0);
@@ -123,7 +123,7 @@ test('12.3 refusal: a v3-shaped payload is NOT refused at the version gate', asy
     // It gets past admission and fails later (no unlocked identity in this
     // harness) — crucially NOT with DM_ENVELOPE_UNSUPPORTED.
     await assert.rejects(
-        () => messageCrypto.decryptDmTextV2(v3Payload(), 12, { rowId: 103 }),
+        () => messageCrypto.decryptDmText(v3Payload(), 12, { rowId: 103 }),
         (e) => !(e instanceof UnsupportedDmEnvelopeError),
     );
 });

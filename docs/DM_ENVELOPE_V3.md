@@ -1,26 +1,28 @@
-# DM envelope v3 (roadmap 12.2 — sender switched, receiver and server accept both)
+# DM envelope v3 (roadmap 12.2 sender; 12.3 — v3 is the only version)
 
-Status: **12.2 implemented: every production DM SEND path emits v3.** Text
-messages, replies, edits, attachment metadata and attachment captions all
-produce v3 envelopes. v2 RECEIVE is unchanged and the server accepts v2
-exactly as before; 12.3 removes/refuses v2 (a clean break — there are no
-deployed users or production data, so no migration is owed).
+Status: **v3 is the only DM envelope version (12.3 clean break).** Every
+production DM SEND path emits v3 (12.2), and since 12.3 the client refuses
+any received envelope whose version is not exactly 3 and the server
+refuses to store v1 or v2 envelopes on send, edit and upload. Old v2 rows
+simply render the fixed placeholders. There are no deployed users and no
+data to migrate.
 
-12.2 does **not** touch group messages, attachment chunk encryption, the
-schema, v2 AAD/labels/HKDF, or the v3 wire format fixed in 12.1 (
-`version: 3`, no header `msgId`, `keyMaterial.scheme: "ecdh-v2"`, payload
+12.3 does **not** touch group messages, attachment chunk encryption, the
+schema, the shared directional key derivation or its HKDF labels, or the
+v3 wire format fixed in 12.1 (`version: 3`, no header `msgId`,
+`keyMaterial.scheme: "ecdh-v2"`, payload
 `msgId(16) || revision(u32be) || flags(u8) || body`). Changing any of those
 is a new version, not an edit of this one.
 
 ## What 12.2 built, and what it did not
 
-- **Sender switched.** All DM sends go through
-  `encryptDmTextV3` / `encryptDmCaptionV3` / `encryptDmAttachmentMetaV3`
+- **Sender switched (12.2), v2 encoders deleted (12.3).** All DM sends go
+  through `encryptDmText` / `encryptDmCaption` / `encryptDmAttachmentMeta`
   (`public/js/crypto/messages/message-crypto.js`). A static test fails if any
   production file outside `public/js/crypto/messages/` still calls a v2 DM
-  encoder: `tests/dm-v3.test.mjs` — test `static: no production send path
-  calls a v2 DM encoder (12.2 sender switch)`. The v2 encoders remain
-  exported for tests and legacy fixtures until 12.3.
+  encoder name: `tests/dm-v3.test.mjs` — test `static: no production send
+  path calls a v2 DM encoder (12.2 sender switch)`. The v2 sender functions
+  themselves were deleted in 12.3.
 - **One fresh 16-byte msgId per NEW message.** An attachment's caption and
   metadata share the same msgId and both start at revision 0. The caption
   envelope is mandatory even when there is no visible text: an empty
@@ -33,21 +35,21 @@ is a new version, not an edit of this one.
   - A v3 row whose last-opened revision is unknown (for example a row the
     UI has not decrypted this session) is NOT edited in place: the client
     mints a NEW v3 msgId at revision 0. It never guesses a revision.
-  - A **v2 row edited after the switch** has no authenticated msgId or
-    revision to continue, so the edit becomes a NEW v3 message at revision
-    0 with a fresh msgId. In practice this is also how a legacy v2 row
-    that was never opened as v3 is edited. No v2 envelope is ever produced
-    by an edit.
+  - A **v2 row** has no authenticated msgId or revision and no longer
+    opens at all (12.3): it renders the fixed placeholder with no edit
+    affordance. There is no v2-to-v3 row edit path any more.
   - Attachment rows cannot be edited: the server edit path returns 400 and
     the UI hides edit there, so caption/meta revisions stay 0 in practice.
-- **UI "Edited" marker.** For rows opened as v3 the marker is shown only
-  from the **authenticated** `revision > 0`; the server-supplied
-  `edited_at` is ignored for those rows (a v3 revision-0 row with an
-  `edited_at` shows nothing). Legacy v2 rows keep the old `edited_at`
-  fallback until 12.3. The text is the existing plain "Edited".
-- **v2 receive and v2 server acceptance are unchanged.** Legacy v2 rows,
-  including caption-less v2 attachment rows, remain readable until 12.3.
-  The server still accepts v2 text/caption/meta envelopes.
+- **UI "Edited" marker.** The marker is shown only from the
+  **authenticated** `revision > 0` of a row this client opened as v3; the
+  server-supplied `edited_at` is never read for display (a v3 revision-0
+  row with an `edited_at` shows nothing, and neither does a refused v2
+  row). The text is the existing plain "Edited".
+- **v1/v2 refusal (12.3).** The client refuses any received envelope whose
+  version is not exactly 3 before key derivation or sender-key selection;
+  the server refuses v1 (`DM_V1_REJECTED`) and v2 (`DM_V2_REJECTED`)
+  envelopes on send, edit and upload. Old v2 rows render the fixed
+  placeholders ("Unable to decrypt" / "Attachment unavailable").
 - **Groups, attachment chunks, schema:** untouched.
 
 ## Envelope (wire JSON)
@@ -135,15 +137,15 @@ meta body := the existing attachment-metadata JSON bytes, unchanged
 
 ## Receiver rules (in order)
 
-Implemented in `openDmV2Payload` (`public/js/crypto/messages/dm-v2-wire.js`)
-dispatching on version, with crypto in `dm-v2.js`. Every failure renders
-the existing fixed `Unable to decrypt` placeholder; attachment binding
-failures render the existing `Attachment unavailable` string. No new
-user-visible strings. Internal typed errors:
+Implemented in `openDmV2Payload` (`public/js/crypto/messages/dm-v2-wire.js`),
+gated in `message-crypto.js`, with crypto in `dm-v2.js`. Every failure
+renders the existing fixed `Unable to decrypt` placeholder; attachment
+binding failures render the existing `Attachment unavailable` string. No
+new user-visible strings. Internal typed errors:
 
-a. `version` not in {2, 3} → unsupported, before any key derivation
-   (existing `UnsupportedDmEnvelopeError` gate in `message-crypto.js`).
-   v2 then follows the old path byte-for-byte.
+a. `version` !== 3 (v2 and v1 included) → unsupported, before any key
+   derivation or sender-key selection (the `UnsupportedDmEnvelopeError`
+   gate in `message-crypto.js`, defence in depth in the wire opener).
 b. v3 envelope shape invalid → a validation error (the existing
    `DmV2ValidationError`, no dedicated wire code), via
    `validateDmV3Envelope`: discriminators first — version, algorithm —
@@ -165,10 +167,12 @@ i. Attachment rows: the **caption is mandatory for a v3 attachment** and
    - v3 meta + v3 caption with **equal msgId** → render.
    - v3 meta + v3 caption with different msgIds → `DM_V3_BINDING_MISMATCH`
      → `Attachment unavailable`.
-   - v3 meta + v2 caption, or v2 meta + v3 caption, or v3 meta with no
-     caption at all → `DM_V3_BINDING_MISMATCH` → `Attachment unavailable`.
-   - legacy all-v2 rows (v2 meta + v2 caption, and caption-less v2 meta)
-     remain readable exactly as before until 12.3.
+   - v3 meta with no caption at all → `DM_V3_BINDING_MISMATCH` →
+     `Attachment unavailable`.
+   - any v2 envelope (meta or caption, with or without a caption) is
+     refused by the version gate in (a) before binding is even considered;
+     a v3 meta whose caption is v2 therefore never renders, and the
+     caption row itself renders `Unable to decrypt`.
    Revisions of caption and meta are still independent and are **not**
    required to be equal.
 
@@ -195,43 +199,59 @@ Device-local, same pattern and bounds as the IV replay store:
   into the render path; non-numeric entries are treated as absent;
 - no secrets inside (msgIds and revisions only).
 
-## Server acceptance (12.2 scope)
+## Server acceptance (12.3: v3 only, unconditional)
 
-`controllers/dm.controller.js` accepts the v3 shape on send, edit, and
-attachment upload (caption and meta independently), validated **strictly
-regardless of `DM_E2EE_TEXT_ENFORCED`**: version exactly 3, algorithm
-`AES-GCM`, iv 12 bytes, ciphertext non-empty, senderFp 32 bytes, **no**
-header `msgId`, `keyMaterial.scheme` exactly `"ecdh-v2"` (no
-`ephemeralPublicKey` field for this scheme). An envelope claiming version
-3 that fails any of this is rejected even with enforcement off (a
-half-valid v3 must never be stored as if it were plaintext-era leniency).
+`controllers/dm.controller.js` accepts **only** the v3 shape on send, edit,
+and attachment upload (caption and meta independently), validated
+strictly: version exactly 3, algorithm `AES-GCM`, iv 12 bytes, ciphertext
+non-empty, senderFp 32 bytes, **no** header `msgId`,
+`keyMaterial.scheme` exactly `"ecdh-v2"` (no `ephemeralPublicKey` field
+for this scheme). There is no enforcement switch any more
+(`DM_E2EE_TEXT_ENFORCED` was removed in 12.3): plaintext, malformed v3
+and every other version are refused. Legacy envelopes are refused by
+version first, unconditionally, with frozen bodies: v1 →
+`DM_V1_REJECTED`, v2 → `DM_V2_REJECTED` (checked on send, edit, and on
+upload for meta or caption, before shape validation).
 
-For attachment uploads the server additionally enforces the version pair,
+For attachment uploads the server additionally enforces the caption pair,
 because it cannot see inside either ciphertext:
 
 - v3 metadata requires a present v3-shaped caption (including an empty
   plaintext caption envelope — the ciphertext is still non-empty);
-- v2 metadata with a non-v2 caption is refused;
-- v3 metadata with a v2 caption is refused;
-- all of these use the existing 400 `'Caption must be end-to-end encrypted'`
-  response style.
+- a missing caption uses the existing 400 `'Caption must be end-to-end
+  encrypted'` response; any v2 field uses `DM_V2_REJECTED` instead.
 - **The server cannot compare the caption msgId with the metadata msgId:**
   both live inside ciphertexts. It enforces the version pair and shape
   only; the msgId equality is enforced by the receiver's authenticated
   binding check. This is a deliberate, documented limit, not an implied
   guarantee.
 
-v2 handling and the unconditional v1 refusal are exactly as before.
+The v1 refusal is unchanged; v2 now has the same unconditional frozen refusal.
 
 ## Claims this stage may make (each with its named evidence and limit)
 
+0. **v1 and v2 envelopes are refused by client and server alike.** A
+   received envelope whose version is not exactly 3 is refused before any
+   key derivation or sender-key selection and renders the fixed
+   placeholder; the server refuses v1 (`DM_V1_REJECTED`) and v2
+   (`DM_V2_REJECTED`) on send, edit and upload. Evidence:
+   `tests/dm-v2-refusal.test.mjs` — test `12.3 refusal: v2 text is refused
+   with DM_ENVELOPE_UNSUPPORTED and zero derivations`,
+   `tests/dm-v2-refusal-server.test.mjs` — test `send: v2 is refused with
+   the frozen DM_V2_REJECTED body even with DM_E2EE_TEXT_ENFORCED=false set`;
+   `tests/dm-v3-server.test.mjs` — test `upload: a v3 meta requires a v3
+   caption; missing caption refused, any v2 field refused with
+   DM_V2_REJECTED`.
+   Limit: refusal is by header version on the server (shape-only, as
+   always); a v2-labelled row a hostile server rewrites to claim v3 still
+   fails the receiver's shape/AAD checks and renders the placeholder.
 1. **A server that swaps attachment metadata between v3 messages cannot
    make the receiver pair one message's caption with another message's
    metadata.** Receivers require equal authenticated msgIds for a v3
    caption+meta pair and render `Attachment unavailable` on a mismatch.
    Evidence: `tests/dm-v3-wire.test.mjs` — test `v3 attachment: caption
    and meta with the same msgId render; a swapped meta is refused as a
-   binding mismatch`; test `12.2 receiver: v3 meta + v2 caption, v2 meta +
+   binding mismatch`; test `12.3 receiver: v3 meta + v2 caption, v2 meta +
    v3 caption and v3 meta with no caption are all "Attachment unavailable"`;
    live real-server/Chromium `tests/dm-v3-sender-live.test.mjs` — test `E2.
    offline caption/meta swaps between REAL v3 attachments are REFUSED by a
@@ -264,18 +284,16 @@ v2 handling and the unconditional v1 refusal are exactly as before.
    iv`; `tests/dm-v2-wire-browser-paths.test.mjs` — test `d. editing a v3
    REPLY through the real UI keeps the SAME msgId at revision+1, fresh
    ciphertext/reply_to_id, and shows an authenticated Edited marker`; test
-   `d2. editing a LEGACY v2 row after the sender switch becomes a NEW v3
-   message at revision 0, and drops the unauthenticated v2 Edited marker`.
-   Limits: legacy v2 rows still use the unauthenticated `edited_at`
-   fallback until 12.3; this says nothing about the authenticity of
-   delete, reaction, or delivery events, and nothing about `edited_at`
-   for v2 rows.
+   `d2. a legacy v2 row renders the fixed placeholder and no Edited marker
+   (12.3 refusal)`.
+   Limits: this says nothing about the authenticity of delete, reaction,
+   or delivery events; `edited_at` is server metadata and is never used
+   for the marker (a v2 row that somehow carries one shows nothing).
 
-**Not claimed in 12.2:** fresh-device rollback protection; rollback
-protection older than the FIFO window; authenticity of delete/reaction/
-`edited_at`; server-side msgId equality (the server cannot see msgIds);
-attachment metadata confidentiality against a decrypting party; any v2
-receive refusal (that is 12.3).
+**Not claimed:** fresh-device rollback protection; rollback
+protection older than the FIFO window; authenticity of delete/reaction
+events; server-side msgId equality (the server cannot see msgIds);
+attachment metadata confidentiality against a decrypting party.
 
 ## Named tests (evidence)
 
@@ -289,18 +307,23 @@ receive refusal (that is 12.3).
   msgId at revision 0, and an edit reuses it at revision+1 with a fresh
   iv`; `12.2 sender: a reply binds replyToId in the v3 AAD`; `12.2 sender:
   only the caption encoder allows empty plaintext; text and meta do not`;
-  `12.2 receiver: legacy v2 meta opens with its v2 caption, and a
-  caption-less v2 row still opens`; `12.2 receiver: v3 meta + v2 caption,
-  v2 meta + v3 caption and v3 meta with no caption are all "Attachment
+  `12.3 receiver: v2 meta is refused with its v2 caption and caption-less
+  ("Attachment unavailable")`; `12.3 receiver: v3 meta + v2 caption, v2
+  meta + v3 caption and v3 meta with no caption are all "Attachment
   unavailable"`.
-- `tests/dm-v3-server.test.mjs` — send/edit/upload v3 shape acceptance and
-  v1 refusal; `upload: v3 meta and a v3 caption are accepted and stored
-  verbatim`; `upload: a v3 meta requires a v3 caption; a missing caption
-  or mixed versions are refused`; `upload: malformed v3 meta or caption is
-  refused and nothing is stored`.
+- `tests/dm-v3-server.test.mjs` — send/edit/upload v3 shape acceptance,
+  v1/v2 refusal and plaintext refusal; `upload: v3 meta and a v3 caption
+  are accepted and stored verbatim`; `upload: a v3 meta requires a v3
+  caption; missing caption refused, any v2 field refused with
+  DM_V2_REJECTED`; `upload: malformed v3 meta or caption is refused and
+  nothing is stored`.
+- `tests/dm-v2-refusal.test.mjs` — client refusal with a derivation spy:
+  v2 text/meta and v1 refused with zero `deriveDmV2Key` calls.
+- `tests/dm-v2-refusal-server.test.mjs` — frozen `DM_V2_REJECTED` body on
+  send/edit with the leftover rollback env var set in the server env.
 - `tests/dm-v2-wire-browser-paths.test.mjs` — real composer/reload/edit
   paths plus tests `d.` (v3 edit same msgId/revision 1/Edited marker), `d2.`
-  (legacy v2 row edited into a fresh v3 revision 0, marker removed) and
+  (legacy v2 row renders the placeholder, no Edited marker) and
   `d3.` (an edit on a second device reaches this device through the
   `dm-message-edited` push and the next edit continues the same msgId at
   revision 2).

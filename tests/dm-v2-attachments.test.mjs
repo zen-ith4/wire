@@ -11,7 +11,7 @@
 //   - the peer-key gate runs BEFORE the file is read or encoded
 //   - a v2 caption over the server's 2000-char cap is refused client-side
 //   - a text envelope can never be opened as attachment meta, or the reverse
-//   - decryptDmTextV2 refuses a non-v2 payload before any key work
+//   - decryptDmText refuses a non-v2 payload before any key work
 //   - nothing imports the deleted encryptAttachmentForDm/decryptAttachmentForDm
 //
 // There is no per-recipient version floor any more, so nothing can select
@@ -316,14 +316,14 @@ test('2A.4: a TEXT v2 envelope in the meta slot becomes the placeholder, never a
     assert.equal(msg.attachment_mime, 'application/octet-stream');
 });
 
-test('2A.4: decryptDmTextV2 refuses a non-v2 payload before any key work', async () => {
+test('2A.4: decryptDmText refuses a non-v2 payload before any key work', async () => {
     carol.actor.use();
     const crypto = await carol.actor.importModule('crypto/messages/message-crypto.js');
     const row = stored((await send(alice, carol, { bytes: bytesPattern(16, 17), caption: 'no context' })).body.id);
     const payload = JSON.parse(row.content);
     payload.encryption.version = 1;
     await assert.rejects(
-        () => crypto.decryptDmTextV2(payload, alice.id, { replyToId: 0, rowId: row.id }),
+        () => crypto.decryptDmText(payload, alice.id, { replyToId: 0, rowId: row.id }),
         (e) => e && e.code === 'DM_ENVELOPE_UNSUPPORTED'
     );
 });
@@ -336,7 +336,7 @@ test('2A.4: an attachment-meta envelope cannot be opened as a text message', asy
     // The TEXT slot holding the meta envelope: refused by the AEAD (dm-att-v2
     // label in the AAD), not opened as a caption.
     await assert.rejects(
-        () => crypto.decryptDmTextV2(JSON.parse(row.attachment_meta), alice.id, { replyToId: 0, rowId: row.id }),
+        () => crypto.decryptDmText(JSON.parse(row.attachment_meta), alice.id, { replyToId: 0, rowId: row.id }),
         (e) => /auth/i.test(String(e && e.name)) || /auth/i.test(String(e && e.message)) || e && e.name === 'OperationError'
     );
 });

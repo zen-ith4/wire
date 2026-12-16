@@ -57,7 +57,7 @@ async function seedDmRow(plaintext) {
     const bobPub = await crypto.subtle.importKey('raw', Buffer.from(META.public_keys.bob, 'base64'), { name: 'X25519' }, false, []);
     const key = await dm.deriveDmV2Key(META.ids.alice, META.ids.bob, alicePriv, bobPub);
     const fp = await dm.senderKeyFingerprint(Buffer.from(META.public_keys.alice, 'base64'));
-    const { envelope } = await dm.encryptDmV3({
+    const { envelope } = await dm.encryptDm({
         plaintext,
         fromUserId: META.ids.alice,
         toUserId: META.ids.bob,
@@ -80,14 +80,14 @@ async function seedDmRow(plaintext) {
 // a legacy v1 row must be refused with the fixed "unsupported" code.
 async function readDmHistory(page, aliceId) {
     return page.evaluate(async (peerId) => {
-        const { decryptDmTextV2 } = await import('/js/crypto/messages/message-crypto.js');
+        const { decryptDmText } = await import('/js/crypto/messages/message-crypto.js');
         const res = await fetch(`/api/dm/messages/${peerId}/recent`, { headers: { Authorization: `Bearer ${localStorage.getItem(`token::${location.origin}`)}` } });
         const data = await res.json();
         const list = Array.isArray(data) ? data : (data.messages || []);
         const out = [];
         for (const m of list) {
             try {
-                out.push(await decryptDmTextV2(JSON.parse(m.content), peerId, { replyToId: m.reply_to_id || 0, rowId: m.id }));
+                out.push(await decryptDmText(JSON.parse(m.content), peerId, { replyToId: m.reply_to_id || 0, rowId: m.id }));
             } catch (e) {
                 out.push(`refused:${e.code || e.name}`);
             }

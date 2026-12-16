@@ -1,5 +1,6 @@
 import { initRouter, navigate, resetRouter } from './router.js';
 import { isRemoteServerMode, getRemoteModeError } from './server.js';
+import { t } from './i18n.js';
 
 import { initSocket, disconnectSocket } from './socket.js';
 
@@ -87,20 +88,20 @@ import { initPushRegistration } from '../notifications/push-registration.js';
 const NAV_ITEMS = [
   {
     view: 'files',
-    label: 'My Files',
+    labelKey: 'nav.files',
     icon: ICONS.folders
   },
 
   {
     view: 'messages',
-    label: 'Messages',
+    labelKey: 'nav.messages',
     icon: ICONS.mail,
     badge: 'dm'
   },
 
   {
     view: 'settings',
-    label: 'Settings',
+    labelKey: 'nav.settings',
     icon: ICONS.settings
   }
 ];
@@ -115,7 +116,7 @@ const NAV_ITEMS = [
 // admin "More" menu is unchanged.
 const GROUPS_NAV_ITEM = {
   view: 'groups',
-  label: 'Groups',
+  labelKey: 'nav.groups',
   icon: ICONS.users
 };
 
@@ -123,51 +124,51 @@ const GROUPS_NAV_ITEM = {
 const ADMIN_NAV_ITEMS = [
   {
     view: 'admin-users',
-    label: 'Users',
+    labelKey: 'nav.admin.users',
     icon: ICONS.users,
-    group: 'People & access'
+    groupKey: 'nav.admin.group.people_access'
   },
 
   {
     view: 'admin-folders',
-    label: 'Shared Folders',
+    labelKey: 'nav.admin.folders',
     icon: ICONS.folders,
-    group: 'Server'
+    groupKey: 'nav.admin.group.server'
   },
 
   {
     view: 'admin-permissions',
-    label: 'Permissions',
+    labelKey: 'nav.admin.permissions',
     icon: ICONS.key,
-    group: 'People & access'
+    groupKey: 'nav.admin.group.people_access'
   },
 
   {
     view: 'admin-reports',
-    label: 'Reports',
+    labelKey: 'nav.admin.reports',
     icon: ICONS.alert,
-    group: 'People & access'
+    groupKey: 'nav.admin.group.people_access'
   },
 
   {
     view: 'admin-audit',
-    label: 'Audit log',
+    labelKey: 'nav.admin.audit',
     icon: ICONS.key,
-    group: 'Server'
+    groupKey: 'nav.admin.group.server'
   },
 
   {
     view: 'admin-registration',
-    label: 'Registration',
+    labelKey: 'nav.admin.registration',
     icon: ICONS.userPlus,
-    group: 'People & access'
+    groupKey: 'nav.admin.group.people_access'
   },
 
   {
     view: 'admin-wireguard',
-    label: 'WireGuard',
+    labelKey: 'nav.admin.wireguard',
     icon: ICONS.shield,
-    group: 'Server'
+    groupKey: 'nav.admin.group.server'
   }
 ];
 
@@ -243,7 +244,7 @@ function buildNav(user) {
 
     el.innerHTML = `
       ${item.icon || ''}
-      <span>${item.label}</span>
+      <span>${t(item.labelKey)}</span>
       ${navBadgeHtml(item)}
     `;
 
@@ -358,7 +359,7 @@ function fillProfile(user) {
   if (sectionEl) {
 
     sectionEl.title =
-      `View ${user.username}'s profile`;
+      t('nav.view_profile', { username: user.username });
 
 
     sectionEl.onclick = () => {
@@ -970,12 +971,14 @@ if (window.electronAPI?.isElectron) {
 
 
       showConfirm(
-        `Current version: ${currentVersion}. Available version: ` +
-          `${serverVersion}. Update the cached application now?`,
+        t('shell.update.body', {
+          current: currentVersion,
+          available: serverVersion
+        }),
         {
-          title: `New version ${serverVersion} is available`,
-          confirmText: 'Update',
-          cancelText: 'Not now',
+          title: t('shell.update.title', { available: serverVersion }),
+          confirmText: t('shell.update.confirm'),
+          cancelText: t('shell.update.cancel'),
           danger: false
         }
       ).then((updateConfirmed) => {

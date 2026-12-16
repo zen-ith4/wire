@@ -59,5 +59,25 @@
   "toasts.recovery_remaining": {
     "one": "Recovery code used. 1 recovery code remaining.",
     "other": "Recovery code used. {count} recovery codes remaining."
-  }
+  },
+  "nav.files": "My Files",
+  "nav.messages": "Messages",
+  "nav.settings": "Settings",
+  "nav.groups": "Groups",
+  "nav.admin.users": "Users",
+  "nav.admin.folders": "Shared Folders",
+  "nav.admin.permissions": "Permissions",
+  "nav.admin.reports": "Reports",
+  "nav.admin.audit": "Audit log",
+  "nav.admin.registration": "Registration",
+  "nav.admin.wireguard": "WireGuard",
+  "nav.admin.group.people_access": "People & access",
+  "nav.admin.group.server": "Server",
+  "nav.admin.more": "More",
+  "nav.admin.panel": "Administration",
+  "nav.view_profile": "View {username}'s profile",
+  "shell.update.body": "Current version: {current}. Available version: {available}. Update the cached application now?",
+  "shell.update.title": "New version {available} is available",
+  "shell.update.confirm": "Update",
+  "shell.update.cancel": "Not now"
 }

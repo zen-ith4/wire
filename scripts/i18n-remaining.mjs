@@ -63,6 +63,8 @@ function looksUserFacing(entry, stripped) {
   // Developer-facing logs and thrown errors are not user-facing.
   const pre = stripped.slice(Math.max(0, entry.index - 120), entry.index);
   if (/console\.|debug|throw new Error\(|throw Error\(/.test(pre)) return false;
+  // Server-protocol strings compared with !==/=== are not rendered.
+  if (/(!==|===)\s*$/.test(pre)) return false;
   // Wire-format / auth-header fragments are not prose.
   if (/^Bearer /.test(v)) return false;
   if (!SENTENCE.test(v)) return false;

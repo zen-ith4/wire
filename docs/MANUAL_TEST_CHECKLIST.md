@@ -456,24 +456,29 @@ translating text (that is R5.3).
 
 ## 25. String catalog and language waves (R5.3)
 
-Wave 1 extracts the auth/unlock surface. `public/js/core/i18n.js` provides
-`t(key, params)`: lazily loaded per-language catalogs
-(`public/js/i18n/en.json`, `fa.json`, same-origin fetch under the CSP's
-`connect-src 'self'`), English as fallback, the key itself as last resort,
-and `Intl.PluralRules` for plural forms. `scripts/i18n-remaining.mjs`
-meters what is left: per file, the prose-like literals a wave has not
-extracted yet (comments, vendor bundles, `console.*` arguments and thrown
-errors excluded; approximate by design). Later waves follow the roadmap
-order: navigation, settings, chat chrome and toasts, files, admin last.
+`public/js/core/i18n.js` provides `t(key, params)`: lazily loaded
+per-language catalogs (`public/js/i18n/en.json`, `fa.json`, same-origin
+fetch under the CSP's `connect-src 'self'`), English as fallback, the key
+itself as last resort, and `Intl.PluralRules` for plural forms.
+`scripts/i18n-remaining.mjs` meters what is left: per file, the prose-like
+literals a wave has not extracted yet (comments, vendor bundles,
+`console.*` arguments, thrown errors and protocol-string comparisons
+excluded; approximate by design). Extracted waves: **1** auth/unlock
+(`core/auth.js`), **2** navigation (`core/app.js` nav/admin arrays,
+`ui/mobile-shell.js` bottom bar + admin more-menu, plus the Electron
+update prompt). Later waves follow the roadmap order: settings, chat
+chrome and toasts, files, admin last.
 
 | Step | Expected |
 |------|----------|
 | Open login, register, email verification, forced password change and unlock (desktop + phone) | All copy comes from the catalog; with `wire-lang=fa` stored, the next load shows Persian copy |
 | 2FA clock hint, "couldn't finish setting up encryption" retry hint and field errors | Text follows the active catalog |
+| Open the sidebar, the phone bottom bar and the admin "more" menu | Nav labels and group headers follow the active catalog; with `wire-lang=fa` they show Persian |
+| Electron: trigger the update prompt | Title/body/buttons follow the active catalog |
 | Run `node --test tests/i18n.test.mjs` | Passes: fallback chain, params, plurals, missing catalog |
-| Run `node scripts/i18n-remaining.mjs public/js/core/auth.js` | 0 remaining |
+| Run `node scripts/i18n-remaining.mjs public/js/core/auth.js public/js/core/app.js public/js/ui/mobile-shell.js` | 0 remaining |
 | Run `node scripts/i18n-remaining.mjs` | Prints the remaining per-file counts for later waves |
-| Run a suite that signs in (e.g. `tests/ui/dm-list.playwright.mjs`) | Passes including the CSP assertion — catalogs fetch under `connect-src 'self'` |
+| Run `tests/ui/layout-matrix.playwright.mjs` and `tests/ui/dm-list.playwright.mjs` | Pass including the CSP assertion — catalogs fetch under `connect-src 'self'`, nav renders through `t()` |
 | Run `npm run test:groups` | Failure set matches the environmental baseline |
 
 ☐ Chrome ☐ Firefox ☐ Safari ☐ APK ☐ Electron

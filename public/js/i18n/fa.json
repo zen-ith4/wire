@@ -59,5 +59,25 @@
   "toasts.recovery_remaining": {
     "one": "کد بازیابی استفاده شد. ۱ کد بازیابی باقی مانده است.",
     "other": "کد بازیابی استفاده شد. {count} کد بازیابی باقی مانده است."
-  }
+  },
+  "nav.files": "فایل‌های من",
+  "nav.messages": "پیام‌ها",
+  "nav.settings": "تنظیمات",
+  "nav.groups": "گروه‌ها",
+  "nav.admin.users": "کاربران",
+  "nav.admin.folders": "فایل‌های مشترک",
+  "nav.admin.permissions": "مجوزها",
+  "nav.admin.reports": "گزارش‌ها",
+  "nav.admin.audit": "لاگ رویدادها",
+  "nav.admin.registration": "ثبت‌نام",
+  "nav.admin.wireguard": "WireGuard",
+  "nav.admin.group.people_access": "افراد و دسترسی",
+  "nav.admin.group.server": "سرور",
+  "nav.admin.more": "بیشتر",
+  "nav.admin.panel": "مدیریت",
+  "nav.view_profile": "نمایش پروفایل {username}",
+  "shell.update.body": "نسخه‌ی فعلی: {current}. نسخه‌ی در دسترس: {available}. برنامه‌ی کش‌شده را هم‌اکنون به‌روزرسانی کنید؟",
+  "shell.update.title": "نسخه‌ی جدید {available} در دسترس است",
+  "shell.update.confirm": "به‌روزرسانی",
+  "shell.update.cancel": "بعداً"
 }

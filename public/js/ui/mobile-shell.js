@@ -11,6 +11,7 @@
 // ============================================================
 
 import { ICONS } from '../icons.js';
+import { t } from '../core/i18n.js';
 
 /**
  * Unread-badge markup shared by the sidebar and the bottom bar.
@@ -58,7 +59,7 @@ function renderMoreMenu(adminItems, navigate) {
   moreBtn = document.createElement('button');
   moreBtn.type = 'button';
   moreBtn.className = 'icon-btn topbar-more-btn';
-  moreBtn.setAttribute('aria-label', 'More');
+  moreBtn.setAttribute('aria-label', t('nav.admin.more'));
   moreBtn.setAttribute('aria-haspopup', 'true');
   moreBtn.setAttribute('aria-expanded', 'false');
   moreBtn.innerHTML = ICONS.more;
@@ -66,17 +67,17 @@ function renderMoreMenu(adminItems, navigate) {
     setMoreMenuOpen(!moreMenu.classList.contains('open'));
   });
 
-  // Group logically (item.group), keeping the list's own order.
+  // Group logically (item.groupKey), keeping the list's own order.
   const groups = new Map();
   adminItems.forEach((item) => {
-    const key = item.group || '';
+    const key = item.groupKey || '';
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(item);
   });
 
   const panel = document.createElement('div');
   panel.className = 'more-menu-panel';
-  panel.setAttribute('aria-label', 'Administration');
+  panel.setAttribute('aria-label', t('nav.admin.panel'));
 
   groups.forEach((items, name) => {
     const section = document.createElement('div');
@@ -85,8 +86,8 @@ function renderMoreMenu(adminItems, navigate) {
     if (name) {
       const label = document.createElement('div');
       label.className = 'more-menu-label';
-      label.textContent = name;
-      section.setAttribute('aria-label', name);
+      label.textContent = t(name);
+      section.setAttribute('aria-label', t(name));
       section.appendChild(label);
     }
 
@@ -98,7 +99,7 @@ function renderMoreMenu(adminItems, navigate) {
       btn.innerHTML = item.icon || '';
 
       const text = document.createElement('span');
-      text.textContent = item.label;
+      text.textContent = t(item.labelKey);
       btn.appendChild(text);
 
       btn.addEventListener('click', () => {
@@ -154,7 +155,7 @@ export function renderMobileNav({ tabs, groupsTab = null, adminItems, navigate }
       btn.dataset.view = item.view;
       btn.innerHTML = `
         <span class="bottom-nav-icon">${item.icon || ''}${navBadgeHtml(item)}</span>
-        <span class="bottom-nav-label">${item.label}</span>
+        <span class="bottom-nav-label">${t(item.labelKey)}</span>
       `;
       btn.addEventListener('click', () => navigate(item.view));
       bar.appendChild(btn);

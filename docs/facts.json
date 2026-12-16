@@ -337,6 +337,14 @@
       "docs": [
         "docs/RECOVERY_KEY_DESIGN.md"
       ]
+    },
+    {
+      "fact": "MAX_ENTRIES_PER_USER",
+      "code": "services/conversationMutes.service.js",
+      "regex": "MAX_ENTRIES_PER_USER = (\\d+);",
+      "docs": [
+        ".claude/skills/group-e2ee-sender-keys/references/implementation-map.md"
+      ]
     }
   ]
 }

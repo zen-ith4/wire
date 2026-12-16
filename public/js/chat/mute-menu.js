@@ -126,13 +126,13 @@ export function bindMuteControl(kind, id, container) {
       }));
     }
 
-    // R2.2's stated limit, in the UI itself: this is a local
-    // preference. Server-side/native push (FCM) is R2.3 and this
-    // does not touch it.
+    // R2.3: local mutes mirror to the server on every change, and
+    // the push path honours that mirror even while the app is
+    // backgrounded or killed.
     const note = document.createElement('div');
     note.className = 'mute-menu-note';
     note.setAttribute('role', 'none');
-    note.textContent = 'Local only — this does not stop server push notifications.';
+    note.textContent = 'Applies to in-app notifications and server push.';
     menu.appendChild(note);
 
     wrap.appendChild(menu);

@@ -118,18 +118,26 @@ message sharing an autoincrement id each notify.
 - `tests/group-notifications.test.mjs` — test `a dm and a group message sharing an id both notify (prefixed dedupe keys)`
 - `tests/groups/group-notify-browser.test.mjs` — test `the sender never notifies about their own echoed messages`
 
-## Per-conversation mute: local preference, no content at rest
+## Per-conversation mute: a preference, never message content — mirrored server-side from R2.3
 
-Muting a conversation is a local preference, not message content: the
-store holds only conversation keys and expiry timestamps (or 'forever'),
-scoped to one server origin AND one user, and nothing is ever sent to
-the server. It silences in-app notifications and sounds decided by
-`notification-manager.js`; it deliberately does not (and cannot, at this
-layer) stop server-side native push — that is R2.3.
+Muting a conversation is a preference, not message content: the store
+holds only conversation keys, expiry timestamps (or 'forever') and a
+per-entry update time, scoped to one server origin AND one user. Since
+R2.3 that store is mirrored server-side (the conversation_mutes table,
+synced via /api/me/conversation-mutes on every local change and pulled
+at login), so the push path can skip a member who muted a conversation
+even while their app is backgrounded or killed. Neither the local store
+nor the mirror ever holds message content. Group pushes carry only
+server-visible metadata — sender name, a generic category preview,
+group id — never ciphertext, which the server cannot read anyway.
 
-- `public/js/chat/mute.js` — symbol `isMuted`
+- `public/js/chat/mute.js` — symbol `syncMutesFromServer`
+- `services/conversationMutes.service.js` — symbol `isConversationMuted`
+- `services/push.service.js` — symbol `sendGroupPush`
 - `tests/chat-mute.test.mjs` — test `the store is scoped to server origin AND user`
 - `tests/groups/group-mute-browser.test.mjs` — test `muting a group silences its notifications and marks the row; unmuting restores both`
+- `tests/groups/group-mute-sync.test.mjs` — test `a local mute mirrors to the server and a fresh device picks it up on login (R2.3)`
+- `tests/conversation-mutes.test.mjs` — test `expiry is evaluated on read, never by a timer`
 
 ## Group KDM key continuity (TOFU)
 

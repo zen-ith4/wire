@@ -16,5 +16,6 @@ module.exports = [
   require('./totp.tabels'),
   require('./serverClock.tabels'),
   require('./serverSettings.tabels'),
-  require('./invites.tabels')
+  require('./invites.tabels'),
+  require('./conversationMutes.tabels')
 ];

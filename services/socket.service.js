@@ -1,6 +1,6 @@
 let ioInstance = null;
 
-const { sendDmPush } = require('./push.service');
+const { sendDmPush, sendGroupPush } = require('./push.service');
 
 function setIo(io) {
   ioInstance = io;
@@ -170,6 +170,17 @@ function removeUserFromGroupRoom(userId, groupId) {
 
 function emitNewGroupMessage(groupId, message, memberUserIds) {
   emitToUsers(memberUserIds, 'new-group-message', message);
+
+  // Fire-and-forget group FCM push (roadmap R2.3): additional
+  // delivery alongside the Socket.IO emits above, never a replacement
+  // for it, never delaying or breaking it. The member list includes
+  // the sender; sendGroupPush excludes them and skips members who
+  // muted this group (server-side, since a backgrounded/killed app
+  // has no client around to decide). Inert without Firebase Admin
+  // credentials, exactly like sendDmPush above.
+  sendGroupPush({ groupId, message, memberUserIds }).catch((e) => {
+    console.error('[Push] sendGroupPush threw:', e.message);
+  });
 }
 
 function emitGroupMessageDeleted(groupId, payload, memberUserIds) {

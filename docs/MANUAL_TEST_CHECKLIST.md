@@ -253,7 +253,7 @@ Print this list and check off each step on each target platform.
 | Step | Expected |
 |------|----------|
 | Open a DM or group thread | A bell button sits in the thread header (next to Verify for DMs, Manage group for groups) |
-| Click the bell | A menu opens with "Mute for 1 hour", "Mute for 8 hours", "Mute for 1 week", "Mute forever", plus a note that this is local-only and does not stop server push; Escape and outside-click close it |
+| Click the bell | A menu opens with "Mute for 1 hour", "Mute for 8 hours", "Mute for 1 week", "Mute forever", plus a note that mutes apply to in-app notifications and server push; Escape and outside-click close it |
 | Choose a mute duration, then receive a message in that conversation | No system notification and no received sound; the conversation-list row shows a muted bell next to the timestamp |
 | While muted, look at the conversation list | The DM row's unread badge is still visible but dimmed; the row itself is fully functional |
 | Open the mute menu again on a muted conversation | The bell is muted-colored and the menu additionally offers "Unmute" |
@@ -262,6 +262,22 @@ Print this list and check off each step on each target platform.
 | Mute a group on one tab, look at another tab of the same profile | Both tabs' conversation lists show the muted row |
 | Log out and back in as the same user on the same server | The mute survives (keyed per server origin + user) |
 | Mute conversation A, open conversation B | B is unaffected; only A is marked |
+
+☐ Chrome ☐ Firefox ☐ Safari ☐ APK ☐ Electron
+
+---
+
+## 16. Mute mirror and server push (R2.3)
+
+| Step | Expected |
+|------|----------|
+| Mute a conversation on one device | Within a second, the server has the row (verifiable via GET /api/me/conversation-mutes with that session's token) |
+| Log in on a second device of the same account, before muting anything | The second device's conversation lists show the same mutes (pull-on-login merge) |
+| Mute on the first device, then act on the second | The second device's PUT merges rather than overwrites: both devices' mutes end up on the server |
+| Android app backgrounded or killed, someone posts in a group you muted | No FCM notification for you (server skips you); a group you did not mute still gets one |
+| Unmute on one device, then post in that group | The unmuting device gets the push again |
+| Mute a DM, then background or kill the app | The muted peer's DM push doesn't reach you either — the server checks the same mirror |
+| Post in a group you are not a member of | Nothing: push only goes to listed members, never the sender |
 
 ☐ Chrome ☐ Firefox ☐ Safari ☐ APK ☐ Electron
 

@@ -35,6 +35,27 @@ mock.module(js('core/auth.js'), {
     namedExports: { getCurrentUser: () => identity },
 });
 
+// R2.3: mute.js mirrors its store to /api/me/conversation-mutes. The
+// mock stands in for the server: GET returns whatever the last PUT
+// stored, so pull-then-push round-trips are observable.
+const apiCalls = [];
+let remoteMutes = [];
+let apiFails = false;
+
+mock.module(js('core/api.js'), {
+    namedExports: {
+        api: async (url, options = {}) => {
+            apiCalls.push({ url, method: options.method || 'GET', body: options.body });
+            if (apiFails) throw new Error('offline');
+            if (options.method === 'PUT') {
+                remoteMutes = JSON.parse(options.body).mutes;
+                return { success: true, mutes: remoteMutes };
+            }
+            return { mutes: remoteMutes };
+        },
+    },
+});
+
 const {
     isMuted,
     muteRemaining,
@@ -43,13 +64,33 @@ const {
     toggleMuteForever,
     MUTE_DURATIONS,
     FOREVER,
+    syncMutesFromServer,
 } = await import(js('chat/mute.js'));
 
 const keyFor = (origin, userId) => `wire-mutes:${origin}:${userId}`;
 
+// setMute() fires the mirror sync without awaiting it; poll until the
+// expected PUT has landed (or give up and let the assertions fail).
+async function waitForSync(predicate, timeoutMs = 1000) {
+    const end = Date.now() + timeoutMs;
+    while (Date.now() < end) {
+        if (predicate()) return true;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    return false;
+}
+
+const lastPut = () =>
+    [...apiCalls].reverse().find((c) => c.method === 'PUT' && c.url.endsWith('/conversation-mutes'));
+
+const putMutes = () => JSON.parse(lastPut().body).mutes;
+
 beforeEach(() => {
     store.clear();
     events.length = 0;
+    apiCalls.length = 0;
+    remoteMutes = [];
+    apiFails = false;
     identity.id = 7;
     platform.origin = 'https://wire.test';
 });
@@ -173,4 +214,71 @@ test('the menu durations are the roadmap four, longest last', () => {
     assert.equal(MUTE_DURATIONS[3].ms, FOREVER);
     const ms = MUTE_DURATIONS.slice(0, 3).map((d) => d.ms);
     assert.ok(ms.every((n, i) => i === 0 || n > ms[i - 1]), 'durations strictly increase');
+});
+
+// ---- R2.3: the server mirror (chat/mute.js <-> core/api.js) ----
+
+test('every local change mirrors to the server as a full store (R2.3)', async () => {
+    setMute('group', 3, FOREVER);
+    assert.ok(await waitForSync(() => !!lastPut()), 'the change never produced a PUT');
+
+    const sent = putMutes();
+    assert.equal(sent.length, 1);
+    assert.deepEqual(sent[0], {
+        kind: 'group',
+        conversationId: 3,
+        expiresAtMs: null,
+        updatedAtMs: sent[0].updatedAtMs,
+    });
+    assert.ok(Number.isInteger(sent[0].updatedAtMs), 'the mirror entry carries a real timestamp');
+    assert.deepEqual(remoteMutes, sent, 'the mocked server did not keep what it received');
+
+    // An invalid call mirrors nothing.
+    const before = apiCalls.length;
+    assert.equal(setMute('dm', 0, 1000), false);
+    assert.ok(!(await waitForSync(() => apiCalls.length > before, 150)), 'a rejected call still synced');
+});
+
+test('a login pull merges the server mirror into a fresh local store (R2.3)', async () => {
+    remoteMutes = [
+        { kind: 'group', conversationId: 5, expiresAtMs: null, updatedAtMs: Date.now() },
+        { kind: 'dm', conversationId: 99, expiresAtMs: Date.now() - 5000, updatedAtMs: Date.now() },
+    ];
+
+    assert.equal(await syncMutesFromServer(), true, 'the pull changed nothing');
+    assert.equal(isMuted('group', 5), true, 'a remote forever-mute did not apply on pull');
+    assert.equal(isMuted('dm', 99), false, 'an expired remote entry was applied anyway');
+
+    // A second pull with the same state is a no-op.
+    assert.equal(await syncMutesFromServer(), false, 'an unchanged pull still reported a change');
+});
+
+test('a pull never overwrites a newer local mute (R2.3)', async () => {
+    setMute('dm', 7, FOREVER);
+    assert.ok(await waitForSync(() => !!lastPut()));
+    remoteMutes[0].updatedAtMs = 1; // an older entry from "another device"
+
+    assert.equal(await syncMutesFromServer(), false);
+    assert.equal(isMuted('dm', 7), true, 'an older remote entry overwrote the local mute');
+});
+
+test('a failed sync leaves the local store intact and retries later (R2.3)', async () => {
+    apiFails = true;
+    setMute('group', 8, FOREVER);
+
+    assert.equal(isMuted('group', 8), true, 'a failed sync broke the local mute');
+    const local = JSON.parse(store.get(keyFor('https://wire.test', 7)) || '{}');
+    assert.equal(local['group:8'], FOREVER, 'a failed sync removed the local entry');
+
+    apiFails = false;
+    setMute('dm', 1, FOREVER);
+    assert.ok(
+        await waitForSync(() => !!lastPut() && putMutes().length === 2),
+        'the retry never carried both entries'
+    );
+    assert.deepEqual(
+        putMutes().map((m) => `${m.kind}:${m.conversationId}`).sort(),
+        ['dm:1', 'group:8'],
+        'the recovered PUT lost one of the entries'
+    );
 });

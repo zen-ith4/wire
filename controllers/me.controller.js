@@ -20,6 +20,10 @@ const {
   getStorageUsage,
   isShowLastSeenEnabled,
 } = require('../services/user.service');
+const {
+  getConversationMutes: getConversationMutesForUser,
+  replaceConversationMutes
+} = require('../services/conversationMutes.service');
 const { isOnline } = require('../services/presence.service');
 
 const { comparePassword } = require('../utils/password');
@@ -1081,6 +1085,51 @@ function deregisterPushToken(req, res) {
 }
 
 
+// ============================================================
+// Per-conversation mutes (roadmap R2.3)
+// ------------------------------------------------------------
+// GET /me/conversation-mutes -> the full server-side mirror.
+// PUT   /me/conversation-mutes -> full replacement from the client's
+// local store (chat/mute.js syncs its whole blob here on every
+// change). Validation lives in
+// services/conversationMutes.service.js; these handlers only shape
+// the HTTP surface. The client is the source of truth for WHICH
+// conversations are muted — the server copy exists so the push path
+// can honour mutes while the app is backgrounded/killed.
+// ============================================================
+
+// GET /me/conversation-mutes
+function getConversationMutes(req, res) {
+  const mutes = getConversationMutesForUser(req.user.id);
+
+  res.json({
+    mutes
+  });
+}
+
+// PUT /me/conversation-mutes
+function updateConversationMutes(req, res) {
+  const { mutes } = req.body || {};
+
+  try {
+    const stored = replaceConversationMutes(req.user.id, mutes);
+
+    res.json({
+      success: true,
+      mutes: stored
+    });
+  } catch (e) {
+    const status = Number.isInteger(e.statusCode) ? e.statusCode : 500;
+    if (status >= 500) {
+      console.error('[Mutes] sync failed:', e.message);
+    }
+    res.status(status).json({
+      error: e.statusCode ? e.message : 'Mute sync failed'
+    });
+  }
+}
+
+
 module.exports = {
   getMe,
   updateBio,
@@ -1100,5 +1149,7 @@ module.exports = {
   getUserIdentityPublicKey,
   getIdentityKeyHistory,
   registerPushToken,
-  deregisterPushToken
+  deregisterPushToken,
+  getConversationMutes,
+  updateConversationMutes
 };

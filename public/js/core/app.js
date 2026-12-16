@@ -29,6 +29,8 @@ import { initDragDrop } from '../files/dragdrop.js';
 
 import { initKeyboardShortcuts } from './shortcuts.js';
 
+import { syncMutesFromServer } from '../chat/mute.js';
+
 import {
   initAccent,
   initTheme,
@@ -537,6 +539,13 @@ async function startApplication(
       err
     );
   }
+
+
+  // R2.3: pull the server-side mute mirror once per session, so a
+  // mute made on another device applies here. Every later local
+  // change pushes the merged store back (chat/mute.js). The function
+  // catches internally and never throws; sync failure is non-fatal.
+  syncMutesFromServer();
 
 
   try {

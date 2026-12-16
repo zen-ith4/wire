@@ -25,6 +25,8 @@ const {
   deletePushTokenByValue,
 } = require('./pushToken.service');
 
+const { isConversationMuted } = require('./conversationMutes.service');
+
 const { signPushAvatarToken } = require('../utils/jwt');
 const constants = require('../config/constants');
 
@@ -155,6 +157,21 @@ async function sendDmPush(message) {
   const app = tryInitFirebase();
   if (!app) return;
 
+  // Server-side mute filter (R2.3): a DM conversation is keyed by the
+  // peer's user id (message.sender_id) — the same key the client's
+  // chat/mute.js store uses — so a recipient who muted this person
+  // gets no push even with the app backgrounded/killed. A mute-lookup
+  // failure must not silently drop pushes: fail OPEN (log, push
+  // anyway) — the alternative is a mute preference becoming a
+  // delivery outage whenever the database hiccups.
+  try {
+    if (isConversationMuted(message.recipient_id, 'dm', message.sender_id)) {
+      return;
+    }
+  } catch (e) {
+    console.error('[Push] DM mute lookup failed, failing open:', e.message);
+  }
+
   let tokens;
 
   try {
@@ -233,6 +250,145 @@ async function sendDmPush(message) {
   });
 }
 
+// ============================================================
+// Group pushes (roadmap R2.3)
+// ------------------------------------------------------------
+// Same contract as sendDmPush above, with the group-specific pieces:
+//
+//   - The server cannot read group content (it is Sender-Key
+//     ciphertext), so the preview is derived from the SAME plaintext
+//     DB columns as the DM path — buildSafePushPreview() — and the
+//     title is the verified sender name the server sees on the row.
+//   - Muted members are skipped HERE, on the server, against the
+//     conversation_mutes mirror that chat/mute.js syncs on every
+//     change (R2.3's point): a member who muted the group while the
+//     app was closed must not receive the push, and no client is
+//     around to say so.
+//   - The sender never gets a push for their own message (the
+//     member list from emitNewGroupMessage includes them).
+//   - The data block carries conversationType: 'group' and the GROUP
+//     id as conversationId — the exact shape notification-
+//     manager.js's routeNotificationClick() and the Electron main
+//     process already route on (R2.1).
+// ============================================================
+
+function groupPushTag(groupId) {
+  // Same modulus trick as androidNotificationTag(); the 'wire-group-'
+  // prefix keeps group tags from ever clobbering a DM tag even when
+  // the numbers coincide (independent id spaces, same reason the
+  // client dedupe keys are prefixed).
+  return `wire-group-${Math.abs(Number(groupId) % 2147483647)}`;
+}
+
+async function sendGroupPush({ groupId, message, memberUserIds }) {
+  const app = tryInitFirebase();
+  if (!app) return;
+
+  const senderId = Number(message?.sender_id);
+  const gid = Number(groupId);
+  if (!Number.isInteger(gid) || gid <= 0 || !Number.isInteger(senderId)) return;
+
+  // The member list handed to emitNewGroupMessage includes the sender;
+  // a push for one's own message is noise, never a feature.
+  const recipients = (memberUserIds || [])
+    .map(Number)
+    .filter((id) => Number.isInteger(id) && id > 0 && id !== senderId);
+  if (!recipients.length) return;
+
+  // Server-side mute filter (R2.2/R2.3). A store read that fails must
+  // not silently drop pushes: fail OPEN per member (log, push anyway)
+  // — the alternative is a muted-conversation preference turning into
+  // a delivery outage whenever the database hiccups.
+  const active = [];
+  for (const userId of recipients) {
+    try {
+      if (isConversationMuted(userId, 'group', gid)) continue;
+    } catch (e) {
+      console.error('[Push] mute lookup failed, failing open:', e.message);
+    }
+    active.push(userId);
+  }
+  if (!active.length) return;
+
+  let tokens;
+  try {
+    tokens = active.flatMap((userId) =>
+      getPushTokensForUser(userId).map((t) => ({ token: t.token, userId }))
+    );
+  } catch (e) {
+    console.error('[Push] Failed to load push tokens:', e.message);
+    return;
+  }
+  if (!tokens.length) return;
+
+  const preview = buildSafePushPreview(message);
+  const tag = groupPushTag(gid);
+  const avatarUrl = buildAvatarUrl(message);
+  const messaging = getMessaging(app);
+
+  const results = await Promise.allSettled(
+    tokens.map(({ token }) =>
+      messaging.send({
+        token,
+
+        notification: {
+          title: message.sender_username || 'New message',
+          body: preview,
+        },
+
+        // Everything Android needs to route a tap to the right group.
+        // Deliberately no ciphertext, tokens, or identity/session data.
+        data: {
+          conversationType: 'group',
+          conversationId: String(gid),
+          senderId: String(senderId),
+          senderName: message.sender_username || '',
+          messageId: String(message.id),
+          preview,
+        },
+
+        android: {
+          priority: 'high',
+
+          notification: {
+            // Reused from the DM channel on purpose: both Java
+            // (WireFirebaseMessagingService.ensureChannel) and the JS
+            // layer (push-registration.js) create exactly one
+            // idempotent channel, and tap routing differentiates DMs
+            // and groups by conversationType, not by channel.
+            channelId: 'wire-dm',
+            tag,
+            imageUrl: avatarUrl || undefined,
+          },
+        },
+      })
+    )
+  );
+
+  results.forEach((result, i) => {
+    if (result.status !== 'rejected') return;
+
+    // Never log the token itself — only the SDK's error code.
+    const code =
+      result.reason &&
+      result.reason.errorInfo &&
+      result.reason.errorInfo.code;
+
+    if (
+      code === 'messaging/registration-token-not-registered' ||
+      code === 'messaging/invalid-registration-token'
+    ) {
+      deletePushTokenByValue(tokens[i].token);
+    } else {
+      console.error(
+        '[Push] Send failed:',
+        code || 'unknown_error'
+      );
+    }
+  });
+}
+
 module.exports = {
   sendDmPush,
+  sendGroupPush,
 };

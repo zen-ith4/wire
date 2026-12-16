@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "generated": "2026-12-09T14:10:56.458Z",
+  "generated": "2026-12-16T16:00:50.947Z",
   "algorithm": "SHA-256",
   "files": {
     "audio/classic-received.wav": {
@@ -56,32 +56,32 @@
       "rawHash": "53f0b52db490428065e3638e5e9f2e409c382052a93a039ed2a7aaff860dee08"
     },
     "css/components/buttons.css": {
-      "hash": "sha256-2e7344249f344e9986122b88afd50dcb3999923f1de90235ee5f54fa2ad4398b",
-      "rawHash": "2e7344249f344e9986122b88afd50dcb3999923f1de90235ee5f54fa2ad4398b"
+      "hash": "sha256-c99de86e72989d6646fc39e6d0c3e5744a598f737568307266b9d9ed22efacc0",
+      "rawHash": "c99de86e72989d6646fc39e6d0c3e5744a598f737568307266b9d9ed22efacc0"
     },
     "css/components/cards.css": {
-      "hash": "sha256-98ad5fbe4ff1862ae3f608d6bdc9ecaf626b8bbff20dcab263a2153147a400c3",
-      "rawHash": "98ad5fbe4ff1862ae3f608d6bdc9ecaf626b8bbff20dcab263a2153147a400c3"
+      "hash": "sha256-2ef87229806c278bb5fc2d12ad949c142d63d34e7b6457e285ec52359a6b622e",
+      "rawHash": "2ef87229806c278bb5fc2d12ad949c142d63d34e7b6457e285ec52359a6b622e"
     },
     "css/components/common.css": {
       "hash": "sha256-e1d67767733b7434cb7b43a6fb1ba8ee9ffd4da034bec98319c21a3d1d4e06d6",
       "rawHash": "e1d67767733b7434cb7b43a6fb1ba8ee9ffd4da034bec98319c21a3d1d4e06d6"
     },
     "css/components/forms.css": {
-      "hash": "sha256-4bb5d9951eaf58359982c299b8b65ccf75d16ddbb2798cba43f4187fb2adf0fe",
-      "rawHash": "4bb5d9951eaf58359982c299b8b65ccf75d16ddbb2798cba43f4187fb2adf0fe"
+      "hash": "sha256-426f860e60427eacd070e2eacced0b151486e4c7a3e2c1a4ec6e1f810375910e",
+      "rawHash": "426f860e60427eacd070e2eacced0b151486e4c7a3e2c1a4ec6e1f810375910e"
     },
     "css/components/modal.css": {
-      "hash": "sha256-80b157f9f315a116393dbee46d79f7dda41b28a3d893b7327bbb5a927f174f36",
-      "rawHash": "80b157f9f315a116393dbee46d79f7dda41b28a3d893b7327bbb5a927f174f36"
+      "hash": "sha256-f618b2ee50a32b9324da3df521059045bb4e10b41f795ce6033e2727c23fee98",
+      "rawHash": "f618b2ee50a32b9324da3df521059045bb4e10b41f795ce6033e2727c23fee98"
     },
     "css/components/toast.css": {
-      "hash": "sha256-2596bfad7d943596651877b5319c297b194820e2471c7f60cb0a4a9988ed7970",
-      "rawHash": "2596bfad7d943596651877b5319c297b194820e2471c7f60cb0a4a9988ed7970"
+      "hash": "sha256-338fed5dc7fe53c38a8e775a79a4cd55357792f078db40c1e95056edcf7ee17b",
+      "rawHash": "338fed5dc7fe53c38a8e775a79a4cd55357792f078db40c1e95056edcf7ee17b"
     },
     "css/core/base.css": {
-      "hash": "sha256-9e5eee0455ed1d9250e099738c817a12be291395911f2c997ad98bc42f5b086d",
-      "rawHash": "9e5eee0455ed1d9250e099738c817a12be291395911f2c997ad98bc42f5b086d"
+      "hash": "sha256-b0576941028826a8e2fec895079e761fb0d69010293a29263287d058f11d8c45",
+      "rawHash": "b0576941028826a8e2fec895079e761fb0d69010293a29263287d058f11d8c45"
     },
     "css/core/motion.css": {
       "hash": "sha256-3d8d4f515aba7f09a9f2ce269f0afa50ba2e4b087708accd0f83ded793806e26",
@@ -92,68 +92,72 @@
       "rawHash": "faf577302916c365748d548691f4b508c051bdb6be9e19046966167b9a8fd023"
     },
     "css/core/tokens.css": {
-      "hash": "sha256-deeb678aa955277f8a3ae08c92b7a86c6d3ae5be432b53eb833989d48314b4c5",
-      "rawHash": "deeb678aa955277f8a3ae08c92b7a86c6d3ae5be432b53eb833989d48314b4c5"
+      "hash": "sha256-34d8569c437e2c4db04a995c33fdcc6cc0aab2cca6d8e930cb881511d8cccd35",
+      "rawHash": "34d8569c437e2c4db04a995c33fdcc6cc0aab2cca6d8e930cb881511d8cccd35"
     },
     "css/features/audio-player.css": {
-      "hash": "sha256-7ba84d34dc3c797b720205a0e05e07647ed9ea52cb6b8df8ec2c67e6e454b578",
-      "rawHash": "7ba84d34dc3c797b720205a0e05e07647ed9ea52cb6b8df8ec2c67e6e454b578"
+      "hash": "sha256-ba3cc4205f4879bbba2fa34435135ca31f77665ba0d79990f0c5dd742dae1bd6",
+      "rawHash": "ba3cc4205f4879bbba2fa34435135ca31f77665ba0d79990f0c5dd742dae1bd6"
     },
     "css/features/bubble-gradient.css": {
-      "hash": "sha256-18ea146a478cdc1cf4089cff4b745fc917059cddbc6ec93a470d43f4964a482a",
-      "rawHash": "18ea146a478cdc1cf4089cff4b745fc917059cddbc6ec93a470d43f4964a482a"
+      "hash": "sha256-f8b56c1a3072c6c65936b9e90360274be179c8b57cb62593a2e6d44b29829815",
+      "rawHash": "f8b56c1a3072c6c65936b9e90360274be179c8b57cb62593a2e6d44b29829815"
     },
     "css/features/custom-background.css": {
       "hash": "sha256-aee1b1aa763e5175c87a5ceb5adba093c7dd4a8c1280fc178278442beafa2ccb",
       "rawHash": "aee1b1aa763e5175c87a5ceb5adba093c7dd4a8c1280fc178278442beafa2ccb"
     },
     "css/features/emoji-picker.css": {
-      "hash": "sha256-11ce72ed722a3a0b7eff106df45ba765483232209aa005c9d47d559115d68d06",
-      "rawHash": "11ce72ed722a3a0b7eff106df45ba765483232209aa005c9d47d559115d68d06"
+      "hash": "sha256-9c102a8a089cb6ecb466d26e985d9a77b887373a9288ba56eb822d7da446e3ff",
+      "rawHash": "9c102a8a089cb6ecb466d26e985d9a77b887373a9288ba56eb822d7da446e3ff"
     },
     "css/features/files-viewer.css": {
       "hash": "sha256-839c40191ca47f76b3b8787b2bee893db69c5a34623a9d06324fdd325f245a1a",
       "rawHash": "839c40191ca47f76b3b8787b2bee893db69c5a34623a9d06324fdd325f245a1a"
     },
     "css/features/files.css": {
-      "hash": "sha256-a8a6190c8785a2aaf7a1753027c466f4ec9d4989f06556b2e9a7d085023d1575",
-      "rawHash": "a8a6190c8785a2aaf7a1753027c466f4ec9d4989f06556b2e9a7d085023d1575"
+      "hash": "sha256-15ed25d6fc1697d9160529795d5b45ca61effd0ca121458832bed3bcf0e379b3",
+      "rawHash": "15ed25d6fc1697d9160529795d5b45ca61effd0ca121458832bed3bcf0e379b3"
     },
     "css/features/groups.css": {
-      "hash": "sha256-49097a7e0848572c598ba78211fdf2483711a7714dec7559ceb124bd9dd9f099",
-      "rawHash": "49097a7e0848572c598ba78211fdf2483711a7714dec7559ceb124bd9dd9f099"
+      "hash": "sha256-a2685a6a6de8a40bc6ab70d20b3926bbcd32f385ac118d1cf88f53895ee8bd5f",
+      "rawHash": "a2685a6a6de8a40bc6ab70d20b3926bbcd32f385ac118d1cf88f53895ee8bd5f"
     },
     "css/features/image-viewer.css": {
-      "hash": "sha256-4f8dc88c10c03cdd34062d21009c53b9476d5fac81522e9ea64eae046820cf32",
-      "rawHash": "4f8dc88c10c03cdd34062d21009c53b9476d5fac81522e9ea64eae046820cf32"
+      "hash": "sha256-633981048883d37f80385a3ea4c5d316f351c23b11fc1092e48656b1a110b906",
+      "rawHash": "633981048883d37f80385a3ea4c5d316f351c23b11fc1092e48656b1a110b906"
     },
     "css/features/messages.css": {
-      "hash": "sha256-8454cb9839e1c4711a301a4bae9cfb6df56cdcc04080621d4c606fff399f0139",
-      "rawHash": "8454cb9839e1c4711a301a4bae9cfb6df56cdcc04080621d4c606fff399f0139"
+      "hash": "sha256-be6acda8d50d99edb6ee71d61a5426e583b785afc234377c38d2214c1d3a2b63",
+      "rawHash": "be6acda8d50d99edb6ee71d61a5426e583b785afc234377c38d2214c1d3a2b63"
+    },
+    "css/features/mute.css": {
+      "hash": "sha256-70d79bd81e5d44b75fd613a4b6a937661e94462c11e0045c6d403836abf69309",
+      "rawHash": "70d79bd81e5d44b75fd613a4b6a937661e94462c11e0045c6d403836abf69309"
     },
     "css/features/profile.css": {
-      "hash": "sha256-9a2eb147afc542f930d2254c85a171f2b096302cd7240e685e7b6854abdf3858",
-      "rawHash": "9a2eb147afc542f930d2254c85a171f2b096302cd7240e685e7b6854abdf3858"
+      "hash": "sha256-b12983936bbef0c92143002f30c2c9432a16d0ca66b2fbff335db65db38dd138",
+      "rawHash": "b12983936bbef0c92143002f30c2c9432a16d0ca66b2fbff335db65db38dd138"
     },
     "css/features/settings.css": {
-      "hash": "sha256-bfe02c0c9a7f292e17bd465b231c684dc17f882dec2ceded3cf540ce7420a796",
-      "rawHash": "bfe02c0c9a7f292e17bd465b231c684dc17f882dec2ceded3cf540ce7420a796"
+      "hash": "sha256-83f173b4d844647a8e65727bbac7c9e883ebaca5cbfcc3bf8f18aa915dc8e79c",
+      "rawHash": "83f173b4d844647a8e65727bbac7c9e883ebaca5cbfcc3bf8f18aa915dc8e79c"
     },
     "css/features/sharing.css": {
-      "hash": "sha256-b79723cc72871bc97564c3a9a94e3cee1b1d8ac49eb70c80aa9cea3dc5523218",
-      "rawHash": "b79723cc72871bc97564c3a9a94e3cee1b1d8ac49eb70c80aa9cea3dc5523218"
+      "hash": "sha256-c35d26c0515c78e31c1564691f94b3173e1b01052be75a141717ffd31629568c",
+      "rawHash": "c35d26c0515c78e31c1564691f94b3173e1b01052be75a141717ffd31629568c"
     },
     "css/features/upload.css": {
-      "hash": "sha256-c6b24bb7a3c5b614da7a42ca82a4cf98ff4e883a6e535093e870d10528eb6514",
-      "rawHash": "c6b24bb7a3c5b614da7a42ca82a4cf98ff4e883a6e535093e870d10528eb6514"
+      "hash": "sha256-08f0eddb72500e54709dd6e08f1ff4e15bf768e075e142819c5bf3bc1dfcca56",
+      "rawHash": "08f0eddb72500e54709dd6e08f1ff4e15bf768e075e142819c5bf3bc1dfcca56"
     },
     "css/features/video-player.css": {
-      "hash": "sha256-9e88e7ef96819ec5c27727ce447dd8e29a4418a76fa3588d6834f9a368d2d1ea",
-      "rawHash": "9e88e7ef96819ec5c27727ce447dd8e29a4418a76fa3588d6834f9a368d2d1ea"
+      "hash": "sha256-9ce2fa01c097b515c34306dc426ea3b3743e3b555295f6b82e19a2e355824c84",
+      "rawHash": "9ce2fa01c097b515c34306dc426ea3b3743e3b555295f6b82e19a2e355824c84"
     },
     "css/features/voice-message.css": {
-      "hash": "sha256-fb826b665478eabece4968a72f4a685d447b27683f0e9b8c81dd1da5b8d9422e",
-      "rawHash": "fb826b665478eabece4968a72f4a685d447b27683f0e9b8c81dd1da5b8d9422e"
+      "hash": "sha256-8cbcbc85ebd1820df290789790f1f8ef4eef9a3c32dc220ccb385b7342d430e6",
+      "rawHash": "8cbcbc85ebd1820df290789790f1f8ef4eef9a3c32dc220ccb385b7342d430e6"
     },
     "css/fonts.css": {
       "hash": "sha256-76c5bc4d1d02e1313299f8aea3675b135f853e17708520ec9a3247a7e807a624",
@@ -164,36 +168,40 @@
       "rawHash": "c65aac64a783df4e5c3e877140c85c4800449f759629d0504a4376d2d4edb8f9"
     },
     "css/layout/bottom-nav.css": {
-      "hash": "sha256-f7c66844cb1c506226df2de0cfac9684fa0f3f56ec36916bcbdf3844145823ec",
-      "rawHash": "f7c66844cb1c506226df2de0cfac9684fa0f3f56ec36916bcbdf3844145823ec"
+      "hash": "sha256-7ded7c1f0e0b8931f9a4fd2900ee2b73d78d392389a398d04e10d536a0ccacaf",
+      "rawHash": "7ded7c1f0e0b8931f9a4fd2900ee2b73d78d392389a398d04e10d536a0ccacaf"
     },
     "css/layout/content.css": {
       "hash": "sha256-3a5af89e95451a6700c58ec6190e4ae47eeb77f1ca747558c0be34db08de25f8",
       "rawHash": "3a5af89e95451a6700c58ec6190e4ae47eeb77f1ca747558c0be34db08de25f8"
     },
     "css/layout/sidebar.css": {
-      "hash": "sha256-2b48409137c843fe16339ea72f5a5d1a1a6db5c0c3bd357627221b388ebc9daa",
-      "rawHash": "2b48409137c843fe16339ea72f5a5d1a1a6db5c0c3bd357627221b388ebc9daa"
+      "hash": "sha256-2f3e2c45babeb62e6f69f4bfa66375bf6dcf33949fd9ed8c9d68fdb9decd04c6",
+      "rawHash": "2f3e2c45babeb62e6f69f4bfa66375bf6dcf33949fd9ed8c9d68fdb9decd04c6"
     },
     "css/layout/topbar.css": {
       "hash": "sha256-22fc3f3b51d4b1de386c3633ff7a29092c16c4c7429c9911e523ef19ea7762e0",
       "rawHash": "22fc3f3b51d4b1de386c3633ff7a29092c16c4c7429c9911e523ef19ea7762e0"
     },
     "css/main.css": {
-      "hash": "sha256-d2c6317f5284b181411dc8c8bf2ea09c1334f1954c118feb0593b2f75b2239f2",
-      "rawHash": "d2c6317f5284b181411dc8c8bf2ea09c1334f1954c118feb0593b2f75b2239f2"
+      "hash": "sha256-be6cb6b06d350eddb16bc4cb61b88d03207942c99d0d2f9c77b274e594ef000e",
+      "rawHash": "be6cb6b06d350eddb16bc4cb61b88d03207942c99d0d2f9c77b274e594ef000e"
     },
     "css/pages/login.css": {
-      "hash": "sha256-316bd6997fa072aab80a100d678b76264116dcbb0dadbe094004509a0aea569b",
-      "rawHash": "316bd6997fa072aab80a100d678b76264116dcbb0dadbe094004509a0aea569b"
+      "hash": "sha256-df1156ab633924da24b613c60faea849699be506952abe8aa77923fa45402326",
+      "rawHash": "df1156ab633924da24b613c60faea849699be506952abe8aa77923fa45402326"
     },
     "css/responsive.css": {
-      "hash": "sha256-3ddcf2df622c132b9b23bb7f69f57a2790b06fcb256ad74858424e9dd422d900",
-      "rawHash": "3ddcf2df622c132b9b23bb7f69f57a2790b06fcb256ad74858424e9dd422d900"
+      "hash": "sha256-f60e91ea96ce9a8041418f1b9670bf1da51a9e36a11be1e5c27bdc47aaf2a590",
+      "rawHash": "f60e91ea96ce9a8041418f1b9670bf1da51a9e36a11be1e5c27bdc47aaf2a590"
+    },
+    "css/rtl.css": {
+      "hash": "sha256-2ada7ffd3b43fc6e9227aef2ca076793ab15ba6356db8d78fa4bb25ccbd8265c",
+      "rawHash": "2ada7ffd3b43fc6e9227aef2ca076793ab15ba6356db8d78fa4bb25ccbd8265c"
     },
     "css/utilities.css": {
-      "hash": "sha256-786b94420b83504424506bdbab36c9936733649258a7121f87921f97003a7558",
-      "rawHash": "786b94420b83504424506bdbab36c9936733649258a7121f87921f97003a7558"
+      "hash": "sha256-d3872e4a24c3852ef2807eb688b5cb4f9e1e7d20f708e5024bc38cbe04426945",
+      "rawHash": "d3872e4a24c3852ef2807eb688b5cb4f9e1e7d20f708e5024bc38cbe04426945"
     },
     "favicon.ico": {
       "hash": "sha256-df66b0e8875aa801bbed8f03410e32131846891b8c67f9de559abdffd4a91549",
@@ -260,68 +268,104 @@
       "rawHash": "71b2407577a40755760fcfefc467e110abd1025fbe9a2c38fa45a82561220182"
     },
     "index.html": {
-      "hash": "sha256-729dc82bf7a19f53e96659437c0c765534a1e2ff7af77fd438127b5da2403284",
-      "rawHash": "729dc82bf7a19f53e96659437c0c765534a1e2ff7af77fd438127b5da2403284"
+      "hash": "sha256-5c65dbb07efc831e340017da3e33eb33009cfec8cfcaed128f7477acdb4bfabf",
+      "rawHash": "5c65dbb07efc831e340017da3e33eb33009cfec8cfcaed128f7477acdb4bfabf"
     },
     "js/chat/composer.js": {
-      "hash": "sha256-6d1b4a510dfe1970f4953bb061ba9dfa8ecb95adfa646dc92ded545f53cbf4b3",
-      "rawHash": "6d1b4a510dfe1970f4953bb061ba9dfa8ecb95adfa646dc92ded545f53cbf4b3"
+      "hash": "sha256-9448d79dd0c4e806010848a59dff078b2630df519e59dc82d8d99dd406c44005",
+      "rawHash": "9448d79dd0c4e806010848a59dff078b2630df519e59dc82d8d99dd406c44005"
     },
     "js/chat/dm-key-trust.js": {
-      "hash": "sha256-8419fec1fbe5956688d545ff19d40b355f92454ecd4ce1f21109f5a2717f706e",
-      "rawHash": "8419fec1fbe5956688d545ff19d40b355f92454ecd4ce1f21109f5a2717f706e"
+      "hash": "sha256-3108ba202fa58e53c3e820f791924207b5e734e31d7b0851d3e5244229113521",
+      "rawHash": "3108ba202fa58e53c3e820f791924207b5e734e31d7b0851d3e5244229113521"
     },
     "js/chat/dm-layout.js": {
-      "hash": "sha256-525b6e6d7ae535c9fafbe525bbf94b1fc21f84db337fb520c8584ab820ceb1d0",
-      "rawHash": "525b6e6d7ae535c9fafbe525bbf94b1fc21f84db337fb520c8584ab820ceb1d0"
+      "hash": "sha256-5f12d91441eb9ab70ff72974150e24c2c6355fc3d7becf4b764274cbcc90b64f",
+      "rawHash": "5f12d91441eb9ab70ff72974150e24c2c6355fc3d7becf4b764274cbcc90b64f"
     },
     "js/chat/dm-unencrypted.js": {
-      "hash": "sha256-7e190fade6fc69560c80a89e29c99a9e5428f5b814a74aeb3b8c66d52dd22682",
-      "rawHash": "7e190fade6fc69560c80a89e29c99a9e5428f5b814a74aeb3b8c66d52dd22682"
+      "hash": "sha256-69365c365f507fc016204df96c15d51dbd716181a898bf6322a12c6bc6b8ec05",
+      "rawHash": "69365c365f507fc016204df96c15d51dbd716181a898bf6322a12c6bc6b8ec05"
     },
     "js/chat/dm.js": {
-      "hash": "sha256-4de37937ff613406ca7da0e46f72c56143c6a383d822604fff5d3633bbc21c94",
-      "rawHash": "4de37937ff613406ca7da0e46f72c56143c6a383d822604fff5d3633bbc21c94"
+      "hash": "sha256-501b10d1f7cf3cafde4f8cbdb48d4537b8a15422931f3012ebfb607c8d19edb4",
+      "rawHash": "501b10d1f7cf3cafde4f8cbdb48d4537b8a15422931f3012ebfb607c8d19edb4"
+    },
+    "js/chat/drafts.js": {
+      "hash": "sha256-955d34b64342f4cdb4f1f174be1ecb979a9f497304b8a54ad9532d9cac8de59a",
+      "rawHash": "955d34b64342f4cdb4f1f174be1ecb979a9f497304b8a54ad9532d9cac8de59a"
+    },
+    "js/chat/forward-marker.js": {
+      "hash": "sha256-4a0eed4d9ded811700230b08838dbc522e3bf4cc7ce8813fa51727d786828441",
+      "rawHash": "4a0eed4d9ded811700230b08838dbc522e3bf4cc7ce8813fa51727d786828441"
+    },
+    "js/chat/forward.js": {
+      "hash": "sha256-46a4f6df31c6f91a4fbd94e543ba9785c12535dc065c25e0246df7f8f521fef9",
+      "rawHash": "46a4f6df31c6f91a4fbd94e543ba9785c12535dc065c25e0246df7f8f521fef9"
     },
     "js/chat/group-attachments-flag.js": {
-      "hash": "sha256-c4f398ca22bba69c585f94b201dce006e469ae87f804f11a6293ba6b7c8cae8e",
-      "rawHash": "c4f398ca22bba69c585f94b201dce006e469ae87f804f11a6293ba6b7c8cae8e"
+      "hash": "sha256-e9e12e3398d3f7e0b06e0885240f04b25c9e812eeb4b48d2604d64089c8e4e3d",
+      "rawHash": "e9e12e3398d3f7e0b06e0885240f04b25c9e812eeb4b48d2604d64089c8e4e3d"
     },
     "js/chat/group-attachments.js": {
-      "hash": "sha256-bde0f75ad7907bd500bd775fc4f91cccc9843d4b619e3c293e87af7f9fb439b5",
-      "rawHash": "bde0f75ad7907bd500bd775fc4f91cccc9843d4b619e3c293e87af7f9fb439b5"
+      "hash": "sha256-194d200f167620eb411586ed225bc5c2fb80e07cb2558e5bcaf647d584e55a00",
+      "rawHash": "194d200f167620eb411586ed225bc5c2fb80e07cb2558e5bcaf647d584e55a00"
+    },
+    "js/chat/group-avatar.js": {
+      "hash": "sha256-f84c27f4036701a82dee20894fb9a9a7c0fcb6a851fb159916072a560fe32131",
+      "rawHash": "f84c27f4036701a82dee20894fb9a9a7c0fcb6a851fb159916072a560fe32131"
     },
     "js/chat/group-key-trust.js": {
-      "hash": "sha256-3ab8a6663cb55cb00f07308f4764ec9379936437294ecf5393cb9418c89a2392",
-      "rawHash": "3ab8a6663cb55cb00f07308f4764ec9379936437294ecf5393cb9418c89a2392"
+      "hash": "sha256-1074c8fc8bb5f9d24f4a5bdc3a30bcb435c64c858fb48f87d9ae4180fba9eca8",
+      "rawHash": "1074c8fc8bb5f9d24f4a5bdc3a30bcb435c64c858fb48f87d9ae4180fba9eca8"
+    },
+    "js/chat/group-settings.js": {
+      "hash": "sha256-9db5a45ab24bd0108e717fb2808386fd3c1d85e6b164490bb4ac5fead9653c99",
+      "rawHash": "9db5a45ab24bd0108e717fb2808386fd3c1d85e6b164490bb4ac5fead9653c99"
     },
     "js/chat/group.js": {
-      "hash": "sha256-9f9f1a3c16aa567b2d5f63a253cc7ffca66f5acb1669e86440734fe5c2d1a4a3",
-      "rawHash": "9f9f1a3c16aa567b2d5f63a253cc7ffca66f5acb1669e86440734fe5c2d1a4a3"
+      "hash": "sha256-53c1921a17e7fe0a93213cef933b62d967ef250dff9dfd53241353406f9f9bdd",
+      "rawHash": "53c1921a17e7fe0a93213cef933b62d967ef250dff9dfd53241353406f9f9bdd"
     },
     "js/chat/message-accent.js": {
       "hash": "sha256-33106313749d2ba0e0dd1942b26e76268c5f16ad2594dcc2d930faf2ec815825",
       "rawHash": "33106313749d2ba0e0dd1942b26e76268c5f16ad2594dcc2d930faf2ec815825"
     },
     "js/chat/message-body.js": {
-      "hash": "sha256-8d0fa68f0541e28205c7f2e27414e3c9c858e9192d465d8201bbeb4919a92cde",
-      "rawHash": "8d0fa68f0541e28205c7f2e27414e3c9c858e9192d465d8201bbeb4919a92cde"
+      "hash": "sha256-49ef74f477f71d6cddb0409d956a0a7d639335074e459dc54a8b3dcd67aeb6f1",
+      "rawHash": "49ef74f477f71d6cddb0409d956a0a7d639335074e459dc54a8b3dcd67aeb6f1"
+    },
+    "js/chat/mute-menu.js": {
+      "hash": "sha256-6f9b52f8671d62b58f6ce26383b7b0b728d9ad06ee43626c2f4848c9f48d358c",
+      "rawHash": "6f9b52f8671d62b58f6ce26383b7b0b728d9ad06ee43626c2f4848c9f48d358c"
+    },
+    "js/chat/mute.js": {
+      "hash": "sha256-429441f92d92b820414df2ae75df12e1ab33710067dc3887271095d2619a933e",
+      "rawHash": "429441f92d92b820414df2ae75df12e1ab33710067dc3887271095d2619a933e"
     },
     "js/chat/pending-send.js": {
-      "hash": "sha256-2128ce85c388ef80194289dd88f82040470bcec0ad74acc480520c1411e91db2",
-      "rawHash": "2128ce85c388ef80194289dd88f82040470bcec0ad74acc480520c1411e91db2"
+      "hash": "sha256-7aaa54061ee87017e39d8c23ffc5e92479ddc392796e34b37b7ab320341a100f",
+      "rawHash": "7aaa54061ee87017e39d8c23ffc5e92479ddc392796e34b37b7ab320341a100f"
     },
     "js/chat/presence.js": {
-      "hash": "sha256-268f3fbb92165b46f8dc8fe0118d45c0283f9e4063e9f90a487d18e9561be4ba",
-      "rawHash": "268f3fbb92165b46f8dc8fe0118d45c0283f9e4063e9f90a487d18e9561be4ba"
+      "hash": "sha256-42120baf068b3f83fbe5fc4b47d720717d159193f836f6b2e3206ede1a7f4fd0",
+      "rawHash": "42120baf068b3f83fbe5fc4b47d720717d159193f836f6b2e3206ede1a7f4fd0"
     },
     "js/chat/reactions.js": {
-      "hash": "sha256-5f5f0e4d8fa9df3e3c6c6fc0303685525899e9ea77a7b439e75cc1f8ad4a8a14",
-      "rawHash": "5f5f0e4d8fa9df3e3c6c6fc0303685525899e9ea77a7b439e75cc1f8ad4a8a14"
+      "hash": "sha256-159073084cd0bd1654d8def5c317e54bac8116091416711670d7ca4d8a26555f",
+      "rawHash": "159073084cd0bd1654d8def5c317e54bac8116091416711670d7ca4d8a26555f"
     },
     "js/chat/reply.js": {
-      "hash": "sha256-ebd02afe2c1430b664157dc961c92641e40b30567fb04da733133bfda4d8e304",
-      "rawHash": "ebd02afe2c1430b664157dc961c92641e40b30567fb04da733133bfda4d8e304"
+      "hash": "sha256-7783eba98d4c58d71a0da44662a6c9b25b4445762fb88d683ba0c13dd3205a33",
+      "rawHash": "7783eba98d4c58d71a0da44662a6c9b25b4445762fb88d683ba0c13dd3205a33"
+    },
+    "js/chat/report-user.js": {
+      "hash": "sha256-60ef86a797278de2a5a2ea4e47de9201586062260e11b28f872dcc47393ae819",
+      "rawHash": "60ef86a797278de2a5a2ea4e47de9201586062260e11b28f872dcc47393ae819"
+    },
+    "js/chat/search.js": {
+      "hash": "sha256-ad2f6e0269e3bba56278c4281a9cda480376787a7c6bd8ccf3097c1328a67225",
+      "rawHash": "ad2f6e0269e3bba56278c4281a9cda480376787a7c6bd8ccf3097c1328a67225"
     },
     "js/chat/swipe-reply.js": {
       "hash": "sha256-1fa81f342f7860691c1f67318b4f96420fe3dbf560aee0aa52d6170a5b4782c2",
@@ -332,8 +376,8 @@
       "rawHash": "79490ee542ae0db0258a7dd45e2ce5510ee2a445db265152c723824e58f99440"
     },
     "js/chat/thread.js": {
-      "hash": "sha256-895da2ed1ed69ccc325f6fc952f497f284c6daaa91db6c4c126e91f31442b227",
-      "rawHash": "895da2ed1ed69ccc325f6fc952f497f284c6daaa91db6c4c126e91f31442b227"
+      "hash": "sha256-48b2b294ed225bacf0b0e9c72b04936c7301ccca74b94c617780d69ce5a36a54",
+      "rawHash": "48b2b294ed225bacf0b0e9c72b04936c7301ccca74b94c617780d69ce5a36a54"
     },
     "js/chat/typing.js": {
       "hash": "sha256-8c23463cb12dac048ce53ac6709de428eb8e64554883c038bc392b63013878fa",
@@ -344,16 +388,28 @@
       "rawHash": "14778fa4148b8e90f99a0cd809b8ab010c94363fafdb667d5699c2d1ca709867"
     },
     "js/core/app.js": {
-      "hash": "sha256-96c1a1c3fa728aa9caafc4a75a3c3b4fb568a5e74713d1adb1057874385956d5",
-      "rawHash": "96c1a1c3fa728aa9caafc4a75a3c3b4fb568a5e74713d1adb1057874385956d5"
+      "hash": "sha256-dad61460b0eeca2ed1aa295f4c57d96429e1c571787cee6db878c9d306cdfdc1",
+      "rawHash": "dad61460b0eeca2ed1aa295f4c57d96429e1c571787cee6db878c9d306cdfdc1"
     },
     "js/core/appUpdate.js": {
       "hash": "sha256-72322082349a5d32146dd3240ede0841ec677dfa43c6d0c94467b4035e29492b",
       "rawHash": "72322082349a5d32146dd3240ede0841ec677dfa43c6d0c94467b4035e29492b"
     },
     "js/core/auth.js": {
-      "hash": "sha256-39b1af31087cea99d3509f9b7f10ec39e8c974deba05f2ac0223c1d9490a4aa3",
-      "rawHash": "39b1af31087cea99d3509f9b7f10ec39e8c974deba05f2ac0223c1d9490a4aa3"
+      "hash": "sha256-a7dee781859415401a579cc66ebc858a684f9acb4bd45bcbe5a9751fac39a59b",
+      "rawHash": "a7dee781859415401a579cc66ebc858a684f9acb4bd45bcbe5a9751fac39a59b"
+    },
+    "js/core/blocks.js": {
+      "hash": "sha256-80656f4b5ab14cb0fed251317cf7128b269a514b4d5dfc1f22d37183e1c6b43f",
+      "rawHash": "80656f4b5ab14cb0fed251317cf7128b269a514b4d5dfc1f22d37183e1c6b43f"
+    },
+    "js/core/i18n.js": {
+      "hash": "sha256-8c02d80d066ab5ad3ad3a9a88090f42959231e0af1369d74a3fe62b8dbb80f8b",
+      "rawHash": "8c02d80d066ab5ad3ad3a9a88090f42959231e0af1369d74a3fe62b8dbb80f8b"
+    },
+    "js/core/lang.js": {
+      "hash": "sha256-3290d2033f2c80ab1f0c2a1b2ab14662336f963705e71f33d066113e18632cb7",
+      "rawHash": "3290d2033f2c80ab1f0c2a1b2ab14662336f963705e71f33d066113e18632cb7"
     },
     "js/core/navigation.js": {
       "hash": "sha256-6115aeb0e9ce09086c564170dc3dd14d88f60e3a3e341ae20a30fe967a9a83e6",
@@ -368,8 +424,8 @@
       "rawHash": "f5fcbe556d0ea0302860d207d9ffe8d19ee670f951022a7671dc8ca60c93e5a0"
     },
     "js/core/router.js": {
-      "hash": "sha256-9ca7e090a5d7d70648bf702e079e024e07aa0a6c9fd68047078a392ef1e28e3c",
-      "rawHash": "9ca7e090a5d7d70648bf702e079e024e07aa0a6c9fd68047078a392ef1e28e3c"
+      "hash": "sha256-a9872d9c42a1cbec0407dc4d3e88b8499b1cfa8631fb215c167919457d305c15",
+      "rawHash": "a9872d9c42a1cbec0407dc4d3e88b8499b1cfa8631fb215c167919457d305c15"
     },
     "js/core/server.js": {
       "hash": "sha256-e92aed21c856d763d388a307018fcb925039274d2f690a83aebf72a597f3b309",
@@ -380,12 +436,12 @@
       "rawHash": "17794b7d34375510ae706fae861c9bbfd5465fb131bcddbba3f7d17c493f12ec"
     },
     "js/core/socket.js": {
-      "hash": "sha256-947d081706c4f284987a08fb7a10495f92b38d8cfe70f2f3146c75d50dcc5e84",
-      "rawHash": "947d081706c4f284987a08fb7a10495f92b38d8cfe70f2f3146c75d50dcc5e84"
+      "hash": "sha256-430a332515bea01345bed375e091f5a1d5cd215f44cb8612476b45978ab2f0b7",
+      "rawHash": "430a332515bea01345bed375e091f5a1d5cd215f44cb8612476b45978ab2f0b7"
     },
     "js/core/utils.js": {
-      "hash": "sha256-8a7200b567421d5e2de263d371e1ed318036b16091b34d3dc7d4b3ca9c30bb7f",
-      "rawHash": "8a7200b567421d5e2de263d371e1ed318036b16091b34d3dc7d4b3ca9c30bb7f"
+      "hash": "sha256-d2a429774d5e06a4dd700479aa6165bfba298b3516b1762ea3ceb9df471ebea8",
+      "rawHash": "d2a429774d5e06a4dd700479aa6165bfba298b3516b1762ea3ceb9df471ebea8"
     },
     "js/core/view-session.js": {
       "hash": "sha256-89c840edda550fe21964af4e9b2d1be0b65622cae4ca23a06e70a61b500460c9",
@@ -408,12 +464,12 @@
       "rawHash": "97f845c81e30ba2cf8decf3509d0753da6c098c742b7c54f9d5006fc7f4bbc1a"
     },
     "js/crypto/groups/aead.js": {
-      "hash": "sha256-045ecd7fedcabbfab35dd46f0f3555677783781212aca7b805f5d58bc30d7fdf",
-      "rawHash": "045ecd7fedcabbfab35dd46f0f3555677783781212aca7b805f5d58bc30d7fdf"
+      "hash": "sha256-422eb3e8b8762a1e66fd92b5543d6cb0c90c05e5d7d19bbf39e58e213105904f",
+      "rawHash": "422eb3e8b8762a1e66fd92b5543d6cb0c90c05e5d7d19bbf39e58e213105904f"
     },
     "js/crypto/groups/codec.js": {
-      "hash": "sha256-1a83b1b3d363196007647da3403a3eeda6687b36e994f741399f7dfdc5b1e643",
-      "rawHash": "1a83b1b3d363196007647da3403a3eeda6687b36e994f741399f7dfdc5b1e643"
+      "hash": "sha256-0b8b37d517cce2c118dea58eeb98908d4e79e2bc8b9ba8ced23d4d627ad88c47",
+      "rawHash": "0b8b37d517cce2c118dea58eeb98908d4e79e2bc8b9ba8ced23d4d627ad88c47"
     },
     "js/crypto/groups/kdm.js": {
       "hash": "sha256-00d293dccaacb9497b3525cc701a17a12dd04a6946aace65a9816ec6d3d952f2",
@@ -424,8 +480,8 @@
       "rawHash": "9dc1f39a1e08d70fec51ea03c9e615b0de8de5bf8d478e82e58e526a33de9023"
     },
     "js/crypto/groups/message-crypto.js": {
-      "hash": "sha256-928d36642b82e39191096d9580f49e7d40c24c90c5266587584fb7c23c20273e",
-      "rawHash": "928d36642b82e39191096d9580f49e7d40c24c90c5266587584fb7c23c20273e"
+      "hash": "sha256-f8a0190001932f6265aa565b8e9eeee6bdc4669dbd8fee6ceb0fdea64eb6020e",
+      "rawHash": "f8a0190001932f6265aa565b8e9eeee6bdc4669dbd8fee6ceb0fdea64eb6020e"
     },
     "js/crypto/groups/nonce-lock.js": {
       "hash": "sha256-c5ab9b1dc61f56ce9fd9d2c145efe2d59cd1fa3cb7b62348cb3e5973e4056bf7",
@@ -476,24 +532,24 @@
       "rawHash": "582407bf4e024d2a83df92ca862ce4c92401ec16c0cd21615eb31f4343f87901"
     },
     "js/crypto/keys/peer-keys.js": {
-      "hash": "sha256-0526e6052276e14462c9bd2ddbdf27934965eb5cd2469061989697149342e90a",
-      "rawHash": "0526e6052276e14462c9bd2ddbdf27934965eb5cd2469061989697149342e90a"
+      "hash": "sha256-23e0a0a3242b8ef0699f5d46dd6d6910bbf27e4116d94706d93bcd94adb4ec40",
+      "rawHash": "23e0a0a3242b8ef0699f5d46dd6d6910bbf27e4116d94706d93bcd94adb4ec40"
     },
     "js/crypto/keys/peer-trust.js": {
-      "hash": "sha256-5f1b5ef791623056dffdfa45fe82283607aac5ae4a644bef8195438415d7531a",
-      "rawHash": "5f1b5ef791623056dffdfa45fe82283607aac5ae4a644bef8195438415d7531a"
+      "hash": "sha256-9b3ae296107d5133fbe617b037442ebecd8d84c4db39638f9ccf1649ffe898b3",
+      "rawHash": "9b3ae296107d5133fbe617b037442ebecd8d84c4db39638f9ccf1649ffe898b3"
     },
     "js/crypto/keys/session.js": {
-      "hash": "sha256-09307dc8b5f356be538c3c7b38c94512a6f81f7aaef30eee889d0faecb99d546",
-      "rawHash": "09307dc8b5f356be538c3c7b38c94512a6f81f7aaef30eee889d0faecb99d546"
+      "hash": "sha256-c3891532d7607f6fc4a7190f863e80dc845f85ef31562a428b9ebc11256a9e97",
+      "rawHash": "c3891532d7607f6fc4a7190f863e80dc845f85ef31562a428b9ebc11256a9e97"
     },
     "js/crypto/keys/unlock-key-store.js": {
       "hash": "sha256-33029d896d1ae2c5993fe1d01242df316788d8d153b0ce002b4261da5ff73d77",
       "rawHash": "33029d896d1ae2c5993fe1d01242df316788d8d153b0ce002b4261da5ff73d77"
     },
     "js/crypto/messages/attachment-crypto.js": {
-      "hash": "sha256-653746417ef4a02ab631bd9e486122109bf9cd817be9c02bbfff96c418187206",
-      "rawHash": "653746417ef4a02ab631bd9e486122109bf9cd817be9c02bbfff96c418187206"
+      "hash": "sha256-467801a99018abde03e0960b02401d2077edb437478d42f7f8876573b4e89ff3",
+      "rawHash": "467801a99018abde03e0960b02401d2077edb437478d42f7f8876573b4e89ff3"
     },
     "js/crypto/messages/attachment-range.js": {
       "hash": "sha256-0a06c1ec77620734416bdf4eb558bec49529ad079cf7957305eadb069922187b",
@@ -503,33 +559,25 @@
       "hash": "sha256-0fdfd4d335e4c7eeba5f8096f82421157e68ad7808a4f9eb223d1608405b9ed6",
       "rawHash": "0fdfd4d335e4c7eeba5f8096f82421157e68ad7808a4f9eb223d1608405b9ed6"
     },
-    "js/crypto/messages/decrypt.js": {
-      "hash": "sha256-6733b24ff6d26281a255c988db4d84615e8d4f8572b524d83281e956ea75aa3a",
-      "rawHash": "6733b24ff6d26281a255c988db4d84615e8d4f8572b524d83281e956ea75aa3a"
-    },
     "js/crypto/messages/dm-v2-wire.js": {
-      "hash": "sha256-00475e247bd3ed95d1964617ce34fb6030eace33f82c722d6c6a49a6eada1afe",
-      "rawHash": "00475e247bd3ed95d1964617ce34fb6030eace33f82c722d6c6a49a6eada1afe"
+      "hash": "sha256-a2bf0710f0d2f3fb525a89bb35b3afb2a9d98a18f4d64a3dffa3ba474b231a46",
+      "rawHash": "a2bf0710f0d2f3fb525a89bb35b3afb2a9d98a18f4d64a3dffa3ba474b231a46"
     },
     "js/crypto/messages/dm-v2.js": {
-      "hash": "sha256-94dcae620512f89fe0f317ff2b2b9b07d6707132c912be98673c666666bcf5a2",
-      "rawHash": "94dcae620512f89fe0f317ff2b2b9b07d6707132c912be98673c666666bcf5a2"
-    },
-    "js/crypto/messages/encrypt.js": {
-      "hash": "sha256-5894fdd5688715c1aa96e654299b09c1127a8105f2127acea1ce9a95aab3ad7d",
-      "rawHash": "5894fdd5688715c1aa96e654299b09c1127a8105f2127acea1ce9a95aab3ad7d"
+      "hash": "sha256-d781885d0e52dd4b65fc72deaacffee21ff8ea52a299b11e3618427de5aadd85",
+      "rawHash": "d781885d0e52dd4b65fc72deaacffee21ff8ea52a299b11e3618427de5aadd85"
     },
     "js/crypto/messages/group-message-crypto.js": {
       "hash": "sha256-686544467b9720e105191ab349a2536168f5b99148a58cee4545abe8b21d4e2b",
       "rawHash": "686544467b9720e105191ab349a2536168f5b99148a58cee4545abe8b21d4e2b"
     },
     "js/crypto/messages/message-crypto.js": {
-      "hash": "sha256-95f148add5213790fbc1aa5d86ccaa814f26896113f6feb63a3fc3de09eaf28f",
-      "rawHash": "95f148add5213790fbc1aa5d86ccaa814f26896113f6feb63a3fc3de09eaf28f"
+      "hash": "sha256-6e364a5da79931de01e656d357e8c4a1c647803e36e60ca6873d3ef7b25753a9",
+      "rawHash": "6e364a5da79931de01e656d357e8c4a1c647803e36e60ca6873d3ef7b25753a9"
     },
-    "js/crypto/messages/payload.js": {
-      "hash": "sha256-91ec8d50461d5040aa287e1a92b1ae7d813da2a24e78599c11d5d83c57069a5e",
-      "rawHash": "91ec8d50461d5040aa287e1a92b1ae7d813da2a24e78599c11d5d83c57069a5e"
+    "js/crypto/recovery-key.js": {
+      "hash": "sha256-444d568ecb5b710fefe23033cf0858f17411103c0957535086fae5670b0ad120",
+      "rawHash": "444d568ecb5b710fefe23033cf0858f17411103c0957535086fae5670b0ad120"
     },
     "js/crypto/storage.js": {
       "hash": "sha256-d0a49c0337c376e8c02463a16d22ac193ad3256323aae728e1e7d35dd220aef2",
@@ -560,56 +608,64 @@
       "rawHash": "c89c1da864ed712e49573f70c8ee45ab13acb2b66ccfc695dbf03a40edfa42a0"
     },
     "js/files/files.js": {
-      "hash": "sha256-2e6fa4e27fbca2648e9b34a8b7a783408f9b6c62c0fe6e1e8314e4126982419c",
-      "rawHash": "2e6fa4e27fbca2648e9b34a8b7a783408f9b6c62c0fe6e1e8314e4126982419c"
-    },
-    "js/files/html.js": {
-      "hash": "sha256-dd58582241538ab4956b18f9b290f7b1c6eb373362455339b43647ee9387b551",
-      "rawHash": "dd58582241538ab4956b18f9b290f7b1c6eb373362455339b43647ee9387b551"
+      "hash": "sha256-9bf21227ec7d632bb3a7589b635f641c72a37f6b27f1f242a9c2422e59fb5756",
+      "rawHash": "9bf21227ec7d632bb3a7589b635f641c72a37f6b27f1f242a9c2422e59fb5756"
     },
     "js/files/kinds.js": {
       "hash": "sha256-a58776ef6ea681844a6fa02e2b474b3270fb0f8475ccfd3f88f9178a7b175dbc",
       "rawHash": "a58776ef6ea681844a6fa02e2b474b3270fb0f8475ccfd3f88f9178a7b175dbc"
     },
     "js/files/links.js": {
-      "hash": "sha256-7877f178dadadf16cc333c00c34b001743df1c2b8209dd1f719d10c1bf6e9dfe",
-      "rawHash": "7877f178dadadf16cc333c00c34b001743df1c2b8209dd1f719d10c1bf6e9dfe"
+      "hash": "sha256-170704aa7e91877990766fa4fc47314d8468829d4e4ff3450f9ee5539bbcb5a7",
+      "rawHash": "170704aa7e91877990766fa4fc47314d8468829d4e4ff3450f9ee5539bbcb5a7"
     },
     "js/files/share-view.js": {
-      "hash": "sha256-dd00d9cb078cc51cddd10d621c1c3ac39a00556d833f24a93672deed09e453a0",
-      "rawHash": "dd00d9cb078cc51cddd10d621c1c3ac39a00556d833f24a93672deed09e453a0"
+      "hash": "sha256-f5e836373f070ced30919c43a0ddad3cbfc68e11008b49d0af70a0d53dc171af",
+      "rawHash": "f5e836373f070ced30919c43a0ddad3cbfc68e11008b49d0af70a0d53dc171af"
     },
     "js/files/share.js": {
-      "hash": "sha256-f42e4d934742683640c90f36fe8841dca272b34a587778c9dc14730b7143d503",
-      "rawHash": "f42e4d934742683640c90f36fe8841dca272b34a587778c9dc14730b7143d503"
+      "hash": "sha256-3ddcb8fd9011e2357d60ec498c30596f0bebd2c3d081d7a41bac6aad70c3475a",
+      "rawHash": "3ddcb8fd9011e2357d60ec498c30596f0bebd2c3d081d7a41bac6aad70c3475a"
     },
     "js/files/upload.js": {
-      "hash": "sha256-46d360295c20083362bc83d861dc5f8c76c8860be9df6333effa08e19e071d5b",
-      "rawHash": "46d360295c20083362bc83d861dc5f8c76c8860be9df6333effa08e19e071d5b"
+      "hash": "sha256-9b8c5f9eb89f99abb56baebebade0f5a59723c2f93443ac77f51584aa0d124d9",
+      "rawHash": "9b8c5f9eb89f99abb56baebebade0f5a59723c2f93443ac77f51584aa0d124d9"
     },
     "js/files/viewer.js": {
-      "hash": "sha256-ba5e16e62e9edbf2c1a2c52c23bd4dd46ae6af5e72263c4fc73dc7aba29a9ef6",
-      "rawHash": "ba5e16e62e9edbf2c1a2c52c23bd4dd46ae6af5e72263c4fc73dc7aba29a9ef6"
+      "hash": "sha256-b9055418306e28e324f8a5ade704e5b0077fe787a25b17d4fbe2db005178e7bc",
+      "rawHash": "b9055418306e28e324f8a5ade704e5b0077fe787a25b17d4fbe2db005178e7bc"
+    },
+    "js/i18n/en.json": {
+      "hash": "sha256-bdc218d6474a4b186a7e5339ca531b625205d3048820ac87949292ccd62c5d4f",
+      "rawHash": "bdc218d6474a4b186a7e5339ca531b625205d3048820ac87949292ccd62c5d4f"
+    },
+    "js/i18n/fa.json": {
+      "hash": "sha256-7afc066042473dfb232da1c9a3dd00914d776f0fc5c900a004fc48f0d4de0c21",
+      "rawHash": "7afc066042473dfb232da1c9a3dd00914d776f0fc5c900a004fc48f0d4de0c21"
     },
     "js/icons.js": {
-      "hash": "sha256-711ec36a994784c599424fcd041a0db95146484728b4217719fe6770a73383ae",
-      "rawHash": "711ec36a994784c599424fcd041a0db95146484728b4217719fe6770a73383ae"
+      "hash": "sha256-eead7330980a13f003415565a77ba611a97c00cdfaba7c32d5810952780437ad",
+      "rawHash": "eead7330980a13f003415565a77ba611a97c00cdfaba7c32d5810952780437ad"
+    },
+    "js/media/attachment-cache.js": {
+      "hash": "sha256-f476d45b6123d91f23779906e0f01cc376d7fb6fc06a9ab92201e841bd93be7e",
+      "rawHash": "f476d45b6123d91f23779906e0f01cc376d7fb6fc06a9ab92201e841bd93be7e"
     },
     "js/media/attachment-e2ee.js": {
-      "hash": "sha256-ed68df8d568fe400e2b6774e72dead35251623194b8ed420a3d4b999f40d7e4d",
-      "rawHash": "ed68df8d568fe400e2b6774e72dead35251623194b8ed420a3d4b999f40d7e4d"
+      "hash": "sha256-b65f0ce516dabb0bc5b25689978b14d64c6a0791a6538f9c267d8f85eafe98be",
+      "rawHash": "b65f0ce516dabb0bc5b25689978b14d64c6a0791a6538f9c267d8f85eafe98be"
     },
     "js/media/attachments.js": {
-      "hash": "sha256-f269ac299800f76c3adc28ec6293ddfb031d572291622eb4ef6a5473a5b8adcc",
-      "rawHash": "f269ac299800f76c3adc28ec6293ddfb031d572291622eb4ef6a5473a5b8adcc"
+      "hash": "sha256-e4966f1524aa6857c4ad989cecc4572c722979d3b9ec53011888b734eb05092c",
+      "rawHash": "e4966f1524aa6857c4ad989cecc4572c722979d3b9ec53011888b734eb05092c"
     },
     "js/media/audio-player.js": {
-      "hash": "sha256-da073d56258c97755456829b3ffcfa750378ed09e27718bf891b54c24700be81",
-      "rawHash": "da073d56258c97755456829b3ffcfa750378ed09e27718bf891b54c24700be81"
+      "hash": "sha256-862d240797853aeff60eb41fd1c90e16748552b526b27093a9461997b883ca2b",
+      "rawHash": "862d240797853aeff60eb41fd1c90e16748552b526b27093a9461997b883ca2b"
     },
     "js/media/image-viewer.js": {
-      "hash": "sha256-f321e0a4708c98c676caf2c2a2aba86ef7b8e4d686103202163f9814e0e4b139",
-      "rawHash": "f321e0a4708c98c676caf2c2a2aba86ef7b8e4d686103202163f9814e0e4b139"
+      "hash": "sha256-e393b9253e35795c1c6d8908dde64c9c49a938cf981eac1f333ffc32fcc1ed03",
+      "rawHash": "e393b9253e35795c1c6d8908dde64c9c49a938cf981eac1f333ffc32fcc1ed03"
     },
     "js/media/lazy-e2ee-media.js": {
       "hash": "sha256-50512f91ba4d80eb4371aecb915c441d6b6ec7ff4783cd8e3330d0b8ab68ad1c",
@@ -620,8 +676,8 @@
       "rawHash": "195800a3c979ff31b19e32447951e3a78e94c60579702668bccbfe05e453a51c"
     },
     "js/media/preview.js": {
-      "hash": "sha256-031a8cdc27ce837b766c4e14d3e66dd15e2fc3a4f1f41d51c237c9aca8180c79",
-      "rawHash": "031a8cdc27ce837b766c4e14d3e66dd15e2fc3a4f1f41d51c237c9aca8180c79"
+      "hash": "sha256-4ba64f781cf09c36332a8f83d9c4c91f734e54567a79a13a67c09c4841cfe072",
+      "rawHash": "4ba64f781cf09c36332a8f83d9c4c91f734e54567a79a13a67c09c4841cfe072"
     },
     "js/media/sw-stream-client.js": {
       "hash": "sha256-c9e9291d018c7043d6e6900fa1fc64e60da5446809b2a79e19f79632dea1f2af",
@@ -636,56 +692,56 @@
       "rawHash": "d8370b4edf00e6de82a4e52b8030d96894841b0b81d08513df966b2313f1654c"
     },
     "js/media/text-preview.js": {
-      "hash": "sha256-e5b5a88d6de2f83fbd2de86f757fda2b6d283ec0b69a5af218d3506db9a4dbc3",
-      "rawHash": "e5b5a88d6de2f83fbd2de86f757fda2b6d283ec0b69a5af218d3506db9a4dbc3"
+      "hash": "sha256-a2af1d0124e979db585ac6731dd6ca15578f4dd4eededc34d45a39fe1862dc0b",
+      "rawHash": "a2af1d0124e979db585ac6731dd6ca15578f4dd4eededc34d45a39fe1862dc0b"
     },
     "js/media/video-player.js": {
       "hash": "sha256-f198577be3a235b81b57bfd7206354f864e46a65232b40ac9d1d0ad3aa5c02c1",
       "rawHash": "f198577be3a235b81b57bfd7206354f864e46a65232b40ac9d1d0ad3aa5c02c1"
     },
     "js/media/voice-message.js": {
-      "hash": "sha256-8edc31be68fc816563fa8e6b8b59de0096f5aab745f40dc9e158d9f08ef5742e",
-      "rawHash": "8edc31be68fc816563fa8e6b8b59de0096f5aab745f40dc9e158d9f08ef5742e"
+      "hash": "sha256-411a968a1797892b3a555f0b12dcb4581e509c69a48e0de75a48e7351849f2e6",
+      "rawHash": "411a968a1797892b3a555f0b12dcb4581e509c69a48e0de75a48e7351849f2e6"
     },
     "js/media/voice-recorder.js": {
-      "hash": "sha256-d53d7356529b3a053ca43cfd65a5556bf373d13e18e7b564edd6e114a1796807",
-      "rawHash": "d53d7356529b3a053ca43cfd65a5556bf373d13e18e7b564edd6e114a1796807"
+      "hash": "sha256-2aa7a971d83e093c14a5de62a6449852a3336fb4aac6f3448ddb56bf602370e5",
+      "rawHash": "2aa7a971d83e093c14a5de62a6449852a3336fb4aac6f3448ddb56bf602370e5"
     },
     "js/media/voice-waveform.js": {
       "hash": "sha256-0ae44c3a9309e35ae29c7a999754bc1d0c41fc1d89fea896d483ebaf87ebe700",
       "rawHash": "0ae44c3a9309e35ae29c7a999754bc1d0c41fc1d89fea896d483ebaf87ebe700"
     },
     "js/notifications/PLATFORM-NOTES.md": {
-      "hash": "sha256-607706513ab68f7512b75ae739bd53a643bd08f13c1ada2cbc8540430abf6e4e",
-      "rawHash": "607706513ab68f7512b75ae739bd53a643bd08f13c1ada2cbc8540430abf6e4e"
+      "hash": "sha256-c56b728525a3244240aa26f40f56749193382aeaa574f8113d5900649353cac0",
+      "rawHash": "c56b728525a3244240aa26f40f56749193382aeaa574f8113d5900649353cac0"
     },
     "js/notifications/message-sounds.js": {
       "hash": "sha256-5149387e04ce9a132fe5b042ab9c582db0959dccdd8015d0bc8713931b1296f1",
       "rawHash": "5149387e04ce9a132fe5b042ab9c582db0959dccdd8015d0bc8713931b1296f1"
     },
     "js/notifications/notification-manager.js": {
-      "hash": "sha256-e82737410e2a4f66c8466aee28f3b9b3d18910b12d8427bceaf40713eaa08a98",
-      "rawHash": "e82737410e2a4f66c8466aee28f3b9b3d18910b12d8427bceaf40713eaa08a98"
+      "hash": "sha256-48d80ae5904cd511897d785f81144a6b7e68c38955d1e94a8d31201fa7e7d906",
+      "rawHash": "48d80ae5904cd511897d785f81144a6b7e68c38955d1e94a8d31201fa7e7d906"
     },
     "js/notifications/push-registration.js": {
       "hash": "sha256-054f9e6b617d0fcd2c73c31ea375627be272716c4293ed645acc06660cd6cd17",
       "rawHash": "054f9e6b617d0fcd2c73c31ea375627be272716c4293ed645acc06660cd6cd17"
     },
     "js/notifications/web-notifications.js": {
-      "hash": "sha256-0d14ba9db15a1c5d55613c547b969135bf06c6d826c3be2756c66bf498d7be6b",
-      "rawHash": "0d14ba9db15a1c5d55613c547b969135bf06c6d826c3be2756c66bf498d7be6b"
+      "hash": "sha256-ae8e92cf4a690da3bf9ea403324f78edfa29de569b23a21d3e8a574778188836",
+      "rawHash": "ae8e92cf4a690da3bf9ea403324f78edfa29de569b23a21d3e8a574778188836"
     },
     "js/settings/admin.js": {
-      "hash": "sha256-47ec5e7b6673afeed251cc5fd1c23ec8684c4c8df9939a45470c5a934c36595d",
-      "rawHash": "47ec5e7b6673afeed251cc5fd1c23ec8684c4c8df9939a45470c5a934c36595d"
+      "hash": "sha256-c005a969171460eafbd3abcf1a881f26ee0aed50d72c3039a796c62b3352556e",
+      "rawHash": "c005a969171460eafbd3abcf1a881f26ee0aed50d72c3039a796c62b3352556e"
     },
     "js/settings/appearance-surfaces.js": {
-      "hash": "sha256-d98f14afcce809cc89ed541f0e44a5a9492a54eec74870992480ceac99a6dd66",
-      "rawHash": "d98f14afcce809cc89ed541f0e44a5a9492a54eec74870992480ceac99a6dd66"
+      "hash": "sha256-128f2ea9847a1050ec8aaa092df575e6414b34e00dbb0da69a932976365e9baa",
+      "rawHash": "128f2ea9847a1050ec8aaa092df575e6414b34e00dbb0da69a932976365e9baa"
     },
     "js/settings/custom-background.js": {
-      "hash": "sha256-03ce442fdc12ad40c58be27a3245e82c8ef9fe5558514fdee1a3b30d70a002ab",
-      "rawHash": "03ce442fdc12ad40c58be27a3245e82c8ef9fe5558514fdee1a3b30d70a002ab"
+      "hash": "sha256-b6601d07c9c97a3c49bda70d67a91d0dcbc550073d6d2568ea75266ff7cb95bf",
+      "rawHash": "b6601d07c9c97a3c49bda70d67a91d0dcbc550073d6d2568ea75266ff7cb95bf"
     },
     "js/settings/dynamic-style.js": {
       "hash": "sha256-cdaf4e03eada0ef69f805aaaed1d6b368bc9ceb9e12b2eb6bc709c430ccc61bf",
@@ -696,52 +752,56 @@
       "rawHash": "807f46885833bfc71697f9e207667f6c9aa56a1b109b7840573a2622e61e222a"
     },
     "js/settings/settings-appearance-custom.js": {
-      "hash": "sha256-adb8d1aa58185879d0970ed874a6b0799464edb779d32d26217501e0527f379e",
-      "rawHash": "adb8d1aa58185879d0970ed874a6b0799464edb779d32d26217501e0527f379e"
+      "hash": "sha256-d878c352f8b5ceacb70daf0358f8235f3296b23880be31426a6167bfe03b71f8",
+      "rawHash": "d878c352f8b5ceacb70daf0358f8235f3296b23880be31426a6167bfe03b71f8"
     },
     "js/settings/settings-appearance.js": {
-      "hash": "sha256-c45d728f123ebe669625145412c1e0206882a6fd60a9033ce681aef8907acf2e",
-      "rawHash": "c45d728f123ebe669625145412c1e0206882a6fd60a9033ce681aef8907acf2e"
+      "hash": "sha256-fa8b8826b4133724f6b797ece866ab199549fe0b68b6ba90ddc788c53baf3d00",
+      "rawHash": "fa8b8826b4133724f6b797ece866ab199549fe0b68b6ba90ddc788c53baf3d00"
     },
     "js/settings/settings-bubble-gradient.js": {
-      "hash": "sha256-55379b83064fb8705cf9c6d259ac95046168f80cca0128701eb027bd151f3df1",
-      "rawHash": "55379b83064fb8705cf9c6d259ac95046168f80cca0128701eb027bd151f3df1"
+      "hash": "sha256-ac31ca85f9a497d7937779b4cc8eae796e217b9818cff2d9b7717c2072404fdb",
+      "rawHash": "ac31ca85f9a497d7937779b4cc8eae796e217b9818cff2d9b7717c2072404fdb"
+    },
+    "js/settings/settings-language.js": {
+      "hash": "sha256-86574ddc1361535fbb0ca0d60373044e8767b76e151cc19ed187c0b0e1069d8c",
+      "rawHash": "86574ddc1361535fbb0ca0d60373044e8767b76e151cc19ed187c0b0e1069d8c"
     },
     "js/settings/settings-media.js": {
-      "hash": "sha256-e4645d5db9eaee91977f16b81242fdaf509d5d8436e4dea9a28bdbced66e873a",
-      "rawHash": "e4645d5db9eaee91977f16b81242fdaf509d5d8436e4dea9a28bdbced66e873a"
+      "hash": "sha256-7948dbe18ed953fa221d73e0a596ba3d23a535480658fc87a83c1ff4115f5168",
+      "rawHash": "7948dbe18ed953fa221d73e0a596ba3d23a535480658fc87a83c1ff4115f5168"
     },
     "js/settings/settings-message-sounds.js": {
-      "hash": "sha256-33b0202fa496068c232828ecdaf3924d68b423ec76c511e627d42d4864fcdfd7",
-      "rawHash": "33b0202fa496068c232828ecdaf3924d68b423ec76c511e627d42d4864fcdfd7"
+      "hash": "sha256-eafb1acf64ffa57b4ef0e37a21c8f1a9d9f744f5907d6eba3b6b97667178ec42",
+      "rawHash": "eafb1acf64ffa57b4ef0e37a21c8f1a9d9f744f5907d6eba3b6b97667178ec42"
     },
     "js/settings/settings-nav.js": {
-      "hash": "sha256-8c18bcd0046a832a1cd7de6c7be0b66fe7da7027e33cba0653c8cbdefc7c59e4",
-      "rawHash": "8c18bcd0046a832a1cd7de6c7be0b66fe7da7027e33cba0653c8cbdefc7c59e4"
+      "hash": "sha256-f5ce5c6104c740e91b1f7913d5c62522456d20dc205df945c418310942f1202a",
+      "rawHash": "f5ce5c6104c740e91b1f7913d5c62522456d20dc205df945c418310942f1202a"
     },
     "js/settings/settings-notifications.js": {
-      "hash": "sha256-2b550c438f16889685a023980f987eecb10252d919feb9e82fdd5b883f8dfafc",
-      "rawHash": "2b550c438f16889685a023980f987eecb10252d919feb9e82fdd5b883f8dfafc"
+      "hash": "sha256-fb7f8a4bb17191c0609215d20be952e66a60686805082aa30fb57d7cbc2ff449",
+      "rawHash": "fb7f8a4bb17191c0609215d20be952e66a60686805082aa30fb57d7cbc2ff449"
     },
     "js/settings/settings-profile.js": {
-      "hash": "sha256-889201b3250704d7b2765beacf75842cf0df5bef0ef1d3ff331baf75c4cbaf99",
-      "rawHash": "889201b3250704d7b2765beacf75842cf0df5bef0ef1d3ff331baf75c4cbaf99"
+      "hash": "sha256-7a9ad0502e94907554c1a9f2177d8f95627f499779fe2c862e5b5c5d6047ccf2",
+      "rawHash": "7a9ad0502e94907554c1a9f2177d8f95627f499779fe2c862e5b5c5d6047ccf2"
     },
     "js/settings/settings-render.js": {
-      "hash": "sha256-099542b64e8955c2ef7e900636e76113a1a420fa1e9d6938d4e510bda4ed67d7",
-      "rawHash": "099542b64e8955c2ef7e900636e76113a1a420fa1e9d6938d4e510bda4ed67d7"
+      "hash": "sha256-b319f8be8363f099981012628e5760ab637c274723bb1a4f88bf1cddfcdc1ec4",
+      "rawHash": "b319f8be8363f099981012628e5760ab637c274723bb1a4f88bf1cddfcdc1ec4"
     },
     "js/settings/settings-security.js": {
-      "hash": "sha256-2a3855b1516c5d49235d86b089d98537a5839c5088443e1b0ace395407eeb690",
-      "rawHash": "2a3855b1516c5d49235d86b089d98537a5839c5088443e1b0ace395407eeb690"
+      "hash": "sha256-889582dcc4465e69b921addfec4d6449e81e040ab076e3897379ec791103566a",
+      "rawHash": "889582dcc4465e69b921addfec4d6449e81e040ab076e3897379ec791103566a"
     },
     "js/settings/settings-shortcuts.js": {
-      "hash": "sha256-4edc0e6efb9614d680010e9f39e4e283f558ccf0865e933dd77673853499b6ee",
-      "rawHash": "4edc0e6efb9614d680010e9f39e4e283f558ccf0865e933dd77673853499b6ee"
+      "hash": "sha256-45541f453ee9cb78d1af2b8a16dd9a589058a0fabfe9f0806399482414b86165",
+      "rawHash": "45541f453ee9cb78d1af2b8a16dd9a589058a0fabfe9f0806399482414b86165"
     },
     "js/settings/settings.js": {
-      "hash": "sha256-fbbf6bf1c96fd3789e1480bc1a82cfca63caf6a91ee69c467cf86fd622ef2fb0",
-      "rawHash": "fbbf6bf1c96fd3789e1480bc1a82cfca63caf6a91ee69c467cf86fd622ef2fb0"
+      "hash": "sha256-72ed83fa863e35b9a3becfc95045b5b7eee75bd082784edc5cb532abaa94fa46",
+      "rawHash": "72ed83fa863e35b9a3becfc95045b5b7eee75bd082784edc5cb532abaa94fa46"
     },
     "js/settings/theme.js": {
       "hash": "sha256-5467f2355070215c27731d98e3a684303f99d43702767e71973143b159d491f5",
@@ -768,32 +828,36 @@
       "rawHash": "8d53b7cba9dfcbace69fad56528c2103ecf0d18f3ec6b27074a15c7f0a088de9"
     },
     "js/ui/avatar.js": {
-      "hash": "sha256-c88991678aaf479af83c4d145aef6b1864580068ca9128ac6d4492278e8f7635",
-      "rawHash": "c88991678aaf479af83c4d145aef6b1864580068ca9128ac6d4492278e8f7635"
+      "hash": "sha256-a454fd571b81e51819b9537e311b07937f50003297079cc4acb12fe11e09fc22",
+      "rawHash": "a454fd571b81e51819b9537e311b07937f50003297079cc4acb12fe11e09fc22"
     },
     "js/ui/confirm.js": {
-      "hash": "sha256-d090a977e2f8319d6e3d2433fdc4cd14a137d14589af2963e6f782f2e808acc5",
-      "rawHash": "d090a977e2f8319d6e3d2433fdc4cd14a137d14589af2963e6f782f2e808acc5"
+      "hash": "sha256-1873e94c493b6c4a88735768ddb2e165fb6c7c8d8fd45489a849879082497ef8",
+      "rawHash": "1873e94c493b6c4a88735768ddb2e165fb6c7c8d8fd45489a849879082497ef8"
     },
     "js/ui/dynamic-vars.js": {
       "hash": "sha256-08f1eb3a56d0d2749f21cf6c5879d6b8de3faa17853048821247ff8adac6fe87",
       "rawHash": "08f1eb3a56d0d2749f21cf6c5879d6b8de3faa17853048821247ff8adac6fe87"
     },
     "js/ui/emoji-picker.js": {
-      "hash": "sha256-74e84c4464fd4510c48eb45a4ca2d138200fc6d07a60bc74c68d5de097e03e68",
-      "rawHash": "74e84c4464fd4510c48eb45a4ca2d138200fc6d07a60bc74c68d5de097e03e68"
+      "hash": "sha256-5a4dceb0b229107396a02f9ab2ef8533d078ca31bf720a309326d4f71348cbaa",
+      "rawHash": "5a4dceb0b229107396a02f9ab2ef8533d078ca31bf720a309326d4f71348cbaa"
+    },
+    "js/ui/image-validation.js": {
+      "hash": "sha256-6988a34d9d0983e54ec972a2c90f22c4e5bdb4f610939932097dfd80f144f438",
+      "rawHash": "6988a34d9d0983e54ec972a2c90f22c4e5bdb4f610939932097dfd80f144f438"
     },
     "js/ui/mobile-shell.js": {
-      "hash": "sha256-195c136ec72d1f1c020d02f95919eb05547b910f598a43bd9433c2a0e389ecbe",
-      "rawHash": "195c136ec72d1f1c020d02f95919eb05547b910f598a43bd9433c2a0e389ecbe"
+      "hash": "sha256-10a4268f8c861c4dfd897348464a04afc0951a2ce042d16d5135da4562da269e",
+      "rawHash": "10a4268f8c861c4dfd897348464a04afc0951a2ce042d16d5135da4562da269e"
     },
     "js/ui/new-chat-fab.js": {
       "hash": "sha256-b2ccac179968b122c05a55dfe52673e3d136a160f356cc3d55a382274409602a",
       "rawHash": "b2ccac179968b122c05a55dfe52673e3d136a160f356cc3d55a382274409602a"
     },
     "js/ui/profile-card.js": {
-      "hash": "sha256-d5093bcf48138658ad435c0e570a0167cbb8f9a36c1129ad8b2cebe27b120f70",
-      "rawHash": "d5093bcf48138658ad435c0e570a0167cbb8f9a36c1129ad8b2cebe27b120f70"
+      "hash": "sha256-adffbdf51b11a782ad149785119a24dfd9883cbc6c5b1d9014314fc7161aa58f",
+      "rawHash": "adffbdf51b11a782ad149785119a24dfd9883cbc6c5b1d9014314fc7161aa58f"
     },
     "js/ui/sidebar-resize.js": {
       "hash": "sha256-30fc0ad6e97b08a9d1f75c3c086d9f04b444b375a13c63b8c9a14b3e77ff2087",
@@ -832,20 +896,20 @@
       "rawHash": "bb3b6ec3caeb2b52c8816f0a1c35f3711bbbc6b1c4ed82b8e7f22a2fe6cba380"
     },
     "js/wireguard/wireguard.js": {
-      "hash": "sha256-a3ec36906a0f464f27dfe1e37a94f48dbbfe3d026befdd81afa817f997fdbc39",
-      "rawHash": "a3ec36906a0f464f27dfe1e37a94f48dbbfe3d026befdd81afa817f997fdbc39"
+      "hash": "sha256-7998d7dd2b05cab31025fb81f92896decd0260b2dfe361a7bc33a7b04cd43494",
+      "rawHash": "7998d7dd2b05cab31025fb81f92896decd0260b2dfe361a7bc33a7b04cd43494"
     },
     "sw-manifest.js": {
-      "hash": "sha256-1da2bdb684f1b529222149701ddff595b3d4b0517a5df9dc83b8dc26bd920aea",
-      "rawHash": "1da2bdb684f1b529222149701ddff595b3d4b0517a5df9dc83b8dc26bd920aea"
+      "hash": "sha256-b555a764f6ca67a712cf333f011784f5ee7343a97ff62ee4cdc02268be8f74f8",
+      "rawHash": "b555a764f6ca67a712cf333f011784f5ee7343a97ff62ee4cdc02268be8f74f8"
     },
     "sw-media-bundle.js": {
       "hash": "sha256-fd5099dca7a51f5c39f1ae9cc1eaa61dc541fd1927ad73f92a2e7457810aeeae",
       "rawHash": "fd5099dca7a51f5c39f1ae9cc1eaa61dc541fd1927ad73f92a2e7457810aeeae"
     },
     "sw.js": {
-      "hash": "sha256-5cda7d9addba98b5760294426d3f61507564de9bd2d9a52c3a115c2dd1e75fff",
-      "rawHash": "5cda7d9addba98b5760294426d3f61507564de9bd2d9a52c3a115c2dd1e75fff"
+      "hash": "sha256-29359d31b0d8c35b48dca815260df073001d7871daa0a30c45ed11360365e620",
+      "rawHash": "29359d31b0d8c35b48dca815260df073001d7871daa0a30c45ed11360365e620"
     }
   }
 }

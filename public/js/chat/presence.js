@@ -85,21 +85,25 @@ export function formatLastSeen(iso) {
   if (Number.isNaN(then)) return null;
 
   const diffMinutes = Math.floor((Date.now() - then) / 60000);
-  if (diffMinutes < 1) return 'Last seen just now';
-  if (diffMinutes < 60) return `Last seen ${diffMinutes}m ago`;
+  if (diffMinutes < 1) return t('chat.presence.just_now');
+  if (diffMinutes < 60) return t('chat.presence.minutes', { m: diffMinutes });
 
   const diffHours = Math.floor(diffMinutes / 60);
-  if (diffHours < 24) return `Last seen ${diffHours}h ago`;
+  if (diffHours < 24) return t('chat.presence.hours', { h: diffHours });
 
   const diffDays = Math.floor(diffHours / 24);
-  if (diffDays < 7) return `Last seen ${diffDays}d ago`;
+  if (diffDays < 7) return t('chat.presence.days', { d: diffDays });
 
-  return `Last seen ${new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`;
+  return t('chat.presence.date', {
+    date: new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }),
+  });
 }
 
 // Single source of truth for what a presence indicator's text should
 // read right now — "Online", "Last seen …", or "Offline" when nothing
 // more specific is known yet.
+import { t } from '../core/i18n.js';
+
 export function getPresenceStatusText(userId) {
   if (isUserOnline(userId)) return 'Online';
   return formatLastSeen(getLastSeenAt(userId)) || 'Offline';

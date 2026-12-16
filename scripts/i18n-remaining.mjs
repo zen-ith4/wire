@@ -168,8 +168,11 @@ function looksUserFacing(entry, stripped) {
   if (NOISE.test(v)) return false;
   // Developer-facing logs, thrown errors and internal error plumbing
   // (Error-subclass constructors, reject(new Error(...)) in helpers
-  // with no UI consumer) are not user-facing.
-  const pre = stripped.slice(Math.max(0, entry.index - 120), entry.index);
+  // with no UI consumer) are not user-facing. The window is wide
+  // enough to cover multi-line super() calls with concatenated
+  // templates; the regex still requires the literal to sit directly
+  // after super(/new Error(, so widening cannot hide real prose.
+  const pre = stripped.slice(Math.max(0, entry.index - 400), entry.index);
   if (/console\.|debug|throw new Error\(|throw Error\(/.test(pre)) return false;
   // Error-subclass constructors: super(`msg`) or super(`a` + 'b').
   const STR = '(?:`[^`]*`|\'[^\']*\'|"[^"]*")';
@@ -189,8 +192,15 @@ function looksUserFacing(entry, stripped) {
   const wordsAfter = v.replace(/\$\{[^}]*\}/g, '');
   if (/^\$\{/.test(v) && !/[A-Za-z]{3,}/.test(wordsAfter)) return false;
   if (/^[a-z-]+\(\$\{[^}]*\}\)$/.test(v)) return false;
+  // CSS class templates (" chat-sender--c${n}"): BEM-style names
+  // (a-z with -- blocks) are class lists, not prose.
+  if (/^\s*[a-z][a-z0-9_-]*(--[a-z0-9_-]+)+\s*$/.test(wordsAfter)) return false;
   if (!/[A-Za-z]/.test(wordsAfter)) return false;
-  if (!SENTENCE.test(v)) return false;
+  // Prose test on the skeleton with interpolations removed: an
+  // interpolation like `width="${Number(received.w)}"` contains code
+  // identifiers ("Number"), not English words, and must not make the
+  // literal look like a sentence.
+  if (!SENTENCE.test(wordsAfter)) return false;
   return true;
 }
 
@@ -206,7 +216,14 @@ const INTENTIONAL = new Set([
   // Theme/accent/background preset names are product names
   // ("Deep Space", "Accent Flow", "Glass"…); the font stacks are CSS
   // values. Localizing them would rename the product's presets.
-  'public/js/settings/theme.js'
+  'public/js/settings/theme.js',
+  // dm-unencrypted.js: '🎤 Voice message' and '📎 Attachment' are
+  // fixed strings the server writes for voice/file rows without a
+  // caption. They pass through unmarked so translating them would
+  // put "Not encrypted" logic on every encrypted file (see
+  // tests/dm-unencrypted-row.test.mjs, "list preview: the labels the
+  // server writes…").
+  'public/js/chat/dm-unencrypted.js'
 ]);
 
 const skip = (p) =>

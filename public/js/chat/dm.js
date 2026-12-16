@@ -11,9 +11,9 @@ import {
   KEY_TRUST_IDS
 } from './dm-key-trust.js';
 import {
-  HIDDEN_UNENCRYPTED_TEXT,
-  NOT_ENCRYPTED_MARK_HTML,
   DmRowNotEncryptedError,
+  hiddenUnencryptedText,
+  notEncryptedMarkHtml,
   parseDmPayload,
   isUnencryptedDmRow,
   firstSealedRowIndex,
@@ -23,6 +23,7 @@ import {
   unencryptedPreview
 } from './dm-unencrypted.js';
 import { ICONS } from '../icons.js';
+import { t } from '../core/i18n.js';
 // R3.3: forwarding — picker + sender live in forward.js; the marker
 // convention (label + content strip) is the import-free forward-marker.js.
 import { openForwardPicker } from './forward.js';
@@ -233,8 +234,8 @@ window.addEventListener('wire:blocks-changed', () => {
   const peer = dmActivePeer;
   if (!btn || !peer) return;
   const label = isBlocked(peer.id)
-    ? `Unblock ${peer.username}`
-    : `Block ${peer.username}`;
+    ? t('chat.dm.unblock_aria', { name: peer.username })
+    : t('chat.dm.block_aria', { name: peer.username });
   btn.title = label;
   btn.setAttribute('aria-label', label);
 });
@@ -499,7 +500,6 @@ function isEncryptedDmContent(content) {
 
 // What the conversation list says about a row it will not open because of a
 // key change. Never the row's content.
-const HELD_PREVIEW = 'Message held: this contact\'s key changed';
 
 // The banner is the only place a key change can be acted on, and a key can change
 // while a thread is already open, so every path a key change stops paints it.
@@ -772,7 +772,7 @@ async function decryptLiveDmMessage(msg) {
       throw e;
     }
     console.warn(e.message);
-    return dmRowPlaceholder(msg, HIDDEN_UNENCRYPTED_TEXT);
+    return dmRowPlaceholder(msg, hiddenUnencryptedText());
   }
 }
 
@@ -831,8 +831,8 @@ async function decryptDmMessages(messages, { arrivedNow = false } = {}) {
         dmRowPlaceholder(
           row,
           res.reason?.code === 'DM_ROW_NOT_ENCRYPTED'
-            ? HIDDEN_UNENCRYPTED_TEXT
-            : 'Unable to decrypt'
+            ? hiddenUnencryptedText()
+            : t('chat.dm.unable_to_decrypt')
         )
       );
     }
@@ -890,7 +890,7 @@ async function decryptConversationPreview(
   // was resolved. A row sealed to a key the pin does not hold fails below whatever
   // that state says, so the list cannot show what the thread would hold.
   if (shouldHoldMessage(peerUserId)) {
-    return HELD_PREVIEW;
+    return t('chat.dm.held_preview');
   }
 
   const payload = parseDmPayload(lastMessage);
@@ -954,8 +954,8 @@ async function decryptConversationPreview(
     );
 
     return error?.code === 'DM_V2_NO_SENDER_KEY'
-      ? HELD_PREVIEW
-      : 'Unable to decrypt';
+      ? t('chat.dm.held_preview')
+      : t('chat.dm.unable_to_decrypt');
   }
 }
 
@@ -1128,7 +1128,7 @@ export async function renderDm(openPeerId, opts) {
     if (!item) return;
     const peerId = Number(item.dataset.peer);
     const conv = dmConvMap.get(peerId);
-    openDmConversation(peerId, conv?.username || `User ${peerId}`);
+    openDmConversation(peerId, conv?.username || t('chat.dm.user_fallback', { id: peerId }));
   });
 
   // Keyboard equivalent of the click handler above: rows are focusable
@@ -1141,7 +1141,7 @@ export async function renderDm(openPeerId, opts) {
     e.preventDefault();
     const peerId = Number(item.dataset.peer);
     const conv = dmConvMap.get(peerId);
-    openDmConversation(peerId, conv?.username || `User ${peerId}`);
+    openDmConversation(peerId, conv?.username || t('chat.dm.user_fallback', { id: peerId }));
   });
 
   const searchInput = document.getElementById('dm-conv-search');
@@ -1167,7 +1167,7 @@ export async function renderDm(openPeerId, opts) {
     const peerId = Number(isObjectParam ? openPeerId.id : openPeerId);
     const knownUsername = isObjectParam ? openPeerId.username : null;
     const conv = convs.find((c) => c.peer_id == peerId);
-    const username = conv ? conv.username : knownUsername || `User ${peerId}`;
+    const username = conv ? conv.username : knownUsername || t('chat.dm.user_fallback', { id: peerId });
     openDmConversation(peerId, username);
   }
 }
@@ -1238,7 +1238,7 @@ function paintConvRows(preparedConvs, filter = '') {
           <div class="conv-info">
             <div class="dm-conv-name">${escapeHtml(c.username)}</div>
             <div class="dm-conv-preview">${escapeHtml(
-              c.decrypted_last_message || 'No messages yet'
+              c.decrypted_last_message || t('chat.messages.no_messages')
             )}</div>
           </div>
           <div class="conv-meta">
@@ -1290,7 +1290,7 @@ export async function loadDmConversations() {
       // semantics (same pattern as paintConvRows' empty states).
       list.removeAttribute('role');
       list.removeAttribute('aria-label');
-      list.innerHTML = emptyState(ICONS.empty, 'Failed to load', escapeHtml(e.message));
+      list.innerHTML = emptyState(ICONS.empty, t('chat.messages.failed_to_load'), escapeHtml(e.message));
     }
     return [];
   }
@@ -1393,15 +1393,15 @@ window.openNewDmPicker = async function () {
     );
   } catch (e) {
     dmPickerUsers = null;
-    list.innerHTML = emptyState(ICONS.empty, 'Couldn’t load people', e.message);
+    list.innerHTML = emptyState(ICONS.empty, t('chat.dm.peers_failed'), e.message);
     return;
   }
 
   if (dmPickerUsers.length === 0) {
     list.innerHTML = emptyState(
       ICONS.users,
-      'No one to message yet',
-      'Once other people join, you’ll find them here.'
+      t('chat.dm.nobody_yet'),
+      t('chat.dm.nobody_hint')
     );
     return;
   }
@@ -1420,11 +1420,11 @@ function renderDmPickerRows(filter = '') {
 
   if (filtered.length === 0) {
     list.innerHTML = q
-      ? emptyState(ICONS.search, 'No matches', `No one found for “${filter.trim()}”`)
+      ? emptyState(ICONS.search, t('chat.dm.no_matches'), t('chat.dm.no_one_found', { query: filter.trim() }))
       : emptyState(
           ICONS.users,
-          'No one to message yet',
-          'Once other people join, you’ll find them here.'
+          t('chat.dm.nobody_yet'),
+          t('chat.dm.nobody_hint')
         );
     return;
   }
@@ -1523,8 +1523,8 @@ window.closeNewDmPicker = function () {
   if (thread) {
     thread.innerHTML = emptyState(
       ICONS.mail,
-      'Select a conversation',
-      'Or start a new one with a friend.'
+      t('chat.dm.select_conversation'),
+      t('chat.dm.select_hint')
     );
   }
 };
@@ -1895,7 +1895,7 @@ window.openDmConversation = async function (peerId, username, opts = {}) {
 
   peerId = Number(peerId);
   if (!Number.isInteger(peerId) || peerId <= 0) {
-    showToast('Invalid DM recipient', 'error');
+    showToast(t('chat.dm.invalid_recipient'), 'error');
     return;
   }
 
@@ -1969,16 +1969,16 @@ window.openDmConversation = async function (peerId, username, opts = {}) {
   // time from core/blocks.js (loaded at app start); the
   // wire:blocks-changed listener above keeps it in step afterwards.
   const peerBlockLabel = isBlocked(peerId)
-    ? `Unblock ${username}`
-    : `Block ${username}`;
+    ? t('chat.dm.unblock_aria', { name: username })
+    : t('chat.dm.block_aria', { name: username });
 
 playDmThreadEnter();
 
 thread.innerHTML = `
     <div class="dm-thread-top" id="dm-thread-top">
       <div class="chat-top-bar chat-header-glass">
-        <button class="icon-btn dm-back-btn" title="Back" data-action="dm-back-from-thread">${ICONS.arrowLeft}</button>
-        <div class="dm-peer-profile" title="View ${escapeHtml(username)}'s profile" data-action="dm-open-profile-card" data-peer-id="${peerId}">
+        <button class="icon-btn dm-back-btn" title="${t('chat.dm.back')}" data-action="dm-back-from-thread">${ICONS.arrowLeft}</button>
+        <div class="dm-peer-profile" title="${t('chat.dm.view_profile', { name: escapeHtml(username) })}" data-action="dm-open-profile-card" data-peer-id="${peerId}">
           ${avatarHtml(peerId, username, 'chat-top-avatar', false, true)}
           <div class="dm-peer-meta">
             <div class="chat-top-name">${escapeHtml(username)}</div>
@@ -1989,20 +1989,19 @@ thread.innerHTML = `
             }</div>
           </div>
         </div>
-        <button type="button" class="icon-btn dm-search-btn" id="dm-search-open" title="Search messages" aria-label="Search messages" data-action="dm-search">${ICONS.search}</button>
+        <button type="button" class="icon-btn dm-search-btn" id="dm-search-open" title="${t('chat.dm.search_messages')}" aria-label="${t('chat.dm.search_messages')}" data-action="dm-search">${ICONS.search}</button>
         <button type="button" class="icon-btn dm-block-btn" id="dm-block-btn" title="${escapeHtml(peerBlockLabel)}" aria-label="${escapeHtml(peerBlockLabel)}" data-action="dm-toggle-block">${ICONS.shield}</button>
-        <button type="button" class="icon-btn dm-report-btn" id="dm-report-btn" title="Report ${escapeHtml(username)}" aria-label="Report ${escapeHtml(username)}" data-action="dm-report">${ICONS.alert}</button>
-        <button type="button" class="dm-verify-btn" id="dm-key-verify-open" data-peer-id="${peerId}" data-verified="false" aria-controls="dm-key-verify" aria-expanded="false" title="Verify encryption keys">Verify</button>
+        <button type="button" class="icon-btn dm-report-btn" id="dm-report-btn" title="${t('chat.dm.report', { name: escapeHtml(username) })}" aria-label="${t('chat.dm.report', { name: escapeHtml(username) })}" data-action="dm-report">${ICONS.alert}</button>
+        <button type="button" class="dm-verify-btn" id="dm-key-verify-open" data-peer-id="${peerId}" data-verified="false" aria-controls="dm-key-verify" aria-expanded="false" title="${t('chat.dm_key_trust.title_verify')}">${t('chat.dm_key_trust.btn_verify')}</button>
         ${muteControlHtml('dm', peerId)}
       </div>
       <div class="dm-key-trust-host" id="dm-key-trust-banner-host">
         <div class="dm-key-trust" id="dm-key-trust-banner" role="alert"></div>
       </div>
-      <section class="dm-key-verify" id="dm-key-verify" aria-label="Safety number" hidden>
-        <div class="dm-key-verify-head">Safety number</div>
+      <section class="dm-key-verify" id="dm-key-verify" aria-label="${t('chat.dm.safety_number')}" hidden>
+        <div class="dm-key-verify-head">${t('chat.dm.safety_number')}</div>
         <p class="dm-key-verify-help">
-          Compare these digits with <span id="dm-key-verify-who"></span> over a channel the server
-          does not control. If they differ, someone is intercepting this conversation.
+          ${t('chat.dm.safety_help', { who: '<span id="dm-key-verify-who"></span>' })}
         </p>
         <div class="dm-key-verify-number" id="dm-key-verify-number"></div>
         <div class="dm-key-verify-state" id="dm-key-verify-marked"></div>
@@ -2396,8 +2395,8 @@ function renderDmMessagesFromCache() {
   if (dmEntry.messages.length === 0) {
     container.innerHTML = emptyState(
       ICONS.mail,
-      'No messages yet',
-      `Say hello to ${dmActivePeer.username} 👋`
+      t('chat.messages.no_messages'),
+      t('chat.dm.say_hello', { name: dmActivePeer.username })
     );
     return;
   }
@@ -2616,8 +2615,8 @@ async function loadRecentDm() {
     if (entry.messages.length === 0) {
       container.innerHTML = emptyState(
         ICONS.mail,
-        'No messages yet',
-        `Say hello to ${dmActivePeer.username} 👋`
+        t('chat.messages.no_messages'),
+        t('chat.dm.say_hello', { name: dmActivePeer.username })
       );
       entry.hasMore = false;
       entry.atBottom = true;
@@ -2659,7 +2658,7 @@ async function loadRecentDm() {
     refreshJumpToLatestButton();
   } catch (e) {
     if (dmEntry !== entry || !container.isConnected) return;
-    container.innerHTML = emptyState(ICONS.empty, 'Failed to load', e.message);
+    container.innerHTML = emptyState(ICONS.empty, t('chat.messages.failed_to_load'), e.message);
   }
 }
 
@@ -2764,7 +2763,7 @@ async function loadOlderDm() {
   } catch (e) {
     entry.loadingOlder = false;
     if (dmEntry !== entry) return;
-    if (btnRow) btnRow.querySelector('.load-more-btn').textContent = 'Load older messages';
+    if (btnRow) btnRow.querySelector('.load-more-btn').textContent = t('chat.messages.load_older');
     // Stop auto-triggering on this row after a failure — it's still
     // sitting at the top of the viewport (that's what triggered this
     // call), so the observer would otherwise refire immediately in a
@@ -2782,7 +2781,7 @@ function buildLoadMoreEl(onClick) {
   row.id = 'chat-load-more-row';
   const btn = document.createElement('button');
   btn.className = 'load-more-btn';
-  btn.textContent = 'Load older messages';
+  btn.textContent = t('chat.messages.load_older');
   btn.onclick = onClick;
   row.appendChild(btn);
   return row;
@@ -2858,37 +2857,37 @@ function buildDmMessageEl(msg, currentUser) {
         ${dmTicksHtml(msg, own)}
       </div>
       ${undecryptable ? '' : buildReplyQuoteHtml(msg, 'dm')}
-      ${isForwarded ? '<div class="chat-msg-forwarded">Forwarded</div>' : ''}
+      ${isForwarded ? `<div class="chat-msg-forwarded">${t('chat.messages.forwarded')}</div>` : ''}
       ${
         messageText
           ? messageBodyHtml(messageText, { undecryptable })
           : ''
       }
       ${msg.has_attachment ? renderAttachment(msg, 'dm') : ''}
-      ${msg.not_encrypted ? NOT_ENCRYPTED_MARK_HTML : ''}
-      <div class="chat-msg-actions" role="toolbar" aria-label="Message actions">
+      ${msg.not_encrypted ? notEncryptedMarkHtml() : ''}
+      <div class="chat-msg-actions" role="toolbar" aria-label="${t('chat.messages.actions_aria')}">
         <div class="chat-msg-actions-bar">
-        ${undecryptable ? '' : `<button type="button" class="chat-msg-reply" title="Reply" aria-label="Reply" data-action="dm-reply-to" data-msg-id="${msg.id}">${ICONS.reply}</button>`}
+        ${undecryptable ? '' : `<button type="button" class="chat-msg-reply" title="${t('chat.messages.reply')}" aria-label="${t('chat.messages.reply')}" data-action="dm-reply-to" data-msg-id="${msg.id}">${ICONS.reply}</button>`}
         ${
           messageText && !undecryptable && !msg.has_attachment
-            ? `<button type="button" class="chat-msg-forward" title="Forward message" aria-label="Forward message" data-action="dm-forward" data-msg-id="${msg.id}">${ICONS.share}</button>`
+            ? `<button type="button" class="chat-msg-forward" title="${t('chat.messages.forward')}" aria-label="${t('chat.messages.forward')}" data-action="dm-forward" data-msg-id="${msg.id}">${ICONS.share}</button>`
             : ''
         }
         ${
           canEdit
-            ? `<button type="button" class="chat-msg-edit" title="Edit message" aria-label="Edit message" data-action="dm-edit" data-msg-id="${msg.id}">${ICONS.edit}</button>`
+            ? `<button type="button" class="chat-msg-edit" title="${t('chat.messages.edit')}" aria-label="${t('chat.messages.edit')}" data-action="dm-edit" data-msg-id="${msg.id}">${ICONS.edit}</button>`
             : ''
         }
         ${undecryptable ? '' : reactButtonHtml(msg, 'dm')}
         ${
           messageText && !undecryptable
-            ? `<button type="button" class="chat-msg-copy" title="Copy message text" aria-label="Copy message text">${ICONS.copy}</button>`
+            ? `<button type="button" class="chat-msg-copy" title="${t('chat.messages.copy_text')}" aria-label="${t('chat.messages.copy_text')}">${ICONS.copy}</button>`
             : ''
         }
         ${imageDownloadButtonHtml(msg, 'dm')}
         ${
           canDelete
-            ? `<button type="button" class="chat-msg-delete" title="Delete message" aria-label="Delete message" data-action="dm-delete" data-msg-id="${msg.id}">${ICONS.trash}</button>`
+            ? `<button type="button" class="chat-msg-delete" title="${t('chat.messages.delete')}" aria-label="${t('chat.messages.delete')}" data-action="dm-delete" data-msg-id="${msg.id}">${ICONS.trash}</button>`
             : ''
         }
         </div>
@@ -2931,7 +2930,7 @@ async function copyDmMessageText(btn) {
   // clipboard gets exactly what the bubble shows.
   const text = msg && msg.content != null ? splitForwardedText(msg.content).text : '';
   if (!text) {
-    showToast('Nothing to copy', 'info');
+    showToast(t('chat.messages.nothing_to_copy'), 'info');
     return;
   }
 
@@ -2952,13 +2951,13 @@ async function copyDmMessageText(btn) {
   }
 
   if (result === 'copied') {
-    showToast('Message copied', 'success');
+    showToast(t('chat.messages.copied'), 'success');
     btn.innerHTML = ICONS.check;
     setTimeout(() => {
       if (btn.isConnected) btn.innerHTML = ICONS.copy;
     }, 1200);
   } else {
-    showToast('Couldn\u2019t copy automatically', 'error');
+    showToast(t('chat.messages.copy_failed'), 'error');
   }
 }
 
@@ -3607,8 +3606,8 @@ export function removeDmMessage(id) {
     if (!container.querySelector('.chat-msg')) {
       container.innerHTML = emptyState(
         ICONS.mail,
-        'No messages yet',
-        dmActivePeer ? `Say hello to ${dmActivePeer.username} 👋` : ''
+        t('chat.messages.no_messages'),
+        dmActivePeer ? t('chat.dm.say_hello', { name: dmActivePeer.username }) : ''
       );
     }
   });
@@ -3652,7 +3651,7 @@ window.editDmMessage = function (id) {
 
 // ---------- Delete ----------
 window.deleteDmMessage = async function (id) {
-  if (!(await showConfirm('Delete this message? This cannot be undone.', { title: 'Delete message' }))) {
+  if (!(await showConfirm(t('chat.messages.delete_confirm'), { title: t('chat.messages.delete') }))) {
     return;
   }
   try {
@@ -3684,16 +3683,16 @@ window.toggleDmBlock = async function () {
       });
 
       await loadBlocks();
-      showToast(`Unblocked ${username}`, 'success');
+      showToast(t('ui.blocked.unblocked', { name: username }), 'success');
       return;
     }
 
     const confirmed = await showConfirm(
-      `Block ${username}? They cannot message you, and they are hidden from your people list. Their messages in shared groups stay hidden on this device only.`,
+      t('ui.blocked.confirm_body', { name: username }),
       {
-        title: `Block ${username}`,
-        confirmText: 'Block',
-        cancelText: 'Cancel',
+        title: t('ui.blocked.confirm_title', { name: username }),
+        confirmText: t('ui.blocked.block'),
+        cancelText: t('ui.confirm.cancel'),
         danger: true,
       }
     );
@@ -3709,9 +3708,9 @@ window.toggleDmBlock = async function () {
     });
 
     await loadBlocks();
-    showToast(`${username} blocked`, 'success');
+    showToast(t('ui.blocked.blocked', { name: username }), 'success');
   } catch (e) {
-    showToast(e.message || 'Action failed', 'error');
+    showToast(e.message || t('ui.action_failed'), 'error');
   }
 };
 
@@ -3734,7 +3733,7 @@ window.sendDm = function () {
 // ---------- Drag and drop ----------
 export function uploadDmFiles(fileList) {
   if (!dmActivePeer || !dmComposer) {
-    showToast('Open a conversation first', 'error');
+    showToast(t('chat.open_conversation_first'), 'error');
     return;
   }
   dmComposer.addFiles(fileList);

@@ -13,6 +13,9 @@ import { test, beforeEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb';
+import { seedEnglish } from './_i18n-seed.mjs';
+
+seedEnglish();
 
 const js = (rel) => new URL(`../public/js/${rel}`, import.meta.url).href;
 

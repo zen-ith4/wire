@@ -39,6 +39,8 @@
 // formatDate() in core/utils.js.
 // ============================================================
 
+import { t } from '../core/i18n.js';
+
 const JOIN_PREV = 'chat-msg--joined-prev';
 const JOIN_NEXT = 'chat-msg--joined-next';
 const DIVIDER = 'dm-divider';
@@ -99,11 +101,11 @@ function buildUnreadMarkerEl() {
   const el = document.createElement('div');
   el.className = `${DIVIDER} ${DIVIDER}--unread`;
   el.setAttribute('role', 'separator');
-  el.setAttribute('aria-label', 'New messages');
+  el.setAttribute('aria-label', t('chat.divider.new_messages'));
   const span = document.createElement('span');
   span.className = 'dm-divider-label';
   span.setAttribute('aria-hidden', 'true');
-  span.textContent = 'New messages';
+  span.textContent = t('chat.divider.new_messages');
   el.appendChild(span);
   return el;
 }

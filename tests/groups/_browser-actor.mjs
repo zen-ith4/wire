@@ -102,6 +102,17 @@ function makeIsolatedCopy(label, actorKey) {
         }
     })(dir);
 
+    // The test server serves no /js/i18n/*.json, so this actor's copy of
+    // core/i18n.js would never load a catalog and t() would render the
+    // key itself. Seed the English catalog into the copy by appending one
+    // seedCatalog call (a documented test seam on the real module); the
+    // copy is disposable and this is the only application file touched.
+    const catalog = fs.readFileSync(path.join(dir, 'i18n/en.json'), 'utf8');
+    fs.appendFileSync(
+        path.join(dir, 'core/i18n.js'),
+        `\nseedCatalog('en', ${catalog});\n`
+    );
+
     return dir;
 }
 

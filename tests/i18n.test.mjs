@@ -39,7 +39,7 @@ globalThis.fetch = (url) => {
   });
 };
 
-const { t, loadCatalog, activeLang } =
+const { t, loadCatalog, activeLang, seedCatalog, isCatalogLoaded } =
   await import('../public/js/core/i18n.js');
 
 await loadCatalog('en');
@@ -111,4 +111,15 @@ test('loadCatalog is idempotent and a missing catalog stays null', async () => {
 
   const missing = await loadCatalog('xx');
   assert.equal(missing, null);
+});
+
+test('seedCatalog installs a catalog directly, without a fetch', () => {
+  // The seam node:test uses: no server serves the catalogs, so tests
+  // seed the English wording instead of fetching it.
+  assert.equal(isCatalogLoaded('xx'), false);
+  seedCatalog('xx', { 'seam.greet': 'Hello from the seed' });
+  assert.equal(isCatalogLoaded('xx'), true);
+  setLang('xx');
+  assert.equal(t('seam.greet'), 'Hello from the seed');
+  assert.equal(t('seam.nope'), 'seam.nope');
 });

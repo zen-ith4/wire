@@ -23,6 +23,7 @@
 //   fuller reconciliation still needs its own logic for that, same
 //   as chat.js has today.
 
+import { t } from '../core/i18n.js';
 import { getCurrentUser } from '../core/auth.js';
 import {
     escapeHtml,
@@ -470,7 +471,7 @@ export function createMessageThread(config) {
         row.id = 'chat-load-more-row'; // literal, shared id — only one thread is ever mounted at a time, same as chat.js/dm.js today
         const btn = document.createElement('button');
         btn.className = 'load-more-btn';
-        btn.textContent = 'Load older messages';
+        btn.textContent = t('chat.messages.load_older');
         btn.onclick = onClick;
         row.appendChild(btn);
         return row;
@@ -480,7 +481,7 @@ export function createMessageThread(config) {
         const el = container();
         if (!el) return;
         const cfg = typeof emptyStateConfig === 'function' ? emptyStateConfig() : emptyStateConfig;
-        const { icon = ICONS.chat, title = 'No messages yet', subtitle = '' } = cfg || {};
+        const { icon = ICONS.chat, title = t('chat.messages.no_messages'), subtitle = '' } = cfg || {};
         el.innerHTML = emptyState(icon, title, subtitle);
     }
 
@@ -606,7 +607,7 @@ export function createMessageThread(config) {
             // flight were parked (see addLiveMessage); replay them now.
             for (const m of earlyLive.splice(0)) await addLiveMessage(m);
         } catch (e) {
-            if (el && isMounted()) el.innerHTML = emptyState(ICONS.empty, 'Failed to load', e.message);
+            if (el && isMounted()) el.innerHTML = emptyState(ICONS.empty, t('chat.messages.failed_to_load'), e.message);
         }
     }
 
@@ -679,7 +680,7 @@ export function createMessageThread(config) {
         } catch (e) {
             cache.loadingOlder = false;
             const btnRow3 = isMounted() ? document.getElementById('chat-load-more-row') : null;
-            if (btnRow3) btnRow3.querySelector('.load-more-btn').textContent = 'Load older messages';
+            if (btnRow3) btnRow3.querySelector('.load-more-btn').textContent = t('chat.messages.load_older');
             // Same as dm.js's loadOlderDm: stop auto-triggering on this
             // row after a failure — it is still in the viewport (that is
             // what triggered this call), so the observer would otherwise
@@ -1128,7 +1129,7 @@ export function createMessageThread(config) {
             // exactly what the bubble shows (see forward-marker.js).
             const text = msg && msg.content != null ? splitForwardedText(msg.content).text : '';
             if (!text) {
-                showToast('Nothing to copy', 'info');
+                showToast(t('chat.messages.nothing_to_copy'), 'info');
                 return;
             }
             const field = document.createElement('textarea');
@@ -1144,20 +1145,20 @@ export function createMessageThread(config) {
                 field.remove();
             }
             if (result === 'copied') {
-                showToast('Message copied', 'success');
+                showToast(t('chat.messages.copied'), 'success');
                 if (btn) {
                     btn.innerHTML = ICONS.check;
                     setTimeout(() => { if (btn.isConnected) btn.innerHTML = ICONS.copy; }, 1200);
                 }
             } else {
-                showToast('Couldn\u2019t copy automatically', 'error');
+                showToast(t('chat.messages.copy_failed'), 'error');
             }
         },
 
         async deleteMessage(id) {
             const confirmed = await showConfirm(
-                'Delete this message? This cannot be undone.',
-                { title: 'Delete message' }
+                t('chat.messages.delete_confirm'),
+                { title: t('chat.messages.delete') }
             );
             if (!confirmed) return;
 

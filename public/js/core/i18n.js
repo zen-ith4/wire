@@ -57,10 +57,26 @@ export function isCatalogLoaded(lang) {
   return resolved.has(lang);
 }
 
+/**
+ * Test seam: seed a catalog directly instead of fetching it.
+ * node:test has no server serving /js/i18n/*.json, so tests that
+ * assert on rendered English wording seed it here — the same
+ * strings the browser renders. Lookup still happens per t() call,
+ * so seeding at any point before the first render works.
+ */
+export function seedCatalog(lang, catalog) {
+  if (catalog && typeof catalog === 'object') resolved.set(lang, catalog);
+}
+
 export function activeLang() {
+  // Guarded so modules importing this work in non-browser contexts
+  // (node:test); those fall back to the English catalog, and a
+  // catalog-less environment resolves keys to the key itself.
   const lang =
-    document.documentElement.lang || DEFAULT_LANG;
-  return lang;
+    typeof document !== 'undefined' && document.documentElement
+      ? document.documentElement.lang
+      : DEFAULT_LANG;
+  return lang || DEFAULT_LANG;
 }
 
 function currentCatalog() {

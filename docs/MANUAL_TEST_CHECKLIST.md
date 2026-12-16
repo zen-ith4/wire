@@ -463,7 +463,9 @@ itself as last resort, and `Intl.PluralRules` for plural forms.
 `scripts/i18n-remaining.mjs` meters what is left: per file, the prose-like
 literals a wave has not extracted yet (comments, vendor bundles,
 `console.*` arguments, thrown errors and protocol-string comparisons
-excluded; approximate by design). Extracted waves: **1** auth/unlock
+excluded; approximate by design; `SENTENCE` candidates are counted after
+interpolations are stripped, and CSS `--` class names are not strings).
+Extracted waves: **1** auth/unlock
 (`core/auth.js`), **2** navigation (`core/app.js` nav/admin arrays,
 `ui/mobile-shell.js` bottom bar + admin more-menu, plus the Electron
 update prompt), **3a** settings appearance family (`settings-render.js`
@@ -473,10 +475,21 @@ account sections + category list, `settings-appearance-custom.js`,
 `settings-bubble-gradient.js`, `settings-nav.js`), **3b** settings logic
 modules (`settings-security.js`, `settings-message-sounds.js`,
 `settings-shortcuts.js`, `settings-media.js`,
-`settings-notifications.js`, `settings-profile.js`). Theme/accent/background
-preset names and font stacks stay untranslated by design (product names;
-listed in the meter's `INTENTIONAL`). Later waves: chat chrome and toasts,
-files, admin last (`settings/admin.js` is the only settings file left).
+`settings-notifications.js`, `settings-profile.js`), **4a** DM chrome and
+the shared message actions (`chat/dm.js`, `chat/dm-key-trust.js`,
+`chat/dm-layout.js`, `chat/presence.js`, `chat/thread.js`;
+`chat/dm-unencrypted.js` constants became keys resolved at paint time).
+Theme/accent/background preset names and font stacks stay untranslated by
+design (product names; listed in the meter's `INTENTIONAL`). Later waves:
+group chrome, composer and interactions, files, admin last
+(`settings/admin.js` is the only settings file left).
+
+Test note: `node:test` has no server serving `/js/i18n/*.json`, so
+jsdom tests that assert on rendered wording seed the English catalog
+through `tests/_i18n-seed.mjs` (`seedEnglish()`); the browser-actor
+harness seeds its private copy of `public/js` the same way. Browser
+tests launch the real `server.js`, which serves the catalogs, so they
+need no seed.
 
 | Step | Expected |
 |------|----------|

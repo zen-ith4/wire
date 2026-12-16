@@ -1,18 +1,19 @@
-# Recovery Key design (roadmap 11.1 format/module; 11.2 enrolment)
+# Recovery Key design (roadmap 11.1 format/module; 11.2 enrolment; 11.3 recovery login)
 
-Status: **11.1 (format + crypto module) and 11.2 (enrolment: server table,
+Status: **11.1 (format + crypto module), 11.2 (enrolment: server table,
 authenticated status/set/replace/remove endpoints, client service, and
-Settings UI) are implemented.** Recovery login — proving the key to the
-server to regain access after a forgotten password — is **11.3 and is not
-built**: nothing here lets anyone log in with a Recovery Key yet, and no
-claim says otherwise (see `docs/SECURITY_CLAIMS.md`, "Recovery Key (11.2
-enrolment)" — three narrow claims, each with a named test).
+Settings UI) and the 11.3 server half (recovery start / verify-2fa /
+complete endpoints, `recovery_attempts` table, recovery guard namespace,
+per-endpoint limiters) are implemented.** The login-page recovery UI and
+the forced new-key step are the remaining 11.3 client work. The security
+claims for what exists are in `docs/SECURITY_CLAIMS.md` ("Recovery Key
+(11.2 enrolment)", "Recovery Key login (11.3)"), each with named tests.
 
-## What is still NOT built (11.3 owns these)
+## What is still NOT built
 
-- No recovery start/verify endpoints, no recovery ticket, no
-  unauthenticated recovery limiter/guard namespace, no login-page recovery
-  UI, no password-reset flow, and no admin reset of a Recovery Key.
+- No login-page recovery UI and no forced "create a new Recovery Key"
+  step yet (remaining 11.3 client work), no password-reset flow, and no
+  admin reset of a Recovery Key (or admin password reset at all).
 - No QR code for the Recovery Key at any stage (roadmap rule 8: the only
   QR in the product is the server-generated TOTP enrolment QR; there is no
   client QR library). The key text is shown once, with copy and a
@@ -280,12 +281,155 @@ for enrol/replace/remove: recording a user's own action there would
 mislabel the actor (the caller is not an admin, and a `null` admin reads
 as a CLI action). No other user-level audit log exists (TOTP
 enable/disable and password change write none either; the closest
-neighbour, `identity_key_rotations`, logs rotations only). Options saved
-for 11.3, where a successful recovery must be audited: (a) a new
-user security-events table (a schema change beyond 11.2's one table),
-(b) `recordAdminAction` with `adminId: null` and an action/target-type
-that makes the actor explicit despite the admin-trail presentation, or
-(c) extending `admin_audit_log` with actor columns (also a schema change).
+neighbour, `identity_key_rotations`, logs rotations only). 11.3 chose
+option (a): a new user-owned `user_security_events` table (see below), so a
+successful recovery, a recovery second-factor failure and the other
+credential changes are audited for the account itself without mislabelling
+an admin trail. The alternatives were (b) `recordAdminAction` with
+`adminId: null` and an action/target-type that makes the actor explicit
+despite the admin-trail presentation, and (c) extending `admin_audit_log`
+with actor columns.
+
+## Recovery login (11.3)
+
+Three unauthenticated endpoints under `/api/auth/recovery`. Nothing issues
+a session until the last one, and the Recovery Key itself never leaves the
+browser: the client sends the derived `recoveryAuthKey` (base64, 32 bytes),
+whose SHA-256 the server compares with the stored `recovery_auth_hash`.
+
+| call | purpose | success |
+| --- | --- | --- |
+| `POST /api/auth/recovery/start` `{username, recovery_auth_key}` | verify the key, then either ask for the second factor or issue a ticket | `200 {status:'second_factor_required', method:'totp'\|'email', challengeId, expiresAtMs}` or `200 {status:'ticket', ticket, expiresAtMs, userId, username, identityPublicKey, record:{version,iv,ciphertext}}` |
+| `POST /api/auth/recovery/verify-2fa` `{challengeId, code}` | check TOTP, TOTP recovery code or the email code | `200 {status:'ticket', ...}` |
+| `POST /api/auth/recovery/complete` `{ticket, new_auth_key, new_kdf_salt, new_kdf_iterations, identity}` | atomically set the new password and re-wrap the identity | `200` + the normal login body and session `token` |
+
+Error contract (all bodies are generic; `Cache-Control: no-store` on every
+response):
+
+| status | code | when |
+| --- | --- | --- |
+| 400 | `invalid_request` | missing/wrong-typed fields, a non-canonical 32-byte key, a malformed identity wrapper or iterator count |
+| 400 | `salt_reuse` | `new_kdf_salt` equals the account's current salt |
+| 400 | `public_key_not_accepted` | the completion names a public key (`identity.publicKey` or `identity_public_key`) — recovery must not change it |
+| 401 | `recovery_failed` | unknown user, no recovery record, wrong key — one byte-identical body |
+| 401 | `invalid_code` | wrong TOTP/recovery/email code, expired challenge, or a code whose challenge was replaced |
+| 401 | `invalid_ticket` | ticket unknown, used or expired |
+| 409 | `email_2fa_unavailable` | the account uses Email 2FA but `EMAIL_ENABLED=false` (fail closed, names the `totp reset` escape hatch) |
+| 409 | `stale_ticket` | the recovery record changed after the ticket was issued (Replace or identity rotation mid-flow) |
+| 429 | `locked` | recovery second-factor lockout (5 failures, 15 minutes) |
+| 429 | `resend_cooldown` | the email code was requested again within 60 s |
+| 429 | limiter message | 20 starts / 20 verifies / 20 completions per IP per 10 minutes, 100 starts per username per hour |
+| 503 | `email_2fa_unavailable` | the mail send itself failed |
+
+### `recovery_attempts`
+
+One row per account mid-flow (additive table; `user_id` is the primary key
+with `ON DELETE CASCADE`):
+
+```sql
+CREATE TABLE IF NOT EXISTS recovery_attempts (
+  user_id INTEGER PRIMARY KEY,
+  challenge_hash TEXT CHECK (
+    challenge_hash IS NULL OR (
+      length(challenge_hash) = 64
+      AND challenge_hash NOT GLOB '*[^0-9a-f]*'
+    )
+  ),
+  challenge_method TEXT CHECK (
+    challenge_method IS NULL OR challenge_method IN ('totp', 'email')
+  ),
+  challenge_expires_at_ms INTEGER,
+  email_challenge_id INTEGER,
+  ticket_hash TEXT CHECK (
+    ticket_hash IS NULL OR (
+      length(ticket_hash) = 64
+      AND ticket_hash NOT GLOB '*[^0-9a-f]*'
+    )
+  ),
+  ticket_expires_at_ms INTEGER,
+  ticket_used_at_ms INTEGER,
+  recovery_auth_hash TEXT CHECK (
+    recovery_auth_hash IS NULL OR (
+      length(recovery_auth_hash) = 64
+      AND recovery_auth_hash NOT GLOB '*[^0-9a-f]*'
+    )
+  ),
+  guard_fails INTEGER NOT NULL DEFAULT 0 CHECK (guard_fails >= 0),
+  guard_locked_until_ms INTEGER NOT NULL DEFAULT 0 CHECK (guard_locked_until_ms >= 0),
+  guard_window_started_ms INTEGER NOT NULL DEFAULT 0 CHECK (guard_window_started_ms >= 0),
+  updated_at TEXT NOT NULL,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+  -- A challenge is either absent, or complete for one method.
+  CHECK (
+    (challenge_hash IS NULL AND challenge_method IS NULL AND challenge_expires_at_ms IS NULL AND email_challenge_id IS NULL)
+    OR (challenge_hash IS NOT NULL AND challenge_method = 'totp' AND challenge_expires_at_ms > 0 AND email_challenge_id IS NULL)
+    OR (challenge_hash IS NULL AND challenge_method = 'email' AND challenge_expires_at_ms > 0 AND email_challenge_id > 0)
+  ),
+  -- A ticket is either absent or complete (hash + expiry).
+  CHECK (
+    (ticket_hash IS NULL AND ticket_expires_at_ms IS NULL AND ticket_used_at_ms IS NULL)
+    OR (ticket_hash IS NOT NULL AND ticket_expires_at_ms > 0)
+  )
+);
+
+CREATE INDEX IF NOT EXISTS idx_recovery_attempts_challenge ON recovery_attempts(challenge_hash);
+CREATE INDEX IF NOT EXISTS idx_recovery_attempts_ticket    ON recovery_attempts(ticket_hash);
+CREATE INDEX IF NOT EXISTS idx_recovery_attempts_email     ON recovery_attempts(email_challenge_id);
+```
+
+Challenges are 256-bit opaque tokens; only their SHA-256 (`challenge_hash`/`ticket_hash`, 64 hex) is
+stored. The TOTP challenge lives `RECOVERY_TOTP_CHALLENGE_TTL_MINUTES` = 5
+minutes; the ticket lives `RECOVERY_TICKET_TTL_MINUTES` = 10 minutes and is
+single-use (`ticket_used_at_ms` CAS). The email path reuses the existing
+`email_2fa_codes` row (its `challengeId` is stored as
+`email_challenge_id`) and inherits its 10-minute expiry and 60-second
+resend cooldown. Every expiry uses the server effective clock
+(`effectiveNowMs`), never the request clock.
+
+### Why the flow is shaped this way
+
+- **No hard per-account start lock.** The Recovery Key has 256 bits, so a
+  start lock would only let an attacker deny recovery to an account it does
+  not own. Load is bounded per IP (20 / 10 min) and per username (100 /
+  hour, which also caps work done for a name that does not exist); the only
+  account-level lock is the second-factor lockout.
+- **Generic 401 with equal cost.** Unknown user, no record and wrong key
+  return the identical body after ONE joined account query and ONE
+  constant-time comparison (a fixed dummy hash when there is nothing to
+  compare). Measured medians stay within a 0.6 ms spread locally; the
+  timing test allows 15 ms (`tests/recovery-login-timing.test.mjs`).
+- **Second factor matches login exactly.** TOTP wins when both TOTP and
+  Email 2FA are on, TOTP steps are single-use via
+  `totp_secrets.last_accepted_step`, recovery codes are single-use, email
+  codes use `email_2fa_codes`; Email 2FA fails closed when delivery is off.
+  Failures are counted in a SEPARATE guard namespace
+  (`GUARD_NAMESPACE_RECOVERY` in `services/totp.service.js`) stored in this
+  table's `guard_*` columns: a recovery brute force cannot lock normal
+  login and a login lockout cannot block recovery (both directions pinned
+  by tests). The login namespace keeps `totp_login_guard` byte-for-byte.
+- **One transaction on completion.** CAS-consume the ticket, refuse salt
+  reuse, CAS the credentials on the old `password_hash`, re-wrap the SAME
+  identity (the v2 wrapper carries no public key, so the key pair cannot
+  change), CAS-delete the recovery record the flow was verified against
+  (Replace mid-flow keeps the newer record and rolls back with
+  `stale_ticket`), clear `must_change_password`, bump `token_version`
+  (all old sessions die), delete the flow row plus leftover `email_2fa_codes`
+  and `totp_challenges`, and write the `recovered` security event — all or
+  nothing. Sockets are disconnected after commit and the response is a
+  normal login body, so the user is signed in on the recovered identity.
+- **No identity key means no recovery.** The recovery record is only
+  written for scheme-2 accounts with an identity; recovery cannot create a
+  missing identity (that would be a different, unimplemented flow).
+
+### Threat limits
+
+Anyone holding the Recovery Key can take the account over: that is the
+point of a recovery credential. With TOTP/Email 2FA on, the key alone only
+unlocks a challenge and produces `recovery_2fa_failed` events on wrong
+codes. Holding both the key and a copy of the server database lets the
+holder decrypt whatever the identity key can decrypt (as with the password
++ database case). Losing both the password and the key still loses the
+history. The start-step timing claim covers the three failure shapes only.
 
 ### Lifecycle
 

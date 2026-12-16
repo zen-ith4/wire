@@ -397,6 +397,30 @@
       "docs": [
         "docs/RECOVERY_KEY_DESIGN.md"
       ]
+    },
+    {
+      "fact": "RECOVERY_TOKEN_BYTES",
+      "code": "services/recoveryLogin.service.js",
+      "regex": "RECOVERY_TOKEN_BYTES = (\\d+);",
+      "docs": [
+        "docs/RECOVERY_KEY_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "RECOVERY_TOTP_CHALLENGE_TTL_MINUTES",
+      "code": "services/recoveryLogin.service.js",
+      "regex": "RECOVERY_TOTP_CHALLENGE_TTL_MINUTES = (\\d+);",
+      "docs": [
+        "docs/RECOVERY_KEY_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "RECOVERY_TICKET_TTL_MINUTES",
+      "code": "services/recoveryLogin.service.js",
+      "regex": "RECOVERY_TICKET_TTL_MINUTES = (\\d+);",
+      "docs": [
+        "docs/RECOVERY_KEY_DESIGN.md"
+      ]
     }
   ]
 }

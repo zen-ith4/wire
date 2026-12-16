@@ -591,8 +591,9 @@ states the consequence instead of hiding it: there is no email-based password
 recovery and no admin password reset at all — admins can create accounts
 (temporary password + forced change) and reset 2FA, but a lost password
 cannot be recovered by an admin, and encrypted keys/message history stay
-tied to the password. Recovery Key enrolment exists (roadmap 11.2, next
-section) but recovery login does not yet (roadmap 11.3). Email 2FA on such an account
+tied to the password. Recovery Key enrolment (roadmap 11.2) and Recovery
+Key login (roadmap 11.3) are the only way back without the password: they
+exist and are documented in the next two sections. Email 2FA on such an account
 is refused with a documented message rather than silently skipped. With
 `EMAIL_ENABLED=true`, email stays required everywhere it was.
 
@@ -603,7 +604,7 @@ is refused with a documented message rather than silently skipped. With
 - `tests/credentials/invites.test.mjs` — test `email-optional: Email 2FA is refused for an email-less account with the documented message`
 - `tests/credentials/invites.test.mjs` — test `email ON: email stays required for registration and admin-created accounts`
 
-## Recovery Key (11.2 enrolment only)
+## Recovery Key (11.2 enrolment)
 
 Enrolment stores, per account, only the SHA-256 of the 32-byte
 `recoveryAuthKey` plus the wrapped identity record (version/iv/ciphertext)
@@ -616,9 +617,8 @@ identity key deletes the recovery record in the same transaction as the
 rotation. By design, anyone holding the Recovery Key plus a copy of the
 server data can read whatever the identity key can read, and losing both
 the password and the key loses the encrypted history — the server cannot
-recover either. **Enrolment only**: there is deliberately no claim here
-that logging in with a Recovery Key works; recovery start/verify is
-roadmap 11.3 and is not built.
+recover either. This section covers enrolment only; how the key turns into
+a new password is the next section (roadmap 11.3).
 
 - `services/recoveryKey.service.js` — symbol `hashRecoveryAuthKey`
 - `tests/recovery-key-ui-browser.test.mjs` — test `recovery network capture: full set-up sends neither key nor wrap key in any form`
@@ -626,6 +626,98 @@ roadmap 11.3 and is not built.
 - `tests/recovery-key-server.test.mjs` — test `recovery server: replace changes the stored auth hash (old key invalidated)`
 - `tests/recovery-key-server.test.mjs` — test `recovery server: identity rotation deletes the recovery record`
 - `tests/recovery-key-server.test.mjs` — test `recovery server: rotation rollback leaves identity and recovery record untouched`
+
+## Recovery Key login (11.3)
+
+The Recovery Key is the only credential that can replace a forgotten
+password. The flow is three unauthenticated calls; no step issues a session
+until the last one, and the Recovery Key never leaves the browser as such —
+it sends only the derived `recoveryAuthKey` (base64, 32 bytes), whose
+SHA-256 the server compares with `recovery_keys.recovery_auth_hash`.
+
+- **`POST /api/auth/recovery/start`** looks the account up by username and
+  compares the supplied hash in constant time. A username that does not
+  exist, an account with no recovery record, and a wrong key are ONE
+  response: status 401 and the byte-identical body
+  `{"error":"Recovery failed. Check the username and the Recovery Key.","code":"recovery_failed"}`,
+  produced after the same number of database reads (one joined account
+  query) and the same one hash comparison (dummy hash when there is
+  nothing to compare). The measured median of the three shapes stays
+  within a 0.6 ms spread locally and the test allows 15 ms. If the account
+  has TOTP, or Email 2FA and email delivery is enabled, the step returns a
+  one-time second-factor challenge instead of a ticket; with email delivery
+  disabled an Email-2FA account is refused (fail closed) with a documented
+  message that names the admin `totp reset` escape hatch. Accounts without
+  a second factor get a ticket immediately: holding the Recovery Key is the
+  whole proof.
+- **`POST /api/auth/recovery/verify-2fa`** verifies TOTP codes, TOTP
+  recovery codes and Email 2FA codes with the same rules as login —
+  single-use TOTP steps (`totp_secrets.last_accepted_step`), single-use
+  recovery codes, the 10-minute email challenge — but its failures are
+  counted in a **separate guard namespace** stored in `recovery_attempts`
+  (five failures, then a 15-minute lockout, exactly the login numbers). A
+  recovery brute force therefore cannot lock normal login, and a login
+  lockout cannot block recovery; both directions are pinned by tests.
+  Each failure on a real challenge — which can only exist after a correct
+  Recovery Key — writes a `recovery_2fa_failed` security event.
+- **`POST /api/auth/recovery/complete`** takes a single-use ticket plus the
+  new password (as `new_auth_key` + a fresh `new_kdf_salt` + iterations)
+  and the identity private key re-wrapped under the new password. ONE
+  transaction: CAS-consume the ticket (unused and unexpired), refuse a
+  reused salt, CAS the credentials on the old password hash, re-wrap the
+  SAME identity (the wrapper cannot carry a public key, and a request that
+  names one is refused), CAS-delete the recovery record the flow was
+  verified against (a Replace mid-flow keeps the newer record and rolls the
+  completion back), clear `must_change_password`, bump `token_version`
+  (every old session is revoked), delete the flow row and any other
+  in-flight recovery/login state, and write the `recovered` security event.
+  Nothing commits on failure. The response is a normal session token, so
+  the user lands signed in with the recovered identity.
+
+Stored material: challenges and tickets are 256-bit opaque tokens whose
+SHA-256 is all `recovery_attempts` keeps (plus method, effective-clock
+expiry, the verified `recovery_auth_hash` for the CAS, and the recovery
+namespace guard counters); the Recovery Key, the new auth key, the wrapped
+identity and the unused second-factor codes never enter the log. The flow
+row and the recovery record are deleted on completion; deleting the account
+cascades both. Rate limiting: 20 starts per IP per 10 minutes, a
+per-username budget of 100 starts per hour (load bound only — there is
+deliberately NO hard per-account start lock, because the key has 256 bits
+and a hard lock would let an attacker deny recovery to an account it does
+not own), 20 verifications and 20 completions per IP per 10 minutes; the
+second-factor lockout above is the only account-level lock.
+
+Limits: whoever holds both the Recovery Key and a copy of the server
+database can decrypt what the identity key can decrypt, so a database leak
+plus a key leak is fatal to confidentiality by design. Recovery does not
+recover history if the identity private key was never wrapped for that
+account (no identity means no recovery record). An attacker who has the
+key but not the second factor gets only the lockout and the
+`recovery_2fa_failed` event; an attacker who has neither gets the generic
+401. The timing claim covers the start step's three failure shapes only,
+with the method above — microsecond-level differences are not excluded.
+
+- `services/recoveryLogin.service.js` — symbol `startRecovery`
+- `services/recoveryLogin.service.js` — symbol `verifySecondFactor`
+- `services/recoveryLogin.service.js` — symbol `completeRecovery`
+- `services/totp.service.js` — symbol `verifyTotpOrRecovery`
+- `middleware/rateLimiter.js` — symbol `recoveryStartRateLimiter`
+- `tests/recovery-login-server.test.mjs` — test `recovery login: unknown user, no record and a wrong key are one identical generic 401`
+- `tests/recovery-login-timing.test.mjs` — test `recovery start: unknown user, no record and wrong key are indistinguishable by timing`
+- `tests/recovery-login-server.test.mjs` — test `recovery login: no second factor completes in one transaction and spends the key`
+- `tests/recovery-login-server.test.mjs` — test `recovery login: a ticket is single-use`
+- `tests/recovery-login-server.test.mjs` — test `recovery login: a ticket past its expiry is refused`
+- `tests/recovery-login-server.test.mjs` — test `recovery login: reusing the current salt is refused without consuming the ticket`
+- `tests/recovery-login-server.test.mjs` — test `recovery login: replacing the Recovery Key mid-flow keeps the newer record and refuses the stale ticket`
+- `tests/recovery-login-server.test.mjs` — test `recovery login: the identity public key cannot be changed by recovery`
+- `tests/recovery-login-server.test.mjs` — test `recovery login: TOTP failures use the recovery guard, not the login guard`
+- `tests/recovery-login-server.test.mjs` — test `recovery login: a valid recovery code is accepted as the second factor`
+- `tests/recovery-login-server.test.mjs` — test `recovery login: a valid TOTP code completes the recovery`
+- `tests/recovery-login-server.test.mjs` — test `recovery login: a second start replaces the older ticket`
+- `tests/recovery-login-server.test.mjs` — test `recovery login: Email 2FA with email delivery off fails closed and sends nothing`
+- `tests/recovery-login-server.test.mjs` — test `recovery login: Email 2FA delivers a real code, binds it to this recovery and reuses the email guard`
+- `tests/recovery-login-server.test.mjs` — test `recovery login: the start step has its own rate limiter`
+- `tests/recovery-login-server.test.mjs` — test `recovery login: flow rows cascade away with the account`
 
 ## Security events (11.3)
 

@@ -19,6 +19,10 @@ const {
   verifyEmailRateLimiter,
   resendVerificationRateLimiter,
   verifyTwoFactorRateLimiter,
+  recoveryStartRateLimiter,
+  recoveryStartUserRateLimiter,
+  recoveryVerifyRateLimiter,
+  recoveryCompleteRateLimiter,
   kdfParamsRateLimiter,
   authConfigRateLimiter,
   migrateCredentialsRateLimiter
@@ -31,6 +35,12 @@ const {
 const {
   asyncHandler
 } = require('../middleware/asyncHandler');
+
+const {
+  recoveryStart,
+  recoveryVerifySecondFactor,
+  recoveryComplete
+} = require('../controllers/recovery.controller');
 
 
 router.get(
@@ -88,6 +98,32 @@ router.post(
   '/verify-2fa',
   verifyTwoFactorRateLimiter,
   asyncHandler(verifyTwoFactor)
+);
+
+
+// Roadmap 11.3: Recovery Key recovery, three unauthenticated steps.
+// Each has its own limiter; the second-factor guard is a SEPARATE
+// namespace (see services/totp.service.js) so recovery attempts cannot
+// lock normal login out and vice versa.
+router.post(
+  '/recovery/start',
+  recoveryStartRateLimiter,
+  recoveryStartUserRateLimiter,
+  asyncHandler(recoveryStart)
+);
+
+
+router.post(
+  '/recovery/verify-2fa',
+  recoveryVerifyRateLimiter,
+  asyncHandler(recoveryVerifySecondFactor)
+);
+
+
+router.post(
+  '/recovery/complete',
+  recoveryCompleteRateLimiter,
+  asyncHandler(recoveryComplete)
 );
 
 module.exports = router;

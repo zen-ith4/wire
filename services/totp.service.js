@@ -217,20 +217,85 @@ function hashChallengeToken(token) {
 //     failure after expiry never instantly re-locks the account.
 //   - At TOTP_MAX_ATTEMPTS the account is locked until now + TOTP_LOCKOUT_MS.
 //   - A successful code (login or authenticated verification) clears the row.
+//
+// NAMESPACES (roadmap 11.3): the same counters and lockout rules serve two
+// INDEPENDENT surfaces. Namespace 'login' is every pre-11.3 caller and keeps
+// using totp_login_guard byte-for-byte (same SQL, same semantics). Namespace
+// 'recovery' is the Recovery Key recovery login
+// (services/recoveryLogin.service.js) and stores its counters in the
+// recovery_attempts row; it can NEVER lock out normal login and vice versa.
+// Anything other than these two names is a programming error and throws.
 
-function guardRow(db, userId) {
+const GUARD_NAMESPACE_LOGIN = 'login';
+const GUARD_NAMESPACE_RECOVERY = 'recovery';
+const GUARD_NAMESPACES = new Set([GUARD_NAMESPACE_LOGIN, GUARD_NAMESPACE_RECOVERY]);
+
+function guardNamespace(namespace) {
+  if (namespace === undefined || namespace === null) return GUARD_NAMESPACE_LOGIN;
+  if (!GUARD_NAMESPACES.has(namespace)) {
+    throw new Error(`Unknown TOTP guard namespace: ${String(namespace)}`);
+  }
+  return namespace;
+}
+
+function guardRow(db, userId, namespace) {
+  if (namespace === GUARD_NAMESPACE_RECOVERY) {
+    return db.prepare(`
+      SELECT guard_fails AS fails, guard_locked_until_ms AS locked_until_ms,
+             guard_window_started_ms AS window_started_ms
+      FROM recovery_attempts WHERE user_id = ?
+    `).get(userId);
+  }
   return db.prepare('SELECT fails, locked_until_ms, window_started_ms FROM totp_login_guard WHERE user_id = ?').get(userId);
 }
 
-function isLockedOut(userId) {
-  const row = guardRow(getDb(), userId);
+function writeGuardRow(db, userId, namespace, fails, lockedUntil, windowStarted) {
+  if (namespace === GUARD_NAMESPACE_RECOVERY) {
+    db.prepare(`
+      INSERT INTO recovery_attempts (user_id, guard_fails, guard_locked_until_ms, guard_window_started_ms, updated_at)
+      VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(user_id) DO UPDATE SET
+        guard_fails = excluded.guard_fails,
+        guard_locked_until_ms = excluded.guard_locked_until_ms,
+        guard_window_started_ms = excluded.guard_window_started_ms,
+        updated_at = excluded.updated_at
+    `).run(userId, fails, lockedUntil, windowStarted, effectiveSqlTimestamp());
+    return;
+  }
+
+  db.prepare(`
+    INSERT INTO totp_login_guard (user_id, fails, locked_until_ms, window_started_ms)
+    VALUES (?, ?, ?, ?)
+    ON CONFLICT(user_id) DO UPDATE SET
+      fails = excluded.fails,
+      locked_until_ms = excluded.locked_until_ms,
+      window_started_ms = excluded.window_started_ms
+  `).run(userId, fails, lockedUntil, windowStarted);
+}
+
+function clearGuardRow(db, userId, namespace) {
+  if (namespace === GUARD_NAMESPACE_RECOVERY) {
+    db.prepare(`
+      UPDATE recovery_attempts
+      SET guard_fails = 0, guard_locked_until_ms = 0, guard_window_started_ms = 0, updated_at = ?
+      WHERE user_id = ?
+    `).run(effectiveSqlTimestamp(), userId);
+    return;
+  }
+  db.prepare('DELETE FROM totp_login_guard WHERE user_id = ?').run(userId);
+}
+
+function isLockedOut(userId, namespace = GUARD_NAMESPACE_LOGIN) {
+  const ns = guardNamespace(namespace);
+  const row = guardRow(getDb(), userId, ns);
   return Boolean(row && row.locked_until_ms > effectiveNowMs());
 }
 
-function recordLoginFailure(userId) {
+function recordLoginFailure(userId, namespace = GUARD_NAMESPACE_LOGIN) {
+  const ns = guardNamespace(namespace);
   const db = getDb();
   const now = effectiveNowMs();
-  const row = guardRow(db, userId);
+  const row = guardRow(db, userId, ns);
 
   const lockExpired = Boolean(row && row.locked_until_ms > 0 && row.locked_until_ms <= now);
   const windowExpired = Boolean(
@@ -242,20 +307,13 @@ function recordLoginFailure(userId) {
   const windowStarted = freshWindow || !row.window_started_ms ? now : row.window_started_ms;
   const lockedUntil = fails >= TOTP_MAX_ATTEMPTS ? now + TOTP_LOCKOUT_MS : 0;
 
-  db.prepare(`
-    INSERT INTO totp_login_guard (user_id, fails, locked_until_ms, window_started_ms)
-    VALUES (?, ?, ?, ?)
-    ON CONFLICT(user_id) DO UPDATE SET
-      fails = excluded.fails,
-      locked_until_ms = excluded.locked_until_ms,
-      window_started_ms = excluded.window_started_ms
-  `).run(userId, fails, lockedUntil, windowStarted);
+  writeGuardRow(db, userId, ns, fails, lockedUntil, windowStarted);
 
   return fails >= TOTP_MAX_ATTEMPTS;
 }
 
-function recordLoginSuccess(userId) {
-  getDb().prepare('DELETE FROM totp_login_guard WHERE user_id = ?').run(userId);
+function recordLoginSuccess(userId, namespace = GUARD_NAMESPACE_LOGIN) {
+  clearGuardRow(getDb(), userId, guardNamespace(namespace));
 }
 
 function clockLooksWrong(db) {
@@ -398,8 +456,8 @@ function createTotpChallenge(userId) {
   return { challengeId: token, expiresAtMs: now + TOTP_CHALLENGE_TTL_MS, serverRawMs: rawNowMs() };
 }
 
-function failTotp(userId, reason, db) {
-  const locked = recordLoginFailure(userId);
+function failTotp(userId, reason, db, namespace = GUARD_NAMESPACE_LOGIN) {
+  const locked = recordLoginFailure(userId, namespace);
   return {
     success: false,
     reason: locked ? 'LOCKED' : reason,
@@ -503,7 +561,14 @@ function verifyTotpLogin(userId, challengeId, codeInput) {
 // authenticated AND password-checked, failures here count against the same
 // account guard as login failures and return LOCKED; the guard is shared, so
 // hammering this endpoint locks the login 2FA too (and vice versa).
-function verifyTotpOrRecovery(userId, codeInput) {
+//
+// Roadmap 11.3: `namespace` selects which guard the counters live in. The
+// default ('login') reproduces the pre-11.3 behaviour exactly; the recovery
+// login passes 'recovery' so its attempts use recovery_attempts and cannot
+// lock out normal login. The code checks themselves (secret, replay
+// protection, recovery-code consumption) are identical in both namespaces.
+function verifyTotpOrRecovery(userId, codeInput, namespace = GUARD_NAMESPACE_LOGIN) {
+  const ns = guardNamespace(namespace);
   const db = getDb();
   const code = String(codeInput || '').trim();
 
@@ -511,7 +576,7 @@ function verifyTotpOrRecovery(userId, codeInput) {
     return { success: false, reason: 'INVALID_CODE' };
   }
 
-  if (isLockedOut(userId)) {
+  if (isLockedOut(userId, ns)) {
     return { success: false, reason: 'LOCKED' };
   }
 
@@ -531,18 +596,18 @@ function verifyTotpOrRecovery(userId, codeInput) {
     if (matchedStep !== null && matchedStep > lastAccepted) {
       db.prepare('UPDATE totp_secrets SET last_accepted_step = ?, updated_at = ? WHERE user_id = ?')
         .run(matchedStep, effectiveSqlTimestamp(), userId);
-      recordLoginSuccess(userId);
+      recordLoginSuccess(userId, ns);
       return { success: true, recoveryUsed: false };
     }
   } else {
     const recovery = tryConsumeRecoveryCode(userId, code);
     if (recovery) {
-      recordLoginSuccess(userId);
+      recordLoginSuccess(userId, ns);
       return { success: true, recoveryUsed: true, recoveryRemaining: recovery.recoveryRemaining };
     }
   }
 
-  const locked = recordLoginFailure(userId);
+  const locked = recordLoginFailure(userId, ns);
   return { success: false, reason: locked ? 'LOCKED' : 'INVALID_CODE' };
 }
 
@@ -555,6 +620,7 @@ function disableTotp(userId) {
     db.prepare('DELETE FROM totp_recovery_codes WHERE user_id = ?').run(userId);
     db.prepare('DELETE FROM totp_challenges WHERE user_id = ?').run(userId);
     db.prepare('DELETE FROM totp_login_guard WHERE user_id = ?').run(userId);
+    db.prepare('DELETE FROM recovery_attempts WHERE user_id = ?').run(userId);
     db.prepare('UPDATE users SET totp_enabled = 0, token_version = token_version + 1, updated_at = ? WHERE id = ?')
       .run(effectiveSqlTimestamp(), userId);
   })();
@@ -581,6 +647,7 @@ function resetTotpForUser(userId) {
     db.prepare('DELETE FROM totp_recovery_codes WHERE user_id = ?').run(userId);
     db.prepare('DELETE FROM totp_challenges WHERE user_id = ?').run(userId);
     db.prepare('DELETE FROM totp_login_guard WHERE user_id = ?').run(userId);
+    db.prepare('DELETE FROM recovery_attempts WHERE user_id = ?').run(userId);
     db.prepare('DELETE FROM email_2fa_codes WHERE user_id = ?').run(userId);
     db.prepare('UPDATE users SET totp_enabled = 0, email_2fa_enabled = 0, token_version = token_version + 1, updated_at = ? WHERE id = ?')
       .run(effectiveSqlTimestamp(), userId);
@@ -615,7 +682,11 @@ module.exports = {
   recoveryRemaining,
   isTotpChallengeToken,
   hashChallengeToken,
+  GUARD_NAMESPACE_LOGIN,
+  GUARD_NAMESPACE_RECOVERY,
   isLockedOut,
+  recordLoginFailure,
+  recordLoginSuccess,
   clockLooksWrong,
   getTotpStatus,
   buildOtpAuthUri,

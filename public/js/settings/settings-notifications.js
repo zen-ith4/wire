@@ -10,6 +10,7 @@
 
 import { showToast } from '../core/utils.js';
 import { isNativeApp } from '../core/server.js';
+import { t } from '../core/i18n.js';
 import {
   getDmNotificationsEnabled,
   setDmNotificationsEnabled,
@@ -43,7 +44,7 @@ async function requestPlatformNotificationPermission() {
 
     if (permission === 'denied') {
       showToast(
-        'Notifications are blocked for Wire in Android system settings',
+        t('settings.notifications.blocked_android'),
         'error'
       );
       // The in-app preference still turns on below — this app never
@@ -57,7 +58,7 @@ async function requestPlatformNotificationPermission() {
 
     if (permission === 'denied') {
       showToast(
-        'Notifications are blocked for Wire in your browser settings',
+        t('settings.notifications.blocked_browser'),
         'error'
       );
     }

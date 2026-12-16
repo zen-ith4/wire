@@ -13,6 +13,7 @@
 import { ICONS } from '../icons.js';
 import { escapeHtml, showToast, emptyState } from '../core/utils.js';
 import { showConfirm } from '../ui/confirm.js';
+import { t } from '../core/i18n.js';
 import {
   getAllShortcuts,
   setShortcutCombo,
@@ -81,8 +82,8 @@ function shortcutRowHtml(s, recordingId) {
           class="icon-btn shortcut-reset-btn"
           data-action="reset"
           data-id="${escapeHtml(s.id)}"
-          title="Reset to default"
-          aria-label="Reset ${escapeHtml(s.label)} to default">
+          title="${t('settings.shortcuts.reset')}"
+          aria-label="${t('settings.shortcuts.reset_aria', { name: escapeHtml(s.label) })}">
           ${ICONS.reset || ''}
         </button>` : ''}
 
@@ -98,8 +99,8 @@ function dynamicHtml(recordingId) {
   if (!shortcuts.length) {
     return emptyState(
       ICONS.keyboard || ICONS.empty,
-      'No keyboard shortcuts yet',
-      "Wire doesn't have any configurable keyboard shortcuts available right now."
+      t('settings.shortcuts.empty_title'),
+      t('settings.shortcuts.empty_hint')
     );
   }
 
@@ -209,7 +210,7 @@ export function bindShortcutSettings() {
       const combo = comboFromEvent(e);
 
       if (isReservedCombo(combo)) {
-        showToast('That combination is reserved by the browser', 'error');
+        showToast(t('settings.shortcuts.reserved'), 'error');
         return;
       }
 
@@ -221,11 +222,11 @@ export function bindShortcutSettings() {
         const comboLabel = formatCombo(combo).join('+');
 
         showConfirm(
-          `"${comboLabel}" is already assigned to "${conflict.label}". Reassign it here?`,
+          t('settings.shortcuts.conflict_body', { a: comboLabel, b: conflict.label }),
           {
-            title: 'Shortcut already in use',
-            confirmText: 'Reassign',
-            cancelText: 'Cancel',
+            title: t('settings.shortcuts.conflict_title'),
+            confirmText: t('settings.shortcuts.reassign'),
+            cancelText: t('settings.cancel'),
             danger: false,
           }
         ).then((ok) => {
@@ -265,11 +266,11 @@ export function bindShortcutSettings() {
     const resetAllBtn = event.target.closest('#shortcuts-reset-all');
     if (resetAllBtn && !resetAllBtn.disabled) {
       showConfirm(
-        'Reset all keyboard shortcuts to their defaults?',
+        t('settings.shortcuts.reset_all_confirm'),
         {
-          title: 'Reset all shortcuts',
-          confirmText: 'Reset all',
-          cancelText: 'Cancel',
+          title: t('settings.shortcuts.reset_all_title'),
+          confirmText: t('settings.shortcuts.reset_all'),
+          cancelText: t('settings.cancel'),
           danger: true,
         }
       ).then((ok) => {

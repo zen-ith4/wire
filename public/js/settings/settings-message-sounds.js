@@ -20,6 +20,7 @@ import { applyDynamicVars } from '../ui/dynamic-vars.js';
 import { ICONS } from '../icons.js';
 import { escapeHtml, showToast } from '../core/utils.js';
 import { showConfirm } from '../ui/confirm.js';
+import { t } from '../core/i18n.js';
 import {
   messageSoundManager,
   SOUND_PRESETS,
@@ -29,14 +30,14 @@ import {
 
 const KIND_LABELS = {
   sent: {
-    title: 'Sent message',
-    sub: 'Plays after one of your messages is sent',
-    aria: 'sent message sound',
+    titleKey: 'settings.message_sounds.sent_title',
+    subKey: 'settings.message_sounds.sent_sub',
+    ariaKey: 'settings.message_sounds.sent_aria',
   },
   received: {
-    title: 'Received message',
-    sub: 'Plays when a new message arrives',
-    aria: 'received message sound',
+    titleKey: 'settings.message_sounds.received_title',
+    subKey: 'settings.message_sounds.received_sub',
+    ariaKey: 'settings.message_sounds.received_aria',
   },
 };
 
@@ -55,7 +56,7 @@ const ui = {
 
 function presetName(id) {
   const preset = SOUND_PRESETS.find((p) => p.id === id);
-  return preset ? preset.name : 'Default';
+  return preset ? preset.name : t('settings.message_sounds.default');
 }
 
 function customMeta(custom) {
@@ -69,7 +70,7 @@ function customMeta(custom) {
 
 function currentLabel(selection) {
   if (selection.useCustom && selection.custom) {
-    return `Custom · ${escapeHtml(selection.custom.name)}`;
+    return t('settings.message_sounds.custom_label', { name: escapeHtml(selection.custom.name) });
   }
   return escapeHtml(presetName(selection.preset));
 }
@@ -114,7 +115,7 @@ function presetOption(kind, preset, selection, dis) {
 
       </button>
 
-      ${playButton(kind, preset.id, `Preview ${preset.name}`, dis)}
+      ${playButton(kind, preset.id, t('settings.message_sounds.play', { name: preset.name }), dis)}
 
     </div>
   `;
@@ -128,7 +129,7 @@ function customOption(kind, selection, dis) {
   const sub = custom
     ? `<span class="sound-option-sub">${escapeHtml(custom.name)}</span>
        <span class="sound-option-meta">${customMeta(custom)}</span>`
-    : `<span class="sound-option-sub">Use your own sound file</span>`;
+    : `<span class="sound-option-sub">${t('settings.message_sounds.use_own')}</span>`;
 
   return `
     <div class="sound-option sound-option-custom${
@@ -155,7 +156,7 @@ function customOption(kind, selection, dis) {
 
       ${
         custom
-          ? playButton(kind, 'custom', 'Preview custom sound', dis)
+          ? playButton(kind, 'custom', t('settings.message_sounds.preview_custom'), dis)
           : ''
       }
 
@@ -172,10 +173,10 @@ function customOption(kind, selection, dis) {
         ${ICONS.upload || ''}
         ${
           busy
-            ? 'Checking file…'
+            ? t('settings.message_sounds.checking')
             : custom
-            ? 'Replace sound'
-            : 'Upload custom sound'
+            ? t('settings.message_sounds.replace')
+            : t('settings.message_sounds.upload')
         }
       </button>
 
@@ -209,9 +210,9 @@ function kindCard(kind, settings, dis) {
       <div class="sound-card-head">
 
         <div class="sound-card-title">
-          <div class="settings-row-label">${labels.title}</div>
+          <div class="settings-row-label">${t(labels.titleKey)}</div>
           <div class="settings-row-sublabel">
-            ${labels.sub}
+            ${t(labels.subKey)}
           </div>
           <div class="sound-current">
             <span class="sound-current-label">Selected</span>
@@ -219,14 +220,14 @@ function kindCard(kind, settings, dis) {
           </div>
         </div>
 
-        ${playButton(kind, '', `Play ${labels.aria}`, dis)}
+        ${playButton(kind, '', t('settings.message_sounds.play', { name: t(labels.ariaKey) }), dis)}
 
       </div>
 
       <div
         class="sound-options"
         role="group"
-        aria-label="${escapeHtml(labels.title)} sound">
+        aria-label="${escapeHtml(t(labels.ariaKey))}">
 
         ${SOUND_PRESETS.map((preset) =>
           presetOption(kind, preset, selection, dis)
@@ -374,7 +375,7 @@ function toastForPreview(result) {
   if (result.ok) {
     if (result.fallback) {
       showToast(
-        "Your custom sound couldn't be loaded, so a built-in sound played",
+        t('settings.message_sounds.fallback'),
         'error'
       );
     }
@@ -383,13 +384,13 @@ function toastForPreview(result) {
 
   switch (result.reason) {
     case 'muted':
-      showToast('Volume is set to 0%');
+      showToast(t('settings.message_sounds.muted'));
       break;
     case 'unsupported':
-      showToast("This device can't play sounds", 'error');
+      showToast(t('settings.message_sounds.no_audio'), 'error');
       break;
     default:
-      showToast("Couldn't play that sound", 'error');
+      showToast(t('settings.message_sounds.play_failed'), 'error');
   }
 }
 
@@ -507,10 +508,10 @@ export function bindMessageSoundSettings() {
 
       case 'reset': {
         const ok = await showConfirm(
-          'Reset volume, sound choices and custom sounds to their defaults?',
+          t('settings.message_sounds.reset_confirm'),
           {
-            title: 'Reset message sounds',
-            confirmText: 'Reset',
+            title: t('settings.message_sounds.reset_title'),
+            confirmText: t('settings.message_sounds.reset'),
             danger: false,
           }
         );

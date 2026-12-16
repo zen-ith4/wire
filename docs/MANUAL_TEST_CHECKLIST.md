@@ -470,13 +470,13 @@ update prompt), **3a** settings appearance family (`settings-render.js`
 whole page — appearance/notifications/profile/security/privacy/blocked/
 account sections + category list, `settings-appearance-custom.js`,
 `custom-background.js`, `appearance-surfaces.js`, `settings-appearance.js`,
-`settings-bubble-gradient.js`, `settings-nav.js`). Theme/accent/background
+`settings-bubble-gradient.js`, `settings-nav.js`), **3b** settings logic
+modules (`settings-security.js`, `settings-message-sounds.js`,
+`settings-shortcuts.js`, `settings-media.js`,
+`settings-notifications.js`, `settings-profile.js`). Theme/accent/background
 preset names and font stacks stay untranslated by design (product names;
-listed in the meter's `INTENTIONAL`). Later waves: settings security logic
-and sounds/media (`settings-security.js`, `settings-shortcuts.js`,
-`settings-media.js`, `settings-message-sounds.js`,
-`settings-notifications.js`, `settings-profile.js`), then chat chrome and
-toasts, files, admin last.
+listed in the meter's `INTENTIONAL`). Later waves: chat chrome and toasts,
+files, admin last (`settings/admin.js` is the only settings file left).
 
 | Step | Expected |
 |------|----------|
@@ -487,8 +487,12 @@ toasts, files, admin last.
 | Open Settings (desktop + phone): category list, theme/density/font/accent/background/bubbles/font/animations/notifications rows, profile, security, privacy, blocked users, account | All copy follows the active catalog; with `wire-lang=fa` the category rows and section titles show Persian |
 | Custom background: pick an invalid file, an oversized file, or a video; apply and remove it | Status line and toasts follow the active catalog; validation errors are translated |
 | Bubble-gradient panel: unsaved changes, low-contrast warning, save, reset | Status messages follow the active catalog |
+| Security: change password (with each error), enable/disable Email 2FA and the authenticator, regenerate/copy/download recovery codes, block/unblock a user | Every field error, toast and confirm follows the active catalog; the 2FA clock hint is translated |
+| Message sounds: preview each kind, upload/replace/remove a custom sound, reset | Labels, preview buttons and status toasts follow the active catalog |
+| Keyboard shortcuts: empty state, reserved-combination toast, conflict confirm, reset all | Text follows the active catalog |
+| Profile: change photo/banner, remove them, save bio; notifications blocked toast (Android) | Text follows the active catalog |
 | Run `node --test tests/i18n.test.mjs` | Passes: fallback chain, params, plurals, missing catalog |
-| Run `node scripts/i18n-remaining.mjs public/js/settings/settings-render.js public/js/settings/settings-appearance-custom.js public/js/settings/custom-background.js public/js/settings/appearance-surfaces.js public/js/settings/settings-appearance.js public/js/settings/settings-bubble-gradient.js` | 0 remaining |
+| Run `node scripts/i18n-remaining.mjs public/js/settings/` | Only `settings/admin.js` remains (admin-last wave) |
 | Run `node scripts/i18n-remaining.mjs` | Prints the remaining per-file counts for later waves |
 | Run `tests/ui/layout-matrix.playwright.mjs` and `tests/ui/dm-list.playwright.mjs` | Pass including the CSP assertion — catalogs fetch under `connect-src 'self'`, nav and settings render through `t()` |
 | Run `npm run test:groups` | Failure set matches the environmental baseline |

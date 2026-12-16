@@ -33,6 +33,10 @@ import {
 } from '../core/utils.js';
 import { messageBodyHtml } from './message-body.js';
 import { ICONS } from '../icons.js';
+// R3.3: the "Forwarded" marker convention (label + content strip).
+// Import-free on purpose: renderers and their tests must not pull in
+// the api/crypto/send stack (see forward-marker.js).
+import { splitForwardedText } from './forward-marker.js';
 import { avatarHtml } from '../ui/avatar.js';
 import { showConfirm } from '../ui/confirm.js';
 import { renderReactionsRow, reactButtonHtml, updateMessageReactions } from './reactions.js';
@@ -366,7 +370,9 @@ export function createMessageThread(config) {
         // not the sender's — see message-accent.js's doc comment.
         setMessageAccent(div);
 
-        const messageText = msg.content == null ? '' : String(msg.content);
+        // R3.3: a forwarded copy carries a marker inside the encrypted
+        // content; strip it for the bubble and render the label instead.
+        const { forwarded: isForwarded, text: messageText } = splitForwardedText(msg.content);
         const sc = escapeHtml(scope);
         const id = Number(msg.id);
         const ts = escapeHtml(msg.timestamp || '');
@@ -383,11 +389,17 @@ export function createMessageThread(config) {
                     <time class="chat-time" datetime="${ts}" title="${fullTs}">${timeText}</time>
                 </div>
                 ${buildReplyQuoteHtml(msg, scope)}
+                ${isForwarded ? '<div class="chat-msg-forwarded">Forwarded</div>' : ''}
                 ${messageText ? messageBodyHtml(messageText) : ''}
                 ${msg.has_attachment ? (msg.__groupAttachmentHtml || unsupportedAttachmentHtml(msg)) : ''}
                 <div class="chat-msg-actions" role="toolbar" aria-label="Message actions">
                     <div class="chat-msg-actions-bar">
                         ${getComposer() ? `<button type="button" class="chat-msg-reply" title="Reply" aria-label="Reply" data-action="thread-reply" data-scope="${sc}" data-msg-id="${id}">${ICONS.reply}</button>` : ''}
+                        ${
+                            messageText && !msg.has_attachment
+                                ? `<button type="button" class="chat-msg-forward" title="Forward message" aria-label="Forward message" data-action="thread-forward" data-scope="${sc}" data-msg-id="${id}">${ICONS.share}</button>`
+                                : ''
+                        }
                         ${reactButtonHtml(msg, scope)}
                         ${messageText ? `<button type="button" class="chat-msg-copy" title="Copy message text" aria-label="Copy message text" data-action="thread-copy" data-scope="${sc}" data-msg-id="${id}">${ICONS.copy}</button>` : ''}
                         ${allowDelete ? `<button type="button" class="chat-msg-delete" title="Delete message" aria-label="Delete message" data-action="thread-delete" data-scope="${sc}" data-msg-id="${id}">${ICONS.trash}</button>` : ''}
@@ -1078,7 +1090,9 @@ export function createMessageThread(config) {
         // or timestamps), same behaviour as the DM copy button.
         async copyMessageText(id, btn = null) {
             const msg = cache.byId.get(id);
-            const text = msg && msg.content != null ? String(msg.content) : '';
+            // A forwarded copy's marker is stripped: the clipboard gets
+            // exactly what the bubble shows (see forward-marker.js).
+            const text = msg && msg.content != null ? splitForwardedText(msg.content).text : '';
             if (!text) {
                 showToast('Nothing to copy', 'info');
                 return;
@@ -1180,11 +1194,12 @@ window.threadDelete = function (scope, id) {
 // be inert in a real browser (audit CSP finding). Delegated instead,
 // like dm.js/reactions.js/reply.js.
 if (typeof document !== 'undefined') document.addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-action="thread-reply"], [data-action="thread-delete"], [data-action="thread-copy"]');
+    const btn = e.target.closest('[data-action="thread-reply"], [data-action="thread-delete"], [data-action="thread-copy"], [data-action="thread-forward"]');
     if (!btn) return;
     const { action, scope, msgId } = btn.dataset;
     if (action === 'thread-reply') window.threadReply(scope, Number(msgId));
     else if (action === 'thread-copy') void registry.get(scope)?.copyMessageText(Number(msgId), btn);
+    else if (action === 'thread-forward') window.threadForward?.(scope, Number(msgId));
     else window.threadDelete(scope, Number(msgId));
 });
 

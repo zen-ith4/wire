@@ -35,6 +35,10 @@ export async function startTestServer() {
     app.use('/api/auth', require('../../routes/auth.routes'));
     app.use('/api/me', require('../../routes/me.routes'));
     app.use('/api/groups', require('../../routes/groups.routes'));
+    // The DM routes exist in server.js unconditionally; the R3.3
+    // forwarding tests drive a real DM send/receive through them, so
+    // they need the real mount instead of a silent 404.
+    app.use('/api/dm', require('../../routes/dm.routes'));
     // server.js mounts this unconditionally; the group settings dialog's
     // add-people picker fetches /api/share/users, so a test that drives the
     // picker needs the real route instead of a silent 404.

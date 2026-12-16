@@ -27,7 +27,7 @@ Classification vocabulary:
 - `blob/media URL` — `.href`/`.src` assigned only a `URL.createObjectURL`
   blob URL or a same-origin media-token URL, never user text.
 
-Summary counts (post-fix): blob/media URL: 28, constant: 43, constant (at callers): 1, constant (bundled data): 3, constant (test-only): 4, escaped: 66, escaped (at producers): 1, escaped (blob URL): 7, escaped (via builder): 25.
+Summary counts (post-fix): blob/media URL: 28, constant: 44, constant (at callers): 1, constant (bundled data): 3, constant (test-only): 4, escaped: 67, escaped (at producers): 1, escaped (blob URL): 7, escaped (via builder): 25.
 
 Trusted-parameter re-audit (follow-up, 2026-12-12): the first classification
 pass missed sinks where a *data* value flows into a parameter a builder
@@ -95,6 +95,13 @@ a byte-identical copy (classic script, no module loader), pinned by
 | markDmMessagesSeen | .innerHTML = | constant | literal/empty/icon-only RHS, no interpolation |
 | updateDmMessage | .innerHTML = | escaped (via builder) | RHS is a builder result; builder audited (see builder sinks in same file) |
 | siblingRow | .innerHTML = | escaped | username is in an emptyState() subtitle in outer removeDmMessage, escaped by emptyState |
+## public/js/chat/forward.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| openForwardPicker | .innerHTML = | constant | literal modal shell; ICONS constants only, no user data interpolated |
+| renderForwardPickerList | .innerHTML = | escaped | rows: name via escapeHtml, ids numeric, kind enum, ICONS.check; empty state escapes the search filter |
+
 ## public/js/chat/group-attachments.js
 
 | Enclosing function | Sink | Class | Evidence |

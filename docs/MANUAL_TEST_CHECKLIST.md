@@ -309,6 +309,24 @@ Print this list and check off each step on each target platform.
 
 ☐ Chrome ☐ Firefox ☐ Safari ☐ APK ☐ Electron
 
+## 19. Forwarding, text only (R3.3)
+
+| Step | Expected |
+|------|----------|
+| Open the toolbar on a plain text message | Reply, Forward and (if you sent it) Edit appear; reactions/copy/delete as usual |
+| Click Forward | The "Forward message" dialog opens listing your people and groups — never you — with a search box and multi-select |
+| Tab through the dialog | Rows are keyboard-reachable buttons; Enter/Space toggles selection; Escape closes |
+| Search in the dialog | Rows filter by name; Send stays disabled until at least one target is selected |
+| Forward to a person who has signed in | The text arrives as a normal message in their DM, labelled "Forwarded", text intact |
+| Forward to a person who never signed in | The send explains "<name> hasn't signed in on any device yet" — no generic "Send failed" bubble |
+| Forward to a group | Members see it in the group thread, labelled "Forwarded" |
+| Forward a message that is itself forwarded | Exactly one "Forwarded" label; the marker never shows as text |
+| Copy a forwarded message | The clipboard gets exactly what the bubble shows (no marker, no label) |
+| Look for Forward on an attachment row or an undecryptable row | No Forward action at all |
+| Forward a long message (routed to the attachment pipeline by the composer) | Not applicable — Forward only offers on plain text rows |
+
+☐ Chrome ☐ Firefox ☐ Safari ☐ APK ☐ Electron
+
 ---
 
 ## Sign-off

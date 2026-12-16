@@ -154,6 +154,28 @@ composer that will send it.
 - `public/js/chat/drafts.js` — symbol `clearAllDrafts`
 - `tests/chat-drafts.test.mjs` — test `wire:logout wipes the store`
 
+## Forwarding: a label inside the ciphertext, re-encrypted per recipient (R3.3)
+
+A forwarded copy is a normal new message: `chat/forward.js` decrypts
+the source text once on the sender's device, then re-encrypts it for
+each target through the same paths a composer send uses — DM v2
+envelopes behind the key gate (`assertCanSendTo`), group messages
+under a fresh Sender Key wrap for the current epoch. No envelope field
+is added and no wire format changes, so an older client receives a
+forward exactly as it receives any message.
+
+The "Forwarded" label is part of the encrypted content — a fixed
+leading marker (`chat/forward-marker.js`) — not envelope metadata:
+only the sender can set it, the server cannot add or strip it, and it
+asserts nothing about authenticity (anyone can type the marker text).
+It is presentation, never provenance. A recipient with no identity key
+gets the R0.2 explanation instead of a generic failure.
+
+- `public/js/chat/forward-marker.js` — symbols `FORWARD_MARKER`, `splitForwardedText`
+- `public/js/chat/forward.js` — symbol `forwardOne`
+- `tests/groups/group-forward.test.mjs` — test `a group text forwarded to a DM arrives decrypted, labelled, marker-stripped`
+- `tests/chat-forward.test.mjs` — test `a recipient without a key gets the R0.2 explanation, not a generic failure`
+
 ## Group KDM key continuity (TOFU)
 
 A group member's identity key substituted after first contact is detected: the

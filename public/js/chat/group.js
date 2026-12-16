@@ -60,6 +60,9 @@ import { createTypingEmitter, createTypingIndicator, wireTypingInput } from './t
 import { getSocket } from '../core/socket.js';
 import { createComposer } from './composer.js';
 import { createMessageThread, wirePasteImage } from './thread.js';
+// R3.3: forwarding picker. The delegated thread-forward action lands
+// here because only group.js knows the group thread cache.
+import { openForwardPicker } from './forward.js';
 import { bindTapReveal } from './tap-reveal.js';
 import { bindSwipeToReply } from './swipe-reply.js';
 import { isGroupAttachmentsUiEnabled } from './group-attachments-flag.js';
@@ -1104,6 +1107,18 @@ function renderActiveGroupShell(group) {
     bindMuteControl('group', group?.id, panel);
 
     window.sendGroupMessage = () => groupComposer?.send();
+
+    // R3.3: thread.js's delegated thread-forward action calls this; it
+    // owns the group thread cache, so the lookup happens here and the
+    // picker itself is forward.js's. groupThreads is keyed by GROUP ID
+    // (not the thread's scope string), and the button only ever exists
+    // in the open group's thread, so the active group is the right key.
+    window.threadForward = function (scope, id) {
+        const msg = groupThreads.get(activeGroupId)?.cache?.byId?.get(Number(id)) ?? null;
+        if (!msg) return;
+        void openForwardPicker(msg, scope);
+    };
+
     window.openGroupEmojiPicker = (triggerEl) => {
         import('../ui/emoji-picker.js').then(({ openEmojiPicker }) => {
             openEmojiPicker({

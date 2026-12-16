@@ -1110,6 +1110,49 @@ input.conv-search-input:focus{
   color:var(--text);
 }
 
+/* ---------- Forward button + "Forwarded" label (R3.3) ---------- */
+
+.chat-msg-forward{
+  width:20px;
+  height:20px;
+  border-radius:6px;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  color:var(--muted2);
+  cursor:pointer;
+  background:transparent;
+  border:none;
+  opacity:0;
+  flex-shrink:0;
+  transition:
+    opacity .15s,
+    color .15s,
+    background .15s;
+}
+
+.chat-msg-forward svg{
+  width:13px;
+  height:13px;
+  flex-shrink:0;
+}
+
+.chat-msg-forward:hover{
+  background:var(--hover);
+  color:var(--text);
+}
+
+/* The label replaces the content marker on forwarded copies. It sits
+   above the bubble, styled like the reply quote's source line. */
+.chat-msg-forwarded{
+  align-self:flex-start;
+  font-size:calc(11px * var(--wire-font-scale));
+  color:var(--muted);
+  margin:0 0 calc(2px * var(--wire-density-scale));
+  padding:0 calc(2px * var(--wire-density-scale));
+  pointer-events:none;
+}
+
 
 /* ---------- Edit ---------- */
 
@@ -2577,7 +2620,8 @@ input.conv-search-input:focus{
   .chat-msg-edit,
   .chat-msg-copy,
   .chat-msg-download,
-  .chat-msg-delete
+  .chat-msg-delete,
+  .chat-msg-forward
 ){
   opacity:1;
 }
@@ -2772,3 +2816,126 @@ input.conv-search-input:focus{
 .dm-key-verify-warn[hidden]{display:none;}
 .dm-key-verify-confirm{display:flex;gap:8px;margin-top:8px;}
 .dm-key-verify-confirm[hidden]{display:none;}
+
+/* ---------- Forward picker (R3.3) ---------- */
+
+.forward-picker-content{
+  display:flex;
+  flex-direction:column;
+  gap:calc(12px * var(--wire-density-scale));
+  max-width:520px;
+}
+
+.forward-picker-header{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:calc(10px * var(--wire-density-scale));
+}
+
+.forward-picker-header .card-title{
+  display:flex;
+  align-items:center;
+  gap:calc(8px * var(--wire-density-scale));
+}
+
+.forward-picker-header .card-title svg{
+  width:17px;
+  height:17px;
+  color:var(--muted2);
+}
+
+.forward-picker-search{
+  margin:0;
+}
+
+.forward-picker-list{
+  display:flex;
+  flex-direction:column;
+  gap:calc(4px * var(--wire-density-scale));
+  max-height:46vh;
+  overflow-y:auto;
+  padding-right:calc(4px * var(--wire-density-scale));
+}
+
+.forward-picker-row{
+  display:flex;
+  align-items:center;
+  gap:calc(10px * var(--wire-density-scale));
+  padding:calc(8px * var(--wire-density-scale)) calc(10px * var(--wire-density-scale));
+  border-radius:var(--radius);
+  border:1px solid transparent;
+  background:transparent;
+  color:var(--text);
+  font:inherit;
+  text-align:left;
+  cursor:pointer;
+  min-height:52px;
+  width:100%;
+  transition:background var(--ease-fast),border-color var(--ease-fast);
+}
+
+.forward-picker-row:hover{
+  background:var(--hover);
+}
+
+.forward-picker-row:focus-visible{
+  outline:2px solid var(--accent-ring);
+  outline-offset:-2px;
+}
+
+.forward-picker-row.selected{
+  background:var(--accent-hover-bg);
+  border-color:var(--accent);
+}
+
+.forward-picker-row .chat-avatar{
+  width:38px;
+  height:38px;
+  flex-shrink:0;
+}
+
+.forward-picker-name{
+  flex:1;
+  min-width:0;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}
+
+.forward-picker-kind{
+  font-size:calc(10px * var(--wire-font-scale));
+  color:var(--muted);
+  border:1px solid var(--border);
+  border-radius:999px;
+  padding:1px calc(7px * var(--wire-density-scale));
+  flex-shrink:0;
+}
+
+.forward-picker-check{
+  width:18px;
+  height:18px;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  color:var(--accent);
+  flex-shrink:0;
+}
+
+.forward-picker-check svg{
+  width:15px;
+  height:15px;
+}
+
+.forward-picker-footer{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:calc(10px * var(--wire-density-scale));
+  border-top:1px solid var(--border);
+  padding-top:calc(10px * var(--wire-density-scale));
+}
+
+#forward-selected-count:empty{
+  display:none;
+}

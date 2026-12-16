@@ -111,6 +111,20 @@ const ALLOWLIST = [
     "reason": "escaped: message via the pinned unified escaper copy; kind allowlisted info/ok/error"
   },
   {
+    "file": "public/js/chat/forward.js",
+    "fn": "openForwardPicker",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: literal modal shell, ICONS constants only (R3.3 forward picker)"
+  },
+  {
+    "file": "public/js/chat/forward.js",
+    "fn": "renderForwardPickerList",
+    "kind": "innerHTML",
+    "count": 2,
+    "reason": "escaped: name via escapeHtml, ids numeric, kind enum, ICONS; empty state escapes the filter (R3.3 forward picker)"
+  },
+  {
     "file": "public/js/chat/composer.js",
     "fn": "renderEditPreview",
     "kind": "innerHTML",

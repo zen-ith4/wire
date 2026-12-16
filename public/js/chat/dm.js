@@ -23,6 +23,10 @@ import {
   unencryptedPreview
 } from './dm-unencrypted.js';
 import { ICONS } from '../icons.js';
+// R3.3: forwarding — picker + sender live in forward.js; the marker
+// convention (label + content strip) is the import-free forward-marker.js.
+import { openForwardPicker } from './forward.js';
+import { splitForwardedText } from './forward-marker.js';
 import {
   showToast,
   emptyState,
@@ -2749,8 +2753,10 @@ function buildDmMessageEl(msg, currentUser) {
   div.dataset.msgId = msg.id;
   setMessageAccent(div);
 
-  const messageText =
-    msg.content == null ? '' : String(msg.content);
+  // R3.3: a forwarded copy carries a marker inside the encrypted
+  // content. Strip it for the bubble and render the label instead;
+  // copy uses the same split so the clipboard holds what is shown.
+  const { forwarded: isForwarded, text: messageText } = splitForwardedText(msg.content);
 
   // Edit is only ever offered for the sender's own plain-text
   // messages — never for something received, and never for an
@@ -2778,6 +2784,7 @@ function buildDmMessageEl(msg, currentUser) {
         ${dmTicksHtml(msg, own)}
       </div>
       ${undecryptable ? '' : buildReplyQuoteHtml(msg, 'dm')}
+      ${isForwarded ? '<div class="chat-msg-forwarded">Forwarded</div>' : ''}
       ${
         messageText
           ? messageBodyHtml(messageText, { undecryptable })
@@ -2788,6 +2795,11 @@ function buildDmMessageEl(msg, currentUser) {
       <div class="chat-msg-actions" role="toolbar" aria-label="Message actions">
         <div class="chat-msg-actions-bar">
         ${undecryptable ? '' : `<button type="button" class="chat-msg-reply" title="Reply" aria-label="Reply" data-action="dm-reply-to" data-msg-id="${msg.id}">${ICONS.reply}</button>`}
+        ${
+          messageText && !undecryptable && !msg.has_attachment
+            ? `<button type="button" class="chat-msg-forward" title="Forward message" aria-label="Forward message" data-action="dm-forward" data-msg-id="${msg.id}">${ICONS.share}</button>`
+            : ''
+        }
         ${
           canEdit
             ? `<button type="button" class="chat-msg-edit" title="Edit message" aria-label="Edit message" data-action="dm-edit" data-msg-id="${msg.id}">${ICONS.edit}</button>`
@@ -2841,8 +2853,9 @@ async function copyDmMessageText(btn) {
   const row = btn.closest('.chat-msg');
   const msg = row ? dmEntry?.byId.get(Number(row.dataset.msgId)) : null;
   // The decrypted plain text as sent — never the rendered HTML, ids,
-  // names or timestamps.
-  const text = msg && msg.content != null ? String(msg.content) : '';
+  // names or timestamps. A forwarded copy's marker is stripped: the
+  // clipboard gets exactly what the bubble shows.
+  const text = msg && msg.content != null ? splitForwardedText(msg.content).text : '';
   if (!text) {
     showToast('Nothing to copy', 'info');
     return;
@@ -3618,6 +3631,13 @@ registerActions({
     const id = Number(el.dataset.msgId);
     if (!Number.isFinite(id)) return;
     window.replyToDmMessage(id);
+  },
+  'dm-forward': (el) => {
+    const id = Number(el.dataset.msgId);
+    if (!Number.isFinite(id)) return;
+    const msg = dmEntry?.byId.get(id);
+    if (!msg) return;
+    void openForwardPicker(msg, 'dm');
   },
   'dm-edit': (el) => {
     const id = Number(el.dataset.msgId);

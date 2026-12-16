@@ -1,7 +1,7 @@
 /* ---------- Profile card ---------- */
 .profile-card-content{max-width:400px;padding:calc(24px * var(--wire-density-scale));}
 .profile-card-body{display:flex;flex-direction:column;gap:calc(16px * var(--wire-density-scale));}
-.profile-card-content .profile-card-banner-wrap{margin:calc(-1 * (24px * var(--wire-density-scale))) calc(-1 * (24px * var(--wire-density-scale))) 0 calc(-1 * (24px * var(--wire-density-scale)));border-radius:var(--radius-lg) var(--radius-lg) 0 0;overflow:hidden;}
+.profile-card-content .profile-card-banner-wrap{margin:calc(-1 * (24px * var(--wire-density-scale))) calc(-1 * (24px * var(--wire-density-scale))) 0 calc(-1 * (24px * var(--wire-density-scale)));border-start-start-radius:var(--radius-lg);border-start-end-radius:var(--radius-lg);border-end-end-radius:0;border-end-start-radius:0;overflow:hidden;}
 .profile-card-content .profile-card-banner-wrap .profile-banner{width:100%;aspect-ratio:3/1;max-height:160px;background:var(--ink2);background-size:cover;background-position:center;}
 .profile-card-header{display:flex;align-items:center;gap:calc(14px * var(--wire-density-scale));}
 .profile-card-name{font-size:calc(15px * var(--wire-font-scale));font-weight:600;word-break:break-word;color:var(--text);}

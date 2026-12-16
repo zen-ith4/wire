@@ -342,11 +342,11 @@
 }
 
 .image-viewer-nav-prev{
-  left:calc(12px * var(--wire-density-scale));
+  inset-inline-start:calc(12px * var(--wire-density-scale));
 }
 
 .image-viewer-nav-next{
-  right:calc(12px * var(--wire-density-scale));
+  inset-inline-end:calc(12px * var(--wire-density-scale));
 }
 
 
@@ -534,11 +534,11 @@
   }
 
   .image-viewer-nav-prev{
-    left:calc(8px * var(--wire-density-scale));
+    inset-inline-start:calc(8px * var(--wire-density-scale));
   }
 
   .image-viewer-nav-next{
-    right:calc(8px * var(--wire-density-scale));
+    inset-inline-end:calc(8px * var(--wire-density-scale));
   }
 
   .image-viewer-thumbs{

@@ -96,7 +96,7 @@
   color: var(--text);
 }
 .grp-dialog-sub {
-  margin-left: 6px;
+  margin-inline-start: 6px;
   font-size: calc(12px * var(--wire-font-scale));
   font-weight: 500;
   color: var(--muted2);
@@ -191,7 +191,7 @@
 .grp-member-row + .grp-member-row { border-top: 1px solid var(--border); }
 .grp-member-main { flex: 1; min-width: 0; }
 .grp-member-name { font-size: calc(14px * var(--wire-font-scale)); font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.grp-you { margin-left: 4px; font-size: calc(11px * var(--wire-font-scale)); font-weight: 500; color: var(--muted2); }
+.grp-you { margin-inline-start: 4px; font-size: calc(11px * var(--wire-font-scale)); font-weight: 500; color: var(--muted2); }
 
 .grp-role-badge {
   flex-shrink: 0;
@@ -237,7 +237,7 @@
   font-family: inherit;
   font-size: calc(13px * var(--wire-font-scale));
   font-weight: 500;
-  text-align: left;
+  text-align:start;
   cursor: pointer;
   transition: background var(--ease-fast);
 }

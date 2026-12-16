@@ -383,7 +383,7 @@
 
 .voice-message-volume-slider-wrap {
   position: absolute;
-  right: 100%;
+  inset-inline-end: 100%;
   top: 50%;
 
   width: 0;
@@ -391,7 +391,7 @@
   max-width: 0;
   height: 32px;
 
-  margin-right: calc(8px * var(--wire-density-scale));
+  margin-inline-end: calc(8px * var(--wire-density-scale));
   padding: 0;
 
   display: flex;

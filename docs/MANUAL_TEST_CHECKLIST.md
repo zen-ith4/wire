@@ -398,6 +398,31 @@ normal user and an admin, each in a desktop and a phone viewport.
 
 ---
 
+## 23. RTL prep — logical CSS properties (R5.1)
+
+Pure refactor, no visible change in LTR: every direction-aware declaration
+(`margin/padding-left|right`, positioned `left/right`, `text-align:left|right`,
+`border-left|right`, corner radii) is now logical (`*-inline-start/end`,
+`text-align:start|end`). The guard `tests/css-logical-direction.test.mjs`
+fails on any new physical declaration until it is converted or listed as a
+documented exception. The exceptions that stay physical are device geometry
+(safe-area insets), the custom-background parallax offset, symmetric
+centering, the native `<select>` arrow, the icon-corner unread badge, the
+swipe-reply indicators and the non-mirrored phone-mockup preview.
+
+| Step | Expected |
+|------|----------|
+| Open Messages on desktop (1280) and phone (390) | Conversation list and thread look exactly as before: bubble shapes, join corners, time/action positions unchanged |
+| Open My Files (desktop table + phone list) and Settings | Sidebar divider, folder active bar, sort arrows and table columns render as before |
+| Collapse the sidebar | Collapsed padding still centres icons on both sides |
+| Open a DM picker and the emoji picker | Search icon and clear button sit on the correct side; picker menu opens under its trigger |
+| Run `node --test tests/css-logical-direction.test.mjs` | Passes — and adding a new physical-direction declaration to any CSS file fails it |
+| (R5.2, when `dir` lands) Re-check the screens above in RTL | Mirrors correctly — that is R5.2's acceptance, this section only proves nothing regressed in LTR |
+
+☐ Chrome ☐ Firefox ☐ Safari ☐ APK ☐ Electron
+
+---
+
 ## Sign-off
 
 | Platform | Tester | Date | All checks passed? |

@@ -6,4 +6,4 @@
 .upload-progress-name{color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block;font-weight:550;}
 .upload-progress-track{flex:1;height:5px;border-radius:99px;background:var(--border);overflow:hidden;}
 .upload-progress-fill{height:100%;width:0%;border-radius:99px;background:rgb(var(--indigo));transition:width .12s ease;}
-.upload-progress-pct{color:var(--muted);flex-shrink:0;width:36px;text-align:right;font-variant-numeric:tabular-nums;}
+.upload-progress-pct{color:var(--muted);flex-shrink:0;width:36px;text-align:end;font-variant-numeric:tabular-nums;}

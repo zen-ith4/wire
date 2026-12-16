@@ -27,11 +27,13 @@
 //   base64 text, which is not canonical), replyToId (decimal text, or the
 //   raw-empty field for "no reply"), attachment (raw bytes, empty today).
 //
-// The attachment slot is reserved: group attachments are DISABLED in the client.
-// WARNING: before group attachment SENDING is ever enabled, the attachment bytes
-// (e.g. their iv and a hash of the ciphertext) MUST be bound into this slot.
-// Today an attachment is only AEAD-protected under the Sender Key, so any member
-// who holds that key could forge a file "from" the key's owner.
+// The attachment slot binds an attachment to its message: when a group
+// attachment is present the slot carries 40 bytes (SHA-256(attIv ||
+// ciphertext) || plaintextLength) built by buildAttachmentSlot below, and
+// the receiver recomputes it (attachment-crypto.js); when there is no
+// attachment the slot is the raw-empty field. That binding is what stops
+// a member holding the Sender Key from swapping in a different file under
+// a signed message.
 //
 // ECDSA signatures are malleable ((r, n-s) also verifies; WebCrypto does not
 // enforce low-S). That cannot create a second accepted message: acceptance is
@@ -72,7 +74,7 @@ function isPositiveSafeInt(n) {
  * @param {Uint8Array} f.iv 12 bytes
  * @param {Uint8Array} f.ciphertext raw decoded ciphertext (non-empty)
  * @param {number|null} [f.replyToId] positive integer, or null for "not a reply"
- * @param {Uint8Array} [f.attachment] reserved slot, empty today
+ * @param {Uint8Array} [f.attachment] 40-byte attachment binding, or empty/absent
  * @returns {Uint8Array}
  */
 export function encodeSignedBytes(f) {

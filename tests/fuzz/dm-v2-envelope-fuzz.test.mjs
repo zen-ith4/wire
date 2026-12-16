@@ -1,6 +1,6 @@
 // tests/fuzz/dm-v2-envelope-fuzz.test.mjs
 //
-// Seeded fuzzing for the DM v2 envelope parser. The parser takes an already
+// Seeded fuzzing for the DM v3 envelope parser (roadmap 12.3: v2 deleted). The parser takes an already
 // parsed JS value (the JSON parse happens in the caller), so the mutations here
 // are field-level: wrong types, missing/extra/duplicated fields, huge numbers,
 // null/arrays instead of objects, and byte-level edits inside the base64/string
@@ -17,13 +17,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-    DM_V2_VERSION,
+    DM_V3_VERSION,
     DM_V2_ALGORITHM,
     DM_V2_IV_LENGTH,
     DM_V2_FINGERPRINT_LENGTH,
     DM_V2_MAX_CIPHERTEXT_LENGTH,
-    buildDmV2Envelope,
-    validateDmV2Envelope,
+    buildDmV3Envelope,
+    validateDmV3Envelope,
     DmV2ValidationError
 } from '../../public/js/crypto/messages/dm-v2.js';
 
@@ -81,11 +81,10 @@ function randomJson(depth = 0) {
 }
 
 const b64 = (bytes) => Buffer.from(bytes).toString('base64');
-const validEnvelope = () => buildDmV2Envelope({
+const validEnvelope = () => buildDmV3Envelope({
     ciphertext: b64(new Uint8Array(32).fill(7)),
     iv: Uint8Array.from({ length: DM_V2_IV_LENGTH }, (_, i) => i),
     senderFp: Uint8Array.from({ length: DM_V2_FINGERPRINT_LENGTH }, (_, i) => i),
-    msgId: '0123456789abcdef',
     senderId: 12,
     recipientId: 34
 });
@@ -99,7 +98,8 @@ const INPUT_PATHS = [
     ['encryption', 'algorithm'],
     ['encryption', 'iv'],
     ['encryption', 'senderFp'],
-    ['encryption', 'msgId'],
+    ['encryption', 'keyMaterial'],
+    ['encryption', 'keyMaterial', 'scheme'],
     ['encryption', 'ciphertext']
 ];
 
@@ -152,9 +152,11 @@ function callBounded(ctx, input, fn) {
 }
 
 function assertCanonical(parsed, ctx) {
-    assert.equal(parsed.version, DM_V2_VERSION, `${ctx}: version`);
+    assert.equal(parsed.version, DM_V3_VERSION, `${ctx}: version`);
     assert.equal(parsed.algorithm, DM_V2_ALGORITHM, `${ctx}: algorithm`);
-    assert.match(parsed.msgId, /^[0-9a-f]{16}$/, `${ctx}: msgId`);
+    // The shape validator does not pin the scheme VALUE (the receiver's
+    // isDmV3KnownScheme does); a mutated-but-string scheme may be accepted here.
+    assert.equal(typeof parsed.keyMaterial?.scheme, 'string', `${ctx}: keyMaterial scheme is a string`);
 
     for (const [name, bytes, length] of [
         ['iv', Buffer.from(parsed.iv, 'base64'), DM_V2_IV_LENGTH],
@@ -172,7 +174,7 @@ function assertCanonical(parsed, ctx) {
 }
 
 function classify(ctx, input) {
-    const { result, error } = callBounded(ctx, input, () => validateDmV2Envelope(input));
+    const { result, error } = callBounded(ctx, input, () => validateDmV3Envelope(input));
     if (error) {
         assert.ok(error instanceof DmV2ValidationError,
             `${ctx}: threw ${error?.constructor?.name || '?'}: ${error?.message}`);
@@ -204,7 +206,7 @@ test(`fuzz: random JSON shapes never throw anything but DmV2ValidationError (see
     let rejected = 0;
     for (let i = 0; i < ITERS; i++) {
         const payload = randomPayload();
-        const ctx = where(i, 'validateDmV2Envelope', 'random-shape');
+        const ctx = where(i, 'validateDmV3Envelope', 'random-shape');
         if (classify(ctx, payload) === 'accepted') accepted++;
         else rejected++;
     }
@@ -214,7 +216,7 @@ test(`fuzz: random JSON shapes never throw anything but DmV2ValidationError (see
 function mutate(env, kind) {
     if (kind === 'duplicate-key') {
         const text = JSON.stringify(env);
-        const key = pick(['msgId', 'senderId', 'iv', 'ciphertext']);
+        const key = pick(['senderId', 'iv', 'ciphertext']);
         const match = text.match(new RegExp(`"${key}":"?[^",}]*"?`));
         if (!match) return env;
         const field = match[0];
@@ -276,7 +278,7 @@ test(`fuzz: mutations of a valid envelope are rejected safely or accepted canoni
     for (let i = 0; i < ITERS; i++) {
         const kind = pick(kinds);
         const input = mutate(env, kind);
-        const ctx = where(i, 'validateDmV2Envelope', kind);
+        const ctx = where(i, 'validateDmV3Envelope', kind);
         const outcome = classify(ctx, input);
         counts[kind][outcome]++;
     }

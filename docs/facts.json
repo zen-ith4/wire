@@ -19,14 +19,6 @@
       ]
     },
     {
-      "fact": "DM_V2_VERSION",
-      "code": "public/js/crypto/messages/dm-v2.js",
-      "regex": "DM_V2_VERSION = (\\d+);",
-      "docs": [
-        "docs/CRYPTO_CONSTANTS.md"
-      ]
-    },
-    {
       "fact": "sender-key IndexedDB DB_VERSION",
       "code": "public/js/crypto/groups/sender-key-store.js",
       "regex": "DB_VERSION = (\\d+);",

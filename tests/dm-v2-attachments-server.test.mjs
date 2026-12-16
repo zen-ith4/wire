@@ -55,6 +55,20 @@ function v2Envelope(from, to, overrides = {}, msgId = '0123456789abcdef') {
     return JSON.stringify(payload);
 }
 
+
+function v3Envelope(from, to, overrides = {}) {
+    const enc = {
+        version: 3,
+        algorithm: 'AES-GCM',
+        iv: Buffer.alloc(12, 5).toString('base64'),
+        ciphertext: Buffer.from('aabbccdd', 'hex').toString('base64'),
+        senderFp: Buffer.alloc(32, 7).toString('base64'),
+        keyMaterial: { scheme: 'ecdh-v2' }
+    };
+    Object.assign(enc, overrides);
+    return JSON.stringify({ encryption: enc, senderId: from, recipientId: to });
+}
+
 /** A real encrypted STREAM file, exactly as production builds it. */
 async function streamUpload() {
     const material = generateAttachmentKeyMaterial();
@@ -108,9 +122,52 @@ after(async () => {
 
 // ---------------------------------------------------------------- accepted
 
-test('2A.3: a v2 meta AND a v2 caption are stored verbatim for a recipient', async () => {
+test('12.3: a v2 meta AND a v2 caption are refused with DM_V2_REJECTED, nothing stored', async () => {
     const meta = v2Envelope(alice.id, carol.id);
     const caption = v2Envelope(alice.id, carol.id, {}, 'fedcba9876543210');
+    const before = rows();
+
+    const res = await upload(carol, { attachment_meta: meta, content: caption });
+    assert.equal(res.status, 400, JSON.stringify(res.body));
+    assert.equal(res.body.code, 'DM_V2_REJECTED');
+    assert.equal(rows(), before);
+});
+
+test('12.3: a v2 meta with NO caption is refused with DM_V2_REJECTED', async () => {
+    const meta = v2Envelope(alice.id, carol.id, {}, 'aaaabbbbccccdddd');
+    const before = rows();
+    const res = await upload(carol, { attachment_meta: meta });
+    assert.equal(res.status, 400, JSON.stringify(res.body));
+    assert.equal(res.body.code, 'DM_V2_REJECTED');
+    assert.equal(rows(), before);
+});
+
+// ---------------------------------------------------------------- refused: the rule
+
+test('12.3: a v2 meta is refused for a second recipient too', async () => {
+    const meta = v2Envelope(alice.id, bob.id);
+    const before = rows();
+
+    const res = await upload(bob, { attachment_meta: meta });
+    assert.equal(res.status, 400, JSON.stringify(res.body));
+    assert.equal(res.body.code, 'DM_V2_REJECTED');
+    assert.equal(rows(), before);
+});
+
+test('12.3: a v2 caption is refused for a second recipient too', async () => {
+    const meta = v2Envelope(alice.id, bob.id, {}, 'aaaabbbbccccddd1');
+    const caption = v2Envelope(alice.id, bob.id, {}, '1111222233334444');
+    const before = rows();
+
+    const res = await upload(bob, { attachment_meta: meta, content: caption });
+    assert.equal(res.status, 400, JSON.stringify(res.body));
+    assert.equal(res.body.code, 'DM_V2_REJECTED');
+    assert.equal(rows(), before);
+});
+
+test('12.3: a v3 meta AND a v3 caption are stored verbatim for a recipient', async () => {
+    const meta = v3Envelope(alice.id, carol.id);
+    const caption = v3Envelope(alice.id, carol.id);
     const before = rows();
 
     const res = await upload(carol, { attachment_meta: meta, content: caption });
@@ -120,70 +177,41 @@ test('2A.3: a v2 meta AND a v2 caption are stored verbatim for a recipient', asy
     const row = rowOf(res.body.id);
     assert.equal(row.attachment_meta, meta, 'the server must not alter a stored meta byte');
     assert.equal(row.content, caption, 'the server must not alter a stored caption byte');
-    assert.equal(JSON.parse(row.attachment_meta).encryption.version, 2);
-    assert.equal(JSON.parse(row.content).encryption.version, 2);
-});
-
-test('2A.3: a v2 meta with NO caption is stored (the caption is optional)', async () => {
-    const meta = v2Envelope(alice.id, carol.id, {}, 'aaaabbbbccccdddd');
-    const res = await upload(carol, { attachment_meta: meta });
-    assert.equal(res.status, 200, JSON.stringify(res.body));
-    assert.equal(rowOf(res.body.id).attachment_meta, meta);
-});
-
-// ---------------------------------------------------------------- refused: the rule
-
-test('2A.3: a v2 meta is accepted and stored verbatim (second recipient)', async () => {
-    const meta = v2Envelope(alice.id, bob.id);
-    const before = rows();
-
-    const res = await upload(bob, { attachment_meta: meta });
-    assert.equal(res.status, 200, JSON.stringify(res.body));
-
-    assert.equal(rows(), before + 1);
-    assert.equal(rowOf(res.body.id).attachment_meta, meta, 'the server must not alter a stored meta byte');
-});
-
-test('2A.3: a v2 caption is accepted and stored verbatim (second recipient)', async () => {
-    const meta = v2Envelope(alice.id, bob.id, {}, 'aaaabbbbccccddd1');
-    const caption = v2Envelope(alice.id, bob.id, {}, '1111222233334444');
-    const before = rows();
-
-    const res = await upload(bob, { attachment_meta: meta, content: caption });
-    assert.equal(res.status, 200, JSON.stringify(res.body));
-
-    assert.equal(rows(), before + 1);
-    const row = rowOf(res.body.id);
-    assert.equal(row.attachment_meta, meta);
-    assert.equal(row.content, caption, 'the server must not alter a stored caption byte');
-    assert.equal(JSON.parse(row.content).encryption.version, 2);
+    assert.equal(JSON.parse(row.attachment_meta).encryption.version, 3);
+    assert.equal(JSON.parse(row.content).encryption.version, 3);
 });
 
 // ---------------------------------------------------------------- refused: the shape
 
-test('2A.3: malformed v2 shapes are refused (bad iv, missing senderFp, missing msgId, version 3)', async () => {
+test('12.3: malformed v2 shapes are refused by version; a broken v3 shape by Invalid attachment_meta', async () => {
     const cases = [
-        ['bad iv length', v2Envelope(alice.id, carol.id, { iv: Buffer.alloc(11, 1).toString('base64') }), 'Invalid attachment_meta'],
-        ['missing senderFp', v2Envelope(alice.id, carol.id, { __dropSenderFp: true }), 'Invalid attachment_meta'],
-        ['missing msgId', v2Envelope(alice.id, carol.id, { __dropMsgId: true }), 'Invalid attachment_meta'],
+        ['bad iv length', v2Envelope(alice.id, carol.id, { iv: Buffer.alloc(11, 1).toString('base64') }), null],
+        ['missing senderFp', v2Envelope(alice.id, carol.id, { __dropSenderFp: true }), null],
+        ['missing msgId', v2Envelope(alice.id, carol.id, { __dropMsgId: true }), null],
         ['version 3', v2Envelope(alice.id, carol.id, { version: 3 }), 'Invalid attachment_meta']
     ];
     for (const [label, meta, expected] of cases) {
         const before = rows();
         const res = await upload(carol, { attachment_meta: meta });
         assert.equal(res.status, 400, `${label}: must be refused`);
-        assert.equal(res.body.error, expected, `${label}: wrong error`);
+        if (expected) {
+            assert.equal(res.body.error, expected, `${label}: wrong error`);
+        } else {
+            // Version-2 defects never reach shape validation: the frozen
+            // v2 refusal (by version) fires first.
+            assert.equal(res.body.code, 'DM_V2_REJECTED', `${label}: wrong code`);
+        }
         assert.equal(rows(), before, `${label}: nothing may be stored`);
     }
 
-    // Same for the caption slot: the v2 shape check applies to both fields.
+    // Same for the caption slot: a v2 meta is refused by version first.
     const capBefore = rows();
     const capRes = await upload(carol, {
         attachment_meta: v2Envelope(alice.id, carol.id, {}, '5555666677778880'),
         content: v2Envelope(alice.id, carol.id, { version: 3 }, '5555666677778888')
     });
     assert.equal(capRes.status, 400);
-    assert.equal(capRes.body.error, 'Caption must be end-to-end encrypted');
+    assert.equal(capRes.body.code, 'DM_V2_REJECTED');
     assert.equal(rows(), capBefore, 'nothing may be stored');
 });
 
@@ -219,8 +247,8 @@ test('2A.3: v1 in either field is refused for everyone with DM_V1_REJECTED, noth
 });
 
 test('2A.3: the recipient can read the row back through the normal history route', async () => {
-    const meta = v2Envelope(alice.id, carol.id, {}, '9999aaaabbbbcccc');
-    const res = await upload(carol, { attachment_meta: meta });
+    const meta = v3Envelope(alice.id, carol.id);
+    const res = await upload(carol, { attachment_meta: meta, content: v3Envelope(alice.id, carol.id) });
     assert.equal(res.status, 200);
 
     const seen = await authGet(server, carol, `/api/dm/messages/${alice.id}/recent`);
@@ -257,7 +285,7 @@ test('R2: an over-cap text DM is refused with 413, nothing stored', async () => 
 });
 
 test('R2: an over-cap edit is refused with 413 and leaves the stored row unchanged', async () => {
-    const original = v2Envelope(alice.id, bob.id, {}, '3333444455556666');
+    const original = v3Envelope(alice.id, bob.id);
     const sent = await dmJson(alice, 'POST', '/api/dm/messages', {
         recipient_id: bob.id,
         content: original,

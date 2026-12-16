@@ -28,10 +28,10 @@ import {
     buildDmV3Payload,
     parseDmV3Payload,
     validateDmV3Envelope,
-    encryptDmV3,
-    encryptDmAttachmentV3,
-    decryptDmV3,
-    decryptDmAttachmentV3,
+    encryptDm,
+    encryptDmAttachment,
+    decryptDm,
+    decryptDmAttachment,
     newDmV3MsgId,
     DmV3Error
 } from '../public/js/crypto/messages/dm-v2.js';
@@ -161,24 +161,24 @@ test('v3 KAT: module AAD, payload, envelope and ciphertext match; module decrypt
 
     assert.equal(hex(buildDmV3Payload({ msgIdBytes: MSG_ID_BYTES, revision: 0, body: new TextEncoder().encode(PLAINTEXT) })), LIT.textPayload0);
 
-    const enc0 = await encryptDmV3({ plaintext: PLAINTEXT, fromUserId: ALICE, toUserId: BOB, senderKeyFp: fp, key, iv: IV, msgIdBytes: MSG_ID_BYTES, revision: 0 });
+    const enc0 = await encryptDm({ plaintext: PLAINTEXT, fromUserId: ALICE, toUserId: BOB, senderKeyFp: fp, key, iv: IV, msgIdBytes: MSG_ID_BYTES, revision: 0 });
     assert.equal(hex(fromB64(enc0.envelope.encryption.ciphertext)), LIT.textCt0);
     assert.equal(enc0.envelope.encryption.version, 3);
     assert.equal('msgId' in enc0.envelope.encryption, false, 'v3 header carries no msgId');
     assert.deepEqual(enc0.envelope.encryption.keyMaterial, { scheme: 'ecdh-v2' });
 
-    const enc1 = await encryptDmV3({ plaintext: PLAINTEXT, fromUserId: ALICE, toUserId: BOB, senderKeyFp: fp, key, iv: IV, msgIdBytes: MSG_ID_BYTES, revision: 1 });
+    const enc1 = await encryptDm({ plaintext: PLAINTEXT, fromUserId: ALICE, toUserId: BOB, senderKeyFp: fp, key, iv: IV, msgIdBytes: MSG_ID_BYTES, revision: 1 });
     assert.equal(hex(fromB64(enc1.envelope.encryption.ciphertext)), LIT.textCt1);
 
-    const encMeta = await encryptDmAttachmentV3({ plaintext: META_PLAINTEXT, fromUserId: ALICE, toUserId: BOB, senderKeyFp: fp, key, iv: IV, msgIdBytes: MSG_ID_BYTES, revision: 0 });
+    const encMeta = await encryptDmAttachment({ plaintext: META_PLAINTEXT, fromUserId: ALICE, toUserId: BOB, senderKeyFp: fp, key, iv: IV, msgIdBytes: MSG_ID_BYTES, revision: 0 });
     assert.equal(hex(fromB64(encMeta.envelope.encryption.ciphertext)), LIT.metaCt0);
 
     // Module decrypts both its own and oracle-shaped envelopes.
-    const dec = await decryptDmV3({ envelope: enc0.envelope, senderKeyFp: fp, key });
+    const dec = await decryptDm({ envelope: enc0.envelope, senderKeyFp: fp, key });
     assert.equal(dec.plaintext, PLAINTEXT);
     assert.deepEqual(dec.msgIdBytes, MSG_ID_BYTES);
     assert.equal(dec.revision, 0);
-    const decMeta = await decryptDmAttachmentV3({ envelope: encMeta.envelope, senderKeyFp: fp, key });
+    const decMeta = await decryptDmAttachment({ envelope: encMeta.envelope, senderKeyFp: fp, key });
     assert.equal(decMeta.plaintext, META_PLAINTEXT);
 
     // Oracle opens the module's ciphertext under the oracle AAD.
@@ -198,7 +198,7 @@ test('v3 AAD tamper matrix: changing any committed field fails the open', async 
     const b = await wcKeys(B);
     const fp = await senderKeyFingerprint(rawPublic(A));
     const key = await deriveDmV2Key(ALICE, BOB, a.privateKey, b.publicKey);
-    const { envelope } = await encryptDmV3({
+    const { envelope } = await encryptDm({
         plaintext: PLAINTEXT, fromUserId: ALICE, toUserId: BOB, senderKeyFp: fp, key, iv: IV, msgIdBytes: MSG_ID_BYTES, revision: 0,
     });
     const clone = () => JSON.parse(JSON.stringify(envelope));
@@ -221,19 +221,19 @@ test('v3 AAD tamper matrix: changing any committed field fails the open', async 
         const mutated = clone();
         mutate(mutated);
         await assert.rejects(
-            () => decryptDmV3({ envelope: mutated, senderKeyFp: fp, key }),
+            () => decryptDm({ envelope: mutated, senderKeyFp: fp, key }),
             (e) => e instanceof Error,
             name,
         );
     }
     // replyToId is supplied by the caller (stored row): wrong value must fail.
-    await assert.rejects(() => decryptDmV3({ envelope, senderKeyFp: fp, key, replyToId: 56 }));
+    await assert.rejects(() => decryptDm({ envelope, senderKeyFp: fp, key, replyToId: 56 }));
     // Wrong-direction label swap: meta envelope must not open as text and vice versa.
-    const metaEnc = await encryptDmAttachmentV3({
+    const metaEnc = await encryptDmAttachment({
         plaintext: META_PLAINTEXT, fromUserId: ALICE, toUserId: BOB, senderKeyFp: fp, key, iv: IV, msgIdBytes: MSG_ID_BYTES, revision: 0,
     });
-    await assert.rejects(() => decryptDmV3({ envelope: metaEnc.envelope, senderKeyFp: fp, key }));
-    await assert.rejects(() => decryptDmAttachmentV3({ envelope, senderKeyFp: fp, key }));
+    await assert.rejects(() => decryptDm({ envelope: metaEnc.envelope, senderKeyFp: fp, key }));
+    await assert.rejects(() => decryptDmAttachment({ envelope, senderKeyFp: fp, key }));
 });
 
 test('v3 payload: truncation and reserved flags rejected; builder refuses flags', () => {
@@ -257,19 +257,19 @@ test('v3 unknown scheme: DM_V3_UNSUPPORTED before any decryption attempt', async
     const b = await wcKeys(B);
     const fp = await senderKeyFingerprint(rawPublic(A));
     const key = await deriveDmV2Key(ALICE, BOB, a.privateKey, b.publicKey);
-    const { envelope } = await encryptDmV3({
+    const { envelope } = await encryptDm({
         plaintext: PLAINTEXT, fromUserId: ALICE, toUserId: BOB, senderKeyFp: fp, key, iv: IV, msgIdBytes: MSG_ID_BYTES,
     });
     const mutated = JSON.parse(JSON.stringify(envelope));
     mutated.encryption.keyMaterial = { scheme: 'fs1' };
     await assert.rejects(
-        () => decryptDmV3({ envelope: mutated, senderKeyFp: fp, key }),
+        () => decryptDm({ envelope: mutated, senderKeyFp: fp, key }),
         (e) => e instanceof DmV3Error && e.code === 'DM_V3_UNSUPPORTED',
     );
     // Even with a garbage key: scheme is rejected first (no derivation oracle).
     const garbageKey = await crypto.webcrypto.subtle.importKey('raw', new Uint8Array(32), { name: 'AES-GCM' }, false, ['decrypt']);
     await assert.rejects(
-        () => decryptDmV3({ envelope: mutated, senderKeyFp: fp, key: garbageKey }),
+        () => decryptDm({ envelope: mutated, senderKeyFp: fp, key: garbageKey }),
         (e) => e.code === 'DM_V3_UNSUPPORTED',
     );
 });
@@ -295,12 +295,12 @@ test('v3 msgId: fresh mints are 16 bytes and encrypt defaults to revision 0', as
     assert.notDeepEqual(newDmV3MsgId(), newDmV3MsgId());
     const fp = await senderKeyFingerprint(rawPublic(A));
     const key = await deriveDmV2Key(ALICE, BOB, a.privateKey, b.publicKey);
-    const { envelope, msgIdBytes, revision } = await encryptDmV3({
+    const { envelope, msgIdBytes, revision } = await encryptDm({
         plaintext: 'hi', fromUserId: ALICE, toUserId: BOB, senderKeyFp: fp, key,
     });
     assert.equal(msgIdBytes.length, 16);
     assert.equal(revision, 0);
-    const dec = await decryptDmV3({ envelope, senderKeyFp: fp, key });
+    const dec = await decryptDm({ envelope, senderKeyFp: fp, key });
     assert.equal(dec.plaintext, 'hi');
     assert.deepEqual(dec.msgIdBytes, msgIdBytes);
 });
@@ -327,11 +327,54 @@ test('static: no production send path calls a v2 DM encoder (12.2 sender switch)
     assert.deepEqual(offenders, [], 'every production DM send path must use the v3 encoders');
 
     const dm = fs.readFileSync(path.join(ROOT, 'public/js/chat/dm.js'), 'utf8');
-    assert.match(dm, /encryptDmTextV3\(/, 'text, reply and edit sends must use the v3 text encoder');
+    assert.match(dm, /encryptDmText\(/, 'text, reply and edit sends must use the v3 text encoder');
     assert.doesNotMatch(dm, /encryptDmTextV2/, 'dm.js must not call the legacy v2 text encoder');
 
     const att = fs.readFileSync(path.join(ROOT, 'public/js/media/attachment-e2ee.js'), 'utf8');
-    assert.match(att, /encryptDmAttachmentMetaV3\(/, 'attachment metadata must use the v3 meta encoder');
-    assert.match(att, /encryptDmCaptionV3\(/, 'attachment captions must use the v3 caption encoder');
+    assert.match(att, /encryptDmAttachmentMeta\(/, 'attachment metadata must use the v3 meta encoder');
+    assert.match(att, /encryptDmCaption\(/, 'attachment captions must use the v3 caption encoder');
     assert.doesNotMatch(att, /encryptDmTextV2|encryptDmAttachmentMetaV2/, 'attachment upload must not call v2 encoders');
+});
+
+/* ---------------------------------------------------------- 12.3: properties the deleted v2 suite pinned */
+
+test('normalised: v3 ciphertext is re-encoded to canonical base64', () => {
+    const fp = new Uint8Array(32).fill(7);
+    const ciphertext = Buffer.from('hello');
+    const canonical = ciphertext.toString('base64');
+    assert.match(canonical, /=$/);
+    const good = buildDmV3Envelope({
+        ciphertext: canonical, iv: IV, senderFp: fp, senderId: ALICE, recipientId: BOB
+    });
+    for (const spelling of [canonical.replace(/=+$/, ''), canonical.slice(0, 4) + '\n' + canonical.slice(4)]) {
+        const parsed = validateDmV3Envelope({
+            ...good, encryption: { ...good.encryption, ciphertext: spelling }
+        });
+        assert.equal(parsed.ciphertext, canonical,
+            `ciphertext spelling ${JSON.stringify(spelling)} must normalise to ${canonical}`);
+    }
+});
+
+test('the four HKDF infos are distinct and none is a prefix of another', async () => {
+    const { DM_V2_INFO_A2B, DM_V2_INFO_B2A } = await import('../public/js/crypto/messages/dm-v2.js');
+    const { GROUP_KDM_INFO } = await import('../public/js/crypto/keys/key-derivation.js');
+    const infos = {
+        'DM directional a2b': DM_V2_INFO_A2B,
+        'DM directional b2a': DM_V2_INFO_B2A,
+        // The v1 info string, retired with the v1 envelope; pinned as a literal.
+        'DM v1 (retired)': 'Wire-E2EE-v1',
+        'Group KDM': new TextDecoder().decode(GROUP_KDM_INFO),
+    };
+    assert.equal(DM_V2_INFO_A2B.length, 19);
+    assert.equal(DM_V2_INFO_B2A.length, 19);
+    assert.equal(infos['DM v1 (retired)'].length, 12);
+    assert.equal(infos['Group KDM'].length, 22);
+    assert.equal(new Set(Object.values(infos)).size, 4, 'all four must be distinct');
+    const entries = Object.entries(infos);
+    for (const [an, av] of entries) {
+        for (const [bn, bv] of entries) {
+            if (an === bn) continue;
+            assert.ok(!bv.startsWith(av), `${bn} ("${bv}") must not start with ${an} ("${av}")`);
+        }
+    }
 });

@@ -115,7 +115,7 @@ export async function captionEnvelopeInfoForRow(recipient, peerId, row) {
     const crypto = await recipient.actor.importModule('crypto/messages/message-crypto.js');
     let info = null;
     try {
-        await crypto.decryptDmTextV2(JSON.parse(row.content), Number(peerId), {
+        await crypto.decryptDmText(JSON.parse(row.content), Number(peerId), {
             replyToId: row.reply_to_id == null ? 0 : Number(row.reply_to_id),
             rowId: row.id,
             onEnvelopeInfo: (v) => { info = v; },

@@ -18,10 +18,10 @@ import { getToken, logout } from '../core/auth.js';
 import { api } from '../core/api.js';
 import { resolveServerUrl } from '../core/server.js';
 import {
-  encryptDmCaptionV3,
+  encryptDmCaption,
   resolveDmAttachmentVersion,
-  encryptDmAttachmentMetaV3,
-  decryptDmAttachmentMetaV2,
+  encryptDmAttachmentMeta,
+  decryptDmAttachmentMeta,
 } from '../crypto/messages/message-crypto.js';
 import { computeImageDimensions } from '../crypto/messages/attachment-crypto.js';
 import {
@@ -108,22 +108,22 @@ function cacheDecrypted(key, blob) {
  * @param {string} envelopeString
  * @param {number} peerId
  * @param {{replyToId?: number, rowId?: number}} [ctx] the STORED row's values.
- *   The v2 AAD binds replyToId and the replay check needs the row id.
+ *   The v3 AAD binds replyToId and the replay check needs the row id.
  * @returns the parsed metadata (with key material) or null when the
- * envelope is missing, tampered, malformed, or not v2. Never throws.
+ * envelope is missing, tampered, malformed, or not v3. Never throws.
  */
 export async function decryptAttachmentMetaEnvelope(envelopeString, peerId, ctx = {}) {
   try {
     if (typeof envelopeString !== 'string' || !envelopeString) return null;
     const payload = JSON.parse(envelopeString);
-    // A meta opens under the attachment label ('dm-att-v2' or 'dm-att-v3').
-    // Anything that is neither (including a legacy v1 meta) is not attempted:
-    // it becomes the "Attachment unavailable" placeholder and can never be
-    // read as a message.
-    if (!payload || !payload.encryption || (Number(payload.encryption.version) !== 2 && Number(payload.encryption.version) !== 3)) {
+    // A meta opens only under the v3 attachment label ('dm-att-v3'). Any
+    // other version (v2 and v1 included) is not attempted: it becomes the
+    // "Attachment unavailable" placeholder and can never be read as a
+    // message.
+    if (!payload || !payload.encryption || Number(payload.encryption.version) !== 3) {
       return null;
     }
-    const plaintext = await decryptDmAttachmentMetaV2(payload, peerId, ctx);
+    const plaintext = await decryptDmAttachmentMeta(payload, peerId, ctx);
     if (typeof plaintext !== 'string') return null;
     return parseAttachmentMeta(plaintext);
   } catch {
@@ -147,9 +147,7 @@ function normalizeAttachmentBinding(binding) {
   if (!binding || typeof binding !== 'object') {
     return { captionVersion: null, expectedMsgIdHex: null };
   }
-  const captionVersion = binding.captionVersion === 2 || binding.captionVersion === 3
-    ? binding.captionVersion
-    : null;
+  const captionVersion = binding.captionVersion === 3 ? 3 : null;
   const expectedMsgIdHex = captionVersion === 3 && typeof binding.expectedMsgIdHex === 'string'
     ? binding.expectedMsgIdHex
     : null;
@@ -163,7 +161,7 @@ function normalizeAttachmentBinding(binding) {
  * envelope (legacy plaintext attachments, text messages) are returned
  * unchanged.
  *
- * `binding` is `{ captionVersion: 2|3|null, expectedMsgIdHex }` from the
+ * `binding` is `{ captionVersion: 3|null, expectedMsgIdHex }` from the
  * authenticated caption this row opened (see decryptDmMessage). Omitting it
  * means "no caption": v3 metadata then becomes "Attachment unavailable".
  */
@@ -359,7 +357,7 @@ export async function prepareDmAttachmentUpload({ file, caption, isVoice, sender
 
   // STEP 2A D5: the peer-key gate, BEFORE anything reads, decodes or encrypts
   // the file. A refusal (changed key) therefore costs nothing: no bytes read,
-  // nothing uploaded, no file written. There is no version choice: v2 only.
+  // nothing uploaded, no file written. There is no version choice: v3 only.
   const { version } = await resolveDmAttachmentVersion(recipientId);
 
   let width = null;
@@ -404,7 +402,7 @@ export async function prepareDmAttachmentUpload({ file, caption, isVoice, sender
   if (version !== 3) {
     throw new Error('attachment meta version must be 3');
   }
-  const metaEnvelope = await encryptDmAttachmentMetaV3(metaPlain, senderId, recipientId, replyToId, {
+  const metaEnvelope = await encryptDmAttachmentMeta(metaPlain, senderId, recipientId, replyToId, {
     revision: 0,
   });
   if (metaEnvelope.version !== 3) {
@@ -415,7 +413,7 @@ export async function prepareDmAttachmentUpload({ file, caption, isVoice, sender
   // text: an empty-plaintext v3 envelope carries the SAME msgId and revision 0
   // so the receiver can bind meta and caption. A caption without text is
   // never omitted from the wire.
-  const captionEnvelope = await encryptDmCaptionV3(caption || '', senderId, recipientId, replyToId, {
+  const captionEnvelope = await encryptDmCaption(caption || '', senderId, recipientId, replyToId, {
     msgIdHex: metaEnvelope.msgIdHex,
     revision: 0,
   });

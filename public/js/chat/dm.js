@@ -89,8 +89,8 @@ import {
 import { createComposer } from './composer.js';
 import { setMessageAccent } from './message-accent.js';
 import {
-  encryptDmTextV3,
-  decryptDmTextV2
+  encryptDmText,
+  decryptDmText
 } from '../crypto/messages/message-crypto.js';
 import { maybeNotifyDM } from '../notifications/notification-manager.js';
 import { messageSoundManager } from '../notifications/message-sounds.js';
@@ -496,17 +496,17 @@ async function decryptDmMessage(msg, { arrivedNow = false } = {}) {
 
     // No payload here: history that passed the check above.
     if (payload) {
-      // A non-v2 envelope is refused inside decryptDmTextV2 before any key is
+      // A non-v3 envelope is refused inside decryptDmText before any key is
       // derived; the row keeps its place as the fixed placeholder. There is no
-      // v1 fallback and no downgrade notice: v1 is not a message this client
-      // can verify, and the server refuses to store one.
+      // v1/v2 fallback and no downgrade notice: neither is a message this
+      // client can verify, and the server refuses to store one.
       if (payload.encryption.algorithm !== 'AES-GCM') {
         throw new Error(
           `Unsupported encryption format for DM ${msg.id}`
         );
       }
 
-      decryptedContent = await decryptDmTextV2(
+      decryptedContent = await decryptDmText(
         payload,
         peerId,
         {
@@ -563,7 +563,7 @@ async function decryptDmMessage(msg, { arrivedNow = false } = {}) {
           );
         }
 
-        const replyPlaintext = await decryptDmTextV2(
+        const replyPlaintext = await decryptDmText(
           replyPayload,
           peerId,
           {
@@ -727,7 +727,7 @@ async function decryptDmMessages(messages, { arrivedNow = false } = {}) {
  *    a NEW v3 msgId at revision 0. Never reuse an unknown chain's msgId with a
  *    guessed revision: that could be stale on another device and get the edit
  *    rejected.
- * Returns the encryptDmTextV3 options for the edit.
+ * Returns the encryptDmText options for the edit.
  */
 function dmEditSendOptions(editState) {
   if (
@@ -777,7 +777,7 @@ async function encryptForActivePeer(content, replyToId = 0, editState = null) {
   const recipientId = Number(dmActivePeer.id);
 
   // v3 is the only envelope this client can produce (roadmap 12.2).
-  const result = await encryptDmTextV3(
+  const result = await encryptDmText(
     content,
     senderId,
     recipientId,
@@ -835,7 +835,7 @@ async function decryptConversationPreview(
   }
 
   try {
-    const plaintext = await decryptDmTextV2(
+    const plaintext = await decryptDmText(
       payload,
       peerId,
       {
@@ -2515,31 +2515,19 @@ function dmTicksHtml(msg, own, variant = '') {
   return `<span class="${cls}" title="${seen ? 'Read' : 'Sent'}" aria-label="${seen ? 'Read' : 'Sent'}">${seen ? ICONS.checkDouble : ICONS.check}</span>`;
 }
 
-// Roadmap 12.2: "Edited" is authenticated for rows this client opened as v3
-// (the revision is inside the AEAD payload). For a v3 row, IGNORE the
-// server-controlled edited_at entirely; a v2 row keeps the legacy edited_at
-// fallback (unauthenticated, documented limit).
-function dmIsV3Row(msg) {
-  if (msg && msg.dm_envelope && msg.dm_envelope.version === 3) return true;
-  try {
-    const payload = parseDmPayload(msg && msg.content);
-    return !!payload && Number(payload.encryption && payload.encryption.version) === 3;
-  } catch {
-    return false;
-  }
-}
-
+// Roadmap 12.2/12.3: "Edited" comes ONLY from the authenticated revision
+// inside the v3 AEAD payload (retained locally on the opened row as
+// `dm_envelope`). The server-controlled `edited_at` column is never read
+// for display: a v2 row (which no longer opens at all) or any row without
+// retained authenticated state shows no marker.
 function dmIsEdited(msg) {
-  if (dmIsV3Row(msg)) {
-    return !!(
-      msg &&
-      msg.dm_envelope &&
-      msg.dm_envelope.version === 3 &&
-      Number.isInteger(msg.dm_envelope.revision) &&
-      msg.dm_envelope.revision > 0
-    );
-  }
-  return !!(msg && msg.edited_at);
+  return !!(
+    msg &&
+    msg.dm_envelope &&
+    msg.dm_envelope.version === 3 &&
+    Number.isInteger(msg.dm_envelope.revision) &&
+    msg.dm_envelope.revision > 0
+  );
 }
 
 // Side status for grouped (compacted) messages: the small "Edited"
@@ -3265,8 +3253,8 @@ window.editDmMessage = function (id) {
     ? 0
     : Number(msg.reply_to_id);
   // Only an opened v3 row supplies the msgId/revision chain to continue.
-  // A v2 row (dm_envelope.version === 2) or any row without retained state
-  // starts a new v3 msgId at revision 0 (dmEditSendOptions).
+  // A row without retained state starts a new v3 msgId at revision 0
+  // (dmEditSendOptions); refused v2 rows render no edit affordance at all.
   dmEditingEnvelopeState = msg.dm_envelope && msg.dm_envelope.version === 3
     ? {
         version: 3,

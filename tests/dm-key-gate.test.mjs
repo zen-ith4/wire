@@ -195,34 +195,33 @@ async function pinnedPeer() {
 
 const fp = (keys) => v2.senderKeyFingerprint(keys.raw);
 
-/** A v2 row that `sender` really sealed to Alice under `fromId`. */
+/** A v3 row that `sender` really sealed to Alice under `fromId`. */
 async function rowFrom(fromId, sender, plaintext) {
     const key = await v2.deriveDmV2Key(fromId, ALICE, sender.priv, alice.pub);
-    const { envelope } = await v2.encryptDmV2({
+    const { envelope } = await v2.encryptDm({
         plaintext,
         fromUserId: fromId,
         toUserId: ALICE,
         senderKeyFp: await fp(sender),
         key,
+        msgIdBytes: crypto.getRandomValues(new Uint8Array(16)),
+        revision: 0,
     });
     return envelope;
 }
 
-const open = (envelope, peerId, rowId = nextRowId++) => wire.openDmV2Envelope({
+const open = (envelope, peerId, rowId = nextRowId++) => wire.openDmEnvelope({
     payload: envelope,
     peerId,
     ownUserId: ALICE,
     rowId,
 });
 
-/** Can `recipient` open a v2 OR v3 envelope Alice sent to `recipientId`? */
+/** Can `recipient` open a v3 envelope Alice sent to `recipientId`? */
 async function peerOpens(envelope, recipientId, recipient) {
     const key = await v2.deriveDmV2Key(ALICE, recipientId, recipient.priv, alice.pub);
-    if (Number(envelope?.encryption?.version) === 3) {
-        const opened = await v2.decryptDmV3({ envelope, senderKeyFp: await fp(alice), key });
-        return opened.plaintext;
-    }
-    return v2.decryptDmV2({ envelope, senderKeyFp: await fp(alice), key });
+    const opened = await v2.decryptDm({ envelope, senderKeyFp: await fp(alice), key });
+    return opened.plaintext;
 }
 
 beforeEach(() => {
@@ -243,7 +242,7 @@ test('send: the key encrypted to is the key that was checked, whatever the next 
     server.scripted.set(peer.id, [peer.keys.b64, mallory.b64, mallory.b64]);
     server.calls.length = 0;
 
-    const { envelope } = await wire.buildDmV2Content({
+    const { envelope } = await wire.buildDmContent({
         plaintext: 'my secret',
         senderId: ALICE,
         recipientId: peer.id,
@@ -261,17 +260,17 @@ test('send: a changed key is refused before anything is encrypted, text and atta
     const peer = await pinnedPeer();
 
     // Positive control: the same calls work while the server tells the truth.
-    await wire.buildDmV2Content({ plaintext: 'x', senderId: ALICE, recipientId: peer.id });
-    await wire.buildDmV2AttachmentMetaContent({ plaintext: '{}', senderId: ALICE, recipientId: peer.id });
+    await wire.buildDmContent({ plaintext: 'x', senderId: ALICE, recipientId: peer.id });
+    await wire.buildDmAttachmentMetaContent({ plaintext: '{}', senderId: ALICE, recipientId: peer.id });
 
     server.keys.set(peer.id, mallory.b64);
 
     const changed = (e) => e?.code === 'PEER_KEY_CHANGED';
     await assert.rejects(
-        () => wire.buildDmV2Content({ plaintext: 'x', senderId: ALICE, recipientId: peer.id }), changed);
+        () => wire.buildDmContent({ plaintext: 'x', senderId: ALICE, recipientId: peer.id }), changed);
     await assert.rejects(
-        () => wire.buildDmV2AttachmentMetaContent({ plaintext: '{}', senderId: ALICE, recipientId: peer.id }), changed);
-    await assert.rejects(() => messageCrypto.encryptDmTextV2('x', ALICE, peer.id), changed);
+        () => wire.buildDmAttachmentMetaContent({ plaintext: '{}', senderId: ALICE, recipientId: peer.id }), changed);
+    await assert.rejects(() => messageCrypto.encryptDmText('x', ALICE, peer.id), changed);
 });
 
 test('send: failing the key request does not open the gate', async () => {
@@ -279,7 +278,7 @@ test('send: failing the key request does not open the gate', async () => {
     server.keys.delete(peer.id);
 
     await assert.rejects(
-        () => wire.buildDmV2Content({ plaintext: 'x', senderId: ALICE, recipientId: peer.id }),
+        () => wire.buildDmContent({ plaintext: 'x', senderId: ALICE, recipientId: peer.id }),
         (e) => e?.code === 'PEER_KEY_UNAVAILABLE' && /Identity key not found/.test(e.message)
     );
 });
@@ -337,7 +336,7 @@ test('receive: a row forged as our OWN does not open under a key the server supp
     const peer = await pinnedPeer();
 
     // Positive control: a row Alice really sent opens.
-    const { envelope: mine } = await wire.buildDmV2Content({
+    const { envelope: mine } = await wire.buildDmContent({
         plaintext: 'I really sent this',
         senderId: ALICE,
         recipientId: peer.id,
@@ -348,7 +347,7 @@ test('receive: a row forged as our OWN does not open under a key the server supp
     // The server seals a row "from Alice" with its own key, then names that key
     // as the peer's. The envelope's senderFp is Alice's real one.
     const forgedKey = await v2.deriveDmV2Key(ALICE, peer.id, mallory.priv, alice.pub);
-    const { envelope: forged } = await v2.encryptDmV2({
+    const { envelope: forged } = await v2.encryptDm({
         plaintext: 'I never sent this',
         fromUserId: ALICE,
         toUserId: peer.id,
@@ -364,7 +363,7 @@ test('receive: a row forged as our OWN does not open under a key the server supp
 
 test('receive: our own row sealed to a key the peer has since retired still opens', async () => {
     const peer = await pinnedPeer();
-    const { envelope } = await wire.buildDmV2Content({
+    const { envelope } = await wire.buildDmContent({
         plaintext: 'sent before the rotation',
         senderId: ALICE,
         recipientId: peer.id,
@@ -469,7 +468,7 @@ test('attachments: a key that changes after the early check is refused at the po
 
 /* ---------------------------------------------------------------- rotation after accept */
 
-test('v2: an old row still opens after a rotation is accepted, and later sends go to the new key', async () => {
+test('v3: an old row still opens after a rotation is accepted, and later sends go to the new key', async () => {
     const peer = await pinnedPeer();
     const oldRow = await rowFrom(peer.id, peer.keys, 'from the old key');
     const oldRowId = nextRowId++;
@@ -485,8 +484,8 @@ test('v2: an old row still opens after a rotation is accepted, and later sends g
 
     // Reading it does not redirect later sends: a new send is sealed to the
     // accepted current key and to nobody else.
-    const sent = await messageCrypto.encryptDmTextV2('after reading history', ALICE, peer.id);
-    assert.equal(sent.version, 2);
+    const sent = await messageCrypto.encryptDmText('after reading history', ALICE, peer.id);
+    assert.equal(sent.version, 3);
     const envelope = JSON.parse(sent.content);
     assert.equal(await peerOpens(envelope, peer.id, rotated), 'after reading history', 'sends must go to the current key');
     await assert.rejects(() => peerOpens(envelope, peer.id, peer.keys), 'sends must not go to the retired key');
@@ -606,7 +605,7 @@ test('accepting with nothing pending changes nothing', async () => {
 
 test('accepting a key moves later sends to the accepted key', async () => {
     const peer = await pinnedPeer();
-    const before = await messageCrypto.encryptDmTextV2('before the pin moved', ALICE, peer.id);
+    const before = await messageCrypto.encryptDmText('before the pin moved', ALICE, peer.id);
     assert.equal(await peerOpens(JSON.parse(before.content), peer.id, peer.keys), 'before the pin moved');
 
     const rotated = await person();
@@ -614,8 +613,8 @@ test('accepting a key moves later sends to the accepted key', async () => {
     await keyTrust.resolveTrust(peer.id);
     await keyTrust.acceptNewKey(peer.id);
 
-    const sent = await messageCrypto.encryptDmTextV2('to the new key', ALICE, peer.id);
-    assert.equal(sent.version, 2);
+    const sent = await messageCrypto.encryptDmText('to the new key', ALICE, peer.id);
+    assert.equal(sent.version, 3);
     const envelope = JSON.parse(sent.content);
     assert.equal(await peerOpens(envelope, peer.id, rotated), 'to the new key');
     await assert.rejects(() => peerOpens(envelope, peer.id, peer.keys), 'the previous key must not keep receiving sends after accept');

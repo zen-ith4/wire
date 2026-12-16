@@ -8,7 +8,7 @@
 // The fix: when the pin lookup throws, allowed = false — skip the retired key.
 // This is now enforced at the peer-key-gate layer (getTrustedPeerKeys throws
 // PeerKeyUnavailableError when getPeerPin throws), so selectSenderKey() and
-// openDmV2Envelope() reject rather than try any key.
+// openDmEnvelope() reject rather than try any key.
 //
 // This file installs a THROWING IndexedDB stand-in BEFORE importing any crypto
 // module, so getPeerPin() -> readRecord() -> openDb() rejects and every code
@@ -114,7 +114,7 @@ setCurrentUser({ id: 7, groups_enabled: true });
 const CTX = { origin: 'http://127.0.0.1:5000', ownUserId: 7 };
 
 const trust = await import('../public/js/crypto/keys/peer-trust.js');
-const { openDmV2Envelope } = await import('../public/js/crypto/messages/dm-v2-wire.js');
+const { openDmEnvelope } = await import('../public/js/crypto/messages/dm-v2-wire.js');
 const { getTrustedPeerKeys } = await import('../public/js/crypto/keys/peer-key-gate.js');
 
 // A 32-byte X25519-shaped key that is NOT in any pin (no pin can be read at all).
@@ -122,12 +122,12 @@ const RETIRED_KEY = Buffer.alloc(32, 0xab).toString('base64');
 
 const envelopePayload = () => ({
     encryption: {
-        version: 2,
+        version: 3,
         algorithm: 'AES-GCM',
         iv: Buffer.alloc(12).toString('base64'),
         ciphertext: Buffer.from('aa', 'hex').toString('base64'),
         senderFp: Buffer.alloc(32).toString('base64'),
-        msgId: '0123456789abcdef'
+        keyMaterial: { scheme: 'ecdh-v2' }
     },
     senderId: 12,   // a peer, not the local user (7) -> goes through the pin path
     recipientId: 7
@@ -142,11 +142,11 @@ test('mayTryRetiredKey: pin lookup throws -> allowed = false (fail closed)', asy
     assert.ok(typeof verdict.fingerprint === 'string' && verdict.fingerprint.length > 0, 'fingerprint should be a non-empty string');
 });
 
-/* ---------------------------------------------------------------- openDmV2Envelope: pin lookup throws -> rejected */
-test('openDmV2Envelope: pin lookup throws -> rejected with PeerKeyUnavailableError (fail closed)', async () => {
+/* ---------------------------------------------------------------- openDmEnvelope: pin lookup throws -> rejected */
+test('openDmEnvelope: pin lookup throws -> rejected with PeerKeyUnavailableError (fail closed)', async () => {
     try {
-        await openDmV2Envelope({ payload: envelopePayload(), peerId: 12, ownUserId: 7, rowId: 100 });
-        assert.fail('openDmV2Envelope should have thrown');
+        await openDmEnvelope({ payload: envelopePayload(), peerId: 12, ownUserId: 7, rowId: 100 });
+        assert.fail('openDmEnvelope should have thrown');
     } catch (err) {
         // Must be PeerKeyUnavailableError from getTrustedPeerKeys
         assert.equal(err.name, 'PeerKeyUnavailableError', 'should throw PeerKeyUnavailableError');
@@ -176,7 +176,7 @@ test('unrelated error is propagated as-is, not converted into a pin failure', as
     );
 
     await assert.rejects(
-        () => openDmV2Envelope({ payload: envelopePayload(), peerId: 0, ownUserId: 7, rowId: 100 }),
+        () => openDmEnvelope({ payload: envelopePayload(), peerId: 0, ownUserId: 7, rowId: 100 }),
         (err) => err.message === 'Invalid user ID' && err.code === undefined
     );
 });

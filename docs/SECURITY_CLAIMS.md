@@ -23,14 +23,15 @@ build) can make that stronger claim.
 ## DM text and attachments: relabelling and reply re-pointing
 
 The server cannot relabel `senderId` / `recipientId` or re-point `reply_to_id`
-without detection: both are bound into the v2 and v3 AAD.
+without detection: both are bound into the v3 AAD (v2 envelopes are refused
+outright, next-but-one section).
 
-- `public/js/crypto/messages/dm-v2.js` — symbol `dmMessageAad`
-- `public/js/crypto/messages/dm-v2.js` — symbol `dmAttachmentAad`
+- `public/js/crypto/messages/dm-v2.js` — symbol `dmV3MessageAad`
+- `public/js/crypto/messages/dm-v2.js` — symbol `dmV3AttachmentAad`
 - `public/js/crypto/messages/dm-v2.js` — symbol `dmV3Aad`
 - `tests/dm-v3-wire.test.mjs` — test `v3 receive: relabelled sender/recipient ids do not open`
 - `tests/dm-v3-wire.test.mjs` — test `v3 receive: the stored replyToId is AAD-bound`
-- `tests/dm-v2.test.mjs` — test `bound field: replyToId is bound, so a server cannot re-point a reply`
+- `tests/dm-v3.test.mjs` — test `v3 AAD tamper matrix: changing any committed field fails the open`
 - `tests/dm-v2-wire-browser-paths.test.mjs` — test `e3. a stored row with recipientId rewritten is not readable`
 - `tests/dm-v2-wire-browser-paths.test.mjs` — test `e4. changing the row reply_to_id breaks the AAD binding, so the row is not readable`
 - `tests/dm-v2-attachments-browser.test.mjs` — test `e3. tamper: meta recipientId rewritten -> "Attachment unavailable" only`
@@ -38,7 +39,7 @@ without detection: both are bound into the v2 and v3 AAD.
 
 ## DM text and attachments: a quoted reply opens the same live and after a reload
 
-A v2 quoted row is opened with the QUOTED row's own `reply_to_id`. The REST reads
+A quoted row is opened with the QUOTED row's own `reply_to_id`. The REST reads
 and the live socket row must carry that value identically, or a nested reply is
 readable after a reload but shows "Unable to decrypt" when it arrives live.
 
@@ -48,13 +49,13 @@ readable after a reload but shows "Unable to decrypt" when it arrives live.
 
 ## DM text and attachments: one ciphertext spelling
 
-`validateDmV2Envelope` re-encodes the base64 fields it returns. `atob()` accepts
+`validateDmV3Envelope` re-encodes the base64 fields it returns. `atob()` accepts
 missing padding and embedded whitespace, so echoing the wire spelling would let
 one ciphertext produce several different normalised envelopes. Unpadded or
 whitespace-split input is accepted and normalised to canonical base64.
 
-- `public/js/crypto/messages/dm-v2.js` — symbol `validateDmV2Envelope`
-- `tests/dm-v2.test.mjs` — test `normalised: ciphertext is re-encoded to canonical base64`
+- `public/js/crypto/messages/dm-v2.js` — symbol `validateDmV3Envelope`
+- `tests/dm-v3.test.mjs` — test `normalised: v3 ciphertext is re-encoded to canonical base64`
 
 ## Deleted rows in the main database file
 
@@ -84,8 +85,8 @@ upload (it cannot see either msgId inside the ciphertext).
 - `tests/dm-v3-wire.test.mjs` — test `v3 text: same row re-read is accepted; an edit (higher revision, new iv) is accepted; a rollback is not`
 - `tests/dm-v3-wire.test.mjs` — test `revision store: lower revision is stale, equal revision is stale unless same-row re-open, higher is accepted`
 - `tests/dm-v3-wire.test.mjs` — test `v3 attachment: caption and meta with the same msgId render; a swapped meta is refused as a binding mismatch`
-- `tests/dm-v3-wire.test.mjs` — test `12.2 receiver: v3 meta + v2 caption, v2 meta + v3 caption and v3 meta with no caption are all "Attachment unavailable"`
-- `tests/dm-v3-server.test.mjs` — test `upload: a v3 meta requires a v3 caption; a missing caption or mixed versions are refused`
+- `tests/dm-v3-wire.test.mjs` — test `12.3 receiver: v3 meta + v2 caption, v2 meta + v3 caption and v3 meta with no caption are all "Attachment unavailable"`
+- `tests/dm-v3-server.test.mjs` — test `upload: a v3 meta requires a v3 caption; missing caption refused, any v2 field refused with DM_V2_REJECTED`
 - `tests/dm-v3-sender-live.test.mjs` — test `E1. pre-edit v3 ciphertext restored offline is REFUSED by a device that already opened the newer revision`
 - `tests/dm-v3-sender-live.test.mjs` — test `E2. offline caption/meta swaps between REAL v3 attachments are REFUSED by a device that opened the originals`
 
@@ -99,29 +100,35 @@ cannot compare msgIds because they are inside the ciphertext.
 
 ## DM v3: the "Edited" marker is authenticated for v3 rows
 
-For a row this client opened as v3, the marker is shown from the payload
-`revision > 0`; the server-supplied `edited_at` is ignored for those rows. A v2
-row edited after the sender switch becomes a new v3 msgId at revision 0, so an
-old unauthenticated v2 marker disappears.
+The marker is shown only from the payload `revision > 0` of a row this client
+opened as v3; the server-supplied `edited_at` is never read for display. A
+refused v2 row shows no marker even if it carries an `edited_at`.
 
 - `tests/dm-v2-wire-browser-paths.test.mjs` — test `d. editing a v3 REPLY through the real UI keeps the SAME msgId at revision+1, fresh ciphertext/reply_to_id, and shows an authenticated Edited marker`
-- `tests/dm-v2-wire-browser-paths.test.mjs` — test `d2. editing a LEGACY v2 row after the sender switch becomes a NEW v3 message at revision 0, and drops the unauthenticated v2 Edited marker`
+- `tests/dm-v2-wire-browser-paths.test.mjs` — test `d2. a legacy v2 row renders the fixed placeholder and no Edited marker (12.3 refusal)`
 - `tests/dm-v2-wire-browser-paths.test.mjs` — test `d3. an edit made on ANOTHER device refreshes this device through the dm-message-edited push, and the next edit continues the SAME msgId at revision+1`
 
-Limit: legacy v2 rows still use the unauthenticated `edited_at` fallback until
-12.3. This says nothing about the authenticity of delete or reaction events.
+Limit: this says nothing about the authenticity of delete or reaction events;
+`edited_at` is server metadata and is never used for the marker.
 
-## Legacy DM envelope v1: refused end to end
+## Legacy DM envelopes v1 and v2: refused end to end
 
 The v1 DM envelope had no AAD, so a server could reflect or relabel a row and it
-still decrypted. It is deleted: the server refuses a v1-shaped text envelope on
-send and edit with 400 `DM_V1_REJECTED`, refuses v1 attachment metadata and
-captions, and the browser renders a stored v1 row only as the fixed
-`Unable to decrypt` placeholder.
+still decrypted; the v2 envelope's header `msgId` was unauthenticated and its
+rows carry no revision. Both are deleted: the server refuses v1 envelopes with
+400 `DM_V1_REJECTED` and v2 envelopes with 400 `DM_V2_REJECTED` on send and
+edit and refuses both in attachment metadata and captions (checked by version,
+before shape validation, with no enforcement switch left to relax), and the
+browser renders a stored v1 or v2 row only as the fixed placeholders — refused
+before any key derivation or sender-key selection.
 
 - `controllers/dm.controller.js` — symbol `dmV1Rejected`
-- `controllers/dm.controller.js` — symbol `isDmV2EnvelopeShape`
-- `public/js/crypto/messages/message-crypto.js` — symbol `decryptDmTextV2`
+- `controllers/dm.controller.js` — symbol `dmV2Rejected`
+- `controllers/dm.controller.js` — symbol `isDmV3EnvelopeShape`
+- `public/js/crypto/messages/message-crypto.js` — symbol `decryptDmText`
+- `tests/dm-v2-refusal.test.mjs` — test `12.3 refusal: v2 text is refused with DM_ENVELOPE_UNSUPPORTED and zero derivations`
+- `tests/dm-v2-refusal-server.test.mjs` — test `send: v2 is refused with the frozen DM_V2_REJECTED body even with DM_E2EE_TEXT_ENFORCED=false set`
+- `tests/dm-v1-refusal.test.mjs` — test `send: a v2-shaped envelope is refused with 400 DM_V2_REJECTED and nothing is stored (12.3)`
 - `tests/dm-v1-refusal.test.mjs` — test `send: a v1-shaped envelope is refused with 400 DM_V1_REJECTED and nothing is stored`
 - `tests/dm-v1-refusal.test.mjs` — test `edit: a v1-shaped envelope is refused with 400 DM_V1_REJECTED and the row is unchanged`
 - `tests/dm-v1-row-browser.test.mjs` — test `a v1 row inserted straight into the database renders only the fixed placeholder`

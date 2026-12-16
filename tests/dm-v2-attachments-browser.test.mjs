@@ -437,8 +437,8 @@ test('e3. tamper: meta recipientId rewritten -> "Attachment unavailable" only', 
 
 // WHY "Unable to decrypt" AND NOT "Attachment unavailable":
 // reply_to_id is in the AAD of BOTH layers - the caption goes through the
-// unchanged v2 text path (dmMessageAad) and the meta through dmAttachmentAad.
-// The receiver decrypts the caption FIRST (decryptDmMessage -> decryptDmTextV2),
+// v3 text path (dmV3MessageAad) and the meta through dmV3AttachmentAad.
+// The receiver decrypts the caption FIRST (decryptDmMessage -> decryptDmText),
 // so tampering the row's reply_to_id breaks the caption before the meta path is
 // ever reached and the WHOLE row falls back to the "Unable to decrypt"
 // placeholder. e4b covers the meta-only case with a caption-less attachment.
@@ -595,7 +595,7 @@ test('e7. tamper: the attachment meta envelope put into the content slot -> text
     await openDmUi(b.page, 2, 'alice');
     await threadSettled(b.page, () => /Unable to decrypt|Attachment unavailable|slot-swap-caption/.test(document.getElementById('dm-thread').innerText));
     // the row must not leak the meta as text; the caption slot now holds a meta
-    // envelope whose label is dm-att-v3, so decryptDmTextV2 refuses it.
+    // envelope whose label is dm-att-v3, so decryptDmText refuses it.
     const text = await b.page.evaluate(() => document.getElementById('dm-thread').innerText);
     assert.ok(!text.includes('slot-swap-caption') || /Unable to decrypt/.test(text), 'the meta envelope must not be shown as a caption');
   } finally {

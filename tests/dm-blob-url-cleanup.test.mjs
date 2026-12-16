@@ -152,17 +152,17 @@ mock.module(jsPath('chat/message-accent.js'), {
 });
 mock.module(jsPath('crypto/messages/message-crypto.js'), {
     namedExports: {
-        encryptDmTextV3: async () => ({ version: 3, content: '{}', msgIdHex: null, revision: 0 }),
-        decryptDmTextV2: async () => 'decrypted',
+        encryptDmText: async () => ({ version: 3, content: '{}', msgIdHex: null, revision: 0 }),
+        decryptDmText: async () => 'decrypted',
         // STEP 2A: dm.js loads media/attachment-e2ee.js for real, and that module
         // imports these from message-crypto.js. A mock that does not provide
         // them makes the module LINK fail ("does not provide an export named
         // ...") before a single assertion runs - which is what happened. Additive
         // only: no assertion and no production line changed.
         resolveDmAttachmentVersion: async () => ({ version: 3 }),
-        encryptDmCaptionV3: async () => ({ version: 3, content: '{}', msgIdHex: null, revision: 0 }),
-        encryptDmAttachmentMetaV3: async () => ({ version: 3, content: '{}', msgIdHex: null, revision: 0 }),
-        decryptDmAttachmentMetaV2: async () => '{}',
+        encryptDmCaption: async () => ({ version: 3, content: '{}', msgIdHex: null, revision: 0 }),
+        encryptDmAttachmentMeta: async () => ({ version: 3, content: '{}', msgIdHex: null, revision: 0 }),
+        decryptDmAttachmentMeta: async () => '{}',
     },
 });
 mock.module(jsPath('core/view-session.js'), {

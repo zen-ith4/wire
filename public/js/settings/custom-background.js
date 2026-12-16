@@ -66,6 +66,8 @@ import {
   isLiteDevice
 } from './appearance-surfaces.js';
 
+import { t } from '../core/i18n.js';
+
 const PREFS_KEY = 'wire-custom-bg';
 
 const DB_NAME = 'wire-appearance';
@@ -85,18 +87,18 @@ export const LIMITS = {
 };
 
 export const FIT_OPTIONS = [
-  { id: 'cover', label: 'Fill screen' },
-  { id: 'contain', label: 'Fit inside' },
-  { id: 'fill', label: 'Stretch' },
-  { id: 'none', label: 'Original size' }
+  { id: 'cover', labelKey: 'settings.background.fit.fill' },
+  { id: 'contain', labelKey: 'settings.background.fit.contain' },
+  { id: 'fill', labelKey: 'settings.background.fit.stretch' },
+  { id: 'none', labelKey: 'settings.background.fit.original' }
 ];
 
 export const POSITION_OPTIONS = [
-  { id: 'center', label: 'Center', css: '50% 50%' },
-  { id: 'top', label: 'Top', css: '50% 0%' },
-  { id: 'bottom', label: 'Bottom', css: '50% 100%' },
-  { id: 'left', label: 'Left', css: '0% 50%' },
-  { id: 'right', label: 'Right', css: '100% 50%' }
+  { id: 'center', labelKey: 'settings.background.position.center', css: '50% 50%' },
+  { id: 'top', labelKey: 'settings.background.position.top', css: '50% 0%' },
+  { id: 'bottom', labelKey: 'settings.background.position.bottom', css: '50% 100%' },
+  { id: 'left', labelKey: 'settings.background.position.left', css: '0% 50%' },
+  { id: 'right', labelKey: 'settings.background.position.right', css: '100% 50%' }
 ];
 
 // "image" = still, "gif" = any animated image (GIF / WebP / APNG),
@@ -688,7 +690,7 @@ async function prepareVideoCandidate(file, info) {
     handle = await openVideo(blob);
   } catch {
     throw fail(
-      "This browser can't play that video. Try an MP4 (H.264) or WebM file."
+      t('settings.background.error.video_unplayable')
     );
   }
 
@@ -705,22 +707,22 @@ async function prepareVideoCandidate(file, info) {
     duration = video.duration;
 
     if (!width || !height) {
-      throw fail("That file doesn't contain a video track.");
+      throw fail(t('settings.background.error.no_video_track'));
     }
 
     if (!Number.isFinite(duration) || duration <= 0) {
-      throw fail("Couldn't read that video's length. Try a different file.");
+      throw fail(t('settings.background.error.video_no_duration'));
     }
 
     if (duration > MAX_VIDEO_SECONDS) {
       throw fail(
-        `Video backgrounds can be at most ${MAX_VIDEO_SECONDS} seconds long.`
+        t('settings.background.error.video_too_long', { max: MAX_VIDEO_SECONDS })
       );
     }
 
     if (Math.max(width, height) > MAX_ANIMATED_SIDE) {
       throw fail(
-        `Videos can be at most ${MAX_ANIMATED_SIDE}px wide or tall. Try a 1080p version.`
+        t('settings.background.error.video_too_big', { max: MAX_ANIMATED_SIDE })
       );
     }
 
@@ -750,13 +752,13 @@ async function prepareVideoCandidate(file, info) {
  * UI can preview; nothing is stored until applyCandidate().
  */
 export async function prepareCandidate(file) {
-  if (!file) throw fail('No file selected.');
+  if (!file) throw fail(t('settings.background.error.no_file'));
 
   const info = await inspect(file);
 
   if (!info) {
     throw fail(
-      'Unsupported file. Choose a JPG, PNG, WebP or GIF image, or an MP4 or WebM video.'
+      t('settings.background.error.unsupported')
     );
   }
 
@@ -765,8 +767,8 @@ export async function prepareCandidate(file) {
   if (file.size > MAX_INPUT_BYTES) {
     throw fail(
       info.kind === 'video'
-        ? 'That video is too large. Choose one under 40 MB.'
-        : 'That image is too large. Choose one under 40 MB.'
+        ? t('settings.background.error.video_too_large')
+        : t('settings.background.error.image_too_large')
     );
   }
 
@@ -775,7 +777,7 @@ export async function prepareCandidate(file) {
   }
 
   if (info.w && info.h && info.w * info.h > MAX_PIXELS) {
-    throw fail('That image has too many pixels to use safely.');
+    throw fail(t('settings.background.error.too_many_pixels'));
   }
 
   let blob;
@@ -788,13 +790,13 @@ export async function prepareCandidate(file) {
       // Untouched bytes: re-encoding would flatten the animation.
       if (file.size > MAX_ANIMATED_BYTES) {
         throw fail(
-          'Animated backgrounds must be under 12 MB.'
+          t('settings.background.error.animated_too_large')
         );
       }
 
       if (Math.max(info.w, info.h) > MAX_ANIMATED_SIDE) {
         throw fail(
-          `Animated backgrounds can be at most ${MAX_ANIMATED_SIDE}px wide or tall.`
+          t('settings.background.error.animated_too_big', { max: MAX_ANIMATED_SIDE })
         );
       }
 
@@ -841,7 +843,7 @@ export async function prepareCandidate(file) {
     ) {
       throw error;
     }
-    throw fail("Couldn't read that image. Try a different file.");
+    throw fail(t('settings.background.error.image_unreadable'));
   }
 
   const url = URL.createObjectURL(blob);
@@ -1012,12 +1014,12 @@ export function describeBackground(meta = {}) {
 
   const label =
     kind === 'video'
-      ? 'Video'
+      ? t('settings.background.kind.video')
       : kind === 'gif'
         ? meta.mime === 'image/gif'
           ? 'GIF'
-          : 'Animated image'
-        : 'Image';
+          : t('settings.background.kind.animated_image')
+        : t('settings.background.kind.image');
 
   const parts = [];
 

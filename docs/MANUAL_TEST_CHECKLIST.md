@@ -466,8 +466,17 @@ literals a wave has not extracted yet (comments, vendor bundles,
 excluded; approximate by design). Extracted waves: **1** auth/unlock
 (`core/auth.js`), **2** navigation (`core/app.js` nav/admin arrays,
 `ui/mobile-shell.js` bottom bar + admin more-menu, plus the Electron
-update prompt). Later waves follow the roadmap order: settings, chat
-chrome and toasts, files, admin last.
+update prompt), **3a** settings appearance family (`settings-render.js`
+whole page — appearance/notifications/profile/security/privacy/blocked/
+account sections + category list, `settings-appearance-custom.js`,
+`custom-background.js`, `appearance-surfaces.js`, `settings-appearance.js`,
+`settings-bubble-gradient.js`, `settings-nav.js`). Theme/accent/background
+preset names and font stacks stay untranslated by design (product names;
+listed in the meter's `INTENTIONAL`). Later waves: settings security logic
+and sounds/media (`settings-security.js`, `settings-shortcuts.js`,
+`settings-media.js`, `settings-message-sounds.js`,
+`settings-notifications.js`, `settings-profile.js`), then chat chrome and
+toasts, files, admin last.
 
 | Step | Expected |
 |------|----------|
@@ -475,10 +484,13 @@ chrome and toasts, files, admin last.
 | 2FA clock hint, "couldn't finish setting up encryption" retry hint and field errors | Text follows the active catalog |
 | Open the sidebar, the phone bottom bar and the admin "more" menu | Nav labels and group headers follow the active catalog; with `wire-lang=fa` they show Persian |
 | Electron: trigger the update prompt | Title/body/buttons follow the active catalog |
+| Open Settings (desktop + phone): category list, theme/density/font/accent/background/bubbles/font/animations/notifications rows, profile, security, privacy, blocked users, account | All copy follows the active catalog; with `wire-lang=fa` the category rows and section titles show Persian |
+| Custom background: pick an invalid file, an oversized file, or a video; apply and remove it | Status line and toasts follow the active catalog; validation errors are translated |
+| Bubble-gradient panel: unsaved changes, low-contrast warning, save, reset | Status messages follow the active catalog |
 | Run `node --test tests/i18n.test.mjs` | Passes: fallback chain, params, plurals, missing catalog |
-| Run `node scripts/i18n-remaining.mjs public/js/core/auth.js public/js/core/app.js public/js/ui/mobile-shell.js` | 0 remaining |
+| Run `node scripts/i18n-remaining.mjs public/js/settings/settings-render.js public/js/settings/settings-appearance-custom.js public/js/settings/custom-background.js public/js/settings/appearance-surfaces.js public/js/settings/settings-appearance.js public/js/settings/settings-bubble-gradient.js` | 0 remaining |
 | Run `node scripts/i18n-remaining.mjs` | Prints the remaining per-file counts for later waves |
-| Run `tests/ui/layout-matrix.playwright.mjs` and `tests/ui/dm-list.playwright.mjs` | Pass including the CSP assertion — catalogs fetch under `connect-src 'self'`, nav renders through `t()` |
+| Run `tests/ui/layout-matrix.playwright.mjs` and `tests/ui/dm-list.playwright.mjs` | Pass including the CSP assertion — catalogs fetch under `connect-src 'self'`, nav and settings render through `t()` |
 | Run `npm run test:groups` | Failure set matches the environmental baseline |
 
 ☐ Chrome ☐ Firefox ☐ Safari ☐ APK ☐ Electron

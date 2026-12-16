@@ -15,6 +15,7 @@
 import { ICONS } from '../icons.js';
 import { escapeHtml, showToast } from '../core/utils.js';
 import { showConfirm } from '../ui/confirm.js';
+import { t } from '../core/i18n.js';
 
 import {
   DEFAULT_AMBIENT_LEVEL,
@@ -231,7 +232,7 @@ export function renderCustomBackgroundSection() {
   const fitOptions = FIT_OPTIONS.map(
     o => `
       <option value="${o.id}"${o.id === prefs.fit ? ' selected' : ''}>
-        ${escapeHtml(o.label)}
+        ${escapeHtml(t(o.labelKey))}
       </option>
     `
   ).join('');
@@ -239,7 +240,7 @@ export function renderCustomBackgroundSection() {
   const positionOptions = POSITION_OPTIONS.map(
     o => `
       <option value="${o.id}"${o.id === prefs.position ? ' selected' : ''}>
-        ${escapeHtml(o.label)}
+        ${escapeHtml(t(o.labelKey))}
       </option>
     `
   ).join('');
@@ -252,19 +253,18 @@ export function renderCustomBackgroundSection() {
       <div class="custom-bg-head">
         <div>
           <div class="settings-row-label">
-            Custom background
+            ${t('settings.appearance.custom.title')}
           </div>
 
           <div class="settings-row-sublabel">
-            Use your own image, GIF or video behind the app. It
-            stays on this device and is never uploaded.
+            ${t('settings.appearance.custom.hint')}
           </div>
         </div>
 
         ${switchButton({
           id: 'custom-bg-toggle',
           on,
-          label: 'Use custom background',
+          label: t('settings.appearance.custom.toggle'),
           disabled: !prefs.hasImage
         })}
       </div>
@@ -288,14 +288,14 @@ export function renderCustomBackgroundSection() {
           class="custom-bg-preview"
           id="custom-bg-preview"
           role="img"
-          aria-label="Background preview"></div>
+          aria-label="${t('settings.appearance.custom.preview_aria')}"></div>
       </div>
 
       <div class="custom-bg-actions">
 
         <label class="btn btn-sm custom-bg-file-btn">
           <span id="custom-bg-file-label">
-            ${prefs.hasImage ? 'Replace background…' : 'Choose image or video…'}
+            ${prefs.hasImage ? t('settings.appearance.custom.replace') : t('settings.appearance.custom.choose')}
           </span>
 
           <input
@@ -303,7 +303,7 @@ export function renderCustomBackgroundSection() {
             class="custom-bg-file-input"
             id="custom-bg-file"
             accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm,video/quicktime,.jpg,.jpeg,.png,.webp,.gif,.mp4,.m4v,.mov,.webm"
-            aria-label="Choose a background from this device: a JPG, PNG, WebP or GIF image, or an MP4 or WebM video">
+            aria-label="${t('settings.appearance.custom.choose_aria')}">
         </label>
 
         <button
@@ -311,7 +311,7 @@ export function renderCustomBackgroundSection() {
           class="btn btn-sm btn-primary"
           id="custom-bg-apply"
           hidden>
-          Apply
+          ${t('settings.appearance.custom.apply')}
         </button>
 
         <button
@@ -319,7 +319,7 @@ export function renderCustomBackgroundSection() {
           class="btn btn-sm"
           id="custom-bg-cancel"
           hidden>
-          Cancel
+          ${t('settings.cancel')}
         </button>
 
         <button
@@ -327,7 +327,7 @@ export function renderCustomBackgroundSection() {
           class="btn btn-sm btn-danger"
           id="custom-bg-remove"
           ${prefs.hasImage ? '' : 'hidden'}>
-          Remove background
+          ${t('settings.appearance.custom.remove_bg')}
         </button>
 
         <span
@@ -344,8 +344,8 @@ export function renderCustomBackgroundSection() {
 
         ${sliderRow({
           id: 'custom-bg-opacity',
-          label: 'Background opacity',
-          hint: 'Lower lets the theme background show through',
+          label: t('settings.appearance.custom.opacity'),
+          hint: t('settings.appearance.custom.opacity_hint'),
           min: LIMITS.opacity.min,
           max: LIMITS.opacity.max,
           value: prefs.opacity,
@@ -354,8 +354,8 @@ export function renderCustomBackgroundSection() {
 
         ${sliderRow({
           id: 'custom-bg-dim',
-          label: 'Dimming',
-          hint: 'Keeps messages readable over bright images',
+          label: t('settings.appearance.custom.dim'),
+          hint: t('settings.appearance.custom.dim_hint'),
           min: LIMITS.dim.min,
           max: LIMITS.dim.max,
           value: prefs.dim,
@@ -364,7 +364,7 @@ export function renderCustomBackgroundSection() {
 
         ${sliderRow({
           id: 'custom-bg-blur',
-          label: 'Background blur',
+          label: t('settings.appearance.custom.blur'),
           min: LIMITS.blur.min,
           max: LIMITS.blur.max,
           value: prefs.blur,
@@ -375,21 +375,21 @@ export function renderCustomBackgroundSection() {
 
         <div class="custom-bg-selects">
           <label>
-            Fit
+            ${t('settings.appearance.custom.fit')}
             <select
               id="custom-bg-fit"
               data-cbg="fit"
-              aria-label="Background fit">
+              aria-label="${t('settings.appearance.custom.fit_aria')}">
               ${fitOptions}
             </select>
           </label>
 
           <label>
-            Position
+            ${t('settings.appearance.custom.position')}
             <select
               id="custom-bg-position"
               data-cbg="position"
-              aria-label="Background position">
+              aria-label="${t('settings.appearance.custom.position_aria')}">
               ${positionOptions}
             </select>
           </label>
@@ -404,20 +404,18 @@ export function renderCustomBackgroundSection() {
             <div
               class="settings-row-label"
               id="custom-bg-animate-label">
-              ${prefs.kind === 'video' ? 'Play video' : 'Play animation'}
+              ${prefs.kind === 'video' ? t('settings.appearance.custom.play_video') : t('settings.appearance.custom.play_animation')}
             </div>
 
             <div class="settings-row-sublabel">
-              Turn off to show a still frame and save battery.
-              Always still when your device asks for reduced motion.
-              Paused automatically when the app is in the background.
+              ${t('settings.appearance.custom.animate_hint')}
             </div>
           </div>
 
           ${switchButton({
             id: 'custom-bg-animate',
             on: prefs.animate,
-            label: 'Play animated background'
+            label: t('settings.appearance.custom.animate_toggle')
           })}
         </div>
 
@@ -426,7 +424,7 @@ export function renderCustomBackgroundSection() {
             type="button"
             class="btn btn-sm btn-ghost"
             id="custom-bg-reset-controls">
-            Reset background controls
+            ${t('settings.appearance.custom.reset_controls')}
           </button>
         </div>
 
@@ -452,19 +450,19 @@ function surfaceCard(surface) {
       <div class="surface-card-head">
         <div>
           <div class="settings-row-label">
-            ${escapeHtml(surface.label)}
+            ${escapeHtml(t(surface.labelKey))}
           </div>
           <div class="settings-row-sublabel">
-            ${escapeHtml(surface.hint)}
+            ${escapeHtml(t(surface.hintKey))}
           </div>
         </div>
 
         <div class="surface-blur-switch">
-          <span aria-hidden="true">Blur</span>
+          <span aria-hidden="true">${t('settings.appearance.surfaces.blur')}</span>
           ${switchButton({
             id: `sf-${surface.id}-blur-on`,
             on: state.blurOn,
-            label: `${surface.label}: blur`,
+            label: t('settings.appearance.surfaces.blur_on', { name: t(surface.labelKey) }),
             attrs: `data-sf="${surface.id}" data-sf-key="blurOn"`,
             disabled: !master
           })}
@@ -473,7 +471,7 @@ function surfaceCard(surface) {
 
       ${sliderRow({
         id: `sf-${surface.id}-transparency`,
-        label: `${surface.label}: transparency`,
+        label: t('settings.appearance.surfaces.transparency', { name: t(surface.labelKey) }),
         min: 0,
         max: maxTransparency(surface),
         value: state.transparency,
@@ -482,7 +480,7 @@ function surfaceCard(surface) {
 
       ${sliderRow({
         id: `sf-${surface.id}-blur`,
-        label: `${surface.label}: blur amount`,
+        label: t('settings.appearance.surfaces.blur_amount', { name: t(surface.labelKey) }),
         min: 1,
         max: blurMax,
         value: Math.min(state.blur, blurMax),
@@ -509,13 +507,13 @@ export function renderAdvancedAppearanceSection() {
           <span
             class="settings-row-label u-block"
            >
-            Advanced
+            ${t('settings.appearance.advanced.title')}
           </span>
 
           <span
             class="settings-row-sublabel u-block"
            >
-            Transparency and blur for each part of the interface
+            ${t('settings.appearance.advanced.hint')}
           </span>
         </span>
 
@@ -531,13 +529,12 @@ export function renderAdvancedAppearanceSection() {
         <div class="settings-row">
           <div>
             <div class="settings-row-label">
-              Blur effects
+              ${t('settings.appearance.advanced.blur_effects')}
             </div>
 
             <div class="settings-row-sublabel">
-              Master switch. Turn off to save battery and GPU
-              ${lite
-                ? '— blur is also capped on this device and paused behind animated backgrounds'
+              ${t('settings.appearance.advanced.blur_hint')}${lite
+                ? ` ${t('settings.appearance.advanced.blur_hint_lite')}`
                 : ''}
             </div>
           </div>
@@ -545,7 +542,7 @@ export function renderAdvancedAppearanceSection() {
           ${switchButton({
             id: 'adv-blur-all',
             on: master,
-            label: 'Blur effects'
+            label: t('settings.appearance.advanced.blur_effects')
           })}
         </div>
 
@@ -556,7 +553,7 @@ export function renderAdvancedAppearanceSection() {
             type="button"
             class="btn btn-sm btn-ghost"
             id="adv-reset">
-            Reset advanced appearance
+            ${t('settings.appearance.advanced.reset_controls')}
           </button>
         </div>
 
@@ -571,7 +568,7 @@ export function renderResetAllRow() {
     <div class="settings-row">
       <div>
         <div class="settings-row-label">
-          Reset all appearance settings
+          ${t('settings.appearance.advanced.reset_all_label')}
         </div>
 
         <div class="settings-row-sublabel">
@@ -979,8 +976,8 @@ function buildPreview(preview, state, phone) {
 
     empty.textContent =
       state.prefs.hasImage && !state.prefs.enabled
-        ? 'Custom background is off'
-        : 'No custom background selected';
+        ? t('settings.appearance.custom.off')
+        : t('settings.appearance.custom.none_selected');
 
     preview.appendChild(empty);
     return;
@@ -1020,11 +1017,11 @@ function buildPreview(preview, state, phone) {
 
   const received = document.createElement('div');
   received.className = 'custom-bg-sample';
-  received.textContent = 'Hey, is this readable?';
+  received.textContent = t('settings.appearance.custom.sample_received');
 
   const own = document.createElement('div');
   own.className = 'custom-bg-sample is-own';
-  own.textContent = 'Looks good to me.';
+  own.textContent = t('settings.appearance.custom.sample_own');
 
   preview.append(received, own);
 }
@@ -1063,8 +1060,8 @@ function renderPreview({ rebuild = false } = {}) {
   preview.setAttribute(
     'aria-label',
     info
-      ? `Background preview: ${info.label.toLowerCase()}`
-      : 'Background preview'
+      ? t('settings.appearance.custom.preview_label', { name: info.label.toLowerCase() })
+      : t('settings.appearance.custom.preview_aria')
   );
 
   syncPreviewPlayback();
@@ -1224,8 +1221,8 @@ function syncCustomBackgroundUi() {
 
   $('custom-bg-file-label').textContent =
     prefs.hasImage || candidate
-      ? 'Replace background…'
-      : 'Choose image or video…';
+      ? t('settings.appearance.custom.replace')
+      : t('settings.appearance.custom.choose');
 
   const info = candidate
     ? describeBackground(candidate)
@@ -1249,12 +1246,12 @@ function syncCustomBackgroundUi() {
 
       $('custom-bg-type-note').textContent =
         candidate
-          ? [info.detail, 'not applied yet']
+          ? [info.detail, t('settings.appearance.custom.not_applied')]
               .filter(Boolean)
               .join(' · ')
           : on
             ? info.detail
-            : 'Off';
+            : t('settings.appearance.custom.off_badge');
     }
   }
 
@@ -1271,8 +1268,8 @@ function syncCustomBackgroundUi() {
 
   $('custom-bg-animate-label').textContent =
     kind === 'video'
-      ? 'Play video'
-      : 'Play animation';
+      ? t('settings.appearance.custom.play_video')
+      : t('settings.appearance.custom.play_animation');
 
   // Hide Background blur rather than leave it visibly doing
   // nothing. The stored value is untouched.
@@ -1338,8 +1335,8 @@ function discardCandidate() {
 
 function saveErrorMessage(error) {
   return error?.name === 'QuotaExceededError'
-    ? 'Not enough storage on this device. Try a smaller file.'
-    : "Couldn't save the background on this device.";
+    ? t('settings.appearance.custom.storage_full')
+    : t('settings.appearance.custom.save_failed');
 }
 
 function bindCustomBackground() {
@@ -1387,8 +1384,8 @@ function bindCustomBackground() {
       setStatus(
         /^video\//.test(file.type) ||
         /\.(mp4|m4v|mov|webm)$/i.test(file.name)
-          ? 'Checking video…'
-          : 'Preparing image…'
+          ? t('settings.appearance.custom.checking_video')
+          : t('settings.appearance.custom.preparing_image')
       );
 
       try {
@@ -1407,7 +1404,7 @@ function bindCustomBackground() {
         candidate = next;
 
         setStatus(
-          'Preview only — choose Apply to use it.'
+          t('settings.appearance.custom.preview_only')
         );
 
         syncCustomBackgroundUi();
@@ -1416,7 +1413,7 @@ function bindCustomBackground() {
 
         const message =
           error?.message ||
-          "Couldn't read that file.";
+          t('settings.appearance.custom.read_failed');
 
         setStatus(message, true);
         showToast(message, 'error');
@@ -1434,7 +1431,7 @@ function bindCustomBackground() {
         $('custom-bg-apply');
 
       button.disabled = true;
-      setStatus('Saving…');
+      setStatus(t('settings.appearance.custom.saving'));
 
       try {
         await applyCandidate(candidate);
@@ -1443,7 +1440,7 @@ function bindCustomBackground() {
         setStatus('');
 
         showToast(
-          'Background applied',
+          t('settings.appearance.custom.applied'),
           'success'
         );
       } catch (error) {
@@ -1478,7 +1475,7 @@ function bindCustomBackground() {
       setStatus('');
 
       showToast(
-        'Custom background removed'
+        t('settings.appearance.custom.removed')
       );
 
       syncCustomBackgroundUi();
@@ -1710,7 +1707,7 @@ function bindAdvanced() {
       syncAdvancedUi();
 
       showToast(
-        'Advanced appearance reset'
+        t('settings.appearance.advanced.reset_toast')
       );
     }
   );
@@ -1729,15 +1726,12 @@ function bindResetAll() {
     async () => {
       const confirmed =
         await showConfirm(
-          'This resets theme, background, message style, message colors, font, font size, ' +
-          'UI density, animations, ' +
-          'your custom background and all advanced settings on this device. ' +
-          'Your accent color is not changed.',
+          t('settings.appearance.advanced.reset_body'),
           {
             title:
-              'Reset all appearance settings?',
-            confirmText: 'Reset all',
-            cancelText: 'Cancel',
+              t('settings.appearance.advanced.reset_confirm'),
+            confirmText: t('settings.appearance.advanced.reset'),
+            cancelText: t('settings.cancel'),
             danger: true
           }
         );
@@ -1769,7 +1763,7 @@ function bindResetAll() {
       repaintAllMessageAccents();
 
       showToast(
-        'Appearance reset',
+        t('settings.appearance.reset_all_toast'),
         'success'
       );
 

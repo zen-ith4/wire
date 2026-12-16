@@ -58,7 +58,7 @@ function looksUserFacing(entry, stripped) {
   const v = entry.raw.slice(1, -1);
   if (v.length <= 3) return false;
   if (!v.includes(' ')) return false;
-  if (/<[a-z>]/.test(v)) return false;
+  if (/<[a-z>]/.test(v) || /<!/.test(v)) return false;
   if (NOISE.test(v)) return false;
   // Developer-facing logs and thrown errors are not user-facing.
   const pre = stripped.slice(Math.max(0, entry.index - 120), entry.index);
@@ -67,6 +67,17 @@ function looksUserFacing(entry, stripped) {
   if (/(!==|===)\s*$/.test(pre)) return false;
   // Wire-format / auth-header fragments are not prose.
   if (/^Bearer /.test(v)) return false;
+  // Prose never starts with a code delimiter — such fragments are
+  // comment-stripping artifacts (apostrophes pairing across lines).
+  if (/^[,}\])]/.test(v)) return false;
+  // Computed display values are not prose: interpolations carrying
+  // only units/punctuation ("${n} KB", "${n}%", "${h}:${m}"), CSS
+  // transform fragments ("scale(${...})"), or fragments that are
+  // pure expression soup (comment-stripping artifacts).
+  const wordsAfter = v.replace(/\$\{[^}]*\}/g, '');
+  if (/^\$\{/.test(v) && !/[A-Za-z]{3,}/.test(wordsAfter)) return false;
+  if (/^[a-z-]+\(\$\{[^}]*\}\)$/.test(v)) return false;
+  if (!/[A-Za-z]/.test(wordsAfter)) return false;
   if (!SENTENCE.test(v)) return false;
   return true;
 }
@@ -77,10 +88,20 @@ const targets = process.argv[2]
       : [path.resolve(ROOT, process.argv[2])])
   : walk(JS_ROOT);
 
+// Files whose remaining "prose-like" literals are deliberately NOT
+// translated — listed here so the meter keeps measuring real work.
+const INTENTIONAL = new Set([
+  // Theme/accent/background preset names are product names
+  // ("Deep Space", "Accent Flow", "Glass"…); the font stacks are CSS
+  // values. Localizing them would rename the product's presets.
+  'public/js/settings/theme.js'
+]);
+
 const skip = (p) =>
   p.includes(`${path.sep}vendor${path.sep}`) ||
   p.includes(`${path.sep}js${path.sep}i18n${path.sep}`) ||
-  p.endsWith(path.join('core', 'i18n.js'));
+  p.endsWith(path.join('core', 'i18n.js')) ||
+  INTENTIONAL.has(p.replace(ROOT + path.sep, ''));
 
 let total = 0;
 const rows = [];

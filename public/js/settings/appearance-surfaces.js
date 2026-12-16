@@ -46,32 +46,32 @@ export const BLUR_MAX_LITE = 16;
 export const SURFACES = [
   {
     id: 'sidebar',
-    label: 'Sidebar & top bar',
-    hint: 'The navigation sidebar and the bar across the top',
+    labelKey: 'settings.appearance.surfaces.sidebar_topbar',
+    hintKey: 'settings.appearance.surfaces.sidebar_topbar_hint',
     defaultAlpha: 0.42,
     defaultBlur: 0,
     minAlpha: 0.15
   },
   {
     id: 'panel',
-    label: 'Side panels',
-    hint: 'Conversation list and file sidebar',
+    labelKey: 'settings.appearance.surfaces.side_panels',
+    hintKey: 'settings.appearance.surfaces.side_panels_hint',
     defaultAlpha: 0.62,
     defaultBlur: 12,
     minAlpha: 0.2
   },
   {
     id: 'main',
-    label: 'Message area',
-    hint: 'The chat pane and the Files pane. Phone layout keeps its solid conversation layer.',
+    labelKey: 'settings.appearance.surfaces.message_area',
+    hintKey: 'settings.appearance.surfaces.message_area_hint',
     defaultAlpha: 0.55,
     defaultBlur: 12,
     minAlpha: 0.25
   },
   {
     id: 'header',
-    label: 'Chat header',
-    hint: 'The floating bar at the top of a conversation',
+    labelKey: 'settings.appearance.surfaces.chat_header',
+    hintKey: 'settings.appearance.surfaces.chat_header_hint',
     defaultAlpha: 0.4,
     defaultBlur: 20,
     minAlpha: 0.25,
@@ -79,24 +79,24 @@ export const SURFACES = [
   },
   {
     id: 'modal',
-    label: 'Dialogs',
-    hint: 'Modal windows and confirmations',
+    labelKey: 'settings.appearance.surfaces.dialogs',
+    hintKey: 'settings.appearance.surfaces.dialogs_hint',
     defaultAlpha: 0.92,
     defaultBlur: 20,
     minAlpha: 0.6
   },
   {
     id: 'popover',
-    label: 'Menus & popovers',
-    hint: 'Dropdowns, the emoji picker and the phone menu',
+    labelKey: 'settings.appearance.surfaces.menus_popovers',
+    hintKey: 'settings.appearance.surfaces.menus_popovers_hint',
     defaultAlpha: 0.95,
     defaultBlur: 16,
     minAlpha: 0.7
   },
   {
     id: 'card',
-    label: 'Cards & settings panels',
-    hint: 'Settings, Files, Admin and other page cards',
+    labelKey: 'settings.appearance.surfaces.cards_panels',
+    hintKey: 'settings.appearance.surfaces.cards_panels_hint',
     defaultAlpha: 0.78,
     defaultBlur: 12,
     minAlpha: 0.4

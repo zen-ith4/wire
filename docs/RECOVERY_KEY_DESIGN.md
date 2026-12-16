@@ -299,7 +299,7 @@ whose SHA-256 the server compares with the stored `recovery_auth_hash`.
 
 | call | purpose | success |
 | --- | --- | --- |
-| `POST /api/auth/recovery/start` `{username, recovery_auth_key}` | verify the key, then either ask for the second factor or issue a ticket | `200 {status:'second_factor_required', method:'totp'\|'email', challengeId, expiresAtMs}` or `200 {status:'ticket', ticket, expiresAtMs, userId, username, identityPublicKey, record:{version,iv,ciphertext}}` |
+| `POST /api/auth/recovery/start` `{username, recovery_auth_key}` | verify the key, then either ask for the second factor or issue a ticket | `200 {status:'second_factor_required', method:'totp'\|'email', challengeId, expiresAtMs}` or `200 {status:'ticket', ticket, expiresAtMs, userId, identityPublicKey, record:{version,iv,ciphertext}}` |
 | `POST /api/auth/recovery/verify-2fa` `{challengeId, code}` | check TOTP, TOTP recovery code or the email code | `200 {status:'ticket', ...}` |
 | `POST /api/auth/recovery/complete` `{ticket, new_auth_key, new_kdf_salt, new_kdf_iterations, identity}` | atomically set the new password and re-wrap the identity | `200` + the normal login body and session `token` |
 
@@ -320,6 +320,52 @@ response):
 | 429 | `resend_cooldown` | the email code was requested again within 60 s |
 | 429 | limiter message | 20 starts / 20 verifies / 20 completions per IP per 10 minutes, 100 starts per username per hour |
 | 503 | `email_2fa_unavailable` | the mail send itself failed |
+
+### Client flow and copy (11.3)
+
+The login card gains one quiet text button under the password field:
+**"Forgot password? Use your Recovery Key"**. It opens a card titled
+**"Recover your account"** with a username field, a Recovery Key textarea
+(placeholder "Recovery Key") and the hint "The key has 55 characters in
+groups of four. Spaces, dashes and lower-case letters are fine."; the
+primary action is **Continue**. A local parse failure (:55 characters, the
+CRC, the base32 alphabet) is refused before any request with one message:
+"That does not look like a Recovery Key. It has 55 characters in groups of
+four; check it for typos."
+
+If the account has a second factor, the next card is **"Two-factor
+authentication"** with either "Enter the 6-digit code from your
+authenticator app, or a recovery code." or "We sent a 6-digit verification
+code to the email address on the account."; the action is **Verify** and
+**Start again** returns to the first card.
+
+The last card is **"Choose a new password"**: new password + confirm (the
+same 12-character minimum as registration, a fresh KDF salt, the identity
+re-wrapped under it), action **Set password and sign in**. The card
+explains that other devices must sign in again and that a new Recovery Key
+is set up afterwards. Every crypto step happens in
+`public/js/crypto/recovery-service.js` — parse, HKDF, local unwrap,
+public-key check, re-wrap, and a decrypt round-trip of its own wrapper
+before the single `complete` POST; all owned buffers are zeroed and the key
+text never enters a request, storage or the console. A `wrong key`/tampered
+record/self-check failure message is generic and nothing is sent. An expired
+or used ticket shows the server's "This recovery has expired or was already
+used. Start again." and the card offers **Start again** / **Back to sign
+in**.
+
+After a successful recovery the app adopts the returned session, marks the
+just-written `recovered` event as seen (no "was this you?" notice for the
+user's own action), and then forces the new-key step: a blocking dialog
+titled **"Set up a new Recovery Key"** explaining that the used key is
+spent and that without a new one nobody, including the admin, can recover
+the encrypted history. Its two ways out are **Set up Recovery Key** (the
+same password-confirmed, retype-3-groups flow as Settings) or the explicit
+**"I understand I will have no way back"** acknowledgement. The step is
+derived from the security-event log (`takeForcedRecoveryKeyRequirement` in
+`public/js/core/security-events.js`), so it also appears on the first
+reload after recovering and disappears once an enrolment event makes it
+moot; the acknowledgement is remembered per account + server for that
+recovery event only.
 
 ### `recovery_attempts`
 

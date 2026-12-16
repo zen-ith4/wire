@@ -26,6 +26,12 @@ export const SECURITY_EVENTS_ENDPOINT = '/api/me/security-events';
 // account-kdf.js scheme pins).
 const LAST_SEEN_STORAGE_KEY = 'wire.security-events.last-seen.v1';
 
+// Storage key for the forced new-Recovery-Key step's explicit
+// "I understand I will have no way back" acknowledgement, scoped the same
+// way. Honouring it means a user who chose to stay without a key is not
+// blocked again on every login — but a NEW recovery event forces again.
+const FORCED_KEY_ACK_STORAGE_KEY = 'wire.recovery-key.forced-ack.v1';
+
 const RECOVERY_RELEVANT_KINDS = Object.freeze(['recovered', 'recovery_2fa_failed']);
 const ENROLMENT_KINDS = Object.freeze(['recovery_key_set', 'recovery_key_replaced']);
 
@@ -118,6 +124,52 @@ function writeLastSeen(map) {
   } catch {
     // storage unavailable: the notice may appear again next time
   }
+}
+
+function readMap(storageKey) {
+  try {
+    const raw = localStorage.getItem(storageKey);
+    const obj = raw ? JSON.parse(raw) : {};
+    return obj && typeof obj === 'object' && !Array.isArray(obj) ? obj : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeMap(storageKey, map) {
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(map));
+  } catch {
+    // storage unavailable: the forced step may appear again next time
+  }
+}
+
+/**
+ * The forced new-Recovery-Key step (roadmap 11.3): after a recovery the old
+ * key is spent, so the app must not let the user continue without a new one
+ * unless they explicitly accept that they will have no way back in.
+ *
+ * Returns the `recovered` event that has not been acknowledged yet, or null.
+ * A later enrolment makes needsFreshRecoveryKeyAfterRecovery() false, so this
+ * only fires while the account really has no Recovery Key; a NEW recovery
+ * event (different createdAt) fires again even if an older one was acked.
+ */
+export function takeForcedRecoveryKeyRequirement(userId, events) {
+  if (!userId || !Array.isArray(events)) return null;
+  if (!needsFreshRecoveryKeyAfterRecovery(events)) return null;
+  const recovery = latestEventOfKinds(events, ['recovered']);
+  if (!recovery) return null;
+  const store = readMap(FORCED_KEY_ACK_STORAGE_KEY);
+  return store[scopeKey(userId)] === recovery.createdAt ? null : recovery;
+}
+
+/** Remembers the explicit "I understand I will have no way back" choice for
+ *  exactly this recovery event (localStorage, no secret). */
+export function acknowledgeForcedRecoveryKeyRequirement(userId, event) {
+  if (!userId || !event || typeof event.createdAt !== 'string') return;
+  const store = readMap(FORCED_KEY_ACK_STORAGE_KEY);
+  store[scopeKey(userId)] = event.createdAt;
+  writeMap(FORCED_KEY_ACK_STORAGE_KEY, store);
 }
 
 /**

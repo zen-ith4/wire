@@ -45,12 +45,20 @@
 
 import {
     decryptIdentityPkcs8,
+    encryptIdentityPkcs8,
     assertKnownIdentityFormat,
 } from './identity.js';
 
 import {
     deriveOwnAuthKey,
+    MIN_PASSWORD_LENGTH,
 } from './account-kdf.js';
+
+import {
+    deriveCredentials,
+    generateKdfSalt,
+    KDF_ITERATIONS,
+} from './credentials.js';
 
 import {
     generateRecoveryKeyBytes,
@@ -58,6 +66,7 @@ import {
     deriveRecoveryKeys,
     wrapRecoveryContainer,
     unwrapRecoveryKey,
+    parseRecoveryKey,
     publicKeyBytesFromPkcs8,
 } from './recovery-key.js';
 
@@ -381,6 +390,273 @@ export async function removeRecoveryKey({ password, token, code }) {
         body.code = code.trim();
     }
     return callApi(token, 'DELETE', RECOVERY_KEY_ENDPOINT, body);
+}
+
+/* =========================================================
+ * Recovery LOGIN (roadmap 11.3)
+ *
+ * Three unauthenticated calls (POST /api/auth/recovery/start,
+ * .../verify-2fa, .../complete). The Recovery Key text never leaves this
+ * module as such: start sends only the HKDF-derived recoveryAuthKey, and
+ * complete unwraps the server's record locally, rewraps the SAME PKCS#8
+ * under the new password here, and sends that wrapper plus the new auth
+ * key. Nothing from this flow is logged or stored.
+ * ========================================================= */
+
+const RECOVERY_LOGIN_START_ENDPOINT = '/api/auth/recovery/start';
+const RECOVERY_LOGIN_VERIFY_ENDPOINT = '/api/auth/recovery/verify-2fa';
+const RECOVERY_LOGIN_COMPLETE_ENDPOINT = '/api/auth/recovery/complete';
+
+// One wording for every local parse failure: which character is wrong is
+// not useful, and a wrong key must feel the same as a mistyped one.
+const INVALID_KEY_TEXT_MESSAGE =
+    'That does not look like a Recovery Key. It has 55 characters in groups of four; check it for typos.';
+
+export class RecoveryLoginError extends Error {
+    constructor(code, message, status) {
+        super(message);
+        this.name = 'RecoveryLoginError';
+        this.code = code;
+        if (Number.isInteger(status)) this.status = status;
+    }
+}
+
+function loginFail(code, message, status) {
+    throw new RecoveryLoginError(code, message, status);
+}
+
+/** Local-only check for the recovery card; null when the text parses. */
+export function recoveryKeyTextError(text) {
+    if (typeof text !== 'string' || text.trim().length === 0) {
+        return 'Enter your Recovery Key';
+    }
+    try {
+        zero(parseRecoveryKey(text));
+        return null;
+    } catch {
+        return INVALID_KEY_TEXT_MESSAGE;
+    }
+}
+
+// Unauthenticated JSON call. The server's generic messages are safe to show:
+// they never reveal which part of a credential was wrong.
+async function callPublicApi(method, path, body) {
+    let response;
+    try {
+        response = await fetch(resolveServerUrl(path), {
+            method,
+            headers: { 'Content-Type': 'application/json' },
+            ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        });
+    } catch {
+        loginFail('network_error', 'Could not reach the server. Check your connection and try again.');
+    }
+    let data = null;
+    try {
+        data = await response.json();
+    } catch {
+        data = null;
+    }
+    if (!response.ok) {
+        const code = data && typeof data.code === 'string' ? data.code : 'request_failed';
+        const message = data && typeof data.error === 'string' && data.error
+            ? data.error
+            : 'Recovery failed';
+        loginFail(code, message, response.status);
+    }
+    return data;
+}
+
+function requireTicketBody(data) {
+    if (!data || data.status !== 'ticket'
+        || typeof data.ticket !== 'string' || !data.ticket
+        || !Number.isInteger(data.userId) || data.userId <= 0
+        || typeof data.identityPublicKey !== 'string'
+        || !data.record || typeof data.record !== 'object') {
+        loginFail('invalid_response', 'Unexpected response from the server');
+    }
+    return {
+        status: 'ticket',
+        ticket: data.ticket,
+        expiresAtMs: data.expiresAtMs ?? null,
+        userId: data.userId,
+        identityPublicKey: data.identityPublicKey,
+        record: {
+            version: data.record.version,
+            iv: data.record.iv,
+            ciphertext: data.record.ciphertext,
+        },
+    };
+}
+
+function normalizeStartResponse(data) {
+    if (data && data.status === 'second_factor_required') {
+        if ((data.method !== 'totp' && data.method !== 'email')
+            || (typeof data.challengeId !== 'string' && !Number.isInteger(data.challengeId))
+            || !data.challengeId) {
+            loginFail('invalid_response', 'Unexpected response from the server');
+        }
+        return {
+            status: 'second_factor_required',
+            method: data.method,
+            challengeId: String(data.challengeId),
+            expiresAtMs: data.expiresAtMs ?? null,
+        };
+    }
+    return requireTicketBody(data);
+}
+
+/**
+ * Step 1: prove the Recovery Key. Sends {username, recovery_auth_key} only.
+ * Resolves to {status:'second_factor_required', method, challengeId,
+ * expiresAtMs} or {status:'ticket', ticket, userId, identityPublicKey,
+ * record, expiresAtMs}. Throws RecoveryLoginError (the generic server 401
+ * included) otherwise.
+ */
+export async function beginRecoveryLogin({ username, recoveryKeyText }) {
+    const name = typeof username === 'string' ? username.trim() : '';
+    if (!name) loginFail('username_required', 'Enter your username');
+    if (name.length > 64) loginFail('username_required', 'That username is too long');
+
+    const keyError = recoveryKeyTextError(recoveryKeyText);
+    if (keyError) loginFail('invalid_key_text', keyError);
+
+    let keyBytes = null;
+    let derived = null;
+    try {
+        keyBytes = parseRecoveryKey(recoveryKeyText);
+        derived = await deriveRecoveryKeys(keyBytes);
+        const recoveryAuthKeyB64 = bytesToBase64(derived.recoveryAuthKeyBytes);
+        const data = await callPublicApi('POST', RECOVERY_LOGIN_START_ENDPOINT, {
+            username: name,
+            recovery_auth_key: recoveryAuthKeyB64,
+        });
+        return normalizeStartResponse(data);
+    } finally {
+        if (derived) zero(derived.wrapKeyBytes);
+        if (derived) zero(derived.recoveryAuthKeyBytes);
+        if (keyBytes) zero(keyBytes);
+    }
+}
+
+/**
+ * Step 2 (only when the account has a second factor): verify the TOTP /
+ * recovery / email code against the challenge from step 1.
+ */
+export async function verifyRecoverySecondFactor({ challengeId, code }) {
+    if (typeof challengeId !== 'string' || !challengeId) {
+        loginFail('invalid_challenge', 'This recovery has expired or was already used. Start again.');
+    }
+    const value = typeof code === 'string' ? code.trim() : '';
+    if (!value) loginFail('code_required', 'Enter the verification code');
+    const data = await callPublicApi('POST', RECOVERY_LOGIN_VERIFY_ENDPOINT, {
+        challengeId,
+        code: value,
+    });
+    return requireTicketBody(data);
+}
+
+/**
+ * Step 3: unwrap the identity with the Recovery Key, rewrap it under the new
+ * password (fresh salt), self-check the wrapper locally, then complete in one
+ * request. Resolves to the server's normal login body (with a session token).
+ */
+export async function completeRecoveryLogin({ recoveryKeyText, ticket, newPassword }) {
+    if (!ticket || typeof ticket !== 'object' || typeof ticket.ticket !== 'string'
+        || !Number.isInteger(ticket.userId) || typeof ticket.identityPublicKey !== 'string'
+        || !ticket.record || typeof ticket.record !== 'object') {
+        loginFail('invalid_ticket', 'This recovery has expired or was already used. Start again.');
+    }
+    if (typeof newPassword !== 'string' || newPassword.length < MIN_PASSWORD_LENGTH) {
+        loginFail('password_too_short', `Password must be at least ${MIN_PASSWORD_LENGTH} characters`);
+    }
+    const keyError = recoveryKeyTextError(recoveryKeyText);
+    if (keyError) loginFail('invalid_key_text', keyError);
+
+    let keyBytes = null;
+    let opened = null;
+    let pkcs8 = null;
+    let wrapper = null;
+    let check = null;
+    let derivedNew = null;
+
+    try {
+        keyBytes = parseRecoveryKey(recoveryKeyText);
+
+        // Wrong key / tampered record refuse locally with one generic
+        // message; nothing is sent.
+        try {
+            opened = await unwrapRecoveryKey({
+                recoveryKey: keyBytes,
+                record: ticket.record,
+                userId: ticket.userId,
+                identityPublicKey: ticket.identityPublicKey,
+            });
+        } catch {
+            loginFail(
+                'unlock_failed',
+                'Could not open the Recovery Key record. Check the key and try again.'
+            );
+        }
+        pkcs8 = opened.identityPrivateKeyPkcs8;
+
+        const newSalt = generateKdfSalt();
+        wrapper = await encryptIdentityPkcs8(pkcs8, newPassword, {
+            salt: newSalt,
+            iterations: KDF_ITERATIONS,
+        });
+
+        // Round-trip self-check before anything is sent: the wrapper that
+        // travels must open under the new password to exactly this PKCS#8.
+        check = new Uint8Array(await decryptIdentityPkcs8(
+            wrapper.encryptedPrivateKey,
+            newPassword,
+            wrapper.salt,
+            wrapper.iv,
+            wrapper.kdfParams,
+            wrapper.version
+        ));
+        if (!bytesEqual(check, pkcs8)) {
+            loginFail('self_check_failed', 'Recovery failed its self-check. Nothing was changed.');
+        }
+        zero(check);
+        check = null;
+
+        const derived = await deriveCredentials(newPassword, newSalt, KDF_ITERATIONS);
+        derivedNew = derived;
+        zero(derived.wrapKeyBytes);
+
+        const data = await callPublicApi('POST', RECOVERY_LOGIN_COMPLETE_ENDPOINT, {
+            ticket: ticket.ticket,
+            new_auth_key: derived.authKey,
+            new_kdf_salt: newSalt,
+            new_kdf_iterations: KDF_ITERATIONS,
+            identity: {
+                encryptedPrivateKey: wrapper.encryptedPrivateKey,
+                salt: wrapper.salt,
+                iv: wrapper.iv,
+                kdf: wrapper.kdf,
+                kdfParams: wrapper.kdfParams,
+                version: wrapper.version,
+            },
+        });
+
+        if (!data || typeof data.token !== 'string' || !data.token
+            || data.id == null || !data.username) {
+            loginFail('invalid_response', 'Unexpected response from the server');
+        }
+        return data;
+    } finally {
+        if (check) zero(check);
+        if (derivedNew) zero(derivedNew.wrapKeyBytes);
+        if (pkcs8) zero(pkcs8);
+        if (opened) {
+            zero(opened.identityPrivateKeyPkcs8);
+            for (const entry of opened.entries || []) zero(entry.data);
+        }
+        if (keyBytes) zero(keyBytes);
+        // wrapper/check are base64 strings; JS strings cannot be zeroed.
+    }
 }
 
 /* =========================================================

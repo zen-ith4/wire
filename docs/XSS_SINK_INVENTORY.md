@@ -155,6 +155,9 @@ a byte-identical copy (classic script, no module loader), pinned by
 | renderVerification | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
 | renderForcedPasswordChange | .innerHTML = | constant | MIN_PASSWORD_LENGTH is an imported numeric constant; username escaped |
 | renderTwoFactor | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
+| renderRecoveryStart | .innerHTML = | constant | literal markup only; all dynamic text goes through textContent/value |
+| renderRecoveryTwoFactor | .innerHTML = | constant | ternary picks one of two literal hint sentences; no interpolation |
+| renderRecoveryNewPassword | .innerHTML = | constant | literal markup only; all dynamic text goes through textContent/value |
 | renderAuthCard | .innerHTML = | constant | ternary branches are literal markup (the 07.3 closed-registration card is a literal too); dynamic fields escaped |
 | renderAuthCard | .innerHTML = | constant | ternary branches are literal markup; dynamic fields escaped |
 | renderUnlock | .innerHTML = | constant | ternary branches are literal markup; username escaped |

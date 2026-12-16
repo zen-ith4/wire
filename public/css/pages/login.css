@@ -340,3 +340,71 @@
   font-size:.85em;
   line-height:1.45;
 }
+
+/* ---------- Recovery Key login (roadmap 11.3) ---------- */
+.login-card textarea{
+  width:100%;
+  box-sizing:border-box;
+
+  padding:calc(11px * var(--wire-density-scale)) calc(14px * var(--wire-density-scale));
+
+  background:rgb(var(--surface));
+  color:var(--text);
+
+  border:1px solid rgb(var(--border));
+  border-radius:var(--radius-md);
+
+  font:inherit;
+  line-height:1.4;
+  min-height:calc(52px * var(--wire-density-scale));
+  resize:vertical;
+
+  appearance:none;
+  outline:none;
+
+  box-shadow:0 1px 2px rgb(0 0 0 / .04);
+
+  transition:
+    border-color .15s ease,
+    background-color .15s ease,
+    box-shadow .15s ease;
+}
+
+.login-card textarea::placeholder{
+  color:var(--muted);
+  opacity:.8;
+}
+
+.login-card textarea:focus{
+  background:rgb(var(--surface));
+  color:var(--text);
+
+  border-color:rgb(var(--indigo));
+
+  box-shadow:
+    0 0 0 3px rgb(var(--indigo) / .10),
+    0 1px 2px rgb(0 0 0 / .04);
+
+  outline:none;
+}
+
+.auth-recovery-link{
+  margin:calc(-2px * var(--wire-density-scale)) 0 0;
+  font-size:calc(12px * var(--wire-font-scale));
+}
+
+.auth-recovery-hint{
+  margin:calc(-4px * var(--wire-density-scale)) 0 calc(2px * var(--wire-density-scale));
+  font-size:.85em;
+  line-height:1.45;
+}
+
+/* ---------- Forced new-Recovery-Key step (roadmap 11.3) ---------- */
+#recovery-key-required .confirm-modal-actions{
+  flex-wrap:wrap;
+}
+
+#recovery-key-required .settings-2fa-panel-flush,
+#recovery-key-required .settings-row-between-wide{
+  margin-top:calc(8px * var(--wire-density-scale));
+}

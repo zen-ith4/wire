@@ -10,12 +10,13 @@
 // identity private key as PKCS#8) under AAD binding purpose, format
 // version, user id and the identity public key.
 //
-// WIRED IN (roadmap 11.2): the ONLY app importer of this module is
+// WIRED IN (roadmaps 11.2 and 11.3): the ONLY app importer of this module is
 // public/js/crypto/recovery-service.js (a static test pins that the test
 // suite is the only other importer, and pins that no app code imports the
-// deterministic-IV test export below). Enrolment lives in that service;
-// recovery login (11.3) is not built yet and this module makes no claim
-// that recovery works.
+// deterministic-IV test export below). Enrolment/replace/remove live in that
+// service, as do the three unauthenticated recovery-login steps: the server
+// never sees this key text, only the HKDF-derived recoveryAuthKey, and the
+// identity is unwrapped and re-wrapped locally under the new password.
 //
 // Pure crypto module in the style of credentials.js/identity.js: no DOM,
 // no storage, no network. Secrets are never logged.

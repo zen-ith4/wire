@@ -674,6 +674,25 @@ SHA-256 the server compares with `recovery_keys.recovery_auth_hash`.
   Nothing commits on failure. The response is a normal session token, so
   the user lands signed in with the recovered identity.
 
+On the client (`public/js/crypto/recovery-service.js`,
+`public/js/core/auth.js`) the Recovery Key text never appears in a request,
+in storage or in the console: `beginRecoveryLogin` sends exactly
+`{username, recovery_auth_key}`, and `completeRecoveryLogin` parses the key,
+unwraps the server's record locally, checks the unwrapped identity private
+key against the account's public key, re-wraps the SAME PKCS#8 under the new
+password with a fresh salt, decrypts its own wrapper once to prove it
+round-trips, and only then sends `{ticket, new_auth_key, new_kdf_salt,
+new_kdf_iterations, identity}`; every buffer it owns is zeroed on success and
+on failure. A wrong key, a tampered record or a wrapper that fails the
+self-check refuses locally with one generic message and posts nothing. The
+login card offers "Forgot password? Use your Recovery Key"; after a
+completed recovery the app adopts the returned session, suppresses the "was
+this you?" notice for the user's own recovery, and forces a
+new-Recovery-Key step — blocking, with the explicit "I understand I will have
+no way back" acknowledgement as the only way past without one — which also
+fires on the first reload after recovering (derived from the `recovered`
+event, so it lasts until an enrolment makes it moot).
+
 Stored material: challenges and tickets are 256-bit opaque tokens whose
 SHA-256 is all `recovery_attempts` keeps (plus method, effective-clock
 expiry, the verified `recovery_auth_hash` for the CAS, and the recovery
@@ -718,6 +737,13 @@ with the method above — microsecond-level differences are not excluded.
 - `tests/recovery-login-server.test.mjs` — test `recovery login: Email 2FA delivers a real code, binds it to this recovery and reuses the email guard`
 - `tests/recovery-login-server.test.mjs` — test `recovery login: the start step has its own rate limiter`
 - `tests/recovery-login-server.test.mjs` — test `recovery login: flow rows cascade away with the account`
+- `public/js/crypto/recovery-service.js` — symbol `beginRecoveryLogin`
+- `public/js/crypto/recovery-service.js` — symbol `completeRecoveryLogin`
+- `public/js/core/security-events.js` — symbol `takeForcedRecoveryKeyRequirement`
+- `public/js/settings/settings-security.js` — symbol `showRecoveryKeySetupRequired`
+- `tests/recovery-login-client.test.mjs` — test `client recovery login: start sends only the derived recovery auth key`
+- `tests/recovery-login-client.test.mjs` — test `client recovery login: complete rewraps the SAME identity under the new password and sends no public key`
+- `tests/recovery-login-client.test.mjs` — test `client recovery login: a wrong key refuses locally and posts nothing`
 
 ## Security events (11.3)
 

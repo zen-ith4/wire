@@ -42,6 +42,7 @@ const realRk = await import(RK_URL);
 
 mock.module(new URL('./js/crypto/account-kdf.js', PUBLIC).href, {
     namedExports: {
+        MIN_PASSWORD_LENGTH: 12,
         deriveOwnAuthKey: async (password) => {
             if (password === 'legacy-password') {
                 const err = new Error('Log in again to upgrade this account first');
@@ -55,6 +56,9 @@ mock.module(new URL('./js/crypto/account-kdf.js', PUBLIC).href, {
 
 mock.module(new URL('./js/crypto/identity.js', PUBLIC).href, {
     namedExports: {
+        encryptIdentityPkcs8: async () => {
+            throw new Error('not used by the enrolment tests');
+        },
         assertKnownIdentityFormat: (identity) => {
             const v2 = identity?.version === 2 && identity?.kdf === 'PBKDF2-SHA-256+HKDF-SHA-256';
             if (!v2) throw new Error('Unsupported identity version or KDF');

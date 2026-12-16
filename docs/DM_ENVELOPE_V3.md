@@ -157,7 +157,13 @@ d. IV replay check exactly as today (`classifyDmV2Iv`; `DM_V2_REPLAY`).
 e. Sender-key selection by `senderFp` exactly as today
    (`DM_V2_NO_SENDER_KEY` unchanged).
 f. AES-GCM open under the exact AAD (directional key via
-   `deriveDmV2Key` for `ecdh-v2`, as in v2).
+   `deriveDmV2Key` for `ecdh-v2`, as in v2). That directional key is
+   derived from the reader's identity private key and the peer's identity
+   public key, so a device that restored the identity from a Recovery Key
+   (11.3) derives the same key and opens the same history; nothing here
+   depends on the password. Evidence: `tests/recovery-login-ui-browser.test.mjs`
+   — test `recovery login UI: fresh profile recovers with the key, keeps
+   DM/group history, forces a new key`.
 g. Payload parse: truncation or any reserved flag bit set →
    `DM_V3_PAYLOAD_INVALID`.
 h. Revision rule (below) → `DM_V3_STALE_REVISION` on a lower revision, or

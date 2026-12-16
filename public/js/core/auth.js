@@ -2729,6 +2729,17 @@ async function renderAuthCard(
         : ''
     }
 
+    <button
+      type="submit"
+      class="btn btn-primary"
+    >
+      ${
+        isRegister
+          ? 'Create account'
+          : 'Sign in'
+      }
+    </button>
+
     ${
       !isRegister
         ? `
@@ -2742,17 +2753,6 @@ async function renderAuthCard(
         `
         : ''
     }
-
-    <button
-      type="submit"
-      class="btn btn-primary"
-    >
-      ${
-        isRegister
-          ? 'Create account'
-          : 'Sign in'
-      }
-    </button>
 
   </form>
 

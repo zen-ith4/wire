@@ -744,6 +744,8 @@ with the method above — microsecond-level differences are not excluded.
 - `tests/recovery-login-client.test.mjs` — test `client recovery login: start sends only the derived recovery auth key`
 - `tests/recovery-login-client.test.mjs` — test `client recovery login: complete rewraps the SAME identity under the new password and sends no public key`
 - `tests/recovery-login-client.test.mjs` — test `client recovery login: a wrong key refuses locally and posts nothing`
+- `tests/recovery-login-ui-browser.test.mjs` — test `recovery login UI: fresh profile recovers with the key, keeps DM/group history, forces a new key`
+- `tests/recovery-login-ui-browser.test.mjs` — test `recovery login UI: TOTP second factor cannot be skipped, wrong code keeps the flow, ack is honoured`
 
 ## Security events (11.3)
 

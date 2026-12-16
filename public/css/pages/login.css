@@ -389,7 +389,7 @@
 }
 
 .auth-recovery-link{
-  margin:calc(-2px * var(--wire-density-scale)) 0 0;
+  margin:calc(2px * var(--wire-density-scale)) 0 0;
   font-size:calc(12px * var(--wire-font-scale));
 }
 

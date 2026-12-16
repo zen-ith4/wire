@@ -22,7 +22,7 @@
 .emoji-picker-search-wrap{position:relative;flex:1;min-width:0;}
 .emoji-picker-search-icon{position:absolute;inset-inline-start:9px;top:50%;transform:translateY(-50%);width:14px;height:14px;color:var(--muted2);display:flex;pointer-events:none;}
 input.emoji-picker-search{
-  width:100%;padding:calc(7px * var(--wire-density-scale)) calc(10px * var(--wire-density-scale)) calc(7px * var(--wire-density-scale)) calc(30px * var(--wire-density-scale));border-radius:var(--radius);border:1px solid var(--border);
+  width:100%;padding-block: calc(7px * var(--wire-density-scale)) calc(7px * var(--wire-density-scale)); padding-inline: calc(30px * var(--wire-density-scale)) calc(10px * var(--wire-density-scale));border-radius:var(--radius);border:1px solid var(--border);
   background:var(--ink2);color:var(--text);font-size:calc(12.5px * var(--wire-font-scale));font-family:inherit;outline:none;
   transition:border-color var(--ease-fast);
 }

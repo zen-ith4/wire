@@ -52,3 +52,7 @@
 /* Responsive overrides + utilities (must load last) */
 @import url("responsive.css");
 @import url("utilities.css");
+
+/* RTL mirror rules (roadmap R5.2) — last so [dir="rtl"] overrides
+   win the cascade; every rule is inert while dir is ltr. */
+@import url("rtl.css");

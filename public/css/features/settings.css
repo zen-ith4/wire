@@ -169,7 +169,7 @@
   align-items:center;
   gap:calc(4px * var(--wire-density-scale));
   min-height:36px;
-  padding:calc(7px * var(--wire-density-scale)) calc(10px * var(--wire-density-scale)) calc(7px * var(--wire-density-scale)) calc(6px * var(--wire-density-scale));
+  padding-block: calc(7px * var(--wire-density-scale)) calc(7px * var(--wire-density-scale)); padding-inline: calc(6px * var(--wire-density-scale)) calc(10px * var(--wire-density-scale));
   border-radius:var(--radius);
   background:transparent;
   border:none;
@@ -972,7 +972,7 @@
   background:var(--ink2);
   border:1px solid var(--border);
   border-radius:var(--radius);
-  padding:calc(7px * var(--wire-density-scale)) calc(30px * var(--wire-density-scale)) calc(7px * var(--wire-density-scale)) calc(10px * var(--wire-density-scale));
+  padding-block: calc(7px * var(--wire-density-scale)) calc(7px * var(--wire-density-scale)); padding-inline: calc(10px * var(--wire-density-scale)) calc(30px * var(--wire-density-scale));
   transition:
     background var(--ease-fast),
     border-color var(--ease-fast),

@@ -157,7 +157,7 @@
   align-items: center;
   gap: 6px;
   max-width: 100%;
-  padding: 3px 8px 3px 3px;
+  padding-block: 3px 3px; padding-inline: 3px 8px;
   border-radius: 999px;
   border: 1px solid var(--border);
   background: var(--accent-bg);

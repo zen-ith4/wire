@@ -32,7 +32,7 @@
   border: 1px solid var(--border-soft);
   border-radius: 999px;
 
-  padding: calc(5px * var(--wire-density-scale)) calc(10px * var(--wire-density-scale)) calc(5px * var(--wire-density-scale)) calc(5px * var(--wire-density-scale));
+  padding-block: calc(5px * var(--wire-density-scale)) calc(5px * var(--wire-density-scale)); padding-inline: calc(5px * var(--wire-density-scale)) calc(10px * var(--wire-density-scale));
   margin-top: calc(6px * var(--wire-density-scale));
 
   overflow: visible;
@@ -636,7 +636,7 @@
     max-width: 100%;
 
     gap: calc(6px * var(--wire-density-scale));
-    padding: calc(5px * var(--wire-density-scale)) calc(8px * var(--wire-density-scale)) calc(5px * var(--wire-density-scale)) calc(5px * var(--wire-density-scale));
+    padding-block: calc(5px * var(--wire-density-scale)) calc(5px * var(--wire-density-scale)); padding-inline: calc(5px * var(--wire-density-scale)) calc(8px * var(--wire-density-scale));
   }
 
   .voice-message-play {

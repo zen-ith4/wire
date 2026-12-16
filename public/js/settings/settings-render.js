@@ -49,6 +49,7 @@ import {
 } from '../notifications/notification-manager.js';
 import { renderMessageSounds } from './settings-message-sounds.js';
 import { renderShortcuts } from './settings-shortcuts.js';
+import { renderLanguageSettings } from './settings-language.js';
 
 
 // ============================================================
@@ -2000,6 +2001,12 @@ export const SETTINGS_CATEGORIES = [
     icon: ICONS.keyboard || ''
   },
   {
+    id: 'language',
+    label: 'Language',
+    sublabel: 'Interface direction and language (per device)',
+    icon: ICONS.globe || ''
+  },
+  {
     id: 'account',
     label: 'Account',
     sublabel: 'Sign out of this device',
@@ -2133,6 +2140,9 @@ export function renderCategoryBodyHtml(
 
     case 'keyboard-shortcuts':
       return renderShortcuts();
+
+    case 'language':
+      return renderLanguageSettings();
 
     case 'account':
       return renderAccount();

@@ -54,6 +54,7 @@ const FILES = [
     'settings-security.playwright.mjs',
     'settings-appearance.playwright.mjs',
     'settings-notifications-sounds.playwright.mjs',
+    'rtl-direction.playwright.mjs',
     'admin.playwright.mjs',
 ];
 

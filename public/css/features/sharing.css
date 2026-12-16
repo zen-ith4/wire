@@ -42,7 +42,7 @@
 /* ---------- Header / body / footer ---------- */
 .fd-head{
   display:flex;align-items:center;gap:calc(12px * var(--wire-density-scale));flex-shrink:0;
-  padding:calc(16px * var(--wire-density-scale)) calc(12px * var(--wire-density-scale)) calc(14px * var(--wire-density-scale)) calc(18px * var(--wire-density-scale));border-bottom:1px solid var(--border);
+  padding-block: calc(16px * var(--wire-density-scale)) calc(14px * var(--wire-density-scale)); padding-inline: calc(18px * var(--wire-density-scale)) calc(12px * var(--wire-density-scale));border-bottom:1px solid var(--border);
 }
 .fd-titles{flex:1;min-width:0;}
 .fd-title{margin:0;font-size:calc(15px * var(--wire-font-scale));font-weight:600;letter-spacing:-.01em;color:var(--text);

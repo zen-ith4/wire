@@ -423,6 +423,37 @@ swipe-reply indicators and the non-mirrored phone-mockup preview.
 
 ---
 
+## 24. Language switch and RTL mirroring (R5.2)
+
+Settings > **Language** offers English and Persian (فارسی), per device
+(`localStorage` `wire-lang`, never synced). `js/core/lang.js` is the first
+module in `index.html`, so `<html lang/dir>` follows the stored choice on
+every load; `fa` sets `dir="rtl"`. `public/css/rtl.css` carries the mirror
+rules a logical property cannot express: mirrored directional glyphs
+(chevrons, back arrow, reply, send — stamped `.wire-icon-mirror` in
+`js/icons.js`), swapped `--bubble-radius`/`--bubble-padding` tokens,
+popover/progress `transform-origin`, switch-thumb and slide directions,
+and the swipe-reply indicator side. R5.2 ships the mechanism only — **no
+string is translated yet**; picking Persian mirrors the layout without
+translating text (that is R5.3).
+
+| Step | Expected |
+|------|----------|
+| Settings > Language > فارسی | `<html lang="fa" dir="rtl">` applies immediately and the option is marked selected |
+| Reload the app | Direction persists: still RTL |
+| Switch back to English | `<html dir="ltr">` restored |
+| With RTL, Messages + My Files + Settings on desktop (1280) and phone (390) | Sidebar/bottom nav on the trailing side; back arrow, prev/next chevrons, reply and send glyphs point the other way; search-input icon and its padding on the trailing side, no text overlap |
+| Toggle any switch (e.g. a notification) | Thumb travels in the reading direction |
+| Open a custom dropdown / the phone more-menu | Menu expands from the trailing edge |
+| Swipe a non-own message right-to-left (phone) | Reply indicator appears on the message's centre-facing side |
+| Run `node --test tests/lang.test.mjs` | Passes: defaults, persist, refuse-unknown, corrupt-store fallback |
+| Run `PW_USE_BUNDLED=1 CHROMIUM_DIR=... node --env-file=tests/test.env tests/ui/rtl-direction.playwright.mjs` | Passes: dir flips from the stored choice, unknown code refused, mirrored glyphs, trailing sidebar |
+| Run `node --test tests/css-logical-direction.test.mjs` and `tests/ui/layout-matrix.playwright.mjs` | Pass — no LTR regression from the mirror rules or the shorthand conversions |
+
+☐ Chrome ☐ Firefox ☐ Safari ☐ APK ☐ Electron
+
+---
+
 ## Sign-off
 
 | Platform | Tester | Date | All checks passed? |

@@ -54,6 +54,10 @@ import {
 } from './settings-shortcuts.js';
 
 import {
+  bindLanguageSettings
+} from './settings-language.js';
+
+import {
   initAccent
 } from './theme.js';
 
@@ -423,6 +427,10 @@ export async function renderSettings(opts) {
 
         case 'keyboard-shortcuts':
           bindShortcutSettings();
+          break;
+
+        case 'language':
+          bindLanguageSettings();
           break;
 
         case 'account':

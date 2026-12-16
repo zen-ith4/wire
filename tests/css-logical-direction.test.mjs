@@ -40,7 +40,7 @@ const DECL_EXCEPTIONS = [
     ['responsive.css', (s) => s.endsWith('.nav-badge'), 'right',
         "same icon-corner badge, phone-viewport override"],
     ['features/messages.css', (s) => /\.swipe-reply-indicator--(right|left)$/.test(s), null,
-        'swipe-reply indicators sit on the physical side of the swipe gesture; R5.2 decides the RTL gesture mapping'],
+        'swipe gesture stays physical (right-to-left, chat/swipe-reply.js REPLY_DIRECTION); the indicator side is mirrored for non-own messages in public/css/rtl.css section 5'],
     ['features/messages.css', (s) => s.endsWith('.presence-dot'), 'right',
         'corner badge on the symmetric round avatar'],
 ];

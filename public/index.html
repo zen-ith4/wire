@@ -18,6 +18,12 @@
 
   <script src="/js/core/viewport-fix.js"></script>
 
+  <!-- Roadmap R5.2: first module, so documentElement.lang/dir follow the
+       per-device language choice before any other module runs. CSP-safe
+       (no inline script); a stored RTL choice can still land after the
+       first paint — see js/core/lang.js. -->
+  <script type="module" src="/js/core/lang.js"></script>
+
   <title>Wire — Private Drive</title>
 
   <!-- ================================================================

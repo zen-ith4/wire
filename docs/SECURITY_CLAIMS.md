@@ -614,7 +614,11 @@ Key itself or the HKDF wrap key derived from it; only `recoveryAuthKey`
 Replacing the record atomically replaces the stored auth hash, so the
 previous Recovery Key's auth output no longer matches. Rotating the
 identity key deletes the recovery record in the same transaction as the
-rotation. By design, anyone holding the Recovery Key plus a copy of the
+rotation, and the enrolment upsert re-reads the identity public key inside
+its own transaction (timing-safe against the caller's value) and writes
+that in-transaction value, so a rotation committing while the awaited
+password/second-factor proof is still running can never leave a record
+bound to the old identity key. By design, anyone holding the Recovery Key plus a copy of the
 server data can read whatever the identity key can read, and losing both
 the password and the key loses the encrypted history — the server cannot
 recover either. This section covers enrolment only; how the key turns into
@@ -625,6 +629,7 @@ a new password is the next section (roadmap 11.3).
 - `tests/recovery-key-server.test.mjs` — test `recovery server: logs contain no recovery secret material`
 - `tests/recovery-key-server.test.mjs` — test `recovery server: replace changes the stored auth hash (old key invalidated)`
 - `tests/recovery-key-server.test.mjs` — test `recovery server: identity rotation deletes the recovery record`
+- `tests/recovery-key-server.test.mjs` — test `recovery server: a rotation during the password proof cannot leave a record bound to the old key`
 - `tests/recovery-key-server.test.mjs` — test `recovery server: rotation rollback leaves identity and recovery record untouched`
 
 ## Recovery Key login (11.3)

@@ -2940,6 +2940,115 @@ input.conv-search-input:focus{
   display:none;
 }
 
+/* ---------- Report user (R4.2) ---------- */
+
+/* Reason list + free text + the D4 note. The global textarea/
+   button styles (forms.css) carry most of the weight here. */
+.report-user-content{
+  display:flex;
+  flex-direction:column;
+  gap:calc(12px * var(--wire-density-scale));
+  max-width:460px;
+}
+
+.report-user-header{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:calc(10px * var(--wire-density-scale));
+}
+
+.report-user-header .card-title{
+  display:flex;
+  align-items:center;
+  gap:calc(8px * var(--wire-density-scale));
+  word-break:break-word;
+}
+
+.report-user-header .card-title svg{
+  width:17px;
+  height:17px;
+  color:var(--muted2);
+  flex-shrink:0;
+}
+
+/* D4 wording: exactly what the admin will receive. */
+.report-user-note{
+  font-size:calc(12px * var(--wire-font-scale));
+  color:var(--muted2);
+  line-height:1.5;
+}
+
+.report-user-reasons{
+  border:none;
+  margin:0;
+  padding:0;
+  display:flex;
+  flex-direction:column;
+  gap:calc(4px * var(--wire-density-scale));
+}
+
+.report-user-reasons legend{
+  font-size:calc(12px * var(--wire-font-scale));
+  font-weight:600;
+  color:var(--text);
+  padding:0 0 calc(4px * var(--wire-density-scale)) 0;
+}
+
+.report-user-reason{
+  display:flex;
+  align-items:center;
+  gap:calc(8px * var(--wire-density-scale));
+  padding:calc(7px * var(--wire-density-scale)) calc(10px * var(--wire-density-scale));
+  border-radius:var(--radius);
+  border:1px solid transparent;
+  cursor:pointer;
+  font-size:calc(13px * var(--wire-font-scale));
+  color:var(--text);
+  transition:background var(--ease-fast),border-color var(--ease-fast);
+}
+
+.report-user-reason:hover{
+  background:var(--hover);
+}
+
+.report-user-reason:has(input:focus-visible){
+  outline:2px solid var(--accent-ring);
+  outline-offset:-2px;
+}
+
+.report-user-reason:has(input:checked){
+  background:var(--accent-hover-bg);
+  border-color:var(--accent);
+}
+
+.report-user-reason input[type="radio"]{
+  accent-color:var(--accent);
+  width:16px;
+  height:16px;
+  flex-shrink:0;
+  cursor:pointer;
+}
+
+.report-user-details-label{
+  font-size:calc(12px * var(--wire-font-scale));
+  font-weight:600;
+  color:var(--text);
+}
+
+.report-user-textarea{
+  min-height:calc(84px * var(--wire-density-scale));
+}
+
+.report-user-footer{
+  display:flex;
+  align-items:center;
+  justify-content:flex-end;
+  gap:calc(10px * var(--wire-density-scale));
+  border-top:1px solid var(--border);
+  padding-top:calc(10px * var(--wire-density-scale));
+}
+
 /* ---------- In-conversation search (R3.4) ---------- */
 
 /* The bar sits directly under the thread header (inserted after

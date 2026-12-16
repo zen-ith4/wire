@@ -375,6 +375,29 @@ only. Test as two accounts, each in a desktop and a phone viewport.
 
 ---
 
+## 22. Reporting a user (R4.2)
+
+A report carries the reason + the reporter's optional text only — no
+message content ever leaves the device (decision D4). Test as a
+normal user and an admin, each in a desktop and a phone viewport.
+
+| Step | Expected |
+|------|----------|
+| Open a DM thread and click the report icon (next to block) | A dialog opens naming the person; a note says the admin will see only the reason and any text written below — no messages, attachments or account details |
+| Try to submit without choosing a reason | Nothing is sent; the toast says to choose a reason first and the dialog stays open with the words intact |
+| Pick a reason, type a note, submit | Toast confirms the report; the dialog closes; the admin sees it under Settings → Admin → Reports |
+| Repeat with no note | Succeeds — the note is optional; the Details column shows an em dash |
+| Look for any report about you in your own UI (DM, profile, settings) | There is nowhere — no list, no count, no notification; nothing ever tells the reported user a report exists |
+| As a non-admin, open `/api/admin/reports` (or check no Reports nav item is visible) | The admin surface is not visible; a direct request is refused with 403 |
+| As admin, open Settings → Admin → Reports | Rows show time, reporter, reported person, reason, details; Dismiss asks a confirmation, removes the row, and the action appears in Audit log as "Dismissed report" with no details |
+| Flood the report endpoint from one account (11+ in a minute) | The eleventh request is refused with 429 |
+| Tab through the dialog | First reason radio is focused on open; arrow keys move the reason list; Tab reaches the note, then Cancel, then Submit; Escape closes without submitting; Back on Android closes the dialog, not the app |
+| Screen-reader pass | Each reason is a labelled radio; the textarea is labelled; the note text reads out before the form |
+
+☐ Chrome ☐ Firefox ☐ Safari ☐ APK ☐ Electron
+
+---
+
 ## Sign-off
 
 | Platform | Tester | Date | All checks passed? |

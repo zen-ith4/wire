@@ -27,6 +27,9 @@ import { ICONS } from '../icons.js';
 // convention (label + content strip) is the import-free forward-marker.js.
 import { openForwardPicker } from './forward.js';
 import { splitForwardedText } from './forward-marker.js';
+// R4.2: report dialog (D4: reason + optional free text only, no
+// message content — see the module header).
+import { openReportUserDialog } from './report-user.js';
 // R3.4: in-conversation search — the bar/matching/highlighting live in
 // search.js; this file registers the open thread's decrypted cache and
 // its loadOlderDm pager as the search provider.
@@ -1988,6 +1991,7 @@ thread.innerHTML = `
         </div>
         <button type="button" class="icon-btn dm-search-btn" id="dm-search-open" title="Search messages" aria-label="Search messages" data-action="dm-search">${ICONS.search}</button>
         <button type="button" class="icon-btn dm-block-btn" id="dm-block-btn" title="${escapeHtml(peerBlockLabel)}" aria-label="${escapeHtml(peerBlockLabel)}" data-action="dm-toggle-block">${ICONS.shield}</button>
+        <button type="button" class="icon-btn dm-report-btn" id="dm-report-btn" title="Report ${escapeHtml(username)}" aria-label="Report ${escapeHtml(username)}" data-action="dm-report">${ICONS.alert}</button>
         <button type="button" class="dm-verify-btn" id="dm-key-verify-open" data-peer-id="${peerId}" data-verified="false" aria-controls="dm-key-verify" aria-expanded="false" title="Verify encryption keys">Verify</button>
         ${muteControlHtml('dm', peerId)}
       </div>
@@ -3711,6 +3715,17 @@ window.toggleDmBlock = async function () {
   }
 };
 
+// R4.2: open the report dialog for the peer currently open. The
+// dialog is the confirmation step itself (D4): it shows exactly what
+// will be sent — reason + the reporter's own optional text — and
+// nothing is submitted until that form is explicitly submitted.
+window.reportDmUser = function () {
+  const peer = dmActivePeer;
+  if (!peer || !Number.isInteger(Number(peer.id))) return;
+
+  openReportUserDialog(peer.id, peer.username);
+};
+
 // ---------- Send message ----------
 window.sendDm = function () {
   if (dmComposer) dmComposer.send();
@@ -3753,6 +3768,7 @@ registerActions({
   'dm-back-from-thread': () => window.backFromDmThread(),
   'dm-search': () => openThreadSearch(),
   'dm-toggle-block': () => window.toggleDmBlock(),
+  'dm-report': () => window.reportDmUser(),
   'dm-open-profile-card': (el) => {
     const id = Number(el.dataset.peerId);
     if (!Number.isFinite(id)) return;

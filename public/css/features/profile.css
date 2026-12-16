@@ -16,4 +16,5 @@
 .profile-card-meta-label{font-size:calc(10.5px * var(--wire-font-scale));color:var(--muted2);text-transform:uppercase;letter-spacing:.04em;}
 .profile-card-message-btn{width:100%;justify-content:center;}
 .profile-card-block-btn{width:100%;justify-content:center;}
+.profile-card-report-btn{width:100%;justify-content:center;}
 /* Entrance comes from the shared .modal-content animation (modal.css). */

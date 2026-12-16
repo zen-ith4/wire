@@ -14,6 +14,9 @@ import { registerActions } from './actions.js';
 import { avatarHtml, bannerHtml } from './avatar.js';
 import { isBlocked, loadBlocks } from '../core/blocks.js';
 import { showConfirm } from './confirm.js';
+// R4.2: report dialog (D4: reason + optional free text only, no
+// message content — see the module header).
+import { openReportUserDialog } from '../chat/report-user.js';
 import { isUserOnline, setUserOnline, setLastSeenAt, onPresenceChange, getPresenceStatusText } from '../chat/presence.js';
 import { getCurrentUser } from '../core/auth.js';
 import { navigate } from '../core/router.js';
@@ -125,6 +128,12 @@ function renderProfileCard(profile) {
         data-username="${escapeHtml(profile.username)}">
         ${isBlocked(profile.id) ? 'Unblock' : 'Block'}
       </button>
+      <button class="btn btn-ghost btn-sm profile-card-report-btn"
+        data-action="profile-card-report"
+        data-user-id="${profile.id}"
+        data-username="${escapeHtml(profile.username)}">
+        Report
+      </button>
     ` : ''}
   `;
 }
@@ -179,6 +188,21 @@ window.profileCardToggleBlock = async function (btnEl) {
   }
 };
 
+// R4.2: Report from the card. Same shape as the DM header's report
+// button. The card closes first (its dialog and the report dialog
+// share the same scrim/z-index band), and the report dialog is the
+// confirmation step itself (D4) — nothing is sent until its form is
+// explicitly submitted.
+window.profileCardReport = function(btnEl) {
+  const userId = Number(btnEl.dataset.userId);
+  const username = btnEl.dataset.username;
+
+  if (!Number.isInteger(userId) || userId <= 0) return;
+
+  window.closeProfileCard();
+  openReportUserDialog(userId, username);
+};
+
 window.messageFromProfileCard = function(btnEl) {
   const userId = Number(btnEl.dataset.userId);
   const username = btnEl.dataset.username;
@@ -213,6 +237,7 @@ registerActions({
   },
   'profile-card-message': (el) => window.messageFromProfileCard(el),
   'profile-card-block': (el) => window.profileCardToggleBlock(el),
+  'profile-card-report': (el) => window.profileCardReport(el),
 });
 
 // Escape-to-close. Registered once (not per-open) and simply checks

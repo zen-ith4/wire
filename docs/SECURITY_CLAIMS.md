@@ -247,6 +247,36 @@ indexed by search. The UI says this wherever a block is made.
 - `tests/groups/group-block.test.mjs` — test `the directory/picker hides both directions of a block — and unblocking brings the pair back`
 - `tests/groups/group-block.test.mjs` — test `a block made on this device hides the other’s group messages here — the server still delivers them, and unblocking restores them`
 
+## Reports to the admin (R4.2)
+
+A report is the reporter's reason plus the reporter's OWN optional
+text and nothing else (decision D4): the `reports` table carries no
+message content, attachment reference or message metadata column, so
+there is nothing for an endpoint to leak. The admin view is gated
+behind the same `authenticate, adminOnly` wall as the rest of the
+admin surface, and the user-facing surface is one endpoint —
+`POST /api/reports`, rate-limited per user — which never lists,
+acknowledges or echoes anything back about existing reports. The
+reported user is never told a report exists: no socket event and no
+endpoint answers "have I been reported".
+
+Dismissing a report deletes it and records the dismissal in the admin
+audit log without copying any of the reporter's text, and an
+age-based sweep (REPORT_RETENTION_DAYS — 30 days — after filing, run
+at boot and repeated daily) removes the report itself, so the data
+has a known expiry instead of accumulating.
+
+- `database/tables/reports.tabels.js` — symbol `reports`
+- `services/report.service.js` — symbols `createReport`, `listReports`, `dismissReport`, `sweepExpiredReports`
+- `controllers/reports.controller.js` — symbol `reportHandler`
+- `routes/admin.routes.js` — symbols `listAdminReportsHandler`, `dismissAdminReportHandler`
+- `public/js/chat/report-user.js` — symbol `openReportUserDialog`
+- `tests/reports.test.mjs` — test `a report is stored with the reason and the reporter’s own text — nothing else`
+- `tests/reports.test.mjs` — test `dismissal deletes the report and records it in the audit log in one transaction`
+- `tests/client-report-dialog.test.mjs` — test `submitting posts the reason and the reporter’s trimmed text — nothing else`
+- `tests/groups/group-report.test.mjs` — test `a report is stored as reason + reporter text only — and only admins can read the list`
+- `tests/groups/group-report.test.mjs` — test `the server refuses self-reports, unknown reasons, missing targets and oversized text`
+
 ## Group KDM key continuity (TOFU)
 
 A group member's identity key substituted after first contact is detected: the

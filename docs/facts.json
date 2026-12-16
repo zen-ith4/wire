@@ -345,6 +345,14 @@
       "docs": [
         ".claude/skills/group-e2ee-sender-keys/references/implementation-map.md"
       ]
+    },
+    {
+      "fact": "REPORT_RETENTION_DAYS",
+      "code": "services/report.service.js",
+      "regex": "REPORT_RETENTION_DAYS = (\\d+);",
+      "docs": [
+        "docs/SECURITY_CLAIMS.md"
+      ]
     }
   ]
 }

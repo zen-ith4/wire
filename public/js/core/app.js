@@ -143,6 +143,13 @@ const ADMIN_NAV_ITEMS = [
   },
 
   {
+    view: 'admin-reports',
+    label: 'Reports',
+    icon: ICONS.alert,
+    group: 'People & access'
+  },
+
+  {
     view: 'admin-audit',
     label: 'Audit log',
     icon: ICONS.key,

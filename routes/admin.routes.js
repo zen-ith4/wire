@@ -11,6 +11,13 @@ const {
   asyncHandler,
 } = require('../middleware/asyncHandler');
 
+// R4.2 report handlers live with the report surface, not in the
+// (already large) admin controller.
+const {
+  listAdminReportsHandler,
+  dismissAdminReportHandler,
+} = require('../controllers/reports.controller');
+
 const {
   listUsers,
   usernameAudit,
@@ -70,6 +77,19 @@ router.post(
 router.get(
   '/audit',
   auditLog
+);
+
+// Roadmap R4.2: user reports. Filing happens on POST /api/reports
+// (any signed-in user); listing and resolving are admin-only like
+// everything on this router. See controllers/reports.controller.js.
+router.get(
+  '/reports',
+  listAdminReportsHandler
+);
+
+router.delete(
+  '/reports/:id',
+  dismissAdminReportHandler
 );
 
 // F12 migration tools

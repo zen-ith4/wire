@@ -445,6 +445,26 @@ const chatWriteLimiter =
   });
 
 
+// Roadmap R4.2: report submissions. Tighter than chat sends — a report
+// is a rare, deliberate action, and the limit exists so a broken or
+// hostile client cannot flood the reports table (which the admin list
+// reads on every visit).
+const reportLimiter =
+  createRateLimiter({
+    windowMs:
+      60 * 1000,
+
+    max:
+      10,
+
+    keyFn:
+      userOrIpKey,
+
+    message:
+      'Too many reports, please slow down'
+  });
+
+
 // File uploads.
 const uploadLimiter =
   createRateLimiter({
@@ -690,6 +710,7 @@ module.exports = {
   clearRegisterAttempts,
   apiLimiter,
   chatWriteLimiter,
+  reportLimiter,
   uploadLimiter,
   shareLinkLimiter,
   pushTokenLimiter

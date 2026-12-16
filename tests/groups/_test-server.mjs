@@ -47,6 +47,11 @@ export async function startTestServer() {
     // list through it (the picker hides blocked users, the settings
     // list renders, unblocking resumes DMs).
     app.use('/api/blocks', require('../../routes/blocks.routes'));
+    // R4.2: report filing (POST /api/reports) and the admin-only
+    // list/resolve surface behind admin.routes.js's authenticate +
+    // adminOnly gate — group-report tests drive both through here.
+    app.use('/api/reports', require('../../routes/reports.routes'));
+    app.use('/api/admin', require('../../routes/admin.routes'));
 
     app.use((req, res) => res.status(404).json({ error: 'Not found' }));
     app.use(errorHandler);

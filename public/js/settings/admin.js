@@ -8,6 +8,14 @@ import { claimRender } from '../core/view-session.js';
 import { deriveCredentials, generateKdfSalt, KDF_ITERATIONS } from '../crypto/credentials.js';
 import { registerActions } from '../ui/actions.js';
 import { MIN_PASSWORD_LENGTH, deriveOwnAuthKey } from '../crypto/account-kdf.js';
+// R4.2: the report reason labels live with the report dialog; the
+// admin list renders the same labels for the same reason values.
+import { REPORT_REASONS } from '../chat/report-user.js';
+
+// Wording mirror of REPORT_RETENTION_DAYS in
+// services/report.service.js — the server enforces the actual sweep,
+// this only tells the admin what to expect on screen.
+const REPORT_RETENTION_DAYS_TEXT = '30 days';
 
 /* ==================== USERS ==================== */
 export async function renderAdminUsers() {
@@ -860,6 +868,7 @@ const AUDIT_ACTION_LABELS = {
   delete_folder: 'Removed folder',
   grant_permission: 'Granted permission',
   revoke_permission: 'Revoked permission',
+  report_dismissed: 'Dismissed report',
 };
 
 function auditDetailsText(details) {
@@ -1097,6 +1106,118 @@ function renderConnectCard(info) {
   source.id = 'connect-source-note';
   source.textContent = info.source_of_truth;
   body.appendChild(source);
+}
+
+/* ==================== REPORTS (R4.2) ==================== */
+
+// Decision D4, restated on the screen the admin actually reads: a
+// report carries the reporter's chosen reason and optional text only
+// — never message content — and is swept away REPORT_RETENTION_DAYS
+// after filing (services/report.service.js).
+export async function renderAdminReports() {
+  const isCurrent = claimRender('admin-reports');
+  if (!isCurrent()) return;
+
+  const main = document.getElementById('content-area');
+  main.innerHTML = `<div class="card">${loadingState()}</div>`;
+
+  try {
+    const reports = await api('/api/admin/reports?limit=100');
+    if (!isCurrent()) return;
+
+    const rows = reports.map((r) => {
+      // Usernames stay out of HTML attributes (same rule as
+      // renderAdminUsers): they are escaped into text nodes here.
+      const reporter = r.reporter_username
+        ? escapeHtml(r.reporter_username)
+        : '<span class="text-muted">deleted user</span>';
+      const reported = r.reported_username
+        ? escapeHtml(r.reported_username)
+        : '<span class="text-muted">deleted user</span>';
+      const reason =
+        REPORT_REASONS.find((x) => x.value === r.reason)?.label ??
+        escapeHtml(String(r.reason ?? ''));
+      const details = r.details
+        ? escapeHtml(r.details)
+        : '<span class="text-muted">—</span>';
+
+      return `
+        <tr class="file-row">
+          <td class="text-muted">${escapeHtml(r.created_at)}</td>
+          <td>${reporter}</td>
+          <td>${reported}</td>
+          <td>${reason}</td>
+          <td class="text-muted">${details}</td>
+          <td class="col-right">
+            <button class="btn btn-danger btn-sm" data-dismiss-report="${Number(r.id)}">Dismiss</button>
+          </td>
+        </tr>`;
+    }).join('');
+
+    main.innerHTML = `<div class="card">
+      <div class="card-head"><div class="card-title">${ICONS.alert} Reports</div></div>
+      <p class="text-muted">User reports, newest first. A report carries the reporter's chosen reason and optional text only — never message content — and is removed ${REPORT_RETENTION_DAYS_TEXT} after filing.</p>
+      <div class="table-scroll">
+        <table class="file-table">
+          <thead>
+            <tr>
+              <th>When</th>
+              <th>Reporter</th>
+              <th>Reported</th>
+              <th>Reason</th>
+              <th>Details</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rows || `<tr><td colspan="6">${emptyState(ICONS.empty, 'No reports')}</td></tr>`}
+          </tbody>
+        </table>
+      </div>
+    </div>`;
+
+    // Same per-render binding pattern as renderAdminUsers: the row
+    // buttons carry their id in the attribute, the listener reads it.
+    main.querySelectorAll('[data-dismiss-report]').forEach((btn) =>
+      btn.addEventListener('click', () => dismissReport(Number(btn.dataset.dismissReport)))
+    );
+  } catch (e) {
+    if (!isCurrent()) return;
+
+    main.innerHTML = `<div class="card">
+      ${emptyState(ICONS.empty, 'Failed to load', e.message)}
+    </div>`;
+  }
+}
+
+async function dismissReport(id) {
+  if (!Number.isInteger(id) || id <= 0) return;
+
+  const confirmed = await showConfirm(
+    'Dismiss this report? It is removed for good and cannot be recovered.',
+    {
+      title: 'Dismiss report',
+      confirmText: 'Dismiss',
+      cancelText: 'Keep',
+      danger: true,
+    }
+  );
+
+  if (!confirmed) return;
+
+  try {
+    await api(`/api/admin/reports/${id}`, {
+      method: 'DELETE',
+    });
+
+    showToast('Report dismissed', 'success');
+
+    // Refresh in place — a full navigation re-render would bounce the
+    // admin out of the list they are working through.
+    await renderAdminReports();
+  } catch (e) {
+    showToast(e.message || 'Dismiss failed', 'error');
+  }
 }
 
 export async function renderAdminRegistration() {

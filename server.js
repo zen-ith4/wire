@@ -62,6 +62,10 @@ async function startServer() {
     initDatabase();
     require('./services/usernameAudit.service').logUsernameAuditWarning(require('./config/database').getDb());
     require('./services/groupKdm.service').startDevicePruner();
+    // R4.2 / decision D4: the age-based retention sweep — a report
+    // disappears REPORT_RETENTION_DAYS after filing (boot sweep +
+    // daily repeat, unref'd; see services/report.service.js).
+    require('./services/report.service').startReportSweeper();
 
     // 2. Run setup wizard (only if SETUP_COMPLETED is not 'true')
     await runSetupWizard();
@@ -131,6 +135,9 @@ async function startServer() {
     // lives in the DM send paths, the socket guard and the directory;
     // see controllers/blocks.controller.js).
     app.use('/api/blocks', require('./routes/blocks.routes'));
+    // R4.2: report filing (POST /api/reports — any signed-in user);
+    // listing/resolving are admin-only inside routes/admin.routes.js.
+    app.use('/api/reports', require('./routes/reports.routes'));
     app.use('/api/groups', require('./routes/groups.routes'));
     app.use('/api/share', require('./routes/share.routes'));
     app.use('/api/admin', require('./routes/admin.routes'));

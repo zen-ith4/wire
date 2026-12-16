@@ -17,13 +17,10 @@ import { getCurrentUser } from '../../core/auth.js';
 import { getCurrentIdentity } from '../identity-service.js';
 import { bytesToBase64, base64ToBytes } from '../keys/peer-trust.js';
 import {
-    DM_V2_VERSION,
     DM_V3_VERSION,
     DM_V2_IV_LENGTH,
     deriveDmV2Key,
     senderKeyFingerprint,
-    encryptDmV2,
-    encryptDmAttachmentV2,
     encryptDmV3,
     encryptDmAttachmentV3,
     decryptDmV3,
@@ -465,82 +462,6 @@ async function selectSenderKey(payload, peerId, ownUserId) {
  * ========================================================= */
 
 /**
- * Encrypt one DM text message as a v2 envelope, ready for `content`.
- *
- * @param {object} o
- * @param {string} o.plaintext
- * @param {number} o.senderId
- * @param {number} o.recipientId
- * @param {number} [o.replyToId] 0 when absent; MUST be the value the server will keep
- * @returns {Promise<{envelope: object, msgId: string, contentChars: number}>}
- */
-export async function buildDmV2Content({ plaintext, senderId, recipientId, replyToId = 0 } = {}) {
-    const identity = getCurrentIdentity();
-    if (!identity || !identity.privateKey) {
-        throw new Error('Identity is not unlocked');
-    }
-
-    const senderFp = await senderKeyFingerprint(base64ToBytes(identity.publicKey));
-    const peerPublicKey = await peerKeyToEncryptTo(recipientId);
-    const key = await deriveDmV2Key(senderId, recipientId, identity.privateKey, peerPublicKey);
-
-    const { envelope, msgId } = await encryptDmV2({
-        plaintext,
-        fromUserId: senderId,
-        toUserId: recipientId,
-        senderKeyFp: senderFp,
-        key,
-        replyToId
-    });
-
-    const content = JSON.stringify(envelope);
-    // Refuse rather than send something the server will truncate: a truncated
-    // envelope is undecryptable by anyone, forever.
-    assertDmV2ContentFits(content.length);
-
-    return { envelope, msgId, content, contentChars: content.length };
-}
-
-/**
- * Encrypt one attachment-meta JSON string as a v2 envelope, ready for
- * `attachment_meta`.
- *
- * Same directional key and same envelope shape as buildDmV2Content; the AAD is
- * built under the attachment label ('dm-att-v2'). No size guard here: the meta
- * cap (8 KB) is a REJECTION server-side, not a silent truncation, so unlike
- * `content` there is no undecryptable-by-anyone row to prevent.
- *
- * @param {object} o
- * @param {string} o.plaintext the meta JSON
- * @param {number} o.senderId
- * @param {number} o.recipientId
- * @param {number} [o.replyToId] 0 when absent; MUST be the value the server keeps
- * @returns {Promise<{envelope: object, msgId: string, content: string, contentChars: number}>}
- */
-export async function buildDmV2AttachmentMetaContent({ plaintext, senderId, recipientId, replyToId = 0 } = {}) {
-    const identity = getCurrentIdentity();
-    if (!identity || !identity.privateKey) {
-        throw new Error('Identity is not unlocked');
-    }
-
-    const senderFp = await senderKeyFingerprint(base64ToBytes(identity.publicKey));
-    const peerPublicKey = await peerKeyToEncryptTo(recipientId);
-    const key = await deriveDmV2Key(senderId, recipientId, identity.privateKey, peerPublicKey);
-
-    const { envelope, msgId } = await encryptDmAttachmentV2({
-        plaintext,
-        fromUserId: senderId,
-        toUserId: recipientId,
-        senderKeyFp: senderFp,
-        key,
-        replyToId
-    });
-
-    const content = JSON.stringify(envelope);
-    return { envelope, msgId, content, contentChars: content.length };
-}
-
-/**
  * Encrypt one DM text message as a v3 envelope (roadmap 12.2 sender).
  * Mirrors buildDmV2Content through the peer gate. `allowEmpty` exists only
  * for the mandatory v3 attachment caption envelope, whose body may be empty.
@@ -744,10 +665,6 @@ export async function openDmV2AttachmentEnvelope(options = {}) {
 export function envelopeVersion(payload) {
     const v = Number(payload?.encryption?.version);
     return Number.isInteger(v) ? v : null;
-}
-
-export function isDmV2Envelope(payload) {
-    return envelopeVersion(payload) === DM_V2_VERSION;
 }
 
 export function isDmV3Envelope(payload) {

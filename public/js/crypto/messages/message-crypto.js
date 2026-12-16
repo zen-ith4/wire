@@ -12,8 +12,6 @@
 // `Wire-E2EE-DM-v2-a2b`/`-b2a`) exactly as-is.
 
 import {
-    buildDmV2Content,
-    buildDmV2AttachmentMetaContent,
     buildDmV3Content,
     buildDmV3AttachmentMetaContent,
     openDmV2Envelope,
@@ -42,62 +40,6 @@ export class UnsupportedDmEnvelopeError extends Error {
         this.code = 'DM_ENVELOPE_UNSUPPORTED';
         this.version = version;
     }
-}
-
-
-/* =========================================================
- * Send
- * ========================================================= */
-
-/**
- * Encrypt one DM text message as a v2 envelope.
- *
- * @param {string} plaintext
- * @param {number} senderId
- * @param {number} recipientId
- * @param {number} [replyToId] 0 when absent - MUST be the value the server keeps
- * @returns {Promise<{version: number, content: string, msgId: string}>}
- */
-export async function encryptDmTextV2(plaintext, senderId, recipientId, replyToId = 0) {
-    if (
-        typeof plaintext !== 'string' ||
-        !plaintext.length
-    ) {
-        throw new Error(
-            'Message cannot be empty'
-        );
-    }
-
-    if (
-        !Number.isInteger(Number(senderId)) ||
-        Number(senderId) <= 0
-    ) {
-        throw new Error(
-            'Invalid sender ID'
-        );
-    }
-
-    if (
-        !Number.isInteger(Number(recipientId)) ||
-        Number(recipientId) <= 0
-    ) {
-        throw new Error(
-            'Invalid recipient ID'
-        );
-    }
-
-    const { content, msgId } = await buildDmV2Content({
-        plaintext,
-        senderId: Number(senderId),
-        recipientId: Number(recipientId),
-        replyToId: Number(replyToId) || 0
-    });
-
-    return {
-        version: 2,
-        content,
-        msgId
-    };
 }
 
 
@@ -328,7 +270,7 @@ export async function decryptDmTextV2(payload, peerId, ctx = {}) {
  *
  * The attachment meta gets the v3 envelope under its own AAD label
  * ('dm-att-v3'); the caption is TEXT and uses the v3 text path, with the
- * same msgId/revision (0) as the meta. Legacy v2 receive stays unchanged.
+ * same msgId/revision (0) as the meta.
  * ========================================================= */
 
 /**
@@ -343,21 +285,6 @@ export async function decryptDmTextV2(payload, peerId, ctx = {}) {
 export async function resolveDmAttachmentVersion(recipientId) {
     await assertDmPeerKeyUsable(recipientId);
     return { version: 3 };
-}
-
-/**
- * Encrypt one attachment-meta JSON string as a v2 envelope (label 'dm-att-v2').
- *
- * @returns {Promise<{version: number, content: string, msgId: string}>}
- */
-export async function encryptDmAttachmentMetaV2(metaPlain, senderId, recipientId, replyToId = 0) {
-    const { content, msgId } = await buildDmV2AttachmentMetaContent({
-        plaintext: metaPlain,
-        senderId: Number(senderId),
-        recipientId: Number(recipientId),
-        replyToId: Number(replyToId) || 0
-    });
-    return { version: 2, content, msgId };
 }
 
 function dmV3BindingMismatch(message) {

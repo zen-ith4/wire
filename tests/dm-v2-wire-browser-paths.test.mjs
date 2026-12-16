@@ -216,20 +216,6 @@ const rowEnvelopeInfo = (page, peerId, row) => page.evaluate(async ({ peerId, ro
     return { plaintext, info };
 }, { peerId, row });
 
-/** Post a REAL v2 envelope for a legacy row (the v2 sender still exists until 12.3). */
-const sendV2Once = (page, peerId, text) => page.evaluate(async ({ peerId, text }) => {
-    const mc = await import('/js/crypto/messages/message-crypto.js');
-    const { getCurrentUser } = await import('/js/core/auth.js');
-    const { api } = await import('/js/core/api.js');
-    const me = getCurrentUser();
-    const sent = await mc.encryptDmTextV2(text, me.id, peerId, 0);
-    return api('/api/dm/messages', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ recipient_id: peerId, content: sent.content }),
-    });
-}, { peerId, text });
-
 /**
  * Send ONE message through the real composer, and never send twice.
  *
@@ -598,77 +584,40 @@ test('d. editing a v3 REPLY through the real UI keeps the SAME msgId at revision
     }
 });
 
-// ================================================= (d2) v2 row edited after switch
+// ================================================= (d2) legacy v2 row after 12.3
 
-test('d2. editing a LEGACY v2 row after the sender switch becomes a NEW v3 message at revision 0, and drops the unauthenticated v2 Edited marker', { timeout: 240000 }, async () => {
-    const { a, b, aid, bid, an } = await freshPair();
+test('d2. a legacy v2 row renders the fixed placeholder and no Edited marker (12.3 refusal)', { timeout: 240000 }, async () => {
+    const { a, b, aid, bid } = await freshPair();
 
-    // A genuine legacy v2 row, posted with the still-exported v2 sender.
-    await sendV2Once(a.page, bid, 'legacy-pre-edit');
-    await waitDecrypted(b.page, 1, 'bob to render the legacy v2 row');
-    const [legacy] = await recentRows(a.page, bid);
-    assert.equal(envelopeOf(legacy).encryption.version, 2, 'the fixture row must really be v2');
-    assert.match(envelopeOf(legacy).encryption.msgId, /^[0-9a-f]{16}$/);
-
-    // Wait for the v2 marker to be eligible, then mark the row edited_at in the
-    // DB the way the server would for a v2 edit; the client must show it while
-    // the row is still v2 (fallback path).
-    await openDmUi(a.page, bid, PAIR.bn);
-    await waitDecrypted(a.page, 1, 'alice to render her legacy v2 row');
-    await withDb((db) => db.prepare('UPDATE direct_messages SET edited_at = CURRENT_TIMESTAMP WHERE id = ?').run(legacy.id));
-    await reloadAndUnlock(a.page, PASSWORD);
-    await openDmUi(a.page, bid, PAIR.bn);
-    await waitDecrypted(a.page, 1, 'alice to re-render the v2 row with edited_at');
-    const v2flags = await a.page.evaluate(() => [...document.querySelectorAll('.chat-edited-flag')].map((e) => e.textContent.trim()).filter(Boolean));
-    assert.ok(v2flags.includes('Edited'), `a v2 row still uses the edited_at fallback, got ${JSON.stringify(v2flags)}`);
-
-    // Edit it through the real UI. The client has no v3 chain for a v2 row, so
-    // it must mint a FRESH v3 msgId at revision 0 (the spec's v2-row rule).
-    const entered = await a.page.evaluate((id) => {
-        window.editDmMessage(id);
-        return { isEditing: !!document.querySelector('.is-editing'), prefilled: document.getElementById('dm-input')?.value ?? null };
-    }, legacy.id);
-    assert.equal(entered.isEditing, true, 'editDmMessage() must engage for a legacy v2 row');
-    const rowCountBefore = (await recentRows(a.page, bid)).length;
-    await a.page.evaluate(() => {
-        const i = document.getElementById('dm-input');
-        i.value = 'legacy-POST-edit';
-        i.dispatchEvent(new Event('input', { bubbles: true }));
-        window.sendDm();
-    });
-
-    const edited = await apiPoll(async () => {
-        const rs = await recentRows(a.page, bid);
-        if (rs.length !== rowCountBefore) return null;
-        const row = rs.find((r) => r.id === legacy.id);
-        if (!row) return null;
-        const env = envelopeOf(row);
-        if (env.encryption.version !== 3) return null;
-        const opened = await rowEnvelopeInfo(a.page, bid, row);
-        if (opened.plaintext !== 'legacy-POST-edit') return null;
-        if (opened.info.revision !== 0) return null;
-        return { row, opened };
-    }, {
-        timeout: 30000,
-        what: 'the legacy row to be re-encrypted as a fresh v3 msgId at revision 0',
-        describe: async () => {
-            const rs = await recentRows(a.page, bid);
-            const row = rs.find((r) => r.id === legacy.id);
-            return `rows=${JSON.stringify(rs.map((r) => r.id))} contentVersion=${row ? envelopeOf(row).encryption.version : '-'}`;
+    // A hand-built legacy v2 row, placed directly in the DB as a hostile or
+    // leftover server row would be. edited_at is set too: the marker must
+    // NOT come from it.
+    const legacyEnv = JSON.stringify({
+        encryption: {
+            version: 2,
+            algorithm: 'AES-GCM',
+            iv: Buffer.alloc(12, 7).toString('base64'),
+            ciphertext: Buffer.from('legacy-secret-ciphertext', 'utf8').toString('base64'),
+            senderFp: Buffer.alloc(32, 8).toString('base64'),
+            msgId: '0123456789abcdef',
         },
+        senderId: aid,
+        recipientId: bid,
     });
-    assert.equal(edited.opened.info.version, 3);
-    assert.equal(edited.opened.info.revision, 0, 'a v2 row edited after the switch starts a new chain at revision 0');
-    assert.equal(edited.row.reply_to_id, legacy.reply_to_id, 'reply_to_id is preserved');
+    await withDb((db) => db.prepare(
+        'INSERT INTO direct_messages (sender_id, recipient_id, content, created_at, edited_at) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)'
+    ).run(aid, bid, legacyEnv, new Date().toISOString()));
 
-    // Revision 0 is NOT an authenticated edit, so no Edited marker may remain,
-    // even though the server still carries an edited_at for the row.
-    await openDmUi(a.page, bid, PAIR.bn);
-    await waitDecrypted(a.page, 1, 'alice to re-render the edited row');
-    const flags = await a.page.evaluate(() => [...document.querySelectorAll('.chat-edited-flag')].map((e) => e.textContent.trim()).filter(Boolean));
-    assert.deepEqual(flags, [], `a v3 revision-0 edit must not show Edited, got ${JSON.stringify(flags)}`);
-    const at = await threadText(a.page);
-    assert.ok(at.includes('legacy-POST-edit'), 'alice must see the edited text');
+    await reloadAndUnlock(b.page, PASSWORD);
+    await openDmUi(b.page, aid, PAIR.an);
+    await pollUntil(async () => ((await placeholderCount(b.page)) >= 1 ? true : null),
+        { timeout: 30000, what: 'bob to render the v2 row as the fixed placeholder' });
+    const bt = await threadText(b.page);
+    assert.ok(bt.includes('Unable to decrypt'), `bob must see the placeholder: ${bt.slice(0, 240)}`);
+    assert.ok(!bt.includes('legacy-secret'), 'no v2 plaintext may leak into the thread');
+
+    const flags = await b.page.evaluate(() => [...document.querySelectorAll('.chat-edited-flag')].map((e) => e.textContent.trim()).filter(Boolean));
+    assert.deepEqual(flags, [], `a refused v2 row must show no Edited marker (edited_at is not read), got ${JSON.stringify(flags)}`);
 });
 
 // ============================ (d3) another device edited the row first

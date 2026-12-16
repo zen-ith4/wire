@@ -335,3 +335,46 @@ test('static: no production send path calls a v2 DM encoder (12.2 sender switch)
     assert.match(att, /encryptDmCaptionV3\(/, 'attachment captions must use the v3 caption encoder');
     assert.doesNotMatch(att, /encryptDmTextV2|encryptDmAttachmentMetaV2/, 'attachment upload must not call v2 encoders');
 });
+
+/* ---------------------------------------------------------- 12.3: properties the deleted v2 suite pinned */
+
+test('normalised: v3 ciphertext is re-encoded to canonical base64', () => {
+    const fp = new Uint8Array(32).fill(7);
+    const ciphertext = Buffer.from('hello');
+    const canonical = ciphertext.toString('base64');
+    assert.match(canonical, /=$/);
+    const good = buildDmV3Envelope({
+        ciphertext: canonical, iv: IV, senderFp: fp, senderId: ALICE, recipientId: BOB
+    });
+    for (const spelling of [canonical.replace(/=+$/, ''), canonical.slice(0, 4) + '\n' + canonical.slice(4)]) {
+        const parsed = validateDmV3Envelope({
+            ...good, encryption: { ...good.encryption, ciphertext: spelling }
+        });
+        assert.equal(parsed.ciphertext, canonical,
+            `ciphertext spelling ${JSON.stringify(spelling)} must normalise to ${canonical}`);
+    }
+});
+
+test('the four HKDF infos are distinct and none is a prefix of another', async () => {
+    const { DM_V2_INFO_A2B, DM_V2_INFO_B2A } = await import('../public/js/crypto/messages/dm-v2.js');
+    const { GROUP_KDM_INFO } = await import('../public/js/crypto/keys/key-derivation.js');
+    const infos = {
+        'DM directional a2b': DM_V2_INFO_A2B,
+        'DM directional b2a': DM_V2_INFO_B2A,
+        // The v1 info string, retired with the v1 envelope; pinned as a literal.
+        'DM v1 (retired)': 'Wire-E2EE-v1',
+        'Group KDM': new TextDecoder().decode(GROUP_KDM_INFO),
+    };
+    assert.equal(DM_V2_INFO_A2B.length, 19);
+    assert.equal(DM_V2_INFO_B2A.length, 19);
+    assert.equal(infos['DM v1 (retired)'].length, 12);
+    assert.equal(infos['Group KDM'].length, 22);
+    assert.equal(new Set(Object.values(infos)).size, 4, 'all four must be distinct');
+    const entries = Object.entries(infos);
+    for (const [an, av] of entries) {
+        for (const [bn, bv] of entries) {
+            if (an === bn) continue;
+            assert.ok(!bv.startsWith(av), `${bn} ("${bv}") must not start with ${an} ("${av}")`);
+        }
+    }
+});

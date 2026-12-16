@@ -82,15 +82,14 @@ const {
     DM_V2_IV_SAME_ROW,
     DM_V2_IV_REPLAY,
     openDmV2Envelope,
-    envelopeVersion,
-    isDmV2Envelope
+    envelopeVersion
 } = await import('../public/js/crypto/messages/dm-v2-wire.js');
 
 const { setCurrentUser } = await import('../public/js/core/auth.js');
 const { api } = await import('../public/js/core/api.js');
 
 // dm-v2.js is pure WebCrypto; import for the envelope validation tests.
-const { encryptDmV2, decryptDmV2, validateDmV2Envelope } = await import('../public/js/crypto/messages/dm-v2.js');
+const { encryptDmV3, decryptDmV3, validateDmV3Envelope } = await import('../public/js/crypto/messages/dm-v2.js');
 const { decryptDmTextV2, UnsupportedDmEnvelopeError } = await import('../public/js/crypto/messages/message-crypto.js');
 
 // ---------------------------------------------------------------- dmScopeKey
@@ -131,20 +130,21 @@ test('storage unavailable: classifyDmV2Iv does not throw and cannot account a re
 });
 
 // ---------------------------------------------------------------- v2 envelope validation (no v1 payload switch any more)
-test('validateDmV2Envelope: a v2 envelope normalises', () => {
-    const env = { encryption: { version: 2, algorithm: 'AES-GCM', iv: Buffer.alloc(12).toString('base64'), ciphertext: Buffer.from('aa', 'hex').toString('base64'), senderFp: Buffer.alloc(32).toString('base64'), msgId: '0123456789abcdef' }, senderId: 12, recipientId: 34 };
-    const out = validateDmV2Envelope(env);
-    assert.equal(out.version, 2);
+test('validateDmV3Envelope: a v3 envelope normalises (12.3: the only accepted shape)', () => {
+    const env = { encryption: { version: 3, algorithm: 'AES-GCM', iv: Buffer.alloc(12).toString('base64'), ciphertext: Buffer.from('aa', 'hex').toString('base64'), senderFp: Buffer.alloc(32).toString('base64'), keyMaterial: { scheme: 'ecdh-v2' } }, senderId: 12, recipientId: 34 };
+    const out = validateDmV3Envelope(env);
+    assert.equal(out.version, 3);
     assert.equal(out.senderId, 12);
 });
 
-test('validateDmV2Envelope: v1, version 3 and missing encryption all throw "Unsupported encryption version" shapes', () => {
+test('validateDmV3Envelope: v1, v2, header-msgId v3 and missing encryption all throw', () => {
     const iv = Buffer.alloc(12).toString('base64');
     const ct = Buffer.from('aa', 'hex').toString('base64');
-    assert.throws(() => validateDmV2Envelope({ encryption: { version: 1, algorithm: 'AES-GCM', iv, ciphertext: ct }, senderId: 1, recipientId: 2 }), /Unsupported encryption version/);
-    assert.throws(() => validateDmV2Envelope({ encryption: { version: 3, algorithm: 'AES-GCM', iv, ciphertext: ct }, senderId: 1, recipientId: 2 }), /Unsupported encryption version/);
-    assert.throws(() => validateDmV2Envelope({ encryption: { algorithm: 'AES-GCM', iv, ciphertext: ct }, senderId: 1, recipientId: 2 }));
-    assert.throws(() => validateDmV2Envelope({ senderId: 1, recipientId: 2 }), /Missing encryption payload/);
+    assert.throws(() => validateDmV3Envelope({ encryption: { version: 1, algorithm: 'AES-GCM', iv, ciphertext: ct }, senderId: 1, recipientId: 2 }), /Unsupported encryption version/);
+    assert.throws(() => validateDmV3Envelope({ encryption: { version: 2, algorithm: 'AES-GCM', iv, ciphertext: ct, senderFp: Buffer.alloc(32).toString('base64'), msgId: '0123456789abcdef' }, senderId: 1, recipientId: 2 }), /Unsupported encryption version/);
+    assert.throws(() => validateDmV3Envelope({ encryption: { version: 3, algorithm: 'AES-GCM', iv, ciphertext: ct, msgId: '0123456789abcdef' }, senderId: 1, recipientId: 2 }), /no header msgId/);
+    assert.throws(() => validateDmV3Envelope({ encryption: { algorithm: 'AES-GCM', iv, ciphertext: ct }, senderId: 1, recipientId: 2 }));
+    assert.throws(() => validateDmV3Envelope({ senderId: 1, recipientId: 2 }), /Missing encryption payload/);
 });
 
 // ---------------------------------------------------------------- non-v2 text envelopes are refused before any key work
@@ -244,7 +244,7 @@ test('classifyDmV2Iv: cross-origin isolation', () => {
 });
 
 // ---------------------------------------------------------------- 2A.1 replay key fix
-test('2A.1 (was 2A.0, flipped): a row COPIED to a new id is dropped even when the server swaps the msgId', async () => {
+test('2A.1 (was 2A.0, flipped): a row COPIED to a new id is dropped (v3: msgId is inside the ciphertext, so there is nothing to swap)', async () => {
     ls.clear();
     setCurrentUser({ id: 9, groups_enabled: true });
     globalThis.window.location.origin = 'http://127.0.0.1:5000';
@@ -263,27 +263,29 @@ test('2A.1 (was 2A.0, flipped): a row COPIED to a new id is dropped even when th
         'the copied row must be dropped now that the replay key is the AAD-bound iv'
     );
 
-    // msgId is still NOT bound by the AAD (design 4.3), so the copy would
-    // decrypt if it ever reached the crypto layer. That is exactly why the
-    // store has to catch it, and why keying on the iv fixes the bypass.
+    // At the primitive layer the copy WOULD decrypt if it ever reached the
+    // crypto layer (same envelope, same key). That is exactly why the
+    // store has to catch the copy first, and why keying on the iv fixes
+    // the bypass. (In v3 the msgId is inside the ciphertext, so the old
+    // header-msgId swap cannot even be expressed.)
     const keyBytes = crypto.getRandomValues(new Uint8Array(32));
     const key = await crypto.subtle.importKey('raw', keyBytes, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
     const fp = crypto.getRandomValues(new Uint8Array(32));
-    const { envelope } = await encryptDmV2({
+    const { envelope } = await encryptDmV3({
         plaintext: 'hello',
         fromUserId: 12,
         toUserId: 34,
         senderKeyFp: fp,
         key,
         iv: Buffer.alloc(12, 6),
-        msgId: m1
+        msgIdBytes: Buffer.alloc(16, 9),
+        revision: 0
     });
     const copied = JSON.parse(JSON.stringify(envelope));
-    copied.encryption.msgId = m2;
     assert.equal(
-        await decryptDmV2({ envelope: copied, senderKeyFp: fp, key, replyToId: 0 }),
+        (await decryptDmV3({ envelope: copied, senderKeyFp: fp, key, replyToId: 0 })).plaintext,
         'hello',
-        'msgId is not an integrity claim: the AAD does not bind it'
+        'the copied envelope itself is perfectly valid - only the store drops it'
     );
 });
 
@@ -310,25 +312,26 @@ test('2A.1: the iv IS bound - a server that swaps it fails the AEAD, so it is th
     const keyBytes = crypto.getRandomValues(new Uint8Array(32));
     const key = await crypto.subtle.importKey('raw', keyBytes, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
     const fp = crypto.getRandomValues(new Uint8Array(32));
-    const { envelope } = await encryptDmV2({
+    const { envelope } = await encryptDmV3({
         plaintext: 'hello',
         fromUserId: 12,
         toUserId: 34,
         senderKeyFp: fp,
         key,
         iv: crypto.getRandomValues(new Uint8Array(12)),
-        msgId: '0123456789abcdef'
+        msgIdBytes: Buffer.alloc(16, 9),
+        revision: 0
     });
 
     // Positive control: the untouched envelope opens.
-    assert.equal(await decryptDmV2({ envelope, senderKeyFp: fp, key, replyToId: 0 }), 'hello');
+    assert.equal((await decryptDmV3({ envelope, senderKeyFp: fp, key, replyToId: 0 })).plaintext, 'hello');
 
     // Swap the iv for another 12-byte one: the AAD and the GCM nonce change,
     // so this is an authentication failure, not a replay verdict.
     const swapped = JSON.parse(JSON.stringify(envelope));
     swapped.encryption.iv = Buffer.from(crypto.getRandomValues(new Uint8Array(12))).toString('base64');
     await assert.rejects(
-        () => decryptDmV2({ envelope: swapped, senderKeyFp: fp, key, replyToId: 0 }),
+        () => decryptDmV3({ envelope: swapped, senderKeyFp: fp, key, replyToId: 0 }),
         (e) => !/replay/i.test(String(e && e.message)),
         'a swapped iv must fail as an AEAD error, not be excused as a replay'
     );
@@ -428,10 +431,9 @@ test('DM_V2_MAX_CONTENT_CHARS is 2000', () => {
 });
 
 // ---------------------------------------------------------------- misc
-test('envelopeVersion / isDmV2Envelope', () => {
+test('envelopeVersion', () => {
+    assert.equal(envelopeVersion({ encryption: { version: 3 } }), 3);
     assert.equal(envelopeVersion({ encryption: { version: 2 } }), 2);
     assert.equal(envelopeVersion({ encryption: { version: 1 } }), 1);
     assert.equal(envelopeVersion({}), null);
-    assert.equal(isDmV2Envelope({ encryption: { version: 2 } }), true);
-    assert.equal(isDmV2Envelope({ encryption: { version: 1 } }), false);
 });

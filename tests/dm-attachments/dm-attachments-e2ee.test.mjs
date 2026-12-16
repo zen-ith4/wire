@@ -452,7 +452,7 @@ test('regression: DM text, reply (incl. reply to an attachment), reactions, conv
   const enc = async (sender, peer, text, replyToId = 0) => {
     sender.actor.use();
     const mod = await sender.actor.importModule('crypto/messages/message-crypto.js');
-    return (await mod.encryptDmTextV2(text, sender.id, peer.id, replyToId)).content;
+    return (await mod.encryptDmTextV3(text, sender.id, peer.id, replyToId)).content;
   };
   const post = async (user, body) => {
     const res = await globalThis.__nodeFetch(`${server.origin}/api/dm/messages`, {
@@ -519,7 +519,7 @@ test('regression: DM text, reply (incl. reply to an attachment), reactions, conv
 test('regression: text-only DM edits and deletes still work', async () => {
   alice.actor.use();
   const mod = await alice.actor.importModule('crypto/messages/message-crypto.js');
-  const enc = async (text) => (await mod.encryptDmTextV2(text, alice.id, bob.id, 0)).content;
+  const enc = async (text) => (await mod.encryptDmTextV3(text, alice.id, bob.id, 0)).content;
   const sent = await globalThis.__nodeFetch(`${server.origin}/api/dm/messages`, {
     method: 'POST', headers: { Authorization: `Bearer ${alice.token}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ recipient_id: bob.id, content: await enc('first') }),

@@ -220,11 +220,8 @@ const open = (envelope, peerId, rowId = nextRowId++) => wire.openDmV2Envelope({
 /** Can `recipient` open a v3 envelope Alice sent to `recipientId`? */
 async function peerOpens(envelope, recipientId, recipient) {
     const key = await v2.deriveDmV2Key(ALICE, recipientId, recipient.priv, alice.pub);
-    if (Number(envelope?.encryption?.version) === 3) {
-        const opened = await v2.decryptDmV3({ envelope, senderKeyFp: await fp(alice), key });
-        return opened.plaintext;
-    }
-    return v2.decryptDmV2({ envelope, senderKeyFp: await fp(alice), key });
+    const opened = await v2.decryptDmV3({ envelope, senderKeyFp: await fp(alice), key });
+    return opened.plaintext;
 }
 
 beforeEach(() => {
@@ -487,8 +484,8 @@ test('v3: an old row still opens after a rotation is accepted, and later sends g
 
     // Reading it does not redirect later sends: a new send is sealed to the
     // accepted current key and to nobody else.
-    const sent = await messageCrypto.encryptDmTextV2('after reading history', ALICE, peer.id);
-    assert.equal(sent.version, 2);
+    const sent = await messageCrypto.encryptDmTextV3('after reading history', ALICE, peer.id);
+    assert.equal(sent.version, 3);
     const envelope = JSON.parse(sent.content);
     assert.equal(await peerOpens(envelope, peer.id, rotated), 'after reading history', 'sends must go to the current key');
     await assert.rejects(() => peerOpens(envelope, peer.id, peer.keys), 'sends must not go to the retired key');
@@ -608,7 +605,7 @@ test('accepting with nothing pending changes nothing', async () => {
 
 test('accepting a key moves later sends to the accepted key', async () => {
     const peer = await pinnedPeer();
-    const before = await messageCrypto.encryptDmTextV2('before the pin moved', ALICE, peer.id);
+    const before = await messageCrypto.encryptDmTextV3('before the pin moved', ALICE, peer.id);
     assert.equal(await peerOpens(JSON.parse(before.content), peer.id, peer.keys), 'before the pin moved');
 
     const rotated = await person();
@@ -616,8 +613,8 @@ test('accepting a key moves later sends to the accepted key', async () => {
     await keyTrust.resolveTrust(peer.id);
     await keyTrust.acceptNewKey(peer.id);
 
-    const sent = await messageCrypto.encryptDmTextV2('to the new key', ALICE, peer.id);
-    assert.equal(sent.version, 2);
+    const sent = await messageCrypto.encryptDmTextV3('to the new key', ALICE, peer.id);
+    assert.equal(sent.version, 3);
     const envelope = JSON.parse(sent.content);
     assert.equal(await peerOpens(envelope, peer.id, rotated), 'to the new key');
     await assert.rejects(() => peerOpens(envelope, peer.id, peer.keys), 'the previous key must not keep receiving sends after accept');

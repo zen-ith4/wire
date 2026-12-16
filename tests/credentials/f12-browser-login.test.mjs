@@ -39,17 +39,17 @@ before(async () => {
     const c = copyLegacyFixture();
     dbPath = c.dbPath;
     srv = await bootServer(dbPath, c.dir);
-    await seedV2DmRow('hello bob, this v2 DM is stored before the credential migration');
+    await seedDmRow('hello bob, this DM is stored before the credential migration');
 });
 
-const V2_DM_PLAINTEXT = 'hello bob, this v2 DM is stored before the credential migration';
+const DM_PLAINTEXT = 'hello bob, this DM is stored before the credential migration';
 
 // After the v1 envelope was deleted there is no client-side way to read the fixture's
 // legacy DM row (that row is refused with the fixed placeholder on purpose). The
-// identity-preservation proof is therefore kept on a REAL v2 envelope sealed to bob's
+// identity-preservation proof is therefore kept on a REAL v3 envelope sealed to bob's
 // fixture public key before login: if migration changed bob's private key, it cannot
 // be opened after login. The legacy v1 row is still fetched and must be refused.
-async function seedV2DmRow(plaintext) {
+async function seedDmRow(plaintext) {
     const dm = await import(pathToFileURL(path.join(ROOT, 'public/js/crypto/messages/dm-v2.js')).href);
     const ident = await import(pathToFileURL(path.join(ROOT, 'public/js/crypto/identity.js')).href);
     const bytesOf = (b64) => { const b = Buffer.from(b64, 'base64'); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); };
@@ -57,13 +57,15 @@ async function seedV2DmRow(plaintext) {
     const bobPub = await crypto.subtle.importKey('raw', Buffer.from(META.public_keys.bob, 'base64'), { name: 'X25519' }, false, []);
     const key = await dm.deriveDmV2Key(META.ids.alice, META.ids.bob, alicePriv, bobPub);
     const fp = await dm.senderKeyFingerprint(Buffer.from(META.public_keys.alice, 'base64'));
-    const { envelope } = await dm.encryptDmV2({
+    const { envelope } = await dm.encryptDmV3({
         plaintext,
         fromUserId: META.ids.alice,
         toUserId: META.ids.bob,
         senderKeyFp: fp,
         key,
         replyToId: 0,
+        msgIdBytes: crypto.getRandomValues(new Uint8Array(16)),
+        revision: 0,
     });
     const db = new Database(dbPath);
     try {
@@ -74,7 +76,7 @@ async function seedV2DmRow(plaintext) {
     }
 }
 
-// Fetch bob's DM history and decrypt it in the REAL browser: v2 rows must open,
+// Fetch bob's DM history and decrypt it in the REAL browser: the seeded v3 row must open,
 // a legacy v1 row must be refused with the fixed "unsupported" code.
 async function readDmHistory(page, aliceId) {
     return page.evaluate(async (peerId) => {
@@ -158,7 +160,7 @@ test('legacy account: real login form -> background migration, key pair and DM h
     // 3. a v2 DM sealed to the fixture's bob public key before the migration still decrypts,
     //    and the fixture's legacy v1 row is refused rather than rendered as a message
     const plain = await readDmHistory(page, META.ids.alice);
-    assert.ok(plain.includes(V2_DM_PLAINTEXT), `v2 DM history must still decrypt, got ${JSON.stringify(plain)}`);
+    assert.ok(plain.includes(DM_PLAINTEXT), `seeded DM history must still decrypt, got ${JSON.stringify(plain)}`);
     assert.ok(plain.includes('refused:DM_ENVELOPE_UNSUPPORTED'), `the v1 row must be refused, got ${JSON.stringify(plain)}`);
 
     // 4. no request after the login ever contained the raw password
@@ -296,7 +298,7 @@ test('change password in the browser: fresh salt, same identity, DM history stil
     const again = await newPage();
     await uiLogin(again.page, 'bob', newPw);
     const plain = await readDmHistory(again.page, META.ids.alice);
-    assert.ok(plain.includes(V2_DM_PLAINTEXT), `v2 DM history must still decrypt, got ${JSON.stringify(plain)}`);
+    assert.ok(plain.includes(DM_PLAINTEXT), `seeded DM history must still decrypt, got ${JSON.stringify(plain)}`);
     assert.ok(plain.includes('refused:DM_ENVELOPE_UNSUPPORTED'), `the v1 row must be refused, got ${JSON.stringify(plain)}`);
     await again.page.close();
 

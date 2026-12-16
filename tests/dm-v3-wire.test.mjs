@@ -646,14 +646,7 @@ test('message-crypto: decryptDmTextV2 opens v3 and reports {version:3, msgIdHex,
 
 test('message-crypto: decryptDmTextV2 refuses v2 before any key work (12.3)', async () => {
     const peer = await pinnedPeer();
-    const key = await v2.deriveDmV2Key(peer.id, ALICE, peer.keys.priv, alice.pub);
-    const { envelope } = await v2.encryptDmV2({
-        plaintext: 'plain v2',
-        fromUserId: peer.id,
-        toUserId: ALICE,
-        senderKeyFp: await fpBytes(peer.keys),
-        key,
-    });
+    const envelope = await v2TextEnvelope(peer.keys, peer.id, 'plain v2', {});
     const seen = [];
     await assert.rejects(
         () => messageCrypto.decryptDmTextV2(envelope, peer.id, {
@@ -820,31 +813,36 @@ function seqV2MsgId() {
 }
 
 async function v2AttachmentMetaEnvelope(sender, fromId, plaintext, opts = {}) {
-    const key = await v2.deriveDmV2Key(fromId, ALICE, sender.priv, alice.pub);
-    return (await v2.encryptDmAttachmentV2({
-        plaintext,
-        fromUserId: fromId,
-        toUserId: ALICE,
-        senderKeyFp: await fpBytes(sender),
-        key,
-        replyToId: opts.replyToId ?? 0,
-        iv: opts.iv ?? ivBytes(nextRowId),
-        msgId: opts.msgId ?? seqV2MsgId(),
-    })).envelope;
+    // 12.3: hand-built wire shape only — a v2 meta is refused by version
+    // before any decryption, so no real ciphertext is needed.
+    return {
+        encryption: {
+            version: 2,
+            algorithm: 'AES-GCM',
+            iv: b64(opts.iv ?? ivBytes(nextRowId)),
+            ciphertext: b64(Buffer.from(plaintext, 'utf8')),
+            senderFp: b64(await fpBytes(sender)),
+            msgId: opts.msgId ?? seqV2MsgId(),
+        },
+        senderId: fromId,
+        recipientId: ALICE,
+    };
 }
 
 async function v2TextEnvelope(sender, fromId, plaintext, opts = {}) {
-    const key = await v2.deriveDmV2Key(fromId, ALICE, sender.priv, alice.pub);
-    return (await v2.encryptDmV2({
-        plaintext,
-        fromUserId: fromId,
-        toUserId: ALICE,
-        senderKeyFp: await fpBytes(sender),
-        key,
-        replyToId: opts.replyToId ?? 0,
-        iv: opts.iv ?? ivBytes(nextRowId),
-        msgId: opts.msgId ?? seqV2MsgId(),
-    })).envelope;
+    // 12.3: hand-built wire shape only (see v2AttachmentMetaEnvelope).
+    return {
+        encryption: {
+            version: 2,
+            algorithm: 'AES-GCM',
+            iv: b64(opts.iv ?? ivBytes(nextRowId)),
+            ciphertext: b64(Buffer.from(plaintext, 'utf8')),
+            senderFp: b64(await fpBytes(sender)),
+            msgId: opts.msgId ?? seqV2MsgId(),
+        },
+        senderId: fromId,
+        recipientId: ALICE,
+    };
 }
 
 async function openAsSenderRecipient(envelope, peer, replyToId = 0) {

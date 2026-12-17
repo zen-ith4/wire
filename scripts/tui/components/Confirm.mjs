@@ -9,6 +9,10 @@ import { Box, Text } from 'ink';
 import { html, React } from '../lib/html.mjs';
 import { palette } from '../lib/theme.mjs';
 
+// Opacity behind this dialog is the App's <Backdrop> (palette overlayBg):
+// ink cannot fill a Box with a background, so the dialog itself only draws
+// its border and text.
+
 export default function Confirm({ title, body, onConfirm, onCancel }) {
   const p = palette();
   return html`<Box

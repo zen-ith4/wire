@@ -57,6 +57,11 @@ tabs`, test `the help overlay toggles with ?`, test `an eleventh tab renders
 without a digit prefix and is reachable by Tab`, test `the global help/quit
 hint sits in the header, above the tab bar`).
 
+Both overlays are drawn over an opaque full-screen backdrop, so the screen
+content beneath is fully masked and the panel stays readable
+(`tests/tui/shell-render.test.mjs` — test `the help overlay masks the screen
+behind it`).
+
 `q` asks for confirmation when the server child is running
 (`tests/tui/shell-render.test.mjs` — test `q with a running server asks for
 confirmation first`). Screens that own a text field temporarily take digits and
@@ -218,11 +223,21 @@ background colours or run `NO_COLOR` (`tests/tui/admin-screens.test.mjs` — tes
 `tests/tui/reports-screen.test.mjs` — test `j moves the cursor marker to the
 next report`).
 
+Global overlays (help, confirm) sit on an opaque screen-wide backdrop
+(`scripts/tui/components/Backdrop.mjs`): ink cannot fill a `<Box>` with a
+background — only `<Text>` glyphs can be coloured — so the backdrop paints
+the screen with background-coloured spaces before the panel is drawn on top
+(`tests/tui/shell-render.test.mjs` — test `the help overlay masks the screen
+behind it`, test `q with a running server asks for confirmation first`). It is
+built with `createElement` rather than the shared `html` binding, which drops
+whitespace-only strings and would strip the space fill away. Under `NO_COLOR`
+the colour is empty and the spaces still mask the content.
+
 ## Where the code lives
 
 - `scripts/tui/main.mjs` — bootstrap, screen registry and supervisor wiring
-- `scripts/tui/components/` — shell (`App`), status pill, confirm dialog, row
-  cursor marker
+- `scripts/tui/components/` — shell (`App`), status pill, confirm dialog,
+  overlay backdrop, row cursor marker
 - `scripts/tui/lib/` — supervisor, log capture/redaction/parsing, admin ops,
   overview, checks, test output, config comparison, theme and measurement
 - `scripts/tui/screens/` — one module per screen

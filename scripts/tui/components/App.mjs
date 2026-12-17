@@ -20,11 +20,13 @@ import { html } from '../lib/html.mjs';
 import { KeyCaptureContext } from '../lib/keyboard.mjs';
 import StatusPill from './StatusPill.mjs';
 import Confirm from './Confirm.mjs';
+import Backdrop from './Backdrop.mjs';
 import { palette } from '../lib/theme.mjs';
 import {
   effectiveSize,
   tooSmall,
   minSizeMessage,
+  width,
 } from '../lib/measure.mjs';
 
 export const TABS = [
@@ -157,6 +159,27 @@ export default function App({
   const hints = typeof active.hints === 'function' ? active.hints() : (active.hints ?? '');
   const captureValue = { capture, setCapture, captureTabs, setCaptureTabs };
 
+  // Tab bar sizing. Digits 1-9 label the first nine tabs and 0 the tenth;
+  // beyond ten tabs (Reports is eleventh) the prefix is dropped — those tabs
+  // are reached with Tab/arrows, never by a number key. A wrapped bar is
+  // unreadable (the labels stack into fragments), so when the full labels do
+  // not fit, every tab gets an equal share of the bar and its label is
+  // truncated with an ellipsis instead.
+  const tabPrefix = (index) => (index < 9 ? String(index + 1) : index === 9 ? '0' : '');
+  const barGap = Math.max(0, screens.length - 1);
+  const barInner = Math.max(0, size.columns - 2); // paddingX 1 per side
+  const fullBarWidth = screens.reduce(
+    (sum, screen, index) => sum + width(tabPrefix(index) + screen.label),
+    barGap
+  );
+  const truncateTabs = fullBarWidth > barInner;
+  const tabWidth = Math.max(5, Math.floor((barInner - barGap) / Math.max(1, screens.length)));
+
+  // The body Box carries flexShrink 0: the root column is a fixed height and
+  // ink's Box shrinks every child by default when the content exceeds it —
+  // which garbles the screen (rows overlap) instead of clipping. The body may
+  // grow, never shrink.
+
   return html`<${KeyCaptureContext.Provider} value=${captureValue}><Box flexDirection="column" height=${size.rows} width=${size.columns}>
     <Box justifyContent="space-between" paddingX=${1}>
       <Box gap=${1}>
@@ -176,14 +199,10 @@ export default function App({
 
     <Box borderStyle="single" borderBottom=${true} borderBottomColor=${p.border || undefined} paddingX=${1} gap=${1}>
       ${screens.map((screen, index) => {
-        // Digits 1-9 label the first nine tabs and 0 the tenth; beyond ten
-        // tabs (Reports is eleventh) the prefix is dropped — those tabs are
-        // reached with Tab/arrows, never by a number key. The prefix and the
-        // label stay adjacent interpolations so the rendered cell width is
-        // unchanged (the tab bar sits at the terminal's minimum width).
-        const prefix = index < 9 ? String(index + 1) : index === 9 ? '0' : '';
-        return html`<Box key=${screen.label}>
+        const prefix = tabPrefix(index);
+        return html`<Box key=${screen.label} width=${truncateTabs ? tabWidth : undefined}>
           <Text
+            wrap=${truncateTabs ? 'truncate' : undefined}
             bold=${index === tab}
             color=${index === tab ? (p.accent || undefined) : undefined}
             dimColor=${index !== tab && Boolean(p.dim)}
@@ -194,7 +213,7 @@ export default function App({
       })}
     </Box>
 
-    <Box flexGrow=${1} flexDirection="column" padding=${1}>
+    <Box flexGrow=${1} flexShrink=${0} flexDirection="column" padding=${1}>
       ${active.render?.() ?? html`<Text dimColor=${Boolean(p.dim)}>[${active.label}]</Text>`}
     </Box>
 
@@ -204,6 +223,7 @@ export default function App({
 
     ${help
       ? html`<Box position="absolute" width=${size.columns} height=${size.rows} justifyContent="center" alignItems="center">
+          <${Backdrop} columns=${size.columns} rows=${size.rows} color=${p.overlayBg} />
           <Box borderStyle="round" borderColor=${p.accent || undefined} flexDirection="column" paddingX=${2} paddingY=${1}>
             <Text bold=${true} color=${p.accent || undefined}>Help</Text>
             <Text dimColor=${Boolean(p.dim)}>1-9 + 0 tabs · Tab/arrows cycle · ? this panel · q quit</Text>
@@ -222,6 +242,7 @@ export default function App({
 
     ${confirm
       ? html`<Box position="absolute" width=${size.columns} height=${size.rows} justifyContent="center" alignItems="center">
+          <${Backdrop} columns=${size.columns} rows=${size.rows} color=${p.overlayBg} />
           <${Confirm}
             title=${confirm.title}
             body=${confirm.body}

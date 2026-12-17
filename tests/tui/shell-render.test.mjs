@@ -126,6 +126,8 @@ test('q with a running server asks for confirmation first', async () => {
   const frame = instance.lastFrame() ?? '';
   assert.ok(frame.includes('Stop server and quit?'), 'confirm dialog appears');
   assert.equal(quitCount, 0, 'quitting is not confirmed yet');
+  // The opaque backdrop masks the screen behind the dialog.
+  assert.ok(!frame.includes('Overview body'), 'body content is masked');
 
   instance.stdin.write('n');
   await flush();
@@ -168,6 +170,22 @@ test('the help overlay toggles with ?', async () => {
   instance.stdin.write('?');
   await flush();
   assert.ok(!(instance.lastFrame() ?? '').includes('Help'));
+  instance.unmount();
+});
+
+test('the help overlay masks the screen behind it', async () => {
+  const instance = render(
+    React.createElement(App, { supervisor: fakeSupervisor('running'), screens: stubScreens() })
+  );
+  await flush();
+  instance.stdin.write('?');
+  await flush();
+  const frame = instance.lastFrame() ?? '';
+  assert.ok(frame.includes('Help'), 'the overlay is open');
+  // The opaque backdrop must hide everything underneath the panel: no body
+  // or footer text may survive into the frame while help is open.
+  assert.ok(!frame.includes('Overview body'), 'body content is masked');
+  assert.ok(!frame.includes('Overview hints'), 'footer hints are masked');
   instance.unmount();
 });
 

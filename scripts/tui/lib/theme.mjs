@@ -25,6 +25,10 @@ const TRUECOLOR = {
   dim: '#6B6B75',
   border: '#3A3A46',
   highlightBg: '#2A2A36',
+  // Screen-wide backdrop drawn behind the overlays (help, confirm) by
+  // components/Backdrop.mjs — without it the screen content shows through
+  // the transparent overlay panels and both are unreadable.
+  overlayBg: '#12121A',
 };
 
 const FALLBACK = {
@@ -38,6 +42,7 @@ const FALLBACK = {
   dim: 'gray',
   border: 'white',
   highlightBg: 'bgBlue',
+  overlayBg: 'bgBlack',
 };
 
 export function palette() {
@@ -45,7 +50,7 @@ export function palette() {
     // Empty strings: ink treats them as "no colour" and renders plain text.
     return {
       accent: '', accentDim: '', ok: '', warn: '', error: '', info: '',
-      text: '', dim: '', border: '', highlightBg: '',
+      text: '', dim: '', border: '', highlightBg: '', overlayBg: '',
     };
   }
   return supportsTruecolor() ? { ...TRUECOLOR } : { ...FALLBACK };

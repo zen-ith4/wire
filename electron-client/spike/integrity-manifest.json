@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "generated": "2026-12-17T06:57:40.894Z",
+  "generated": "2026-12-17T07:24:02.169Z",
   "algorithm": "SHA-256",
   "files": {
     "audio/classic-received.wav": {
@@ -636,12 +636,12 @@
       "rawHash": "db563d35afe54613405a7626e67a221378b1ef216fe2d2614e9935857ab671e9"
     },
     "js/i18n/en.json": {
-      "hash": "sha256-db161689fd06e33ea192e685fc9af2343b93fabab4c6a0a75f952fbce4d812e3",
-      "rawHash": "db161689fd06e33ea192e685fc9af2343b93fabab4c6a0a75f952fbce4d812e3"
+      "hash": "sha256-6865f5ef28f495d6f30e705f89160a944d3ff6ee974da5744a2d48d63d343c92",
+      "rawHash": "6865f5ef28f495d6f30e705f89160a944d3ff6ee974da5744a2d48d63d343c92"
     },
     "js/i18n/fa.json": {
-      "hash": "sha256-f00515dc01dc1e9a3a9915b7a1c49086481e8d32dd2952f9f1b882b8d7997457",
-      "rawHash": "f00515dc01dc1e9a3a9915b7a1c49086481e8d32dd2952f9f1b882b8d7997457"
+      "hash": "sha256-5839fff8f0c2eee5b4888fd58c6ade80b88b9ad756880f8a65523656f26694a3",
+      "rawHash": "5839fff8f0c2eee5b4888fd58c6ade80b88b9ad756880f8a65523656f26694a3"
     },
     "js/icons.js": {
       "hash": "sha256-eead7330980a13f003415565a77ba611a97c00cdfaba7c32d5810952780437ad",
@@ -732,8 +732,8 @@
       "rawHash": "ae8e92cf4a690da3bf9ea403324f78edfa29de569b23a21d3e8a574778188836"
     },
     "js/settings/admin.js": {
-      "hash": "sha256-0544bd44860cf20e1407ded18e6c0015913ebc4cb9a0f2ffe0fb025646fba2c5",
-      "rawHash": "0544bd44860cf20e1407ded18e6c0015913ebc4cb9a0f2ffe0fb025646fba2c5"
+      "hash": "sha256-15c55b35a16451b6e62059b12c0b5654021e58ace9b238341e8cd6da1b3d3247",
+      "rawHash": "15c55b35a16451b6e62059b12c0b5654021e58ace9b238341e8cd6da1b3d3247"
     },
     "js/settings/appearance-surfaces.js": {
       "hash": "sha256-128f2ea9847a1050ec8aaa092df575e6414b34e00dbb0da69a932976365e9baa",
@@ -900,8 +900,8 @@
       "rawHash": "7998d7dd2b05cab31025fb81f92896decd0260b2dfe361a7bc33a7b04cd43494"
     },
     "sw-manifest.js": {
-      "hash": "sha256-15ff550c05d14397142f5c091ec5f67008b3dc253af0c3d9b015c336a38f1f30",
-      "rawHash": "15ff550c05d14397142f5c091ec5f67008b3dc253af0c3d9b015c336a38f1f30"
+      "hash": "sha256-21b30c4c2907675a2a71a0d8d7041e02a3ac633504ede24001c73ea05a4e967c",
+      "rawHash": "21b30c4c2907675a2a71a0d8d7041e02a3ac633504ede24001c73ea05a4e967c"
     },
     "sw-media-bundle.js": {
       "hash": "sha256-fd5099dca7a51f5c39f1ae9cc1eaa61dc541fd1927ad73f92a2e7457810aeeae",

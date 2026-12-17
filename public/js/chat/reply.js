@@ -9,6 +9,7 @@
 // instead of being duplicated in chat.js and dm.js.
 // ============================================================
 
+import { t } from '../core/i18n.js';
 import { escapeHtml, showToast } from '../core/utils.js';
 
 const MESSAGES_CONTAINER_ID = {
@@ -19,11 +20,11 @@ const MESSAGES_CONTAINER_ID = {
 
 function attachmentLabel(msg) {
   const mime = msg.attachment_mime || '';
-  if (msg.is_voice_message) return 'Voice message';
-  if (mime.startsWith('image/')) return 'Photo';
-  if (mime.startsWith('video/')) return 'Video';
-  if (mime.startsWith('audio/')) return 'Audio';
-  return msg.attachment_name || 'Attachment';
+  if (msg.is_voice_message) return t('chat.messages.kind_voice');
+  if (mime.startsWith('image/')) return t('chat.messages.kind_photo');
+  if (mime.startsWith('video/')) return t('chat.messages.kind_video');
+  if (mime.startsWith('audio/')) return t('chat.messages.kind_audio');
+  return msg.attachment_name || t('chat.messages.kind_attachment');
 }
 
 /**
@@ -118,7 +119,7 @@ window.scrollToRepliedMessage = function (scope, id) {
 
   const el = container.querySelector(`.chat-msg[data-msg-id="${Number(id)}"]`);
   if (!el) {
-    showToast("That message isn't loaded — try loading older messages.", 'info');
+    showToast(t('chat.reply.not_loaded'), 'info');
     return;
   }
 

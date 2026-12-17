@@ -26,6 +26,7 @@
 
 import { getServerEndpoint } from '../core/server.js';
 import { getCurrentUser } from '../core/auth.js';
+import { t } from '../core/i18n.js';
 import { api } from '../core/api.js';
 
 export const FOREVER = 'forever';
@@ -33,11 +34,17 @@ export const FOREVER = 'forever';
 // The roadmap's four durations, offered by the menu in
 // chat/mute-menu.js.
 export const MUTE_DURATIONS = [
-  { label: 'Mute for 1 hour', ms: 60 * 60 * 1000 },
-  { label: 'Mute for 8 hours', ms: 8 * 60 * 60 * 1000 },
-  { label: 'Mute for 1 week', ms: 7 * 24 * 60 * 60 * 1000 },
-  { label: 'Mute forever', ms: FOREVER },
+  { labelKey: 'chat.mute.for_1_hour', ms: 60 * 60 * 1000 },
+  { labelKey: 'chat.mute.for_8_hours', ms: 8 * 60 * 60 * 1000 },
+  { labelKey: 'chat.mute.for_1_week', ms: 7 * 24 * 60 * 60 * 1000 },
+  { labelKey: 'chat.mute.forever', ms: FOREVER },
 ];
+
+/** Localized label for a mute duration (catalogs load asynchronously,
+ *  so the label resolves at render time, not module load). */
+export function durationLabel(duration) {
+  return t(duration.labelKey);
+}
 
 // Kind ids: 'dm' keys on the peer's user id, 'group' on the group id.
 // The two id spaces are independent (like the notification dedupe

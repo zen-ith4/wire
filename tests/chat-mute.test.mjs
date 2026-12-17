@@ -10,6 +10,11 @@
 import { test, beforeEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 
+// R5.3 wave 4c: mute.js labels resolve through t(); seed the English
+// catalog so the label assertions see what a browser would render.
+import { seedEnglish } from './_i18n-seed.mjs';
+seedEnglish();
+
 const js = (rel) => new URL(`../public/js/${rel}`, import.meta.url).href;
 
 const store = new Map();
@@ -64,6 +69,7 @@ const {
     toggleMuteForever,
     MUTE_DURATIONS,
     FOREVER,
+    durationLabel,
     syncMutesFromServer,
 } = await import(js('chat/mute.js'));
 
@@ -208,7 +214,7 @@ test('every mutation dispatches wire:mute-changed', () => {
 test('the menu durations are the roadmap four, longest last', () => {
     assert.equal(MUTE_DURATIONS.length, 4);
     assert.deepEqual(
-        MUTE_DURATIONS.map((d) => d.label),
+        MUTE_DURATIONS.map(durationLabel),
         ['Mute for 1 hour', 'Mute for 8 hours', 'Mute for 1 week', 'Mute forever']
     );
     assert.equal(MUTE_DURATIONS[3].ms, FOREVER);

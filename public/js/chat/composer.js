@@ -20,6 +20,7 @@
 //     does not steal focus from the textarea and close the keyboard.
 // ============================================================
 
+import { t } from '../core/i18n.js';
 import { ICONS } from '../icons.js';
 
 import { escapeHtml, formatBytes, showToast } from '../core/utils.js';
@@ -1229,22 +1230,22 @@ export function createComposer(
 
       const kind =
         reply.isVoiceMessage
-          ? 'Voice message'
+          ? t('chat.messages.kind_voice')
           : mime.startsWith(
               'image/'
             )
-            ? 'Photo'
+            ? t('chat.messages.kind_photo')
             : mime.startsWith(
                 'video/'
               )
-              ? 'Video'
+              ? t('chat.messages.kind_video')
               : mime.startsWith(
                   'audio/'
                 )
-                ? 'Audio'
+                ? t('chat.messages.kind_audio')
                 : (
                     reply.attachmentName ||
-                    'Attachment'
+                    t('chat.messages.kind_attachment')
                   );
 
       return escapeHtml(
@@ -3080,7 +3081,7 @@ export function createComposer(
 
       item.error =
         e.message ||
-        'Upload failed';
+        t('chat.composer.upload_failed');
 
       // With optimistic sends wired up, the failed send has a visible
       // failed row with its own retry — the toast would be a second,
@@ -4257,7 +4258,7 @@ export function createComposer(
       !isVoiceRecordingSupported()
     ) {
       showToast(
-        'Voice recording is not supported in this browser',
+        t('chat.composer.voice_not_supported'),
         'error'
       );
 
@@ -4284,7 +4285,7 @@ export function createComposer(
         onMaxDuration:
           () => {
             showToast(
-              'Reached the maximum voice message length',
+              t('chat.composer.voice_max_length'),
               'info'
             );
 
@@ -4309,10 +4310,10 @@ export function createComposer(
         e &&
         e.name ===
           'NotAllowedError'
-          ? 'Microphone permission was denied'
+          ? t('chat.composer.voice_permission_denied')
           : (
               e?.message ||
-              'Could not start recording'
+              t('chat.composer.voice_start_failed')
             );
 
       showToast(
@@ -4373,7 +4374,7 @@ export function createComposer(
     } catch (e) {
       showToast(
         e?.message ||
-          'Recording failed',
+          t('chat.composer.voice_recording_failed'),
         'error'
       );
 
@@ -4509,7 +4510,7 @@ export function createComposer(
       } else {
         showToast(
           e?.message ||
-            'Failed to send voice message',
+            t('chat.composer.voice_send_failed'),
           'error'
         );
       }

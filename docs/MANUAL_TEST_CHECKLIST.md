@@ -509,11 +509,17 @@ the shared message actions (`chat/dm.js`, `chat/dm-key-trust.js`,
 **4b** group chrome (`chat/group.js`, `chat/group-settings.js`,
 `chat/group-key-trust.js`, `chat/group-attachments.js`; the
 unverified-message placeholder and the attachment-unavailable label
-are likewise resolved at render time).
+are likewise resolved at render time), **4c** composer and interactions
+(`chat/composer.js`, `chat/forward.js`, `chat/report-user.js`,
+`chat/mute-menu.js`, `chat/mute.js`, `chat/search.js`,
+`chat/message-body.js`, `chat/reply.js`; `MUTE_DURATIONS` and
+`REPORT_REASONS` carry `labelKey` with render-time resolvers
+`durationLabel()` / `reportReasonLabel()`, and the single-success
+forward toast "Forwarded." stays literal because the plural key's
+one-form wording differs).
 Theme/accent/background preset names and font stacks stay untranslated by
 design (product names; listed in the meter's `INTENTIONAL`). Later waves:
-composer and interactions, files, admin last
-(`settings/admin.js` is the only settings file left).
+files, admin last (`settings/admin.js` is the only settings file left).
 
 Test note: `node:test` has no server serving `/js/i18n/*.json`, so
 jsdom tests that assert on rendered wording seed the English catalog
@@ -537,6 +543,7 @@ need no seed.
 | Profile: change photo/banner, remove them, save bio; notifications blocked toast (Android) | Text follows the active catalog |
 | Run `node --test tests/i18n.test.mjs` | Passes: fallback chain, params, plurals, missing catalog, `seedCatalog` |
 | Open a group (desktop + phone): thread, member list, add-member picker, group settings (roles, photo, leave), key-trust banner and verify panel, attachment rows | All copy follows the active catalog; with `wire-lang=fa` the group chrome shows Persian; plurals ("Couldn't add N people") pick the right form |
+| Open the composer surface (desktop + phone): reply preview kinds, voice recording errors, upload failure, forward picker (button, toasts, per-target errors), report dialog (reason list, success/failure toasts), mute menu (DM + group; unmuted shows the four durations, muted adds Unmute), search bar scope label, text-card Show all/less, attachment-type labels, reply-to-unloaded toast | All copy follows the active catalog; with `wire-lang=fa` it shows Persian; the forward plural picks the right form; the mute menu still offers all four durations |
 | Run `node scripts/i18n-remaining.mjs public/js/settings/` | Only `settings/admin.js` remains (admin-last wave) |
 | Run `node scripts/i18n-remaining.mjs` | Prints the remaining per-file counts for later waves |
 | Run `tests/ui/layout-matrix.playwright.mjs` and `tests/ui/dm-list.playwright.mjs` | Pass including the CSP assertion — catalogs fetch under `connect-src 'self'`, nav and settings render through `t()` |

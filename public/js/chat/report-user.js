@@ -23,6 +23,7 @@
 // echoed back over the socket, and the server has no endpoint that
 // lists reports about a user.
 
+import { t } from '../core/i18n.js';
 import { api } from '../core/api.js';
 import { showToast, escapeHtml } from '../core/utils.js';
 import { pushOverlay, closeOverlay } from '../core/navigation.js';
@@ -32,12 +33,19 @@ import { ICONS } from '../icons.js';
 // server validates against that list and answers 400 on anything
 // else, so a value missing here can never be submitted.
 export const REPORT_REASONS = [
-    { value: 'spam', label: 'Spam or scam' },
-    { value: 'harassment', label: 'Harassment or hate' },
-    { value: 'impersonation', label: 'Impersonation' },
-    { value: 'illegal', label: 'Illegal content' },
-    { value: 'other', label: 'Something else' },
+    { value: 'spam', labelKey: 'chat.report.reason_spam' },
+    { value: 'harassment', labelKey: 'chat.report.reason_harassment' },
+    { value: 'impersonation', labelKey: 'chat.report.reason_impersonation' },
+    { value: 'illegal', labelKey: 'chat.report.reason_illegal' },
+    { value: 'other', labelKey: 'chat.report.reason_other' },
 ];
+
+/** The localized reason label for a value (falls back to the value
+ *  itself when it is not one of the known reasons). */
+export function reportReasonLabel(value) {
+    const reason = REPORT_REASONS.find((r) => r.value === value);
+    return reason ? t(reason.labelKey) : value;
+}
 
 // Mirror of REPORT_MAX_DETAILS in services/report.service.js; the
 // textarea's maxlength enforces it client-side and the server
@@ -54,7 +62,7 @@ function closeReportUserDialog() {
 }
 
 function reasonLabel(value) {
-    return REPORT_REASONS.find((r) => r.value === value)?.label ?? value;
+    return reportReasonLabel(value);
 }
 
 /**
@@ -70,7 +78,7 @@ export function openReportUserDialog(userId, username) {
 
     dialogOpen = true;
 
-    const name = username ? String(username) : `User ${id}`;
+    const name = username ? String(username) : t('chat.report.user_fallback', { id });
 
     const modal = document.createElement('div');
     modal.className = 'modal';
@@ -99,7 +107,7 @@ export function openReportUserDialog(userId, username) {
                         <label class="report-user-reason" for="report-reason-${i}">
                             <input type="radio" name="report-reason" id="report-reason-${i}"
                                    value="${r.value}">
-                            <span>${escapeHtml(r.label)}</span>
+                            <span>${escapeHtml(t(r.labelKey))}</span>
                         </label>
                     `
                     ).join('')}
@@ -156,7 +164,7 @@ export function openReportUserDialog(userId, username) {
             ?.value;
 
         if (!reason) {
-            showToast('Choose a reason first', 'error');
+            showToast(t('chat.report.choose_reason'), 'error');
             firstReason?.focus();
             return;
         }
@@ -180,11 +188,11 @@ export function openReportUserDialog(userId, username) {
 
             closeReportUserDialog();
             showToast(
-                `Report sent to the admin about ${name}`,
+                t('chat.report.sent', { name }),
                 'success'
             );
         } catch (err) {
-            showToast(err.message || 'Report failed', 'error');
+            showToast(err.message || t('chat.report.failed'), 'error');
             submit.disabled = false;
         }
     });

@@ -27,6 +27,7 @@
 // marker text themselves, and it asserts nothing about authenticity.
 // Do not upgrade it to a security claim.
 
+import { t } from '../core/i18n.js';
 import { api } from '../core/api.js';
 import { getCurrentUser } from '../core/auth.js';
 import { showToast, escapeHtml } from '../core/utils.js';
@@ -92,7 +93,7 @@ function updateForwardSendButton() {
 
     const n = pickerState.selected.size;
     btn.disabled = n === 0;
-    btn.textContent = pickerState.sending ? 'Forwarding\u2026' : (n > 1 ? `Forward to ${n}` : 'Forward');
+    btn.textContent = pickerState.sending ? t('chat.forward.forwarding') : (n > 1 ? t('chat.forward.button_count', { count: n }) : t('chat.forward.button'));
     if (count) {
         count.textContent = n > 0 ? `${n} selected` : '';
     }
@@ -160,7 +161,7 @@ async function sendForwards() {
         showToast(
             succeeded === 1
                 ? 'Forwarded.'
-                : `Forwarded to ${succeeded} ${succeeded === 1 ? 'conversation' : 'conversations'}.`,
+                : t('chat.forward.forwarded_many', { count: succeeded }),
             'success'
         );
     } else {
@@ -171,7 +172,7 @@ async function sendForwards() {
         const more = failures.length > 2 ? ` (+${failures.length - 2} more)` : '';
         const head =
             succeeded > 0
-                ? `Forwarded to ${succeeded}. `
+                ? t('chat.forward.forwarded_partial', { count: succeeded }) + ' '
                 : '';
         showToast(head + shown + more, 'error');
     }
@@ -195,7 +196,7 @@ async function forwardOne(target, plaintext) {
     const me = getCurrentUser();
     const senderId = Number(me?.id);
     if (!Number.isInteger(senderId) || senderId <= 0) {
-        throw Object.assign(new Error('Sign in again and try that.'), { priority: 3 });
+        throw Object.assign(new Error(t('chat.forward.sign_in_again')), { priority: 3 });
     }
 
     if (target.kind === 'dm') {
@@ -204,7 +205,7 @@ async function forwardOne(target, plaintext) {
         if (state.state === 'no-key') {
             // R0.2: explain instead of failing generic.
             throw Object.assign(
-                new Error(`${target.name} hasn't signed in on any device yet, so they can't receive it.`),
+                new Error(t('chat.forward.target_no_signin', { name: target.name })),
                 { priority: 0 }
             );
         }
@@ -226,7 +227,7 @@ async function forwardOne(target, plaintext) {
         : null;
     if (!mine) {
         throw Object.assign(
-            new Error(`You're not a member of ${target.name}.`),
+            new Error(t('chat.forward.not_a_member', { name: target.name })),
             { priority: 1 }
         );
     }
@@ -240,7 +241,7 @@ async function forwardOne(target, plaintext) {
         );
     } catch {
         throw Object.assign(
-            new Error(`Couldn't set up encryption for ${target.name}.`),
+            new Error(t('chat.forward.enc_setup_failed', { name: target.name })),
             { priority: 1 }
         );
     }
@@ -337,9 +338,9 @@ export async function openForwardPicker(msg, scope = 'dm') {
     const meId = Number(getCurrentUser()?.id);
     pickerState.users = (users.status === 'fulfilled' ? users.value : [])
         .filter((u) => Number(u.id) !== meId)
-        .map((u) => ({ kind: 'dm', id: Number(u.id), name: u.username || `User ${u.id}` }));
+        .map((u) => ({ kind: 'dm', id: Number(u.id), name: u.username || t('chat.forward.user_fallback', { id: u.id }) }));
     pickerState.groups = (groups.status === 'fulfilled' ? groups.value : [])
-        .map((g) => ({ kind: 'group', id: Number(g.id), name: g.name || `Group ${g.id}` }));
+        .map((g) => ({ kind: 'group', id: Number(g.id), name: g.name || t('chat.forward.group_fallback', { id: g.id }) }));
 
     renderForwardPickerList();
 }

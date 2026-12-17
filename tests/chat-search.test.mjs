@@ -12,6 +12,11 @@ import assert from 'node:assert/strict';
 import { mock } from 'node:test';
 import { JSDOM } from 'jsdom';
 
+// R5.3 wave 4c: search.js resolves its UI wording through t();
+// seed the English catalog so rendered-string assertions match.
+import { seedEnglish } from './_i18n-seed.mjs';
+seedEnglish();
+
 const js = (rel) => new URL(`../public/js/${rel}`, import.meta.url).href;
 
 const dom = new JSDOM('<!doctype html><html><body></body></html>');

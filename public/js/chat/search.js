@@ -25,6 +25,7 @@
 // - messages arriving while the bar is open are not highlighted until
 //   the next query change.
 
+import { t } from '../core/i18n.js';
 import { escapeHtml } from '../core/utils.js';
 import { ICONS } from '../icons.js';
 
@@ -121,7 +122,7 @@ function searchBarHtml(p) {
       <span class="thread-search-icon" aria-hidden="true">${ICONS.search}</span>
       <input type="search" id="thread-search-input" class="thread-search-input"
              placeholder="Search messages" autocomplete="off"
-             aria-label="Search messages in ${escapeHtml(p.title)}">
+             aria-label="${t('chat.search.scope', { where: escapeHtml(p.title) })}">
       <span class="thread-search-count" id="thread-search-count" aria-live="polite"></span>
       <button type="button" class="icon-btn thread-search-prev" id="thread-search-prev"
               title="Previous match" aria-label="Previous match">${ICONS.arrowUp}</button>
@@ -139,7 +140,7 @@ function buildBar() {
   bar.className = 'thread-search-bar';
   bar.id = 'thread-search-bar';
   bar.setAttribute('role', 'search');
-  bar.setAttribute('aria-label', `Search messages in ${provider?.title || 'this conversation'}`);
+  bar.setAttribute('aria-label', t('chat.search.scope', { where: provider?.title || t('chat.search.this_conversation') }));
   bar.innerHTML = searchBarHtml(provider);
 
   searchInput = bar.querySelector('#thread-search-input');
@@ -412,14 +413,14 @@ function updateChrome() {
     count.textContent = !state.query.trim()
       ? ''
       : n === 0
-        ? 'No messages'
+        ? t('chat.search.no_messages')
         : `${state.active + 1} of ${n}`;
   }
   if (prev) prev.disabled = n === 0 || state.active <= 0;
   if (next) next.disabled = n === 0 || state.active >= n - 1;
   if (older) {
     const text = older.querySelector('.thread-search-older-text');
-    if (text) text.textContent = state.loadingOlder ? 'Loading\u2026' : 'Search older';
+    if (text) text.textContent = state.loadingOlder ? 'Loading\u2026' : t('chat.search.load_older');
     older.disabled = state.loadingOlder || !provider?.hasMore?.();
   }
 }

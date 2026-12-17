@@ -25,7 +25,9 @@ import {
   unmute,
   MUTE_DURATIONS,
   FOREVER,
+  durationLabel,
 } from './mute.js';
+import { t } from '../core/i18n.js';
 import { escapeHtml } from '../core/utils.js';
 
 // ------------------------------------------------------------
@@ -40,8 +42,10 @@ function refreshControl(button, kind, id) {
   button.innerHTML = icon;
   button.classList.toggle('is-muted', muted);
   const label = muted
-    ? `Unmute ${kind === 'group' ? 'group' : 'conversation'}`
-    : 'Notification settings';
+    ? kind === 'group'
+      ? t('chat.mute_menu.unmute_group')
+      : t('chat.mute_menu.unmute_conversation')
+    : t('chat.mute_menu.notification_settings');
   button.setAttribute('aria-label', label);
   button.setAttribute('title', label);
 }
@@ -54,8 +58,10 @@ export function muteControlHtml(kind, id) {
   const muted = isMuted(kind, id);
   const icon = muted ? ICONS.bellOff || ICONS.bell : ICONS.bell;
   const label = muted
-    ? `Unmute ${kind === 'group' ? 'group' : 'conversation'}`
-    : 'Notification settings';
+    ? kind === 'group'
+      ? t('chat.mute_menu.unmute_group')
+      : t('chat.mute_menu.unmute_conversation')
+    : t('chat.mute_menu.notification_settings');
   return `<span class="mute-control-wrap"><button type="button" class="icon-btn mute-control${muted ? ' is-muted' : ''}" data-mute-kind="${kind}" data-mute-id="${Number(id)}" aria-haspopup="menu" aria-expanded="false" aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}">${icon}</button></span>`;
 }
 
@@ -98,7 +104,7 @@ export function bindMuteControl(kind, id, container) {
     menu = document.createElement('div');
     menu.className = 'mute-menu';
     menu.setAttribute('role', 'menu');
-    menu.setAttribute('aria-label', 'Notification settings');
+    menu.setAttribute('aria-label', t('chat.mute_menu.notification_settings'));
 
     const item = (labelText, action) => {
       const b = document.createElement('button');
@@ -111,7 +117,7 @@ export function bindMuteControl(kind, id, container) {
     };
 
     for (const duration of MUTE_DURATIONS) {
-      menu.appendChild(item(duration.label, () => {
+      menu.appendChild(item(durationLabel(duration), () => {
         setMute(kind, id, duration.ms);
         refreshControl(button, kind, id);
         closeMenu(true);
@@ -132,7 +138,7 @@ export function bindMuteControl(kind, id, container) {
     const note = document.createElement('div');
     note.className = 'mute-menu-note';
     note.setAttribute('role', 'none');
-    note.textContent = 'Applies to in-app notifications and server push.';
+    note.textContent = t('chat.mute_menu.applies_to');
     menu.appendChild(note);
 
     wrap.appendChild(menu);

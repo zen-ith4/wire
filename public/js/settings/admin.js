@@ -10,7 +10,7 @@ import { registerActions } from '../ui/actions.js';
 import { MIN_PASSWORD_LENGTH, deriveOwnAuthKey } from '../crypto/account-kdf.js';
 // R4.2: the report reason labels live with the report dialog; the
 // admin list renders the same labels for the same reason values.
-import { REPORT_REASONS } from '../chat/report-user.js';
+import { REPORT_REASONS, reportReasonLabel } from '../chat/report-user.js';
 
 // Wording mirror of REPORT_RETENTION_DAYS in
 // services/report.service.js — the server enforces the actual sweep,
@@ -1134,9 +1134,12 @@ export async function renderAdminReports() {
       const reported = r.reported_username
         ? escapeHtml(r.reported_username)
         : '<span class="text-muted">deleted user</span>';
-      const reason =
-        REPORT_REASONS.find((x) => x.value === r.reason)?.label ??
-        escapeHtml(String(r.reason ?? ''));
+      // R5.3 wave 4c: REPORT_REASONS carries labelKey now, so the
+      // label resolves through reportReasonLabel(); unknown reasons
+      // keep the old escaped-fallback path.
+      const reason = REPORT_REASONS.find((x) => x.value === r.reason)
+        ? escapeHtml(reportReasonLabel(r.reason))
+        : escapeHtml(String(r.reason ?? ''));
       const details = r.details
         ? escapeHtml(r.details)
         : '<span class="text-muted">—</span>';

@@ -16,6 +16,7 @@
 // selecting text or tapping the header must not toggle it.
 // ============================================================
 
+import { t } from '../core/i18n.js';
 import { escapeHtml, formatBytes, linkifyHtml } from '../core/utils.js';
 import { ICONS } from '../icons.js';
 import { registerActions } from '../ui/actions.js';
@@ -66,7 +67,7 @@ export function textCardHtml({
         data-action="text-card-toggle"
         aria-expanded="false"
         aria-controls="${escapeHtml(bodyId)}"
-      >Show all</button>
+      >${t('chat.messages.show_all')}</button>
       ${extraButtonHtml}
     </div>
     <div class="chat-text-card-body" id="${escapeHtml(bodyId)}" dir="auto">${bodyHtml}</div>
@@ -360,7 +361,7 @@ registerActions({
 
     const open = card.classList.toggle('is-expanded');
     btn.setAttribute('aria-expanded', String(open));
-    btn.textContent = open ? 'Show less' : 'Show all';
+    btn.textContent = open ? t('chat.messages.show_less') : t('chat.messages.show_all');
 
     if (open) {
       // The card grows downward; keep the revealed part in view inside

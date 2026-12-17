@@ -1,8 +1,6 @@
 # Forward Secrecy and Secret Key: decision document
 
-**Status: DECIDED 2026-12-16 — stage 13 = option A (Secret Key); option B (forward
-secrecy) = "not now", not "no". Design: `docs/SECRET_KEY_DESIGN.md` (DESIGN ONLY, NOT
-BUILT).**
+**Status: DECIDED 2026-12-16; follow-up decisions 2026-12-17 — stage 13 = option A (Secret Key); option B (forward secrecy) = "not now", not "no". Design: docs/SECRET_KEY_DESIGN.md (DESIGN ONLY, NOT BUILT).**
 
 This document is the roadmap 08 decision gate. It sets out the choice between four
 options for stage 13: **(A) Secret Key**, **(B) forward secrecy through a rotating
@@ -16,7 +14,7 @@ schema or test is modified here. Every statement about future work is marked
 **proposed**; every statement about current behaviour cites the file and symbol (or
 named test) it was read from. There are no line-number citations. The threat ratings
 in §1.3 and the cost ratings in §3 assess the **proposed** designs in §2; they are not
-claims about current behaviour or guarantees about a future implementation.
+claims about current behaviour or guarantees about a future implementation. The owner's five follow-up decisions of 2026-12-17 are recorded in the new "Follow-up decisions (2026-12-17)" section below and are applied to docs/SECRET_KEY_DESIGN.md; nothing was implemented by them (code, wire format, crypto, schema and tests unchanged).
 
 Scope for forward secrecy (B) is the bundled Electron client only, as recorded in
 `docs/FORWARD_SECRECY_DECISION_PENDING.md` (2026-12-12 and 2026-12-14 notes) and in
@@ -107,6 +105,33 @@ shapes, atomic upgrade transaction, failure matrix, UX copy, proposed tests, sta
 PR split and review requirements — is `docs/SECRET_KEY_DESIGN.md` (status: DESIGN
 ONLY, NOT BUILT). Nothing in that document or in this decision changes code, wire
 format, crypto, schema or tests now.
+
+## Follow-up decisions (2026-12-17)
+
+The owner recorded five follow-up decisions on 2026-12-17. They refine the 2026-12-16 Decision above; where they differ from it, the follow-ups govern. They are recorded verbatim below and applied to `docs/SECRET_KEY_DESIGN.md` (DESIGN ONLY, NOT BUILT); nothing was implemented by them — code, wire format, crypto, schema and tests are unchanged.
+
+1. Email-2FA baseline accepted for enable/rotate (TOTP only; email-2FA-only accounts rely on password + session). Add it to the debt list and state the consequence: an attacker who has the password AND a session can turn the Secret Key on and lock the owner out of new devices. This is the same power as changing the password, so it is not a new capability.
+
+2. Recovery Key prerequisite applies to enable and rotate, NOT disable. Add security-event kinds `secret_key_enabled`, `secret_key_rotated`, `secret_key_disabled` to the design of user_security_events (allowlist in services/securityEvents.service.js and the kind CHECK in database/credentialSchema.js are the anchors; say an additive migration is needed in 13.2, and that the per-kind cap of 20 applies).
+
+3. Bundled storage of the Secret Key is automatic ONLY on a protected safeStorage backend, with a "Forget on this device" button. On Linux without a keyring (backend basic_text etc.) NOTHING is stored and the user types it on every launch/login. No weak fallback, ever; same rule as the unlock key (isUnprotectedStorageBackend, pruneUnprotectedRecords).
+
+4. NO window without a recovery path. Design (proposed) this atomic rule:
+   a. While a Secret Key is on, an identity rotation request MUST carry the NEW Recovery Key record (version, iv, ciphertext, recovery_auth_hash; public key is the new identity's) and the server REJECTS the request without it. The old record is replaced in the SAME transaction (never "delete now, create later").
+   b. Recovery (11.3 completeRecovery) has the same flaw today (the record is deleted and a new key is created afterwards; the app can be closed in between). Evaluate and write a proposal: the /complete request carries the NEW Recovery Key record and the server replaces it in the same transaction; the client generates the new key, SHOWS it and requires the re-type confirmation BEFORE sending /complete. State whether this should apply to ALL accounts (one path, preferred) or only Secret-Key accounts, and the cost. Check what 11.3 does today (cite file + symbol + test) and describe the exact window.
+   c. For every flow that creates a Secret Key (enable, rotate, recovery with SK) the new Secret Key is generated client-side, SHOWN, and confirmed by re-typing BEFORE the server commit; if the app closes before the commit nothing changed on the server. There must be no state in which the server holds a password/wrap that depends on a Secret Key the user never saw or saved. Write the failure matrix rows for "closed mid-flow" for each of the three flows.
+
+5. Web: an account with a Secret Key can log in on the web only by typing it, EVERY login (web never stores it). The web entry UI shows a visible warning that the server can see the typed Secret Key (it is server-supplied code), i.e. it protects against a database dump only. Enable and rotate exist ONLY in the bundled client; the web Settings only shows status text and instructions to use the bundled app. Add the warning to the UX copy list.
+
+| # | Follow-up decision | Where applied in docs/SECRET_KEY_DESIGN.md |
+|---|---|---|
+| 1 | Email-2FA baseline accepted for enable/rotate | §7.1 and §14.1 (accepted debt) |
+| 2 | Recovery Key prerequisite applies to enable and rotate, not disable | §7.1, §7.3, §13.2 |
+| 3 | Bundled storage automatic only on a protected safeStorage backend; nothing stored on Linux without a keyring | §10.2, §11.2, §13.3, §14.1 |
+| 4 | No window without a recovery path | §7.3, §8.2, §8.4, §8.5, §12, §13.2, §13.3, §14.1, §15 |
+| 5 | Web login by typing the Secret Key at every login | §10.1, §11.3, §13.3, §14.1 |
+
+These follow-ups change nothing by themselves: everything in docs/SECRET_KEY_DESIGN.md remains **proposed / DESIGN ONLY, NOT BUILT**; no code, wire format, crypto, schema or test is changed by this record. The recovery `/complete` proposal is marked as a proposed change in docs/RECOVERY_KEY_DESIGN.md.
 
 ---
 

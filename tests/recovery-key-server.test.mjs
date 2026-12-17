@@ -6,8 +6,9 @@
 // password, TOTP guard counting + LOCKED 429 (the shared
 // totp_login_guard, exactly like disable-2FA), strict validation,
 // replace-invalidates-old-hash, password change keeping the record,
-// rotation deleting it in the same transaction (including the rollback
-// injection), user-deletion cascade, the dedicated rate limiter, and
+// rotation atomically replacing it in the same transaction (including the
+// rollback injections, missing/malformed/mismatched/reused new keys),
+// user-deletion cascade, the dedicated rate limiter, and
 // that no secret reaches the server log.
 
 import { test, before, after } from 'node:test';
@@ -53,6 +54,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function dbRead(sql, ...params) {
     const d = new Database(dbPath, { readonly: true });
     try { return d.prepare(sql).get(...params); } finally { d.close(); }
+}
+function dbAll(sql, ...params) {
+    const d = new Database(dbPath, { readonly: true });
+    try { return d.prepare(sql).all(...params); } finally { d.close(); }
 }
 function dbWrite(fn) {
     const d = openRaw(dbPath);
@@ -434,31 +439,177 @@ test('recovery server: password change leaves the recovery record valid', async 
     void newAuthKey;
 });
 
-async function rotateUser(session) {
+function newRecoveryKeyFor(identityPublicKey, overrides = {}) {
+    return {
+        recovery_auth_key: overrides.recovery_auth_key || crypto.randomBytes(32).toString('base64'),
+        record: overrides.record || {
+            version: 1,
+            iv: crypto.randomBytes(12).toString('base64'),
+            ciphertext: crypto.randomBytes(77).toString('base64'),
+        },
+        identity_public_key: overrides.identity_public_key || identityPublicKey,
+    };
+}
+
+async function rotateUser(session, opts = {}) {
     const fresh = await makeIdentityMaterial();
     const ident = await srv.call('GET', '/api/me/identity-key', { token: session.token });
     const { identity } = wrapIdentityV2(fresh.pkcs8B64, fresh.publicKeyB64, session.password, session.salt);
-    return srv.call('POST', '/api/me/identity-key/rotate', {
+    const body = {
+        current_auth_key: session.authKey,
+        expected_public_key: ident.body.publicKey,
+        expected_updated_at: ident.body.updatedAt,
+        identity,
+    };
+    if (opts.buildNewRecoveryKey) {
+        body.new_recovery_key = opts.buildNewRecoveryKey(fresh.publicKeyB64);
+    } else if (opts.new_recovery_key !== undefined) {
+        if (opts.new_recovery_key !== null) body.new_recovery_key = opts.new_recovery_key;
+    } else if (opts.withNewRecoveryKey) {
+        body.new_recovery_key = newRecoveryKeyFor(fresh.publicKeyB64);
+    }
+    const res = await srv.call('POST', '/api/me/identity-key/rotate', {
         token: session.token,
-        body: {
-            current_auth_key: session.authKey,
-            expected_public_key: ident.body.publicKey,
-            expected_updated_at: ident.body.updatedAt,
-            identity,
-        },
+        body,
+    });
+    return { ...res, fresh, identity, requestBody: body };
+}
+
+async function startWithKey(session, recoveryAuthKey) {
+    return srv.call('POST', '/api/auth/recovery/start', {
+        body: { username: session.username, recovery_auth_key: recoveryAuthKey },
     });
 }
 
-test('recovery server: identity rotation deletes the recovery record', async () => {
+test('recovery server: identity rotation atomically replaces the recovery record with one bound to the new key', async () => {
     const s = await makeScheme2User('rk-rotate');
-    assert.equal((await srv.call('PUT', '/api/me/recovery-key', { token: s.token, body: recoveryPutBody(s) })).status, 200);
+    const enrol = recoveryPutBody(s);
+    assert.equal((await srv.call('PUT', '/api/me/recovery-key', { token: s.token, body: enrol })).status, 200);
+    const beforeRow = dbRead('SELECT * FROM recovery_keys WHERE user_id = ?', s.userId);
 
-    const rotated = await rotateUser(s);
+    const rotated = await rotateUser(s, { withNewRecoveryKey: true });
     assert.equal(rotated.status, 200, JSON.stringify(rotated.body));
-    assert.equal(dbRead('SELECT COUNT(*) AS n FROM recovery_keys WHERE user_id = ?', s.userId).n, 0);
+    const newKey = rotated.requestBody.new_recovery_key;
+
+    // The record is REPLACED in place (never deleted): same user row, new
+    // public key, new auth hash and the new ciphertext.
+    assert.equal(dbRead('SELECT COUNT(*) AS n FROM recovery_keys WHERE user_id = ?', s.userId).n, 1);
+    const row = dbRead('SELECT * FROM recovery_keys WHERE user_id = ?', s.userId);
+    assert.equal(row.public_key, rotated.fresh.publicKeyB64);
+    assert.notEqual(row.recovery_auth_hash, beforeRow.recovery_auth_hash);
+    assert.equal(
+        row.recovery_auth_hash,
+        crypto.createHash('sha256').update(Buffer.from(newKey.recovery_auth_key, 'base64')).digest('hex')
+    );
+    assert.equal(row.ciphertext, newKey.record.ciphertext);
+    assert.equal(row.iv, newKey.record.iv);
+    assert.equal(row.version, newKey.record.version);
+
     assert.equal(dbRead('SELECT COUNT(*) AS n FROM identity_key_rotations WHERE user_id = ?', s.userId).n, 1);
     const status = await srv.call('GET', '/api/me/recovery-key', { token: s.token });
-    assert.equal(status.body.enabled, false);
+    assert.equal(status.body.enabled, true);
+
+    // The old key no longer starts a flow; the new key does, bound to the
+    // NEW identity public key.
+    assert.equal((await startWithKey(s, enrol.recovery_auth_key)).status, 401);
+    const began = await startWithKey(s, newKey.recovery_auth_key);
+    assert.equal(began.status, 200, JSON.stringify(began.body));
+    assert.equal(began.body.identityPublicKey, rotated.fresh.publicKeyB64);
+    assert.deepEqual(began.body.record, newKey.record);
+
+    // Event kinds stay unchanged: only identity_rotated for the rotation.
+    const events = dbAll(
+        'SELECT kind FROM user_security_events WHERE user_id = ? ORDER BY id',
+        s.userId
+    ).map((r) => r.kind);
+    assert.equal(events.filter((k) => k === 'identity_rotated').length, 1);
+    assert.ok(!events.includes('recovery_key_replaced'), 'rotation must not add a recovery event kind');
+});
+
+test('recovery server: a record-less rotation needs no new key, and an optional one is installed', async () => {
+    const plain = await makeScheme2User('rk-rot-plain');
+    const plainRotated = await rotateUser(plain);
+    assert.equal(plainRotated.status, 200, JSON.stringify(plainRotated.body));
+    assert.equal(dbRead('SELECT COUNT(*) AS n FROM recovery_keys WHERE user_id = ?', plain.userId).n, 0);
+    assert.equal(dbRead('SELECT COUNT(*) AS n FROM identity_key_rotations WHERE user_id = ?', plain.userId).n, 1);
+    assert.equal((await srv.call('GET', '/api/me/recovery-key', { token: plain.token })).body.enabled, false);
+
+    // Malformed provided payload is still refused for a record-less account.
+    const malformed = await rotateUser(plain, { new_recovery_key: {} });
+    assert.equal(malformed.status, 400);
+    assert.equal(malformed.body.code, 'invalid_request');
+    assert.equal((await srv.call('GET', '/api/me/recovery-key', { token: plain.token })).body.enabled, false);
+
+    const installing = await makeScheme2User('rk-rot-install');
+    const installed = await rotateUser(installing, { withNewRecoveryKey: true });
+    assert.equal(installed.status, 200, JSON.stringify(installed.body));
+    const row = dbRead('SELECT * FROM recovery_keys WHERE user_id = ?', installing.userId);
+    assert.equal(row.public_key, installed.fresh.publicKeyB64);
+    assert.equal(
+        row.recovery_auth_hash,
+        crypto.createHash('sha256').update(Buffer.from(installed.requestBody.new_recovery_key.recovery_auth_key, 'base64')).digest('hex')
+    );
+    assert.equal((await startWithKey(installing, installed.requestBody.new_recovery_key.recovery_auth_key)).status, 200);
+});
+
+test('recovery server: rotation requires a valid, different new_recovery_key when a record exists', async () => {
+    const s = await makeScheme2User('rk-rot-refuse');
+    const enrol = recoveryPutBody(s);
+    assert.equal((await srv.call('PUT', '/api/me/recovery-key', { token: s.token, body: enrol })).status, 200);
+    const beforeRow = dbRead('SELECT * FROM recovery_keys WHERE user_id = ?', s.userId);
+    const beforeIdent = dbRead('SELECT * FROM identity_keys WHERE user_id = ?', s.userId);
+
+    const cases = [
+        { name: 'missing', opts: { new_recovery_key: null }, status: 400, code: 'recovery_key_record_required' },
+        { name: 'malformed', opts: { new_recovery_key: {} }, status: 400, code: 'invalid_request' },
+        {
+            name: 'malformed auth key',
+            opts: { buildNewRecoveryKey: (pk) => newRecoveryKeyFor(pk, { recovery_auth_key: 'bad' }) },
+            status: 400,
+            code: 'invalid_request',
+        },
+        {
+            name: 'public key mismatch',
+            opts: { buildNewRecoveryKey: () => newRecoveryKeyFor(crypto.randomBytes(32).toString('base64')) },
+            status: 409,
+            code: 'public_key_mismatch',
+        },
+        {
+            name: 'old identity public key',
+            opts: { buildNewRecoveryKey: () => newRecoveryKeyFor(s.publicKeyB64) },
+            status: 409,
+            code: 'public_key_mismatch',
+        },
+        {
+            name: 'reused auth key',
+            opts: { buildNewRecoveryKey: (pk) => newRecoveryKeyFor(pk, { recovery_auth_key: enrol.recovery_auth_key }) },
+            status: 400,
+            code: 'recovery_key_reuse',
+        },
+    ];
+
+    for (const c of cases) {
+        const res = await rotateUser(s, c.opts);
+        assert.equal(res.status, c.status, `${c.name}: ${JSON.stringify(res.body)}`);
+        assert.equal(res.body.code, c.code, c.name);
+
+        // Nothing may change on any refusal.
+        assert.deepEqual(
+            dbRead('SELECT * FROM identity_keys WHERE user_id = ?', s.userId),
+            beforeIdent,
+            `${c.name}: identity unchanged`
+        );
+        assert.deepEqual(
+            dbRead('SELECT * FROM recovery_keys WHERE user_id = ?', s.userId),
+            beforeRow,
+            `${c.name}: recovery record unchanged`
+        );
+        assert.equal(
+            dbRead('SELECT COUNT(*) AS n FROM identity_key_rotations WHERE user_id = ?', s.userId).n,
+            0,
+            `${c.name}: no rotation row`
+        );
+    }
 });
 
 test('recovery server: rotation rollback leaves identity and recovery record untouched', async () => {
@@ -468,14 +619,15 @@ test('recovery server: rotation rollback leaves identity and recovery record unt
     const beforeRow = dbRead('SELECT * FROM recovery_keys WHERE user_id = ?', s.userId);
 
     // Inject a failure at the rotations INSERT, which runs after the
-    // identity UPDATE and the recovery DELETE in the same transaction.
+    // identity UPDATE and before the recovery replacement in the same
+    // transaction.
     dbWrite((d) => d.exec(`
         CREATE TRIGGER rk_inject_rotation_fail
         BEFORE INSERT ON identity_key_rotations
         BEGIN SELECT RAISE(ABORT, 'injected rotation failure'); END;
     `));
     try {
-        const rotated = await rotateUser(s);
+        const rotated = await rotateUser(s, { withNewRecoveryKey: true });
         assert.equal(rotated.status, 500, JSON.stringify(rotated.body));
     } finally {
         dbWrite((d) => d.exec('DROP TRIGGER IF EXISTS rk_inject_rotation_fail'));
@@ -484,13 +636,53 @@ test('recovery server: rotation rollback leaves identity and recovery record unt
     const ident = dbRead('SELECT public_key FROM identity_keys WHERE user_id = ?', s.userId);
     assert.equal(ident.public_key, s.publicKeyB64, 'identity must be unchanged after rollback');
     const afterRow = dbRead('SELECT * FROM recovery_keys WHERE user_id = ?', s.userId);
-    assert.equal(afterRow.ciphertext, beforeRow.ciphertext, 'recovery record must survive rollback');
-    assert.equal(afterRow.recovery_auth_hash, beforeRow.recovery_auth_hash);
+    assert.deepEqual(afterRow, beforeRow, 'recovery record must survive rollback');
+    assert.equal(dbRead('SELECT COUNT(*) AS n FROM identity_key_rotations WHERE user_id = ?', s.userId).n, 0);
 
-    // And with the fault gone the same rotation succeeds and deletes it.
-    const rotated = await rotateUser(s);
+    // And with the fault gone a rotation with a new key succeeds and
+    // replaces the record atomically.
+    const rotated = await rotateUser(s, { withNewRecoveryKey: true });
     assert.equal(rotated.status, 200, JSON.stringify(rotated.body));
-    assert.equal(dbRead('SELECT COUNT(*) AS n FROM recovery_keys WHERE user_id = ?', s.userId).n, 0);
+    const row = dbRead('SELECT * FROM recovery_keys WHERE user_id = ?', s.userId);
+    assert.equal(row.public_key, rotated.fresh.publicKeyB64);
+    assert.equal(
+        row.recovery_auth_hash,
+        crypto.createHash('sha256').update(Buffer.from(rotated.requestBody.new_recovery_key.recovery_auth_key, 'base64')).digest('hex')
+    );
+    assert.equal((await startWithKey(s, enrol.recovery_auth_key)).status, 401);
+    assert.equal((await startWithKey(s, rotated.requestBody.new_recovery_key.recovery_auth_key)).status, 200);
+});
+
+test('recovery server: a failed replacement write during rotation rolls back the identity too', async () => {
+    const s = await makeScheme2User('rk-rot-replace-rollback');
+    const enrol = recoveryPutBody(s);
+    assert.equal((await srv.call('PUT', '/api/me/recovery-key', { token: s.token, body: enrol })).status, 200);
+    const beforeRow = dbRead('SELECT * FROM recovery_keys WHERE user_id = ?', s.userId);
+    const beforeIdent = dbRead('SELECT * FROM identity_keys WHERE user_id = ?', s.userId);
+
+    dbWrite((d) => d.exec(`
+        CREATE TRIGGER rk_inject_rotation_replace_fail
+        BEFORE UPDATE ON recovery_keys
+        BEGIN SELECT RAISE(ABORT, 'injected rotation replacement failure'); END;
+    `));
+    try {
+        const rotated = await rotateUser(s, { withNewRecoveryKey: true });
+        assert.equal(rotated.status, 500, JSON.stringify(rotated.body));
+    } finally {
+        dbWrite((d) => d.exec('DROP TRIGGER IF EXISTS rk_inject_rotation_replace_fail'));
+    }
+
+    assert.deepEqual(
+        dbRead('SELECT * FROM identity_keys WHERE user_id = ?', s.userId),
+        beforeIdent,
+        'identity must be unchanged'
+    );
+    assert.deepEqual(
+        dbRead('SELECT * FROM recovery_keys WHERE user_id = ?', s.userId),
+        beforeRow,
+        'old record must survive'
+    );
+    assert.equal(dbRead('SELECT COUNT(*) AS n FROM identity_key_rotations WHERE user_id = ?', s.userId).n, 0);
 });
 
 /* ---------------------------------------------------- race: rotation during proof */
@@ -498,7 +690,7 @@ test('recovery server: rotation rollback leaves identity and recovery record unt
 // Roadmap 11.3 follow-up (11.2 review finding): setRecoveryKey used to read
 // the identity public key, await the password comparison, and then write the
 // key it had read BEFORE the await. A rotation committing in that window
-// (rotation deletes the recovery row in its own transaction) let the upsert
+// (rotation replaces the recovery row in its own transaction) let the upsert
 // recreate a record bound to the OLD identity key, surviving the rotation.
 //
 // The window is widened deterministically: the account's stored bcrypt hash

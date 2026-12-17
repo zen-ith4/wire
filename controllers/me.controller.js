@@ -45,8 +45,8 @@ const {
   getRecoveryKeyStatus,
   upsertRecoveryKey,
   deleteRecoveryKey,
-  deleteRecoveryKeyRow,
   validateRecoveryRecord,
+  validateNewRecoveryKeyPayload,
   hashRecoveryAuthKey,
   strictBase64ToBuffer,
 } = require('../services/recoveryKey.service');
@@ -827,6 +827,23 @@ async function rotateIdentityKey(req, res) {
     });
   }
 
+  // Roadmap 11.4: when a recovery record exists it must be atomically
+  // replaced with a new one bound to the NEW identity public key. The
+  // payload mirrors PUT /api/me/recovery-key (same field names/validation).
+  let newRecoveryKey = null;
+  if (
+    Object.prototype.hasOwnProperty.call(req.body, 'new_recovery_key') &&
+    req.body.new_recovery_key !== undefined
+  ) {
+    newRecoveryKey = validateNewRecoveryKeyPayload(req.body.new_recovery_key);
+    if (!newRecoveryKey) {
+      return res.status(400).json({
+        error: 'Invalid recovery record',
+        code: 'invalid_request'
+      });
+    }
+  }
+
   const user =
     findUserWithPassword(req.user.id);
 
@@ -880,6 +897,47 @@ async function rotateIdentityKey(req, res) {
   const db = getDb();
 
   const run = db.transaction(() => {
+    const recoveryRow = db.prepare(`
+      SELECT recovery_auth_hash, public_key
+      FROM recovery_keys WHERE user_id = ?
+    `).get(req.user.id);
+
+    if (recoveryRow && !newRecoveryKey) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'recovery_key_record_required',
+        error: 'A new Recovery Key is required when the account has one'
+      };
+    }
+
+    if (newRecoveryKey) {
+      const suppliedPublicKey = strictBase64ToBuffer(newRecoveryKey.identityPublicKey, 32);
+      const newPublicKeyBytes = strictBase64ToBuffer(newPublicKey, 32);
+      if (
+        !suppliedPublicKey ||
+        !newPublicKeyBytes ||
+        suppliedPublicKey.length !== newPublicKeyBytes.length ||
+        !crypto.timingSafeEqual(suppliedPublicKey, newPublicKeyBytes)
+      ) {
+        return {
+          ok: false,
+          status: 409,
+          code: 'public_key_mismatch',
+          error: 'Identity public key does not match the new identity key'
+        };
+      }
+
+      if (recoveryRow && newRecoveryKey.recoveryAuthHash === recoveryRow.recovery_auth_hash) {
+        return {
+          ok: false,
+          status: 400,
+          code: 'recovery_key_reuse',
+          error: 'The new Recovery Key must be different from the one it replaces'
+        };
+      }
+    }
+
     const r = db.prepare(`
       UPDATE identity_keys
       SET
@@ -909,7 +967,7 @@ async function rotateIdentityKey(req, res) {
     );
 
     if (r.changes !== 1) {
-      return false;
+      return { ok: false, conflict: true };
     }
 
     db.prepare(`
@@ -923,30 +981,77 @@ async function rotateIdentityKey(req, res) {
       newPublicKey
     );
 
-    // Roadmap 11.2: the recovery record is bound (by AAD and by the
-    // stored public_key) to the OLD identity key, so it is useless the
-    // moment the identity rotates. Delete it in this SAME transaction:
-    // either the rotation and the deletion commit together, or neither
-    // does (see the atomicity test in tests/recovery-key-server.test.mjs).
-    deleteRecoveryKeyRow(db, req.user.id);
+    // Roadmap 11.4: the recovery record is bound (by AAD and by the stored
+    // public_key) to the OLD identity key. If one exists it is replaced in
+    // place by a record bound to the NEW key, in this SAME transaction:
+    // either the rotation and the replacement commit together, or neither
+    // does. A record is never deleted first, so there is no committed state
+    // where the account has a recovery-enabled setup without a record.
+    if (recoveryRow) {
+      const replaced = db.prepare(`
+        UPDATE recovery_keys
+        SET version = ?, iv = ?, ciphertext = ?, public_key = ?,
+            recovery_auth_hash = ?, created_at = ?
+        WHERE user_id = ? AND recovery_auth_hash = ? AND public_key = ?
+      `).run(
+        newRecoveryKey.record.version,
+        newRecoveryKey.record.iv,
+        newRecoveryKey.record.ciphertext,
+        newPublicKey,
+        newRecoveryKey.recoveryAuthHash,
+        effectiveSqlTimestamp(),
+        req.user.id,
+        recoveryRow.recovery_auth_hash,
+        recoveryRow.public_key
+      );
+
+      if (replaced.changes !== 1) {
+        throw new Error('Failed to replace the recovery record');
+      }
+    } else if (newRecoveryKey) {
+      // Roadmap 11.4: an account with no record may still install one as
+      // part of the rotation; it is stored atomically with the new identity.
+      db.prepare(`
+        INSERT INTO recovery_keys (
+          user_id, version, iv, ciphertext, public_key, recovery_auth_hash, created_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        req.user.id,
+        newRecoveryKey.record.version,
+        newRecoveryKey.record.iv,
+        newRecoveryKey.record.ciphertext,
+        newPublicKey,
+        newRecoveryKey.recoveryAuthHash,
+        effectiveSqlTimestamp()
+      );
+    }
 
     // Roadmap 11.3: the account holder's own event log, same transaction.
     recordSecurityEvent(db, req.user.id, 'identity_rotated');
 
-    return true;
+    return { ok: true };
   });
 
-  if (!run()) {
-    const exists =
-      db.prepare(
-        'SELECT 1 AS x FROM identity_keys WHERE user_id = ?'
-      ).get(req.user.id);
+  const result = run();
+  if (!result.ok) {
+    if (result.conflict) {
+      const exists =
+        db.prepare(
+          'SELECT 1 AS x FROM identity_keys WHERE user_id = ?'
+        ).get(req.user.id);
 
-    return res.status(exists ? 409 : 404).json({
-      error: exists
-        ? 'Identity key changed, reload and retry'
-        : 'Identity key does not exist',
-      code: exists ? 'conflict' : 'no_identity'
+      return res.status(exists ? 409 : 404).json({
+        error: exists
+          ? 'Identity key changed, reload and retry'
+          : 'Identity key does not exist',
+        code: exists ? 'conflict' : 'no_identity'
+      });
+    }
+
+    return res.status(result.status).json({
+      error: result.error,
+      code: result.code
     });
   }
 

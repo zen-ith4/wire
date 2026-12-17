@@ -63,7 +63,10 @@ const totpService = require('./totp.service');
 const {
   isValidRecoveryAuthKey,
   hashRecoveryAuthKey,
+  strictBase64ToBuffer,
+  validateNewRecoveryKeyPayload,
   RECOVERY_IDENTITY_VERSION,
+  RECOVERY_PUBLIC_KEY_BYTES,
 } = require('./recoveryKey.service');
 const {
   createAndSendTwoFactorCode,
@@ -82,8 +85,10 @@ const RECOVERY_TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
 const RECOVERY_TOTP_CHALLENGE_TTL_MINUTES = 5;
 const RECOVERY_TOTP_CHALLENGE_TTL_MS = RECOVERY_TOTP_CHALLENGE_TTL_MINUTES * 60 * 1000;
 // Step 3: the ticket is the only thing that can complete the recovery, so
-// it is short-lived and single-use.
-const RECOVERY_TICKET_TTL_MINUTES = 10;
+// it is short-lived and single-use. Roadmap 11.4 raised it from 10 to 30
+// minutes because the user now has to read, write down and re-type the new
+// Recovery Key before the completion request is sent.
+const RECOVERY_TICKET_TTL_MINUTES = 30;
 const RECOVERY_TICKET_TTL_MS = RECOVERY_TICKET_TTL_MINUTES * 60 * 1000;
 
 const RECOVERY_GUARD_NAMESPACE = totpService.GUARD_NAMESPACE_RECOVERY;
@@ -114,6 +119,27 @@ const INVALID_TICKET = Object.freeze({
   status: 401,
   code: 'invalid_ticket',
   error: 'This recovery has expired or was already used. Start again.',
+});
+
+const RECOVERY_KEY_RECORD_REQUIRED = Object.freeze({
+  ok: false,
+  status: 400,
+  code: 'recovery_key_record_required',
+  error: 'A new Recovery Key is required to finish recovery',
+});
+
+const RECOVERY_KEY_REUSE = Object.freeze({
+  ok: false,
+  status: 400,
+  code: 'recovery_key_reuse',
+  error: 'The new Recovery Key must be different from the one it replaces',
+});
+
+const PUBLIC_KEY_MISMATCH = Object.freeze({
+  ok: false,
+  status: 409,
+  code: 'public_key_mismatch',
+  error: 'Identity public key does not match the account identity key',
 });
 
 function randomToken() {
@@ -529,6 +555,20 @@ function validateCompletePayload(body) {
       error: 'The identity public key cannot be changed by recovery',
     };
   }
+  // Roadmap 11.4: the completion MUST atomically replace the consumed
+  // record with a new Recovery Key. The old record is never deleted
+  // without its replacement.
+  if (
+    !Object.prototype.hasOwnProperty.call(body, 'new_recovery_key') ||
+    body.new_recovery_key === null ||
+    body.new_recovery_key === undefined
+  ) {
+    return RECOVERY_KEY_RECORD_REQUIRED;
+  }
+  const newRecoveryKey = validateNewRecoveryKeyPayload(body.new_recovery_key);
+  if (!newRecoveryKey) {
+    return { ok: false, status: 400, code: 'invalid_request', error: 'Invalid recovery record' };
+  }
   if (
     !isRecoveryToken(body.ticket) ||
     !isValidAuthKey(body.new_auth_key) ||
@@ -541,7 +581,7 @@ function validateCompletePayload(body) {
   if (!identity.ok) {
     return { ok: false, status: 400, code: 'invalid_request', error: identity.error };
   }
-  return { ok: true, identity: identity.value };
+  return { ok: true, identity: identity.value, newRecoveryKey };
 }
 
 async function completeRecovery(body) {
@@ -616,6 +656,27 @@ async function completeRecovery(body) {
       };
     }
 
+    const newRecoveryKey = payload.newRecoveryKey;
+    const suppliedPublicKey = strictBase64ToBuffer(
+      newRecoveryKey.identityPublicKey,
+      RECOVERY_PUBLIC_KEY_BYTES
+    );
+    const storedPublicKey = strictBase64ToBuffer(record.public_key, RECOVERY_PUBLIC_KEY_BYTES);
+    if (
+      !suppliedPublicKey ||
+      !storedPublicKey ||
+      suppliedPublicKey.length !== storedPublicKey.length ||
+      !crypto.timingSafeEqual(suppliedPublicKey, storedPublicKey)
+    ) {
+      return PUBLIC_KEY_MISMATCH;
+    }
+
+    // The consumed key must not become the next key: otherwise the old key
+    // would still work after recovery (it is spent).
+    if (newRecoveryKey.recoveryAuthHash === attempt.recovery_auth_hash) {
+      return RECOVERY_KEY_REUSE;
+    }
+
     // Single-use CAS: exactly one completion can consume the ticket.
     const consumed = db.prepare(`
       UPDATE recovery_attempts
@@ -678,17 +739,30 @@ async function completeRecovery(body) {
       throw new Error('Failed to update identity encryption');
     }
 
-    // CAS-delete exactly the record this flow was verified against. A
-    // Replace during the flow changed recovery_auth_hash, so this deletes
-    // 0 rows and the whole completion rolls back instead of destroying the
-    // newer, valid Recovery Key.
-    const removed = db.prepare(`
-      DELETE FROM recovery_keys
+    // Roadmap 11.4: replace the record IN PLACE in this same transaction.
+    // The CAS still matches exactly the record this flow was verified
+    // against, and the old record is never deleted first: either the old
+    // record with the old key remains, or the new record with the new key
+    // is committed together with the new password and wrapper.
+    const replaced = db.prepare(`
+      UPDATE recovery_keys
+      SET version = ?, iv = ?, ciphertext = ?, public_key = ?,
+          recovery_auth_hash = ?, created_at = ?
       WHERE user_id = ? AND recovery_auth_hash = ? AND public_key = ?
-    `).run(user.id, attempt.recovery_auth_hash, record.public_key);
+    `).run(
+      newRecoveryKey.record.version,
+      newRecoveryKey.record.iv,
+      newRecoveryKey.record.ciphertext,
+      record.public_key,
+      newRecoveryKey.recoveryAuthHash,
+      effectiveSqlTimestamp(),
+      user.id,
+      attempt.recovery_auth_hash,
+      record.public_key
+    );
 
-    if (removed.changes !== 1) {
-      throw new Error('Failed to consume the recovery record');
+    if (replaced.changes !== 1) {
+      throw new Error('Failed to replace the recovery record');
     }
 
     // The ticket is spent; no other in-flight recovery/login state may

@@ -613,12 +613,20 @@ Key itself or the HKDF wrap key derived from it; only `recoveryAuthKey`
 (base64) and the wrapped record travel in the enrolment request.
 Replacing the record atomically replaces the stored auth hash, so the
 previous Recovery Key's auth output no longer matches. Rotating the
-identity key deletes the recovery record in the same transaction as the
-rotation, and the enrolment upsert re-reads the identity public key inside
-its own transaction (timing-safe against the caller's value) and writes
-that in-transaction value, so a rotation committing while the awaited
+identity key **atomically replaces** the recovery record in the same
+transaction: the replacement is bound to the new identity public key and
+carries a new auth hash (a rotation with an existing record requires
+`new_recovery_key`; old public key, malformed record or a reused auth key
+are refused and roll back), while a record-less rotation still works and may
+install an optional record. The enrolment upsert re-reads the identity public
+key inside its own transaction (timing-safe against the caller's value) and
+writes that in-transaction value, so a rotation committing while the awaited
 password/second-factor proof is still running can never leave a record
-bound to the old identity key. By design, anyone holding the Recovery Key plus a copy of the
+bound to the old identity key. The existing
+`trg_recovery_keys_public_key_write_once` trigger was adjusted for this: it
+allows the row's public key to move only to a key already present in
+`identity_keys` for that user, still refusing arbitrary direct changes (no
+new trigger, table or column). By design, anyone holding the Recovery Key plus a copy of the
 server data can read whatever the identity key can read, and losing both
 the password and the key loses the encrypted history — the server cannot
 recover either. This section covers enrolment only; how the key turns into
@@ -628,11 +636,14 @@ a new password is the next section (roadmap 11.3).
 - `tests/recovery-key-ui-browser.test.mjs` — test `recovery network capture: full set-up sends neither key nor wrap key in any form`
 - `tests/recovery-key-server.test.mjs` — test `recovery server: logs contain no recovery secret material`
 - `tests/recovery-key-server.test.mjs` — test `recovery server: replace changes the stored auth hash (old key invalidated)`
-- `tests/recovery-key-server.test.mjs` — test `recovery server: identity rotation deletes the recovery record`
+- `tests/recovery-key-server.test.mjs` — test `recovery server: identity rotation atomically replaces the recovery record with one bound to the new key`
+- `tests/recovery-key-server.test.mjs` — test `recovery server: a record-less rotation needs no new key, and an optional one is installed`
+- `tests/recovery-key-server.test.mjs` — test `recovery server: rotation requires a valid, different new_recovery_key when a record exists`
 - `tests/recovery-key-server.test.mjs` — test `recovery server: a rotation during the password proof cannot leave a record bound to the old key`
 - `tests/recovery-key-server.test.mjs` — test `recovery server: rotation rollback leaves identity and recovery record untouched`
+- `tests/recovery-key-server.test.mjs` — test `recovery server: a failed replacement write during rotation rolls back the identity too`
 
-## Recovery Key login (11.3)
+## Recovery Key login (11.3/11.4)
 
 The Recovery Key is the only credential that can replace a forgotten
 password. The flow is three unauthenticated calls; no step issues a session
@@ -667,44 +678,68 @@ SHA-256 the server compares with `recovery_keys.recovery_auth_hash`.
   Recovery Key — writes a `recovery_2fa_failed` security event.
 - **`POST /api/auth/recovery/complete`** takes a single-use ticket plus the
   new password (as `new_auth_key` + a fresh `new_kdf_salt` + iterations)
-  and the identity private key re-wrapped under the new password. ONE
-  transaction: CAS-consume the ticket (unused and unexpired), refuse a
-  reused salt, CAS the credentials on the old password hash, re-wrap the
-  SAME identity (the wrapper cannot carry a public key, and a request that
-  names one is refused), CAS-delete the recovery record the flow was
-  verified against (a Replace mid-flow keeps the newer record and rolls the
+  and the identity private key re-wrapped under the new password, plus the
+  replacement Recovery Key record as
+  `new_recovery_key:{recovery_auth_key, record:{version, iv, ciphertext},
+  identity_public_key}`. ONE transaction: CAS-consume the ticket (unused and
+  unexpired), refuse a reused salt, CAS the credentials on the old password
+  hash, re-wrap the SAME identity (the wrapper cannot carry a public key, and
+  a request that names one is refused), CAS-replace the recovery record the
+  flow was verified against with the new record (`/complete` always requires
+  `new_recovery_key` because a ticket exists only when a record does; its
+  `identity_public_key` must equal the
+  current identity key, its `recovery_auth_key` must hash differently from
+  the old one, and a Replace mid-flow keeps the newer record and rolls the
   completion back), clear `must_change_password`, bump `token_version`
   (every old session is revoked), delete the flow row and any other
-  in-flight recovery/login state, and write the `recovered` security event.
-  Nothing commits on failure. The response is a normal session token, so
-  the user lands signed in with the recovered identity.
+  in-flight recovery/login state, and write the `recovered` security event
+  (no new event kind is added). Nothing commits on failure; in particular a
+  failed replacement write rolls back the password, wrapper, ticket
+  consumption and old record. The response is a normal session token, so the
+  user lands signed in with the recovered identity. The ticket lives 30
+  minutes (`RECOVERY_TICKET_TTL_MINUTES`), pinned by test `recovery login: a
+  ticket lasts 30 minutes on the effective clock (valid at 29, expired at
+  31)`.
 
 On the client (`public/js/crypto/recovery-service.js`,
 `public/js/core/auth.js`) the Recovery Key text never appears in a request,
 in storage or in the console: `beginRecoveryLogin` sends exactly
-`{username, recovery_auth_key}`, and `completeRecoveryLogin` parses the key,
+`{username, recovery_auth_key}`. `prepareRecoveryLogin` parses the key,
 unwraps the server's record locally, checks the unwrapped identity private
 key against the account's public key, re-wraps the SAME PKCS#8 under the new
 password with a fresh salt, decrypts its own wrapper once to prove it
-round-trips, and only then sends `{ticket, new_auth_key, new_kdf_salt,
-new_kdf_iterations, identity}`; every buffer it owns is zeroed on success and
+round-trips, generates a fresh Recovery Key, wraps the identity into the new
+record bound to the same public key and round-trip self-checks it, and
+derives both new auth keys — all locally, with **no network request**. Only
+then does the UI show the new key and require retyping 3 chosen groups;
+`submitRecoveryLogin` is the only call that sends `{ticket, new_auth_key,
+new_kdf_salt, new_kdf_iterations, identity, new_recovery_key}`, and its
+`new_recovery_key` contains only `{recovery_auth_key, record,
+identity_public_key}` (no key text, raw key, wrap key or PKCS#8; the auth key
+is the derived value). Every buffer the service owns is zeroed on success and
 on failure. A wrong key, a tampered record or a wrapper that fails the
-self-check refuses locally with one generic message and posts nothing. The
-login card offers "Forgot password? Use your Recovery Key"; after a
-completed recovery the app adopts the returned session, suppresses the "was
-this you?" notice for the user's own recovery, and forces a
-new-Recovery-Key step — blocking, with the explicit "I understand I will have
-no way back" acknowledgement as the only way past without one — which also
-fires on the first reload after recovering (derived from the `recovered`
-event, so it lasts until an enrolment makes it moot).
+self-check refuses locally with one generic message and posts nothing; a
+wrong retype posts nothing either. The login card offers "Forgot password?
+Use your Recovery Key". A definitive 4xx refusal re-enables the new-key card
+and keeps the pending key for retry; a network/5xx/`invalid_ticket` failure
+may have committed, so the UI tells the user the new password/key may already
+be active and sends them to sign in. After a completed recovery the app
+adopts the returned session, suppresses the "was this you?" notice for the
+user's own recovery, and goes straight to the app — the 11.3 forced
+new-key dialog/acknowledgement was removed (there is nothing to force: the
+record was replaced atomically by the same commit). The rotation client
+helpers (`prepareRotationRecoveryKey`, `submitIdentityRotation`) follow the
+same local-prepare pattern, with the new record bound to the NEW identity
+public key (the old public key cannot open it) and `new_recovery_key`
+attached to the rotation request; identity rotation has no product UI here.
 
 Stored material: challenges and tickets are 256-bit opaque tokens whose
 SHA-256 is all `recovery_attempts` keeps (plus method, effective-clock
 expiry, the verified `recovery_auth_hash` for the CAS, and the recovery
 namespace guard counters); the Recovery Key, the new auth key, the wrapped
 identity and the unused second-factor codes never enter the log. The flow
-row and the recovery record are deleted on completion; deleting the account
-cascades both. Rate limiting: 20 starts per IP per 10 minutes, a
+row is deleted on completion and the recovery record is atomically replaced;
+deleting the account cascades both. Rate limiting: 20 starts per IP per 10 minutes, a
 per-username budget of 100 starts per hour (load bound only — there is
 deliberately NO hard per-account start lock, because the key has 256 bits
 and a hard lock would let an attacker deny recovery to an account it does
@@ -724,6 +759,7 @@ with the method above — microsecond-level differences are not excluded.
 - `services/recoveryLogin.service.js` — symbol `startRecovery`
 - `services/recoveryLogin.service.js` — symbol `verifySecondFactor`
 - `services/recoveryLogin.service.js` — symbol `completeRecovery`
+- `services/recoveryKey.service.js` — symbol `validateNewRecoveryKeyPayload`
 - `services/totp.service.js` — symbol `verifyTotpOrRecovery`
 - `middleware/rateLimiter.js` — symbol `recoveryStartRateLimiter`
 - `tests/recovery-login-server.test.mjs` — test `recovery login: unknown user, no record and a wrong key are one identical generic 401`
@@ -731,9 +767,12 @@ with the method above — microsecond-level differences are not excluded.
 - `tests/recovery-login-server.test.mjs` — test `recovery login: no second factor completes in one transaction and spends the key`
 - `tests/recovery-login-server.test.mjs` — test `recovery login: a ticket is single-use`
 - `tests/recovery-login-server.test.mjs` — test `recovery login: a ticket past its expiry is refused`
+- `tests/recovery-login-server.test.mjs` — test `recovery login: a ticket lasts 30 minutes on the effective clock (valid at 29, expired at 31)`
 - `tests/recovery-login-server.test.mjs` — test `recovery login: reusing the current salt is refused without consuming the ticket`
 - `tests/recovery-login-server.test.mjs` — test `recovery login: replacing the Recovery Key mid-flow keeps the newer record and refuses the stale ticket`
 - `tests/recovery-login-server.test.mjs` — test `recovery login: the identity public key cannot be changed by recovery`
+- `tests/recovery-login-server.test.mjs` — test `recovery login: new_recovery_key is required and malformed/reused/mismatched values are refused without consuming the ticket`
+- `tests/recovery-login-server.test.mjs` — test `recovery login: a failed replacement write rolls back password, wrapper, ticket and old record`
 - `tests/recovery-login-server.test.mjs` — test `recovery login: TOTP failures use the recovery guard, not the login guard`
 - `tests/recovery-login-server.test.mjs` — test `recovery login: a valid recovery code is accepted as the second factor`
 - `tests/recovery-login-server.test.mjs` — test `recovery login: a valid TOTP code completes the recovery`
@@ -743,14 +782,19 @@ with the method above — microsecond-level differences are not excluded.
 - `tests/recovery-login-server.test.mjs` — test `recovery login: the start step has its own rate limiter`
 - `tests/recovery-login-server.test.mjs` — test `recovery login: flow rows cascade away with the account`
 - `public/js/crypto/recovery-service.js` — symbol `beginRecoveryLogin`
-- `public/js/crypto/recovery-service.js` — symbol `completeRecoveryLogin`
-- `public/js/core/security-events.js` — symbol `takeForcedRecoveryKeyRequirement`
-- `public/js/settings/settings-security.js` — symbol `showRecoveryKeySetupRequired`
+- `public/js/crypto/recovery-service.js` — symbol `prepareRecoveryLogin`
+- `public/js/crypto/recovery-service.js` — symbol `submitRecoveryLogin`
+- `public/js/crypto/recovery-service.js` — symbol `prepareRotationRecoveryKey`
+- `public/js/crypto/recovery-service.js` — symbol `submitIdentityRotation`
+- `public/js/core/auth.js` — symbol `renderRecoveryNewKey`
 - `tests/recovery-login-client.test.mjs` — test `client recovery login: start sends only the derived recovery auth key`
-- `tests/recovery-login-client.test.mjs` — test `client recovery login: complete rewraps the SAME identity under the new password and sends no public key`
-- `tests/recovery-login-client.test.mjs` — test `client recovery login: a wrong key refuses locally and posts nothing`
-- `tests/recovery-login-ui-browser.test.mjs` — test `recovery login UI: fresh profile recovers with the key, keeps DM/group history, forces a new key`
-- `tests/recovery-login-ui-browser.test.mjs` — test `recovery login UI: TOTP second factor cannot be skipped, wrong code keeps the flow, ack is honoured`
+- `tests/recovery-login-client.test.mjs` — test `client recovery login: prepare builds the new key record locally and sends NOTHING`
+- `tests/recovery-login-client.test.mjs` — test `client recovery login: submit sends the exact /complete shape with new_recovery_key and no key material`
+- `tests/recovery-login-client.test.mjs` — test `client recovery login: a wrong key or tampered record refuses locally and sends nothing`
+- `tests/recovery-login-client.test.mjs` — test `client recovery login: rotation helper binds the new record AAD to the NEW public key`
+- `tests/recovery-login-ui-browser.test.mjs` — test `recovery login UI: fresh profile recovers with the key, shows the new key before /complete, keeps history`
+- `tests/recovery-login-ui-browser.test.mjs` — test `recovery login UI: leaving before confirming the new key keeps the old password and old key valid`
+- `tests/recovery-login-ui-browser.test.mjs` — test `recovery login UI: TOTP second factor cannot be skipped, wrong code keeps the flow, new key confirms before commit`
 
 ## Security events (11.3)
 

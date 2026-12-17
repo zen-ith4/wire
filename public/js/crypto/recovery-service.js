@@ -557,11 +557,20 @@ export async function verifyRecoverySecondFactor({ challengeId, code }) {
 }
 
 /**
- * Step 3: unwrap the identity with the Recovery Key, rewrap it under the new
- * password (fresh salt), self-check the wrapper locally, then complete in one
- * request. Resolves to the server's normal login body (with a session token).
+ * Step 3a (roadmap 11.4): unwrap the identity with the old Recovery Key,
+ * rewrap it under the new password (fresh salt), generate a NEW Recovery Key
+ * and wrap the SAME PKCS#8 under it, self-check BOTH wrappers locally, and
+ * return a pending object. NOTHING is sent to the server here: the UI shows
+ * the new key and asks the user to re-type 3 groups BEFORE
+ * submitRecoveryLogin() sends /complete.
+ *
+ * The pending object holds the one-time new key text, the new password, and
+ * the server-bound `new_recovery_key` payload; it must be kept for a retry
+ * with the same ticket rather than regenerated. Call
+ * disposeRecoveryLogin(pending) once recovery has succeeded (or the page is
+ * closing — JS strings cannot be zeroed).
  */
-export async function completeRecoveryLogin({ recoveryKeyText, ticket, newPassword }) {
+export async function prepareRecoveryLogin({ recoveryKeyText, ticket, newPassword }) {
     if (!ticket || typeof ticket !== 'object' || typeof ticket.ticket !== 'string'
         || !Number.isInteger(ticket.userId) || typeof ticket.identityPublicKey !== 'string'
         || !ticket.record || typeof ticket.record !== 'object') {
@@ -579,6 +588,9 @@ export async function completeRecoveryLogin({ recoveryKeyText, ticket, newPasswo
     let wrapper = null;
     let check = null;
     let derivedNew = null;
+    let newKeyBytes = null;
+    let newDerived = null;
+    let newOpened = null;
 
     try {
         keyBytes = parseRecoveryKey(recoveryKeyText);
@@ -626,12 +638,54 @@ export async function completeRecoveryLogin({ recoveryKeyText, ticket, newPasswo
         derivedNew = derived;
         zero(derived.wrapKeyBytes);
 
-        const data = await callPublicApi('POST', RECOVERY_LOGIN_COMPLETE_ENDPOINT, {
-            ticket: ticket.ticket,
-            new_auth_key: derived.authKey,
-            new_kdf_salt: newSalt,
-            new_kdf_iterations: KDF_ITERATIONS,
-            identity: {
+        // The stale key is spent on the server, so the SAME /complete request
+        // installs a fresh record: generate the new key, wrap the same PKCS#8
+        // under it (AAD still binds the identity public key, which recovery
+        // does not change), and round-trip it locally.
+        newKeyBytes = generateRecoveryKeyBytes();
+        const keyText = formatRecoveryKeyText(newKeyBytes);
+        const record = await wrapRecoveryContainer({
+            recoveryKeyBytes: newKeyBytes,
+            userId: ticket.userId,
+            identityPublicKey: ticket.identityPublicKey,
+            identityPrivateKeyPkcs8: pkcs8,
+        });
+        try {
+            newOpened = await unwrapRecoveryKey({
+                recoveryKey: newKeyBytes,
+                record,
+                userId: ticket.userId,
+                identityPublicKey: ticket.identityPublicKey,
+            });
+        } catch {
+            loginFail('self_check_failed', 'Recovery failed its self-check. Nothing was changed.');
+        }
+        if (!bytesEqual(newOpened.identityPrivateKeyPkcs8, pkcs8)) {
+            loginFail('self_check_failed', 'Recovery failed its self-check. Nothing was changed.');
+        }
+        newDerived = await deriveRecoveryKeys(newKeyBytes);
+        const recoveryAuthKeyB64 = bytesToBase64(newDerived.recoveryAuthKeyBytes);
+
+        const recordPayload = {
+            version: record.version,
+            iv: record.iv,
+            ciphertext: record.ciphertext,
+        };
+        const newRecoveryKey = {
+            recovery_auth_key: recoveryAuthKeyB64,
+            record: recordPayload,
+            identity_public_key: ticket.identityPublicKey,
+        };
+
+        return {
+            ticketToken: ticket.ticket,
+            userId: ticket.userId,
+            identityPublicKeyB64: ticket.identityPublicKey,
+            newPassword,
+            newSalt,
+            kdfIterations: KDF_ITERATIONS,
+            newAuthKey: derived.authKey,
+            identityWrapper: {
                 encryptedPrivateKey: wrapper.encryptedPrivateKey,
                 salt: wrapper.salt,
                 iv: wrapper.iv,
@@ -639,16 +693,24 @@ export async function completeRecoveryLogin({ recoveryKeyText, ticket, newPasswo
                 kdfParams: wrapper.kdfParams,
                 version: wrapper.version,
             },
-        });
-
-        if (!data || typeof data.token !== 'string' || !data.token
-            || data.id == null || !data.username) {
-            loginFail('invalid_response', 'Unexpected response from the server');
-        }
-        return data;
+            keyText,
+            groups: recoveryKeyGroups(keyText),
+            record: recordPayload,
+            recoveryAuthKeyB64,
+            newRecoveryKey,
+        };
     } finally {
         if (check) zero(check);
         if (derivedNew) zero(derivedNew.wrapKeyBytes);
+        if (newDerived) {
+            zero(newDerived.wrapKeyBytes);
+            zero(newDerived.recoveryAuthKeyBytes);
+        }
+        if (newOpened) {
+            zero(newOpened.identityPrivateKeyPkcs8);
+            for (const entry of newOpened.entries || []) zero(entry.data);
+        }
+        if (newKeyBytes) zero(newKeyBytes);
         if (pkcs8) zero(pkcs8);
         if (opened) {
             zero(opened.identityPrivateKeyPkcs8);
@@ -657,6 +719,190 @@ export async function completeRecoveryLogin({ recoveryKeyText, ticket, newPasswo
         if (keyBytes) zero(keyBytes);
         // wrapper/check are base64 strings; JS strings cannot be zeroed.
     }
+}
+
+/**
+ * Step 3b (roadmap 11.4): send the prepared /complete request. The request
+ * carries the new password proof/wrapper AND `new_recovery_key` so the spent
+ * record is replaced atomically in the same transaction. Throws on failure
+ * without mutating `pending`, so the caller can retry with the SAME pending
+ * key/password (never regenerate it) or handle an ambiguous lost response.
+ */
+export async function submitRecoveryLogin(pending, { ticketToken } = {}) {
+    if (!pending || typeof pending !== 'object'
+        || typeof pending.ticketToken !== 'string' || !pending.ticketToken
+        || !pending.identityWrapper || !pending.newRecoveryKey
+        || typeof pending.newAuthKey !== 'string' || !pending.newAuthKey
+        || typeof pending.newSalt !== 'string' || !pending.newSalt) {
+        loginFail('invalid_pending', 'This recovery has expired or was already completed. Start again.');
+    }
+    const wireTicket = typeof ticketToken === 'string' && ticketToken ? ticketToken : pending.ticketToken;
+    const data = await callPublicApi('POST', RECOVERY_LOGIN_COMPLETE_ENDPOINT, {
+        ticket: wireTicket,
+        new_auth_key: pending.newAuthKey,
+        new_kdf_salt: pending.newSalt,
+        new_kdf_iterations: pending.kdfIterations,
+        identity: pending.identityWrapper,
+        new_recovery_key: pending.newRecoveryKey,
+    });
+    if (!data || typeof data.token !== 'string' || !data.token
+        || data.id == null || !data.username) {
+        loginFail('invalid_response', 'Unexpected response from the server');
+    }
+    return data;
+}
+
+/** Drops the pending recovery strings (best effort; JS strings cannot be zeroed). */
+export function disposeRecoveryLogin(pending) {
+    if (!pending || typeof pending !== 'object') return;
+    pending.ticketToken = null;
+    pending.identityPublicKeyB64 = null;
+    pending.newPassword = null;
+    pending.newSalt = null;
+    pending.newAuthKey = null;
+    pending.identityWrapper = null;
+    pending.keyText = null;
+    pending.groups = null;
+    pending.record = null;
+    pending.recoveryAuthKeyB64 = null;
+    pending.newRecoveryKey = null;
+}
+
+/* =========================================================
+ * Identity rotation Recovery Key record (roadmap 11.4)
+ *
+ * There is no product UI for identity rotation yet; these helpers let a
+ * caller build and send the `new_recovery_key` for the rotation endpoint
+ * without ever regenerating it after a local failure or sending before the
+ * key has been shown/confirmed. The record wraps the NEW identity private
+ * key and its AAD binds the NEW identity public key, so it cannot be opened
+ * with the old public key.
+ * ========================================================= */
+
+/**
+ * Build (and locally round-trip) the new Recovery Key record for a NEW
+ * identity key pair. Sends nothing; throws if the record does not reopen to
+ * the exact new PKCS#8 under the exact new public key.
+ */
+export async function prepareRotationRecoveryKey({
+    userId,
+    identityPrivateKeyPkcs8,
+    identityPublicKey,
+}) {
+    if (!Number.isInteger(userId) || userId <= 0) {
+        fail('user_id_required', 'Account user id is required');
+    }
+    if (!(identityPrivateKeyPkcs8 instanceof Uint8Array) || identityPrivateKeyPkcs8.length === 0) {
+        fail('identity_key_required', 'New identity private key is required');
+    }
+    let publicBytes;
+    try {
+        publicBytes = base64ToBytes(identityPublicKey);
+    } catch {
+        fail('identity_public_key_required', 'New identity public key is required');
+    }
+    if (!publicBytes || publicBytes.length !== 32) {
+        fail('identity_public_key_required', 'New identity public key is required');
+    }
+    const publicKeyB64 = bytesToBase64(publicBytes);
+
+    let keyBytes = null;
+    let derived = null;
+    let opened = null;
+    try {
+        keyBytes = generateRecoveryKeyBytes();
+        const keyText = formatRecoveryKeyText(keyBytes);
+        const record = await wrapRecoveryContainer({
+            recoveryKeyBytes: keyBytes,
+            userId,
+            identityPublicKey: publicKeyB64,
+            identityPrivateKeyPkcs8,
+        });
+        try {
+            opened = await unwrapRecoveryKey({
+                recoveryKey: keyBytes,
+                record,
+                userId,
+                identityPublicKey: publicKeyB64,
+            });
+        } catch {
+            fail('self_check_failed', 'Recovery Key setup failed its self-check. Nothing was saved.');
+        }
+        if (!bytesEqual(opened.identityPrivateKeyPkcs8, identityPrivateKeyPkcs8)) {
+            fail('self_check_failed', 'Recovery Key setup failed its self-check. Nothing was saved.');
+        }
+        derived = await deriveRecoveryKeys(keyBytes);
+        const recoveryAuthKeyB64 = bytesToBase64(derived.recoveryAuthKeyBytes);
+        const recordPayload = {
+            version: record.version,
+            iv: record.iv,
+            ciphertext: record.ciphertext,
+        };
+        const newRecoveryKey = {
+            recovery_auth_key: recoveryAuthKeyB64,
+            record: recordPayload,
+            identity_public_key: publicKeyB64,
+        };
+        return {
+            userId,
+            identityPublicKeyB64: publicKeyB64,
+            keyText,
+            groups: recoveryKeyGroups(keyText),
+            record: recordPayload,
+            recoveryAuthKeyB64,
+            newRecoveryKey,
+        };
+    } finally {
+        if (derived) {
+            zero(derived.wrapKeyBytes);
+            zero(derived.recoveryAuthKeyBytes);
+        }
+        if (opened) {
+            zero(opened.identityPrivateKeyPkcs8);
+            for (const entry of opened.entries || []) zero(entry.data);
+        }
+        if (keyBytes) zero(keyBytes);
+    }
+}
+
+/**
+ * Send an explicit identity rotation carrying the prepared replacement
+ * record (`new_recovery_key`). The caller supplies the rotation proof and
+ * NEW identity wrapper (see POST /api/me/identity-key/rotate); this helper
+ * only attaches the already self-checked record and never builds a key.
+ */
+export async function submitIdentityRotation(pending, {
+    token,
+    currentAuthKey,
+    expectedPublicKey,
+    expectedUpdatedAt,
+    identity,
+} = {}) {
+    requireToken(token);
+    if (!pending || !pending.newRecoveryKey) {
+        fail('invalid_pending', 'Build and confirm the new Recovery Key first.');
+    }
+    if (typeof currentAuthKey !== 'string' || !currentAuthKey) {
+        fail('password_required', 'Current password is required');
+    }
+    return callApi(token, 'POST', IDENTITY_ENDPOINT + '/rotate', {
+        current_auth_key: currentAuthKey,
+        expected_public_key: expectedPublicKey,
+        expected_updated_at: expectedUpdatedAt,
+        identity,
+        new_recovery_key: pending.newRecoveryKey,
+    });
+}
+
+/** Drops the pending rotation strings (best effort; JS strings cannot be zeroed). */
+export function disposeRotationRecoveryKey(pending) {
+    if (!pending || typeof pending !== 'object') return;
+    pending.keyText = null;
+    pending.groups = null;
+    pending.record = null;
+    pending.recoveryAuthKeyB64 = null;
+    pending.newRecoveryKey = null;
+    pending.identityPublicKeyB64 = null;
 }
 
 /* =========================================================

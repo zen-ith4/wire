@@ -239,13 +239,23 @@ function ensureCredentialSchema(db) {
       SELECT RAISE(ABORT, 'recovery record version downgrade refused');
     END;
 
-    -- A recovery record is bound to ONE identity public key. Replacing
-    -- the record (new Recovery Key, same identity) keeps the same public
-    -- key; a different one means the identity changed, which must go
-    -- through rotation (that deletes this row in its transaction).
-    CREATE TRIGGER IF NOT EXISTS trg_recovery_keys_public_key_write_once
+    -- A recovery record is bound to the account's CURRENT identity public
+    -- key. Replacing the record (new Recovery Key, same identity) keeps the
+    -- same public key. Roadmap 11.4: identity rotation atomically moves the
+    -- record to the NEW identity public key in the same transaction, after
+    -- identity_keys has already been updated. The trigger therefore allows
+    -- a public_key change only when NEW.public_key is already the account's
+    -- current identity public key; every other change is still refused.
+    -- DROP + CREATE (not IF NOT EXISTS) so databases that already have the
+    -- 11.2 trigger pick up this rule on their next start.
+    DROP TRIGGER IF EXISTS trg_recovery_keys_public_key_write_once;
+    CREATE TRIGGER trg_recovery_keys_public_key_write_once
     BEFORE UPDATE OF public_key ON recovery_keys
     WHEN NEW.public_key <> OLD.public_key
+      AND NOT EXISTS (
+        SELECT 1 FROM identity_keys
+        WHERE user_id = NEW.user_id AND public_key = NEW.public_key
+      )
     BEGIN
       SELECT RAISE(ABORT, 'recovery_keys.public_key is write-once');
     END;

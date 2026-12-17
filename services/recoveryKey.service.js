@@ -104,6 +104,30 @@ function hashRecoveryAuthKey(recoveryAuthKeyB64) {
   return crypto.createHash('sha256').update(bytes).digest('hex');
 }
 
+// Roadmap 11.4: the new-Recovery-Key payload used by the atomic replacement
+// flows (`POST /api/auth/recovery/complete` and identity rotation). It
+// mirrors the recovery-related field names of `PUT /api/me/recovery-key`
+// (`recovery_auth_key`, `record`, `identity_public_key`) and validates them
+// with the exact same helpers. `identity_public_key` is still checked
+// against the in-transaction account/public key by the caller; this function
+// only validates the shape. Returns a normalized object or null.
+function validateNewRecoveryKeyPayload(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return null;
+  }
+  const recoveryAuthHash = hashRecoveryAuthKey(value.recovery_auth_key);
+  const record = validateRecoveryRecord(value.record);
+  const publicKey = strictBase64ToBuffer(value.identity_public_key, RECOVERY_PUBLIC_KEY_BYTES);
+  if (!recoveryAuthHash || !record || !publicKey) {
+    return null;
+  }
+  return {
+    recoveryAuthHash,
+    record,
+    identityPublicKey: value.identity_public_key,
+  };
+}
+
 function getRecoveryKeyRow(userId) {
   return getDb()
     .prepare(
@@ -239,6 +263,7 @@ module.exports = {
   strictBase64ToBuffer,
   isValidRecoveryAuthKey,
   isValidRecoveryPublicKey,
+  validateNewRecoveryKeyPayload,
   validateRecoveryRecord,
   hashRecoveryAuthKey,
   getRecoveryKeyRow,

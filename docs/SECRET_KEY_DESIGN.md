@@ -863,12 +863,20 @@ of the Recovery Key is to get back in when the password and/or Secret Key are
 lost, and the record is bound to the identity key pair, not to the account's
 KDF password/salt/Secret Key.
 
-### 8.2 `/complete`: forced NEW Secret Key and atomic new Recovery Key record
+### 8.2 `/complete`: forced NEW Secret Key (proposed) and atomic new Recovery Key record (shipped 11.4)
+
+**Update (ROADMAP 11.4, shipped):** the atomic Recovery Key replacement is
+current behaviour for all accounts, with the wire shape
+`new_recovery_key: {recovery_auth_key, record: {version, iv, ciphertext},
+identity_public_key}` and no new event kind (see `docs/RECOVERY_KEY_DESIGN.md`).
+The Secret Key field below and the forced-new-Secret-Key step remain the 13.2
+proposal; the 11.4 record shape already ships, so the proposal adds only
+`new_secret_key_created` and the Secret Key semantics.
 
 Under the 13.2 proposal, `POST /api/auth/recovery/complete` keeps the fields
 it accepts today (`ticket`, `new_auth_key`, `new_kdf_salt`,
-`new_kdf_iterations`, `identity`; `validateCompletePayload`) and would add
-two:
+`new_kdf_iterations`, `identity`, `new_recovery_key`;
+`validateCompletePayload`) and would add one:
 
 ```
 {
@@ -877,13 +885,16 @@ two:
   "new_kdf_salt": "<base64>",
   "new_kdf_iterations": 600000,
   "identity": { ... version 3 ... },
-  "new_secret_key_created": false | true,
   "new_recovery_key": {
-    "version": 1,
-    "iv": "<base64 12 bytes>",
-    "ciphertext": "<base64>",
-    "recovery_auth_hash": "<lowercase hex SHA-256>"
-  }
+    "recovery_auth_key": "<base64 32 bytes>",
+    "record": {
+      "version": 1,
+      "iv": "<base64 12 bytes>",
+      "ciphertext": "<base64>"
+    },
+    "identity_public_key": "<base64 32 bytes>"
+  },
+  "new_secret_key_created": false | true
 }
 ```
 
@@ -891,18 +902,16 @@ two:
 `false`; any other value is 400 `invalid_request`. Our client sends the field
 explicitly (`false` on the first attempt).
 
-`new_recovery_key` is the 2026-12-17 follow-up 4b proposal (recommended for
-**all** accounts; the recommendation, the cost and the alternatives are in
-§8.5). The field is required by the proposed contract: absent → 400
-`recovery_key_record_required`; malformed → 400 `invalid_request` (shape
-validation mirrors the existing `recovery_keys` record validation; a
-`public_key` member is not accepted in this field — the server binds the
-record to the current identity public key, and recovery cannot change it,
-matching the existing `public_key_not_accepted` rule). The record's
-`recovery_auth_hash` must differ from the consumed record's → 400
-`recovery_key_reuse`, so the spent Recovery Key cannot be re-enrolled. Both
-fields are part of the 13.2 wire contract: the server and the current client
-change together in 13.2; there are no deployed users (clean break).
+`new_recovery_key` is the shipped 11.4 contract: always required on
+`/complete` (a recovery ticket exists only when the account has a
+`recovery_keys` row; absent → 400 `recovery_key_record_required`; malformed
+→ 400 `invalid_request`); `identity_public_key` must equal the current
+identity public key (409 `public_key_mismatch`, and recovery still cannot
+change the identity); `recovery_auth_key` must hash differently from the
+record being replaced (400 `recovery_key_reuse`). A record-less rotation needs
+no key and may install one (§8.4). `new_secret_key_created` is the only
+addition proposed for 13.2, part of the clean-break wire contract (there are
+no deployed users).
 
 In the proposed 13.2 transaction (built on the current `completeRecovery`),
 after the existing ticket, user, fresh-salt, record, identity and CAS checks,
@@ -925,15 +934,16 @@ before the ticket is consumed and before any write:
     decision 8 the new Secret Key is forced only when the account had one; a
     no-SK account can opt in after recovery in Settings.
 
-On success, the proposed single transaction would commit: new password hash,
+On success, the single transaction commits: new password hash,
 new salt, new iterations, `must_change_password = 0`, `token_version + 1`, the
 identity rewrite with CAS on the old hash and public key, ticket consumed, the
 recovery record **replaced in place** with `new_recovery_key` (CAS on the old
 `recovery_auth_hash` and `public_key`; the old key is consumed and the new one
 installed in the same transaction — never "delete now, create later"), and the
-`recovered` security event (plus `recovery_key_replaced` in the same
-transaction, so the owner's event log shows that a new Recovery Key was
-installed; see §8.5). For an account with a Secret Key, the new `authKey` and
+existing `recovered` security event. No `recovery_key_replaced` event kind was
+added in 11.4 (the per-kind event log already records the `recovered` action;
+the owner's scope forbade new event kinds). For an account with a Secret Key,
+the new `authKey` and
 the wrapper are both derived with the new Secret Key (the client already
 derived them with the new slot); the flag stays `1`, and
 `secret_key_recovery_reset` is recorded in the same transaction (so "the old
@@ -950,16 +960,18 @@ restarts with nothing changed (the old Recovery Key is still valid, because
 the record was never replaced; the client keeps any pending new keys in
 memory and shows them again only if they are reused; see §8.5 and §11.4).
 
-Client sequence (13.2 for the Recovery Key record change; the forced-new-SK
-step is 13.3):
+Client sequence (the Recovery Key record change is shipped in 11.4; the
+forced-new-SK step is 13.3):
 
 1. User completes `/start`, `/verify-2fa`, enters a new password. The client
    derives new credentials with the zero slot (it does not know the account
    state), generates a **new Recovery Key**, builds `new_recovery_key`, wraps
    the identity under the new password + new Recovery Key, runs the
    round-trip self-check, then **shows the new Recovery Key and requires the
-   re-type confirmation before any `/complete` request is sent** (§8.5). The
-   old Recovery Key becomes spent only if the commit succeeds.
+   re-type confirmation before any `/complete` request is sent** (shipped in
+   11.4 as `prepareRecoveryLogin` / `submitRecoveryLogin`; see
+   `docs/RECOVERY_KEY_DESIGN.md`). The old Recovery Key becomes spent only if
+   the commit succeeds.
 2. Sends `/complete` with `new_recovery_key` and
    `new_secret_key_created: false`.
 3. If 409 `secret_key_required`: generate a new Secret Key, derive new
@@ -979,18 +991,16 @@ step is 13.3):
 5. On success the session is established and the new Recovery Key record is
    **already installed**; there is no post-recovery "Set up a new Recovery
    Key" dialog and no "I understand I will have no way back" escape (the
-   atomic record replaced the old one; §8.5).
+   atomic record replaced the old one; shipped in 11.4, §8.5).
 6. The new Secret Key is stored on the bundled app if the backend is protected
    (§10); the web never stores it. The user's old Secret Key and old Recovery
    Key are not reused.
-7. Ambiguous outcome (network error/timeout after sending): keep the pending
-   new Recovery Key, the new Secret Key and both candidate passwords in memory;
-   do not auto-retry; tell the user to try signing in with the new
-   credentials. The new Recovery Key on screen is the one installed if the
-   commit happened; if sign-in with the new credentials fails, the old
-   credentials still apply (nothing committed) and the old Recovery Key is
-   still valid. Never discard the pending new Recovery Key before the outcome
-   is known.
+7. Ambiguous outcome (network error/timeout after sending): the 11.4 UI keeps
+   the pending new Recovery Key in memory, does not auto-retry, and tells the
+   user to try signing in with the new password; the new Recovery Key on
+   screen is the one installed if the commit happened, and if sign-in with the
+   new credentials fails, the old credentials and old Recovery Key still
+   apply. A future SK retry also keeps the pending new Secret Key.
 
 ### 8.3 "Show Secret Key again"
 
@@ -1043,22 +1053,27 @@ message do:
   Secret Key for the wrapper (the wrapper is re-encrypted under the same
   `wrapKey`, since the password, salt and Secret Key do not change). The
   identity public key changes. **While a Secret Key is on (decided 2026-12-17,
-  follow-up 4a):** the request must carry the new Recovery Key record
-  (`new_recovery_key` with `version`, `iv`, `ciphertext`,
-  `recovery_auth_hash`; its public key is the new identity's,
-  `identity.publicKey`), and the server rejects the request without it (400
-  `recovery_key_record_required`; malformed 400 `invalid_request`; a record
-  reusing the old `recovery_auth_hash` 400 `recovery_key_reuse`). The old
-  record is replaced in the **same transaction** as the identity update, never
-  "delete now, create later" (§8.5). The client generates the new Recovery Key
-  wrapping the new identity private key, shows it and requires the re-type
-  confirmation **before** sending the rotation (13.3). `secret_key_enabled`
-  stays as it was. For an account with no Secret Key, the existing behaviour
-  is kept: the record is deleted in the same transaction and the user is
-  warned that recovery is unavailable until a new Recovery Key is set up (the
-  existing rotation tests' guarantees are preserved). If the replacement fails
-  (SQLite error or conflict), the whole transaction rolls back and the old
-  identity and old Recovery Key record stay valid.
+  follow-up 4a):** the request must carry the new Recovery Key record. **The
+  record-replacement half is shipped in 11.4 for all accounts**:
+  `new_recovery_key` is `{recovery_auth_key, record:{version, iv, ciphertext},
+  identity_public_key}` where `identity_public_key` is the new identity's,
+  and the server rejects a record-bearing rotation without it (400
+  `recovery_key_record_required`; malformed 400 `invalid_request`; old public
+  key 409 `public_key_mismatch`; a reused auth key 400
+  `recovery_key_reuse`). The old record is replaced by CAS UPDATE in the
+  **same transaction** as the identity update, never "delete now, create
+  later" (§8.5); the existing `trg_recovery_keys_public_key_write_once`
+  trigger was adjusted to allow that in-transaction move only. A record-less
+  rotation still works and an optional `new_recovery_key` is installed.
+  **Proposed for 13.3:** after the new identity key pair is generated, the
+  client generates the new Recovery Key wrapping the new identity private
+  key, shows it and requires the re-type confirmation **before** sending the
+  rotation (the 11.4 helpers `prepareRotationRecoveryKey` /
+  `submitIdentityRotation` already implement the local-prepare and request
+  parts; there is no product rotation UI). `secret_key_enabled` stays as it
+  was. If the replacement fails (SQLite error or conflict), the whole
+  transaction rolls back and the old identity and old Recovery Key record stay
+  valid.
 - **Recovery Key set / replace / remove** (`PUT/DELETE /api/me/recovery-key`):
   the current-auth check uses the current Secret Key; the container contents
   and labels are unchanged; `verifyRecoveryKeyActionAuth` still requires the
@@ -1079,11 +1094,18 @@ scheme-3 accounts can hold a session).
 
 ### 8.5 No window without a recovery path (2026-12-17 follow-ups 4a/4b/4c)
 
-Everything in this subsection is **proposed, DESIGN ONLY, NOT BUILT**. It
-evaluates the current behaviour first (with citations), then states the atomic
-rule the owner asked for and the closed-mid-flow cases.
+**Update (ROADMAP 11.4, shipped):** the Recovery Key half of 4a/4b is now
+current behaviour for **all** accounts: `/complete` and identity rotation
+atomically replace the `recovery_keys` row via `new_recovery_key:{recovery_auth_key,
+record, identity_public_key}`, the new key is shown and re-type-confirmed
+before `/complete`, and the forced post-recovery step was removed (see
+`docs/RECOVERY_KEY_DESIGN.md` and `docs/SECURITY_CLAIMS.md`). The Secret Key
+parts of this subsection (forced new Secret Key, Secret-Key-gated requirement,
+the new Secret Key event kinds, the 13.3 product surfaces) remain **proposed,
+DESIGN ONLY, NOT BUILT**. The pre-11.4 behaviour below is kept as the problem
+statement.
 
-#### Current behaviour (verified against code)
+#### Pre-11.4 behaviour (historical, replaced by 11.4 for Recovery Keys)
 
 - **Recovery deletes the record at `/complete`, and the new one is created
   later.** `completeRecovery` in `services/recoveryLogin.service.js` runs one
@@ -1116,12 +1138,10 @@ rule the owner asked for and the closed-mid-flow cases.
   existing tests pin the transaction and the later forced step:
   `tests/recovery-login-server.test.mjs` (`recovery login: no second factor
   completes in one transaction and spends the key`),
-  `tests/recovery-login-client.test.mjs` (`client recovery login: complete
-  rewraps the SAME identity under the new password and sends no public key`)
-  and `tests/recovery-login-ui-browser.test.mjs` (`recovery login UI: fresh
-  profile recovers with the key, keeps DM/group history, forces a new key`;
-  `recovery login UI: TOTP second factor cannot be skipped, wrong code keeps
-  the flow, ack is honoured`).
+  `tests/recovery-login-client.test.mjs` (`client recovery login: prepare
+  builds the new key record locally and sends NOTHING`) and
+  `tests/recovery-login-ui-browser.test.mjs` (the 11.4 titles replace the
+  pre-11.4 `forces a new key` / `ack is honoured` tests).
 - **Identity rotation deletes the record and leaves no replacement.**
   `rotateIdentityKey` in `controllers/me.controller.js` deletes the
   `recovery_keys` row in the same transaction as the identity update and the
@@ -1134,78 +1154,75 @@ rule the owner asked for and the closed-mid-flow cases.
 
 #### Proposed rule 4a — identity rotation while a Secret Key is on
 
-- Request: existing body plus `new_recovery_key` (`version`, `iv`,
-  `ciphertext`, `recovery_auth_hash`). The server binds the record to the
-  **new** identity public key (`identity.publicKey`); a `public_key` member is
-  not accepted inside `new_recovery_key`.
-- While `secret_key_enabled = 1`, a request without a valid
-  `new_recovery_key` is rejected (400 `recovery_key_record_required` for
-  missing; 400 `invalid_request` for malformed; 400 `recovery_key_reuse` when
-  the old record's `recovery_auth_hash` is reused), after the current-credential
-  check so it is not an unauthenticated oracle. No writes on rejection.
+- **Shipped in 11.4 for all accounts:** existing rotation body plus
+  `new_recovery_key` (`{recovery_auth_key, record:{version, iv, ciphertext},
+  identity_public_key}`); `identity_public_key` must be the **new** identity's
+  (old key → 409 `public_key_mismatch`). A rotation with an existing record is
+  rejected without it (400 `recovery_key_record_required`; malformed 400
+  `invalid_request`; reused auth key 400 `recovery_key_reuse`); a record-less
+  rotation needs no key and an optional one is installed. Malformed payload
+  is 400 `invalid_request`; missing/reused/mismatched record checks run
+  after the current-credential check, with no writes.
 - Inside the existing transaction: CAS-update `identity_keys`, insert
-  `identity_key_rotations`, **replace the `recovery_keys` row with the new
-  record** (upsert: `ON CONFLICT(user_id) DO UPDATE`, or delete + insert; when
-  the account had no record, insert it), write `identity_rotated` and
-  `recovery_key_replaced` (or `recovery_key_set` when there was no old record)
-  in the same transaction. If any statement fails, everything rolls back: the
-  old identity and the old Recovery Key record remain valid.
+  `identity_key_rotations`, **CAS-replace the `recovery_keys` row** (UPDATE
+  with a one-row check; the adjusted `trg_recovery_keys_public_key_write_once`
+  permits the move only to a key already in `identity_keys` for that user), and
+  write the existing `identity_rotated` event. No new `recovery_key_replaced`
+  event kind was added. If any statement fails, everything rolls back: the old
+  identity and the old Recovery Key record remain valid.
 - The client (13.3) generates the new identity key pair and a fresh Recovery
   Key, wraps the new identity private key under the new Recovery Key, runs the
   round-trip self-check (`unwrapRecoveryKey` returns the new PKCS#8 and the
   public key matches `identity.publicKey`), shows the new Recovery Key and
   requires the re-type confirmation **before** sending the rotation. The
   old Recovery Key is spent only if the rotation commits.
-- Scope: the rule applies **while a Secret Key is on** (as decided). An
-  account with no Secret Key keeps today's delete-and-warn rotation; extending
-  the same atomic rule to no-SK accounts is a possible later step and is
-  listed in §14.
+- **Remaining proposal:** gating the requirement on `secret_key_enabled = 1`
+  and the 13.3 rotation UI (the atomic rule itself now applies to all accounts;
+  the 11.4 client helpers exist, no product rotation UI does).
 
 #### Proposed rule 4b — recovery `/complete` carries and installs the new record
 
-- Request: §8.2 adds `new_recovery_key` (same four fields). The server binds
-  it to the current identity public key (recovery cannot change the identity;
-  the existing `public_key_not_accepted` rule stands) and rejects a missing
-  field (400 `recovery_key_record_required`), a malformed record (400
-  `invalid_request`) or a record reusing the consumed record's
-  `recovery_auth_hash` (400 `recovery_key_reuse`).
-- Inside `completeRecovery`'s existing transaction, the
-  `DELETE FROM recovery_keys ...` is replaced by a CAS **replace**
-  (`UPDATE recovery_keys SET version = ?, iv = ?, ciphertext = ?,
-  recovery_auth_hash = ?, created_at = ? WHERE user_id = ? AND
-  recovery_auth_hash = ? AND public_key = ?`; `changes !== 1` throws and rolls
-  back, preserving the existing `stale_ticket` protection against a Replace
-  mid-flow). The user row, identity re-wrap, ticket consumption, record
-  replacement, flow-row cleanup and security events commit in one
-  transaction. On success, `recovered` and `recovery_key_replaced` are written
-  in that transaction.
-- Client: generate the new Recovery Key, build the new record, wrap and
-  self-check, **show the new Recovery Key and require the re-type confirmation
-  before sending `/complete`** (13.2 for the all-accounts record change; the
-  forced-new-Secret-Key screen is 13.3 and also shows/re-type-confirms before
-  its retry). The old post-recovery "Set up a new Recovery Key" dialog and
-  the "I understand I will have no way back" acknowledgement are removed: the
-  old key is replaced in the same transaction that spends it.
-- **Recommendation: ALL accounts, one path.** The record replacement is part
-  of `completeRecovery`'s transaction for every recovery; no branch on
-  `secret_key_enabled` is needed for it, and under this proposal every account
-  would have a recovery path the moment recovery commits (pinned by the
-  proposed tests in §13). Cost (3 lines):
+- **Shipped in 11.4 for all accounts:** §8.2 has `new_recovery_key` (the
+  shipped `{recovery_auth_key, record, identity_public_key}` shape). The server
+  binds it to the current identity public key (recovery cannot change the
+  identity; `public_key_not_accepted` still rejects top-level public keys),
+  and rejects a missing field when a record exists (400
+  `recovery_key_record_required`), a malformed record (400 `invalid_request`),
+  a mismatched public key (409 `public_key_mismatch`) or a record reusing the
+  consumed record's auth key (400 `recovery_key_reuse`).
+- Inside `completeRecovery`'s transaction, the old `DELETE FROM recovery_keys`
+  is now a CAS **replace** (`UPDATE recovery_keys SET version = ?, iv = ?,
+  ciphertext = ?, public_key = ?, recovery_auth_hash = ?, created_at = ? WHERE
+  user_id = ? AND recovery_auth_hash = ? AND public_key = ?`; `changes !== 1`
+  throws and rolls back, preserving the `stale_ticket` protection against a
+  Replace mid-flow). The user row, identity re-wrap, ticket consumption,
+  record replacement, flow-row cleanup and the existing `recovered` security
+  event commit in one transaction. No `recovery_key_replaced` event kind was
+  added (11.4 scope forbids new event kinds).
+- Client: shipped in 11.4 as `prepareRecoveryLogin` (generate the new Recovery
+  Key, build the record, wrap and self-check, show it and require the re-type
+  confirmation before anything is sent) and `submitRecoveryLogin` (the single
+  `/complete`). The forced-new-Secret-Key screen remains 13.3 and would also
+  show/re-type-confirm before its retry. The old post-recovery "Set up a new
+  Recovery Key" dialog and the "I understand I will have no way back"
+  acknowledgement were removed: the old key is replaced in the same
+  transaction that spends it.
+- **Recommendation: ALL accounts, one path — adopted in 11.4.** The record
+  replacement is part of `completeRecovery`'s transaction for every recovery;
+  no branch on `secret_key_enabled` is needed for it, and every account has a
+  recovery path the moment recovery commits. Cost (3 lines):
   1. Server: `/complete` gains a required `new_recovery_key` and replaces the
      record atomically; the `recovery_keys` row would never be absent after a
      committed recovery; one code path, no SK branch for the record;
-     `recovery_key_replaced` is recorded in the same transaction.
+     only the existing `recovered` event is written.
   2. Client: every recovery shows and re-type-confirms the new Recovery Key
      before `/complete`; the post-recovery forced dialog and the "no way back"
      acknowledgement are removed, so a user cannot complete recovery without
-     saving a new Recovery Key; recovery copy and tests change in 13.2.
-  3. Compatibility: this changes the `/complete` wire contract for all
-     accounts; server and current client land together in 13.2, and there are
-     no deployed users (clean break), so no version negotiation is needed.
-  Alternative: apply the atomic record only to Secret-Key accounts. That
-  keeps the non-SK flow unchanged but leaves two recovery paths and leaves
-  non-SK accounts with today's record-less window; not recommended. This is a
-  proposal for owner confirmation before 13.2 (§14.1).
+     saving a new Recovery Key; shipped in 11.4.
+  3. Compatibility: the `/complete` wire contract changed for all accounts in
+     the 11.4 clean break (server and client together; no version negotiation).
+  The alternative (apply the atomic record only to Secret-Key accounts) was not
+  taken: 11.4 shipped one path for all accounts.
 - Residual: the server cannot verify that `new_recovery_key` actually wraps
   the identity private key or that it is fresh; that is client-attested, like
   the Secret Key itself. The client round-trip self-check, the
@@ -1241,10 +1258,11 @@ unless noted):
 |---|---|---|---|---|
 | `new_recovery_key` absent (rotation with SK on, or `/complete` under the all-accounts proposal) | 400 | `recovery_key_record_required` | none | after the current-credential/ticket checks; ticket remains usable |
 | `new_recovery_key` malformed / wrong shape | 400 | `invalid_request` | none | mirrors the existing record validation |
-| `new_recovery_key.recovery_auth_hash` equals the record being replaced/consumed | 400 | `recovery_key_reuse` | none | spent key cannot be re-enrolled |
+| `new_recovery_key.recovery_auth_key` hashes to the record being replaced/consumed | 400 | `recovery_key_reuse` | none | spent key cannot be re-enrolled |
+| `new_recovery_key.identity_public_key` is not the account's current identity public key | 409 | `public_key_mismatch` | none | rotation requires the NEW key; `/complete` requires the unchanged one |
 | existing record or identity changed mid-flow | 409 | `stale_ticket` (recovery) / `conflict` (rotation) | none | existing CAS semantics |
 | SQLite failure inside the transaction | 500 | generic failure | rolled back | old password/identity and old Recovery Key record stay valid |
-| success | 200 | — | committed | user/identity + record replacement + events in one transaction |
+| success | 200 | — | committed | user/identity + record replacement + existing event(s) in one transaction |
 
 ---
 
@@ -1694,19 +1712,16 @@ bits are placeholders.
 
 ### 11.4 Recovery
 
-- **New Recovery Key screen (before `/complete`; 2026-12-17 follow-up 4b):**
-  - Heading: "Your new Recovery Key"
-  - Body: "You used your Recovery Key to recover your account, so the old one
-    is spent once you finish. Save this new one now — it is the only way back
-    in if you forget your password. Nothing changes (your old password and old
-    Recovery Key keep working) until you confirm you have saved this new one."
+- **New Recovery Key screen (before `/complete`; shipped in 11.4):**
+  - Heading: "Save your new Recovery Key".
+  - Body: the new key is shown only once; the old key stops working when the
+    finish button is pressed; nothing changes while the card is open.
   - Save-once card with the same re-type confirmation as §11.1 (three randomly
-    chosen groups).
-  - Button: "Save Recovery Key and continue" (disabled until the re-typed
-    groups match). Only then is `/complete` sent.
-  - This screen appears for **every** recovery under the all-accounts
-    recommendation (§8.5); the new record is installed in the same transaction
-    as the new password and identity re-wrap.
+    chosen groups, ids `recovery-new-key-checks` / `recovery-new-key-text`).
+  - Button: "Save key and finish recovery" (a wrong retype is refused). Only
+    then is `/complete` sent; leaving the card sends nothing.
+  - This screen appears for **every** recovery (§8.5); the new record is
+    installed in the same transaction as the new password and identity re-wrap.
 - Forced new Secret Key screen (when `/complete` returns `secret_key_required`):
   - Heading: "This account had a Secret Key. Create a new one."
   - Body: "Your old Secret Key no longer works. Your old password no longer
@@ -1718,20 +1733,19 @@ bits are placeholders.
 - After a successful `/complete`: the app signs the user in. There is **no**
   post-recovery "Set up a new Recovery Key" dialog and no "I understand I will
   have no way back" acknowledgement; the old Recovery Key was replaced in the
-  same transaction that spent it.
-- If the ticket expires before a successful commit: "Recovery took too long.
-  Nothing was changed. Start again with your old Recovery Key. If you close
-  this page, you will create new keys." (The old Recovery Key, old password
-  and old Secret Key are still valid because nothing was committed; the
-  pending new keys stay in memory and are reused on the restarted flow. The
-  user does not need to have saved the pending keys, because they never became
-  active.)
+  same transaction that spent it (shipped in 11.4).
+- If the ticket expires or the outcome is ambiguous before a successful commit
+  (shipped 11.4 behaviour): the UI tells the user the new password and Recovery
+  Key may already be active and sends them to sign in; the old key/password
+  apply only if nothing committed. A future SK retry keeps the pending new
+  Secret Key/new Recovery Key in memory.
 - Wrong-kind: see §3.
-- Existing recovery copy changes: the "Recover your account" intro and the
-  "Choose a new password" card say the new Recovery Key is saved **before**
-  the change is applied, instead of "afterwards". The post-recovery forced
-  dialog and its acknowledgement copy are removed. The rest of the Recovery
-  Key copy and the loss warnings are unchanged.
+- Existing recovery copy changes (shipped 11.4): the "Recover your account" and
+  "Choose a new password" copy and the new "Save your new Recovery Key" card
+  say the new key is saved **before** the change is applied, instead of
+  "afterwards". The post-recovery forced dialog and its acknowledgement copy
+  are removed. The rest of the Recovery Key copy and the loss warnings are
+  unchanged.
 
 ### 11.5 Login with a saved Secret Key (bundled)
 
@@ -1760,35 +1774,33 @@ remains the recovery path. Existing guarantees for DM/group encryption,
 recovery and the server's inability to read message content are unchanged; the
 Secret Key adds no server-side decryption path and stores no escrow.
 
-### No window without a recovery path (2026-12-17; proposed)
+### No window without a recovery path (2026-12-17; Recovery Key half shipped 11.4)
 
-The 2026-12-17 follow-ups 4a/4b/4c are a design goal, not a shipped guarantee:
-everything below is **proposed, DESIGN ONLY, NOT BUILT**, and the proposed
-tests are listed in §13 and §15.
+The Recovery Key half of follow-ups 4a/4b is **shipped for all accounts in
+ROADMAP 11.4**; the Secret Key parts (4c and SK gating) remain **proposed,
+DESIGN ONLY, NOT BUILT**, with proposed tests in §13 and §15.
 
 - **Enable and rotate:** the new Secret Key is generated client-side, shown
   and re-type-confirmed before the request is sent. If the app closes before
   the server commit, nothing changed on the server; the new key was never
   active. There is no state in which the server holds a password or wrapper
   that depends on a Secret Key the user never saw or saved (§7.3, §8.5).
-- **Recovery:** the `/complete` request carries the new Recovery Key record
-  and the server replaces the old record in the same transaction that spends
-  it and sets the new password. The client shows and re-type-confirms the new
-  Recovery Key before sending `/complete`; for a Secret Key account the forced
-  new Secret Key is shown and re-type-confirmed before the retry commit. After
-  a committed recovery the account has a valid Recovery Key record — the
-  delete-now/create-later window described in §8.5 is closed. Recommended for
-  all accounts, one path (§8.5, pending owner confirmation).
-- **Identity rotation while a Secret Key is on:** the request carries the new
-  Recovery Key record (bound to the new identity public key) and the server
-  rejects a request without it; the old record is replaced in the same
-  transaction as the identity update. If the rotation rolls back, the old
-  identity and the old Recovery Key record remain valid (§8.4, §8.5).
-- **Residual for an account with no Secret Key:** identity rotation keeps the
-  existing delete-and-warn behaviour. A no-SK user who rotates and closes the
-  app before re-enrolling has no Recovery Key until they enrol; they are
-  warned before the rotation (§8.4, §14.1). Extending the atomic rule to no-SK
-  rotation is a possible later step (§14).
+- **Recovery (shipped 11.4, all accounts):** the `/complete` request carries
+  `new_recovery_key` and the server CAS-replaces the old record in the same
+  transaction that spends it and sets the new password. The client shows and
+  re-type-confirms the new Recovery Key before sending `/complete`; the
+  delete-now/create-later window described in §8.5 is closed. **Proposed
+  (13.3):** for a Secret Key account the forced new Secret Key is shown and
+  re-type-confirmed before the retry commit.
+- **Identity rotation (shipped 11.4, all accounts):** the request carries
+  `new_recovery_key` bound to the new identity public key; a rotation with an
+  existing record is rejected without it, and the old record is replaced in the
+  same transaction as the identity update. If the rotation rolls back, the old
+  identity and old Recovery Key record remain valid (§8.4, §8.5). **Proposed
+  (13.3):** gating the requirement on `secret_key_enabled = 1` and the product
+  rotation UI.
+- **No delete-and-warn residual remains:** the no-SK rotation path now also
+  replaces the record atomically (11.4).
 
 ---
 
@@ -1853,14 +1865,12 @@ Scope:
   `controllers/admin.controller.js` legacy branches,
   `services/recoveryLogin.service.js` + `controllers/recovery.controller.js`
   (409 contract, `new_secret_key_created`, `secret_key_recovery_reset`;
-  **atomic Recovery Key replacement**: `new_recovery_key` required on
-  `/complete` for all accounts (recommended one path, §8.5), rejection of a
-  missing/re-enrolled record, replace in the same transaction instead of the
-  existing `DELETE`, `recovery_key_replaced` event),
+  **atomic Recovery Key replacement is already shipped in 11.4**; 13.2 keeps
+  that shape and adds only the Secret Key fields/events, no
+  `recovery_key_replaced` event),
   `controllers/me.controller.js` (`rotateIdentityKey`: while
-  `secret_key_enabled`, require `new_recovery_key`, reject without it, and
-  replace the record in the same transaction as the identity update;
-  `recovery_key_replaced`/`recovery_key_set` event),
+  `secret_key_enabled`, keep the shipped `new_recovery_key` requirement and
+  atomic replacement; no new recovery event kind),
   `services/user.service.js` (`changeCredentialsV3`, `createUser`,
   `changeSecretKey`), new `services/secretKey.service.js`,
   `database/migrations.js` (`secret_key_enabled`), `database/credentialSchema.js`
@@ -1888,19 +1898,15 @@ Scope:
   the old `Invalid credentials` text updated (the new generic login 401 carries
   no `Unauthorized` message and must not be treated as a dead session). No
   Secret Key fields/UI/storage yet: all client derivations use the zero slot.
-  **Recovery client (follow-up 4b; recommended for all accounts, owner
-  confirmation pending, §8.5):**
-  `public/js/crypto/recovery-service.js` (`completeRecoveryLogin`) sends the
-  new Recovery Key record; the recovery card in `public/js/core/auth.js`
-  generates the new Recovery Key, wraps the identity, runs the self-check,
-  and shows + re-type-confirms it **before** `/complete`; the post-recovery
-  forced dialog invocation (`takeForcedRecoveryKeyRequirement` in
-  `public/js/core/security-events.js` → `showRecoveryKeySetupRequired` in
-  `public/js/settings/settings-security.js`) is removed from the recovery
-  path, together with its "I understand I will have no way back"
-  acknowledgement, because `/complete` now installs the new record in the
-  same transaction. `docs/RECOVERY_KEY_DESIGN.md` gets the proposed-change
-  note and recovery copy/tests are updated.
+  **Recovery client (follow-up 4b; shipped in 11.4 for all accounts):**
+  `public/js/crypto/recovery-service.js` now has `prepareRecoveryLogin` /
+  `submitRecoveryLogin` (it no longer has `completeRecoveryLogin`), which send
+  the new Recovery Key record; the recovery card in `public/js/core/auth.js`
+  (`renderRecoveryNewKey`) generates the new Recovery Key, wraps the identity,
+  runs the self-check, and shows + re-type-confirms it **before** `/complete`;
+  the post-recovery forced dialog and its acknowledgement were removed in 11.4
+  because `/complete` installs the new record in the same transaction. 13.2
+  adds only the Secret Key screen/field on top.
 - Tests: `tests/secret-key-server.test.mjs` (scheme 3, endpoints, atomic
   transaction/CAS/rollback, events, limiter, non-enumeration, recovery 409
   before ticket consumption, no flag served); update/retire `tests/credentials/
@@ -1910,21 +1916,16 @@ Scope:
   update `docs/CRYPTO_CONSTANTS.md`, `docs/FAKE_SALT_SECRET_DESIGN.md`,
   `docs/RECOVERY_KEY_DESIGN.md`, `docs/SECRET_KEY_DESIGN.md` status, and
   `docs/facts.json`; rebuild `public/sw-manifest.js`.
-  **Atomic Recovery Key record tests:** new
-  `tests/recovery-atomic-record.test.mjs`; update
-  `tests/recovery-login-server.test.mjs`, `tests/recovery-login-client.test.mjs`
-  and `tests/recovery-login-ui-browser.test.mjs`; add the rotation-while-SK
-  tests and event/allowlist tests to `tests/secret-key-server.test.mjs` and
-  `tests/security-events-server.test.mjs`. Required test titles (proposed,
-  no line numbers):
-  - `recovery login: complete replaces the Recovery Key record in the same transaction as the password and identity`
-  - `recovery login: complete without a new Recovery Key record is refused without consuming the ticket`
-  - `recovery login: complete refuses to re-enrol the consumed Recovery Key`
-  - `recovery login: a failed transaction leaves the old password and old Recovery Key untouched`
+  **Atomic Recovery Key record tests:** the Recovery Key half already landed
+  in 11.4 (`tests/recovery-login-server.test.mjs`, `tests/recovery-login-client.test.mjs`,
+  `tests/recovery-login-ui-browser.test.mjs`, `tests/recovery-key-server.test.mjs`);
+  13.2 adds the Secret Key rotation tests and event/allowlist tests to
+  `tests/secret-key-server.test.mjs` and `tests/security-events-server.test.mjs`.
+  Required test titles (proposed, no line numbers):
   - `recovery login: complete for a Secret Key account requires a new Secret Key before consuming the ticket and keeps the ticket usable`
   - `recovery login: complete for a Secret Key account installs the new Secret Key and new Recovery Key record in one transaction`
   - the existing `recovery login: replacing the Recovery Key mid-flow keeps the newer record and refuses the stale ticket` stays green (now the newer record wins the CAS replace, and the stale ticket changes nothing)
-  - `secret key: identity rotation while a Secret Key is on without a new Recovery Key record is refused`
+  - `secret key: identity rotation while a Secret Key is on requires new_recovery_key`
   - `secret key: identity rotation while a Secret Key is on replaces the Recovery Key record in the same transaction`
   - `secret key: a failed rotation leaves the old identity and old Recovery Key record untouched`
   - `security events: the service allowlist accepts the Secret Key event kinds and rejects unknown kinds`
@@ -1936,8 +1937,8 @@ Must not break:
   the old single-use ticket and the identity staying unchanged — now with the
   new Recovery Key record installed atomically and no post-recovery forced
   dialog), Recovery Key set/replace/remove, identity
-  creation/restore/unlock, identity rotation (no-SK accounts keep the
-  delete-and-warn behaviour), token revocation, admin
+  creation/restore/unlock, identity rotation (the 11.4 atomic record
+  replacement applies to no-SK accounts too), token revocation, admin
   create/seed, rate limits, must-change-password restrictions.
 - Non-enumeration, fake-salt behaviour for unknown/inactive/retired accounts,
   one generic credential error, no raw-password acceptance.
@@ -2128,20 +2129,16 @@ Decided by the owner's five follow-ups, recorded verbatim in
 - **Web scope:** the Secret Key is typed at every login with a visible warning
   that the server can see it; enable and rotate exist only in the bundled
   client; web Settings shows status and instructions only.
-- **No window without a recovery path (proposed):** identity rotation while a
-  Secret Key is on requires the new Recovery Key record in the same
-  transaction (4a); recovery `/complete` carries and installs the new Recovery
-  Key record atomically (4b); the new Secret Key is shown and re-type-confirmed
-  before the commit in enable, rotate and recovery-with-SK (4c). **The
-  all-accounts scope of the `/complete` change is a recommendation for owner
-  confirmation** (one path preferred, cost in §8.5); if confirmed, every
-  recovery — including no-SK accounts — replaces the Recovery Key record
-  atomically, and the post-recovery forced dialog and acknowledgement are
-  removed.
-- **No-SK identity rotation keeps delete-and-warn (residual):** the atomic
-  rule applies while a Secret Key is on; an account with no Secret Key that
-  rotates and closes the app before re-enrolling has no Recovery Key until it
-  enrols. This is unchanged existing behaviour, not a new window.
+- **No window without a recovery path:** the Recovery Key half is **shipped
+  in 11.4 for all accounts** (one path): identity rotation and recovery
+  `/complete` atomically replace the Recovery Key record (4a/4b record part),
+  the new Recovery Key is shown and re-type-confirmed before the commit, and
+  the post-recovery forced dialog and acknowledgement are gone. **Still
+  proposed:** gating the rotation requirement on `secret_key_enabled`, the new
+  Secret Key being shown and re-type-confirmed before the commit in enable,
+  rotate and recovery-with-SK (4c), and the Secret Key event kinds.
+- **No delete-and-warn residual remains:** the 11.4 atomic replacement applies
+  to a record-bearing rotation whether or not the account has a Secret Key.
 
 ---
 
@@ -2176,18 +2173,19 @@ Before the first real user (not required for dev use), and in parallel with
      no-SK account; rate limits; TOTP guard; raw-password rejection;
      must-change-password restrictions; clean-break deletions leave no live
      scheme-1/2 route.
-   - Atomic Recovery Key replacement (follow-ups 4a/4b): `/complete` without
-     `new_recovery_key` is refused without consuming the ticket; a re-enrolled
-     consumed record is refused; a stale/mid-flow record change cannot both
-     consume the ticket and leave a record-less account; a failed commit
-     leaves the old password and old Recovery Key valid; a successful commit
-     has no point where the account has no record, and the `recovered` +
-     `recovery_key_replaced` events are in the same transaction; rotation
-     with a Secret Key on rejects a missing record after the
-     current-credential check, replaces the old record atomically, and rolls
-     back both identity and record on failure; no-SK rotation keeps
-     delete-and-warn; the new event kinds are accepted by the allowlist,
-     capped at 20 per kind, and the additive migration/CHECK path is verified.
+   - Atomic Recovery Key replacement: **shipped in 11.4** — `/complete`
+     without `new_recovery_key` (when a record exists) is refused without
+     consuming the ticket; a reused auth key or mismatched public key is
+     refused; a stale/mid-flow record change cannot both consume the ticket
+     and leave a record-less account; a failed commit leaves the old password
+     and old Recovery Key valid; a successful commit has no point where the
+     account has no record, and only the existing `recovered` event is written;
+     rotation with a record rejects a missing/invalid record after the
+     current-credential check, replaces the old record atomically (adjusted
+     public-key trigger), and rolls back both identity and record on failure;
+     no-SK rotation uses the same atomic replacement. **Still proposed for
+     13.2:** the Secret Key event kinds, their allowlist/cap/CHECK path, and the
+     Secret-Key-gated rotation requirement.
    - Verify no response, log, event or error includes the Secret Key or any
      derived value.
 4. **Client and storage**
@@ -2286,57 +2284,63 @@ CLAUDE.md (c).
   `buildRecoveryContainer`, `parseRecoveryContainer`, `deriveRecoveryKeys`,
   `wrapRecoveryContainer`, `unwrapRecoveryKey`);
   `public/js/crypto/recovery-service.js` (`recoveryKeyTextError`,
-  `beginRecoveryLogin`, `verifyRecoverySecondFactor`, `completeRecoveryLogin`,
+  `beginRecoveryLogin`, `verifyRecoverySecondFactor`, `prepareRecoveryLogin`,
+  `submitRecoveryLogin`, `prepareRotationRecoveryKey`, `submitIdentityRotation`,
   `beginRecoveryEnrolment`, `submitRecoveryKeyEnrolment`,
   `removeRecoveryKey`, `fetchRecoveryKeyStatus`);
   `services/recoveryLogin.service.js` (`completeRecovery`); `services/
   recoveryKey.service.js` (`getRecoveryKeyStatus`, `getRecoveryKeyRow`,
-  `upsertRecoveryKey`, `deleteRecoveryKey`); `controllers/
+  `upsertRecoveryKey`, `deleteRecoveryKey`, `validateNewRecoveryKeyPayload`); `controllers/
   recovery.controller.js`; `docs/RECOVERY_KEY_DESIGN.md`.
   Existing guarantees are pinned by `tests/recovery-login-server.test.mjs`
   (`recovery login: the identity public key cannot be changed by recovery`),
-  `tests/recovery-login-client.test.mjs` (`client recovery login: complete
-  rewraps the SAME identity under the new password and sends no public key`)
+  `tests/recovery-login-client.test.mjs` (`client recovery login: prepare
+  builds the new key record locally and sends NOTHING`)
   and `tests/recovery-login-ui-browser.test.mjs` (`recovery login UI: fresh
-  profile recovers with the key, keeps DM/group history, forces a new key`).
-- **Recovery flow and the 2026-12-17 atomic-record proposal anchors:**
+  profile recovers with the key, shows the new key before /complete, keeps
+  history`).
+- **Recovery flow and the 2026-12-17 atomic-record anchors (shipped in 11.4):**
   `services/recoveryLogin.service.js` (`validateCompletePayload`,
-  `completeRecovery` — one transaction; deletes the old row today; proposed
-  to replace it with `new_recovery_key`); `controllers/recovery.controller.js`;
-  `public/js/crypto/recovery-service.js` (`completeRecoveryLogin`) and the
-  recovery card in `public/js/core/auth.js`; `public/js/core/security-events.js`
-  (`needsFreshRecoveryKeyAfterRecovery`, `takeForcedRecoveryKeyRequirement`,
-  `acknowledgeForcedRecoveryKeyRequirement`); `public/js/settings/
-  settings-security.js` (`showRecoveryKeySetupRequired`,
-  `createRecoveryEnrolmentFlow`, `submitRecoveryKeyEnrolment`); identity
-  rotation delete-and-warn in `controllers/me.controller.js`
-  (`rotateIdentityKey`). Current behaviour is pinned by
-  `tests/recovery-login-server.test.mjs` (`recovery login: no second factor
-  completes in one transaction and spends the key`; `recovery login:
-  replacing the Recovery Key mid-flow keeps the newer record and refuses the
-  stale ticket`), `tests/recovery-key-server.test.mjs` (`recovery server:
-  identity rotation deletes the recovery record`; `recovery server: rotation
-  rollback leaves identity and recovery record untouched`) and
-  `tests/recovery-login-ui-browser.test.mjs` (`recovery login UI: TOTP second
-  factor cannot be skipped, wrong code keeps the flow, ack is honoured`). The
-  exact record-less window and the proposed tests are in §8.5 and §13.
+  `completeRecovery` — one transaction; CAS-replaces the row via
+  `new_recovery_key`); `controllers/recovery.controller.js`;
+  `public/js/crypto/recovery-service.js` (`prepareRecoveryLogin`,
+  `submitRecoveryLogin`) and the recovery cards in `public/js/core/auth.js`
+  (`renderRecoveryNewPassword`, `renderRecoveryNewKey`); the old forced-step
+  symbols were removed from `public/js/core/security-events.js` and
+  `public/js/settings/settings-security.js`; identity rotation atomic
+  replacement in `controllers/me.controller.js` (`rotateIdentityKey`). Current
+  behaviour is pinned by `tests/recovery-login-server.test.mjs` (`recovery
+  login: no second factor completes in one transaction and spends the key`;
+  `recovery login: replacing the Recovery Key mid-flow keeps the newer record
+  and refuses the stale ticket`; `recovery login: a failed replacement write
+  rolls back password, wrapper, ticket and old record`),
+  `tests/recovery-key-server.test.mjs` (`recovery server: identity rotation
+  atomically replaces the recovery record with one bound to the new key`;
+  `recovery server: rotation rollback leaves identity and recovery record
+  untouched`; `recovery server: a failed replacement write during rotation
+  rolls back the identity too`) and `tests/recovery-login-ui-browser.test.mjs`
+  (`recovery login UI: fresh profile recovers with the key, shows the new key
+  before /complete, keeps history`; `recovery login UI: leaving before
+  confirming the new key keeps the old password and old key valid`; `recovery
+  login UI: TOTP second factor cannot be skipped, wrong code keeps the flow,
+  new key confirms before commit`). History and the remaining proposals are in
+  §8.5 and §13.
 - **Schema:** `database/migrations.js` (`VALID_COLUMNS.users`),
   `database/credentialSchema.js` (`MIN_KDF_ITERATIONS`, scheme triggers,
   `trg_users_auth_scheme_monotonic`, `trg_users_scheme2_params_insert/update`,
   `trg_identity_keys_version_monotonic`,
-  `trg_recovery_keys_public_key_write_once`, tables `identity_keys`,
+  `trg_recovery_keys_public_key_write_once` (11.4: public_key may move only to
+  a key present in `identity_keys` for the same user), tables `identity_keys`,
   `recovery_keys`, `recovery_attempts`, `user_security_events`,
   `identity_key_rotations`, `auth_migration_tickets`); `database/seed.js`;
   `scripts/admin-cli.mjs`.
 - **Client auth and storage:** `public/js/core/auth.js` (`login`, `register`,
   `initializeIdentity` call sites, `renderLogin`, `persistUnlockKey`,
   `attemptAutoUnlock`, `clearPersistedUnlockKey`, `logout`, the recovery card
-  and its post-mount forced-step call); `public/js/core/security-events.js`
-  (`takeForcedRecoveryKeyRequirement`,
-  `acknowledgeForcedRecoveryKeyRequirement`,
-  `needsFreshRecoveryKeyAfterRecovery`); `public/js/settings/settings-security.js`
-  (`showRecoveryKeySetupRequired`, `createRecoveryEnrolmentFlow`,
-  `submitRecoveryKeyEnrolment`);
+  and new-key card); `public/js/core/security-events.js` (the forced-step
+  helpers were removed in 11.4; only the security-events notice remains);
+  `public/js/settings/settings-security.js` (`createRecoveryEnrolmentFlow`,
+  `submitRecoveryKeyEnrolment`; the forced dialog was removed in 11.4);
   `electron-client/identity-unlock-keys.js` (`createUnlockKeyHandlers`,
   `unlockKeyRecordId`, `clearUnlockKeysForOrigin`; store
   `identity-unlock-keys.json`; `pruneUnprotectedRecords` on load/read);

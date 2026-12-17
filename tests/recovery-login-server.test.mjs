@@ -54,6 +54,20 @@ async function reboot(extraEnv = {}) {
     registerCount = 0;
 }
 
+// Moves the server's effective clock to `lastSeenMs` (the persisted
+// server_clock anchor), then boots again. Used only by the 30-minute ticket
+// expiry test; the caller restores it to the raw clock afterwards.
+async function setServerClock(lastSeenMs) {
+    await srv.stop();
+    const stamp = new Date(lastSeenMs).toISOString().slice(0, 19).replace('T', ' ');
+    dbWrite((d) => d.prepare(`
+        INSERT INTO server_clock (id, last_seen, updated_at) VALUES (1, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET last_seen = excluded.last_seen, updated_at = excluded.updated_at
+    `).run(lastSeenMs, stamp));
+    srv = await bootServer(dbPath, workDir);
+    registerCount = 0;
+}
+
 function dbRead(sql, ...params) {
     const d = new Database(dbPath, { readonly: true });
     try { return d.prepare(sql).get(...params); } finally { d.close(); }
@@ -180,20 +194,40 @@ function identityRowAsWrapper(userId) {
 }
 
 // The client-side half of step 3: a brand-new password + salt, and the SAME
-// identity private key re-wrapped under the new wrap key.
-function completeBody(session, ticket, newPassword = `${session.username}-new-password-1`) {
+// identity private key re-wrapped under the new wrap key, plus the new
+// Recovery Key record that atomically replaces the consumed one (roadmap
+// 11.4). `opts` lets a test omit or corrupt the new_recovery_key.
+function makeNewRecoveryKey(identityPublicKey, overrides = {}) {
+    return {
+        recovery_auth_key: overrides.recovery_auth_key || crypto.randomBytes(32).toString('base64'),
+        record: overrides.record || {
+            version: 1,
+            iv: crypto.randomBytes(12).toString('base64'),
+            ciphertext: crypto.randomBytes(77).toString('base64'),
+        },
+        identity_public_key: overrides.identity_public_key || identityPublicKey,
+    };
+}
+
+function completeBody(session, ticket, newPassword = `${session.username}-new-password-1`, opts = {}) {
     const newSalt = cred.newKdfSalt();
     const wrapped = wrapIdentityV2(session.pkcs8B64, session.publicKeyB64, newPassword, newSalt);
+    const body = {
+        ticket,
+        new_auth_key: wrapped.authKey,
+        new_kdf_salt: newSalt,
+        new_kdf_iterations: cred.KDF_ITERATIONS,
+        identity: wrapped.identity,
+    };
+    if (opts.new_recovery_key !== undefined) {
+        if (opts.new_recovery_key !== null) body.new_recovery_key = opts.new_recovery_key;
+    } else {
+        body.new_recovery_key = makeNewRecoveryKey(session.publicKeyB64);
+    }
     return {
         newPassword,
         newSalt,
-        body: {
-            ticket,
-            new_auth_key: wrapped.authKey,
-            new_kdf_salt: newSalt,
-            new_kdf_iterations: cred.KDF_ITERATIONS,
-            identity: wrapped.identity,
-        },
+        body,
     };
 }
 
@@ -266,6 +300,7 @@ test('recovery login: no second factor completes in one transaction and spends t
     assert.equal(ticketRow.ticket_hash, crypto.createHash('sha256').update(began.body.ticket).digest('hex'));
     assert.ok(ticketRow.ticket_expires_at_ms > Date.now());
     assert.equal(ticketRow.recovery_auth_hash, dbRead('SELECT recovery_auth_hash FROM recovery_keys WHERE user_id = ?', session.userId).recovery_auth_hash);
+    const oldHash = ticketRow.recovery_auth_hash;
 
     const completion = completeBody(session, began.body.ticket);
     const done = await srv.call('POST', '/api/auth/recovery/complete', { body: completion.body });
@@ -291,10 +326,17 @@ test('recovery login: no second factor completes in one transaction and spends t
     assert.equal(unwrapIdentityV2(identity, completion.newPassword), session.pkcs8B64);
     assert.equal(dbRead('SELECT public_key FROM identity_keys WHERE user_id = ?', session.userId).public_key, session.publicKeyB64);
 
-    // The recovery record is spent: the same key no longer starts a flow.
+    // The old recovery key is spent and the record now holds the NEW key:
+    // the old key no longer starts a flow, the new one does.
     assert.equal((await start(session)).status, 401);
-    assert.equal(dbRead('SELECT COUNT(*) AS n FROM recovery_keys WHERE user_id = ?', session.userId).n, 0);
+    const newKey = completion.body.new_recovery_key;
+    const newRow = dbRead('SELECT * FROM recovery_keys WHERE user_id = ?', session.userId);
+    assert.equal(newRow.recovery_auth_hash, crypto.createHash('sha256').update(Buffer.from(newKey.recovery_auth_key, 'base64')).digest('hex'));
+    assert.notEqual(newRow.recovery_auth_hash, oldHash);
+    assert.equal(newRow.public_key, session.publicKeyB64);
+    assert.equal(newRow.ciphertext, newKey.record.ciphertext);
     assert.equal(dbRead('SELECT COUNT(*) AS n FROM recovery_attempts WHERE user_id = ?', session.userId).n, 0);
+    assert.equal((await start(session, newKey.recovery_auth_key)).status, 200);
 
     // The recovery is in the account's own event log.
     const events = await srv.call('GET', '/api/me/security-events', { token: done.body.token });
@@ -342,6 +384,43 @@ test('recovery login: a ticket past its expiry is refused', async () => {
     assert.equal((await srv.call('POST', '/api/auth/login', { body: { username: session.username, auth_key: session.authKey } })).status, 200);
 });
 
+test('recovery login: a ticket lasts 30 minutes on the effective clock (valid at 29, expired at 31)', async () => {
+    await reboot();
+    const startedAt = Date.now();
+    const a = await makeRecoverableUser('rl-ttl-a');
+    const beganA = await start(a);
+    assert.equal(beganA.status, 200, JSON.stringify(beganA.body));
+    assert.equal(beganA.body.status, 'ticket');
+
+    // Roadmap 11.4: the TTL is 30 minutes, not 10.
+    const ttlMs = beganA.body.expiresAtMs - startedAt;
+    assert.ok(
+        ttlMs > 29 * 60 * 1000 && ttlMs <= 30 * 60 * 1000 + 5000,
+        `ticket TTL must be 30 minutes, got ${ttlMs} ms`
+    );
+
+    // 29 minutes after issue the ticket is still valid.
+    await setServerClock(beganA.body.expiresAtMs - 60_000);
+    const completionA = completeBody(a, beganA.body.ticket);
+    const doneA = await srv.call('POST', '/api/auth/recovery/complete', { body: completionA.body });
+    assert.equal(doneA.status, 200, JSON.stringify(doneA.body));
+
+    // A second ticket issued now; 31 minutes after its issue it is expired.
+    const b = await makeRecoverableUser('rl-ttl-b');
+    const beganB = await start(b);
+    assert.equal(beganB.status, 200, JSON.stringify(beganB.body));
+    await setServerClock(beganB.body.expiresAtMs + 60_000);
+    const completionB = completeBody(b, beganB.body.ticket);
+    const expiredB = await srv.call('POST', '/api/auth/recovery/complete', { body: completionB.body });
+    assert.equal(expiredB.status, 401);
+    assert.equal(expiredB.body.code, 'invalid_ticket');
+    assert.equal(dbRead('SELECT COUNT(*) AS n FROM recovery_keys WHERE user_id = ?', b.userId).n, 1);
+    assert.equal((await srv.call('POST', '/api/auth/login', { body: { username: b.username, auth_key: b.authKey } })).status, 200);
+
+    // Restore the effective clock for any later test in this file.
+    await setServerClock(Date.now());
+});
+
 /* --------------------------------------------------------- completion CAS */
 
 test('recovery login: reusing the current salt is refused without consuming the ticket', async () => {
@@ -361,6 +440,7 @@ test('recovery login: reusing the current salt is refused without consuming the 
             new_kdf_salt: session.salt,
             new_kdf_iterations: cred.KDF_ITERATIONS,
             identity: underCurrentSalt.identity,
+            new_recovery_key: makeNewRecoveryKey(session.publicKeyB64),
         },
     };
     const refused = await srv.call('POST', '/api/auth/recovery/complete', { body: reuse.body });
@@ -425,6 +505,170 @@ test('recovery login: the identity public key cannot be changed by recovery', as
     const done = await srv.call('POST', '/api/auth/recovery/complete', { body: completion.body });
     assert.equal(done.status, 200, JSON.stringify(done.body));
     assert.equal(dbRead('SELECT public_key FROM identity_keys WHERE user_id = ?', session.userId).public_key, session.publicKeyB64);
+});
+
+test('recovery login: new_recovery_key is required and malformed/reused/mismatched values are refused without consuming the ticket', async () => {
+    await reboot();
+    const session = await makeRecoverableUser('rl-newkey');
+    const began = await start(session);
+    assert.equal(began.status, 200, JSON.stringify(began.body));
+    const before = dbRead('SELECT * FROM recovery_keys WHERE user_id = ?', session.userId);
+    const userBefore = dbRead('SELECT password_hash, kdf_salt, token_version FROM users WHERE id = ?', session.userId);
+
+    const oldHash = crypto.createHash('sha256').update(Buffer.from(session.recoveryKey, 'base64')).digest('hex');
+    const validRecord = {
+        version: 1,
+        iv: crypto.randomBytes(12).toString('base64'),
+        ciphertext: crypto.randomBytes(77).toString('base64'),
+    };
+    const cases = [
+        {
+            name: 'missing',
+            newKey: null,
+            status: 400,
+            code: 'recovery_key_record_required',
+        },
+        {
+            name: 'empty object',
+            newKey: {},
+            status: 400,
+            code: 'invalid_request',
+        },
+        {
+            name: 'malformed auth key',
+            newKey: makeNewRecoveryKey(session.publicKeyB64, { recovery_auth_key: 'bad' }),
+            status: 400,
+            code: 'invalid_request',
+        },
+        {
+            name: 'malformed record',
+            newKey: makeNewRecoveryKey(session.publicKeyB64, { record: { version: 1, iv: 'bad', ciphertext: 'bad' } }),
+            status: 400,
+            code: 'invalid_request',
+        },
+        {
+            name: 'malformed public key',
+            newKey: makeNewRecoveryKey(session.publicKeyB64, { identity_public_key: 'bad' }),
+            status: 400,
+            code: 'invalid_request',
+        },
+        {
+            name: 'public key mismatch',
+            newKey: makeNewRecoveryKey(crypto.randomBytes(32).toString('base64')),
+            status: 409,
+            code: 'public_key_mismatch',
+        },
+        {
+            name: 'reused spent key',
+            newKey: makeNewRecoveryKey(session.publicKeyB64, {
+                recovery_auth_key: session.recoveryKey,
+                record: validRecord,
+            }),
+            status: 400,
+            code: 'recovery_key_reuse',
+        },
+    ];
+
+    for (const c of cases) {
+        const completion = completeBody(session, began.body.ticket, undefined, {
+            new_recovery_key: c.newKey,
+        });
+        const res = await srv.call('POST', '/api/auth/recovery/complete', { body: completion.body });
+        assert.equal(res.status, c.status, `${c.name}: ${JSON.stringify(res.body)}`);
+        assert.equal(res.body.code, c.code, c.name);
+
+        // None of the refusals may change the account, the record or the ticket.
+        const row = dbRead('SELECT * FROM recovery_keys WHERE user_id = ?', session.userId);
+        assert.equal(row.recovery_auth_hash, before.recovery_auth_hash, `${c.name}: record hash unchanged`);
+        assert.equal(row.ciphertext, before.ciphertext, `${c.name}: record bytes unchanged`);
+        assert.equal(row.public_key, before.public_key, `${c.name}: record public key unchanged`);
+        assert.deepEqual(
+            dbRead('SELECT password_hash, kdf_salt, token_version FROM users WHERE id = ?', session.userId),
+            userBefore,
+            `${c.name}: credentials unchanged`
+        );
+        assert.equal(
+            dbRead('SELECT ticket_used_at_ms FROM recovery_attempts WHERE user_id = ?', session.userId).ticket_used_at_ms,
+            null,
+            `${c.name}: ticket not consumed`
+        );
+        assert.equal(
+            dbRead('SELECT recovery_auth_hash FROM recovery_keys WHERE user_id = ?', session.userId).recovery_auth_hash,
+            oldHash,
+            `${c.name}: old recovery key still valid`
+        );
+    }
+    assert.equal(
+        (await srv.call('POST', '/api/auth/login', { body: { username: session.username, auth_key: session.authKey } })).status,
+        200,
+        'old password still works after all refusals'
+    );
+
+    // The same ticket now completes with a valid new key.
+    const valid = completeBody(session, began.body.ticket);
+    const done = await srv.call('POST', '/api/auth/recovery/complete', { body: valid.body });
+    assert.equal(done.status, 200, JSON.stringify(done.body));
+    assert.equal((await start(session)).status, 401);
+    assert.equal((await start(session, valid.body.new_recovery_key.recovery_auth_key)).status, 200);
+});
+
+test('recovery login: a failed replacement write rolls back password, wrapper, ticket and old record', async () => {
+    await reboot();
+    const session = await makeRecoverableUser('rl-rollback');
+    const began = await start(session);
+    assert.equal(began.status, 200, JSON.stringify(began.body));
+
+    const rowBefore = dbRead('SELECT * FROM recovery_keys WHERE user_id = ?', session.userId);
+    const identBefore = dbRead('SELECT * FROM identity_keys WHERE user_id = ?', session.userId);
+    const userBefore = dbRead('SELECT password_hash, kdf_salt, token_version FROM users WHERE id = ?', session.userId);
+
+    // Inject a failure at the recovery_keys replacement, the LAST write in
+    // the completion transaction.
+    dbWrite((d) => d.exec(`
+        CREATE TRIGGER rk_inject_replace_fail
+        BEFORE UPDATE ON recovery_keys
+        BEGIN SELECT RAISE(ABORT, 'injected replacement failure'); END;
+    `));
+    let completion;
+    try {
+        completion = completeBody(session, began.body.ticket);
+        const failed = await srv.call('POST', '/api/auth/recovery/complete', { body: completion.body });
+        assert.equal(failed.status, 500, JSON.stringify(failed.body));
+    } finally {
+        dbWrite((d) => d.exec('DROP TRIGGER IF EXISTS rk_inject_replace_fail'));
+    }
+
+    // Everything the transaction touched must be exactly as before.
+    const userAfter = dbRead('SELECT password_hash, kdf_salt, token_version FROM users WHERE id = ?', session.userId);
+    assert.deepEqual(userAfter, userBefore, 'password/salt/token_version must roll back');
+    assert.equal((await srv.call('POST', '/api/auth/login', { body: { username: session.username, auth_key: session.authKey } })).status, 200);
+    assert.equal((await srv.call('POST', '/api/auth/login', { body: { username: session.username, auth_key: completion.body.new_auth_key } })).status, 401);
+    assert.deepEqual(
+        dbRead('SELECT * FROM identity_keys WHERE user_id = ?', session.userId),
+        identBefore,
+        'identity wrapper must roll back'
+    );
+    assert.deepEqual(
+        dbRead('SELECT * FROM recovery_keys WHERE user_id = ?', session.userId),
+        rowBefore,
+        'old recovery record must survive untouched'
+    );
+    assert.equal(
+        dbRead('SELECT ticket_used_at_ms FROM recovery_attempts WHERE user_id = ?', session.userId).ticket_used_at_ms,
+        null,
+        'ticket must survive the rollback'
+    );
+    assert.equal(
+        dbRead("SELECT COUNT(*) AS n FROM user_security_events WHERE user_id = ? AND kind = 'recovered'", session.userId).n,
+        0,
+        'no recovered event on rollback'
+    );
+    // With the fault gone the SAME ticket completes and replaces the record.
+    const retry = completeBody(session, began.body.ticket, completion.newPassword);
+    const done = await srv.call('POST', '/api/auth/recovery/complete', { body: retry.body });
+    assert.equal(done.status, 200, JSON.stringify(done.body));
+    assert.equal((await start(session)).status, 401);
+    assert.equal((await start(session, retry.body.new_recovery_key.recovery_auth_key)).status, 200);
 });
 
 /* -------------------------------------------------------- TOTP namespace */

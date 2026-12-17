@@ -53,7 +53,7 @@ test('the shell renders header, tab bar and footer', async () => {
   }
   assert.ok(frame.includes('running'), 'status pill shows running');
   assert.ok(frame.includes('127.0.0.1:3000'), 'host:port shown');
-  assert.ok(frame.includes('? help · q quit'), 'footer hints present');
+  assert.ok(frame.includes('? help · q quit'), 'global hint present');
   // The first nine tabs are labelled by their digit; the tenth is selected by
   // 0 (there is no "10" key), so its prefix is 0 and never 10.
   assert.ok(frame.includes('0Tests'), 'tenth tab is prefixed 0, not 10');
@@ -209,6 +209,53 @@ function ChoiceScreen() {
   }, [setCaptureTabs]);
   return React.createElement(Text, null, 'Choice body');
 }
+
+test('the global help/quit hint sits in the header, above the tab bar', async () => {
+  const instance = render(
+    React.createElement(App, { supervisor: fakeSupervisor('running'), screens: stubScreens() })
+  );
+  await flush();
+  const lines = (instance.lastFrame() ?? '').split('\n');
+  const hintLine = lines.findIndex((line) => line.includes('? help · q quit'));
+  const tabLine = lines.findIndex((line) => line.includes('1Overview'));
+  assert.ok(hintLine >= 0, 'the global hint is rendered');
+  assert.ok(tabLine >= 0, 'the tab bar is rendered');
+  assert.ok(hintLine < tabLine, 'the hint is above the tab bar, not in the footer');
+  instance.unmount();
+});
+
+test('an eleventh tab renders without a digit prefix and is reachable by Tab', async () => {
+  const screens = [...stubScreens(), {
+    key: 'reports',
+    label: 'Reports',
+    hints: 'reports hints',
+    render: () => React.createElement(Text, null, 'Reports body'),
+  }];
+  // ink-testing-library reports no dimensions, so the shell falls back to
+  // its 80x24 default — too narrow for eleven tabs to lay out without
+  // wrapping. Declare a realistic desktop size instead.
+  const instance = render(
+    React.createElement(App, {
+      supervisor: fakeSupervisor('running'),
+      screens,
+      terminal: { columns: 110, rows: 30 },
+    })
+  );
+  await flush();
+  const frame = instance.lastFrame() ?? '';
+  assert.ok(frame.includes('Reports'), 'eleventh tab rendered');
+  assert.ok(!frame.includes('10Reports'), 'no tab is labelled 10');
+
+  // 0 still selects the tenth tab (Tests); the eleventh has no digit key.
+  instance.stdin.write('0');
+  await flush();
+  assert.ok((instance.lastFrame() ?? '').includes('Tests body'));
+
+  instance.stdin.write('\t');
+  await flush();
+  assert.ok((instance.lastFrame() ?? '').includes('Reports body'), 'Tab reaches Reports');
+  instance.unmount();
+});
 
 test('captureTabs keeps digits on the screen while q and ? still reach the shell', async () => {
   let quitCount = 0;

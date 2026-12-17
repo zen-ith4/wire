@@ -17,6 +17,7 @@ import { html } from '../lib/html.mjs';
 import { palette } from '../lib/theme.mjs';
 import { useKeyCapture } from '../lib/keyboard.mjs';
 import Confirm from '../components/Confirm.mjs';
+import RowMarker from '../components/RowMarker.mjs';
 import { MIN_PASSWORD_LENGTH } from '../lib/admin-ops.mjs';
 
 const COLUMNS = [
@@ -31,6 +32,7 @@ const COLUMNS = [
 function UserRow({ user, selected }) {
   const p = palette();
   return html`<Box backgroundColor=${selected ? (p.highlightBg || undefined) : undefined}>
+    <${RowMarker} selected=${selected} />
     <Box width=${5}><Text>${String(user.id)}</Text></Box>
     <Box width=${20}><Text>${user.username}</Text></Box>
     <Box width=${28}><Text dimColor=${Boolean(p.dim)}>${user.email || '-'}</Text></Box>
@@ -202,6 +204,7 @@ export default function UsersScreen({ ops }) {
     ${error ? html`<Text color=${p.error || undefined} wrap="truncate-end">${error}</Text>` : null}
 
     <Box marginTop=${1}>
+      <Box width=${2}><Text> </Text></Box>
       ${COLUMNS.map((c) => html`<Box key=${c.key} width=${c.width}>
         <Text bold=${true} dimColor=${Boolean(p.dim)}>${c.label}</Text>
       </Box>`)}

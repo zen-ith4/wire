@@ -44,12 +44,18 @@ password masked, onComplete after .env`).
 | Audit | admin audit log | `j`/`k` select, `m` details, `r` refresh |
 | Checks | read-only smoke checks and PROD_CHECKS queries | `r` smoke, `p` prod queries, `s` stop, `c` clear |
 | Tests | run the repository suites | `a` all, `g` groups, `c` crypto, `d` docs, `s` stop, `r` repeat |
+| Reports | the reports queue (roadmap R4.2, D4) | `j`/`k` select, `d` dismiss (confirmed), `r` refresh |
 
-Global keys: `1`–`9` jump to the first nine screens, `0` to the last (Tests),
-Tab and the arrow keys cycle, `?` opens help, `q` quits
+Global keys: `1`–`9` jump to the first nine screens, `0` to the tenth (Tests),
+Tab and the arrow keys cycle, `?` opens help, `q` quits. Reports is the
+eleventh screen and has no digit key — reach it with Tab/arrows. The global
+`? help · q quit` hint sits in the header, above the tab bar, so it stays
+readable
 (`tests/tui/shell-render.test.mjs` — test `a number key jumps straight to that
 tab`, test `0 jumps to the tenth tab (Tests)`, test `Tab and arrow keys cycle
-tabs`, test `the help overlay toggles with ?`).
+tabs`, test `the help overlay toggles with ?`, test `an eleventh tab renders
+without a digit prefix and is reachable by Tab`, test `the global help/quit
+hint sits in the header, above the tab bar`).
 
 `q` asks for confirmation when the server child is running
 (`tests/tui/shell-render.test.mjs` — test `q with a running server asks for
@@ -74,15 +80,34 @@ audits both sides`, test `deleteUser removes a normal user and audits it`, test
 the clock backwards and audits it`).
 
 Destructive actions wait for explicit confirmation: set-admin, delete user,
-clock reset, stopping/restarting the server, and quitting with a running server
-(`tests/tui/admin-screens.test.mjs` — test `Users set-admin waits for a
-confirmation`, test `Users delete is confirmed before it runs`, test `Clock
-resets last_seen after a confirmation when stopped`; `tests/tui/shell-render.test.mjs`
-— test `q with a running server asks for confirmation first`).
+dismiss report, clock reset, stopping/restarting the server, and quitting with
+a running server (`tests/tui/admin-screens.test.mjs` — test `Users set-admin
+waits for a confirmation`, test `Users delete is confirmed before it runs`,
+test `Clock resets last_seen after a confirmation when stopped`;
+`tests/tui/reports-screen.test.mjs` — test `d asks for confirmation and only
+dismisses after y`, test `n cancels the dismissal`;
+`tests/tui/shell-render.test.mjs` — test `q with a running server asks for
+confirmation first`).
 
 `deleteUser` refuses the current admin and `setAdmin` refuses an inactive
 account (`tests/tui/admin-ops.test.mjs` — test `deleteUser refuses the current
 admin`, test `setAdmin refuses an inactive account`).
+
+### Reports
+
+The Reports screen (roadmap R4.2, decision D4) shows the queue exactly as the
+web admin view does — reporter, reported user, reason from the fixed list, the
+reporter's optional free text — and nothing else. No message content, quoted
+messages or evidence ever reaches it: the service never stores any, and
+`dismissReport` records its `report_dismissed` audit row with `details = null`,
+so the audit log gains no copy of reporter text
+(`tests/tui/admin-ops.test.mjs` — test `dismissReport removes the report and
+audits it without reporter text`).
+
+The TUI has no session user, so the dismissal is recorded with `adminId null`
+like every other TUI mutation. A report the retention sweeper already took out
+(`REPORT_RETENTION_DAYS`, swept by the server) surfaces as an error instead of
+a silent no-op (test `dismissReport fails for a report that no longer exists`).
 
 ### Passwords and secrets
 
@@ -185,10 +210,19 @@ overlapping frame (`tests/tui/shell-render.test.mjs` — test `a terminal below
 the minimum shows the resize message instead of the shell`; symbols
 `MIN_COLUMNS`, `MIN_ROWS`).
 
+Every `j`/`k` list row carries a cursor marker (`scripts/tui/components/
+RowMarker.mjs`): the selected row shows a `›` glyph on top of the highlight
+background, so "which row am I on" stays readable on terminals that ignore
+background colours or run `NO_COLOR` (`tests/tui/admin-screens.test.mjs` — test
+`list rows carry the cursor marker on the selected row only`;
+`tests/tui/reports-screen.test.mjs` — test `j moves the cursor marker to the
+next report`).
+
 ## Where the code lives
 
 - `scripts/tui/main.mjs` — bootstrap, screen registry and supervisor wiring
-- `scripts/tui/components/` — shell (`App`), status pill, confirm dialog
+- `scripts/tui/components/` — shell (`App`), status pill, confirm dialog, row
+  cursor marker
 - `scripts/tui/lib/` — supervisor, log capture/redaction/parsing, admin ops,
   overview, checks, test output, config comparison, theme and measurement
 - `scripts/tui/screens/` — one module per screen

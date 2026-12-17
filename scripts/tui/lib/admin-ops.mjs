@@ -8,6 +8,9 @@
 //   delete-user <user>        refuses the current admin
 //   add-folder <path>         validateNewFolderPath + createFolder
 //   clock reset-last-seen     moves last_seen, backwards allowed, audited
+//   reports                   list + dismiss (services/report.service.js);
+//                             the dismissal's report_dismissed audit row is
+//                             written inside the service's own transaction
 //
 // Every mutation runs in the same transaction as its recordAdminAction row,
 // with adminId null and details.source = "tui" (the CLI writes "cli").
@@ -39,12 +42,14 @@ export function unavailableOps() {
     listUsers: unavailable,
     listFolders: unavailable,
     listAudit: unavailable,
+    listReports: unavailable,
     clockStatus: unavailable,
     setAdmin: unavailable,
     createUser: async () => unavailable(),
     deleteUser: unavailable,
     addFolder: unavailable,
     resetLastSeen: unavailable,
+    dismissReport: unavailable,
   };
 }
 
@@ -67,6 +72,7 @@ export function createAdminOps({
   clock,
   folderPolicy,
   credentials,
+  reports,
 } = {}) {
   function currentAdmin() {
     return db.prepare('SELECT id, username FROM users WHERE is_admin = 1').get() || null;
@@ -89,6 +95,22 @@ export function createAdminOps({
 
     listAudit({ limit = 50, beforeId = null } = {}) {
       return audit.listAdminAudit({ limit, beforeId });
+    },
+
+    // Reports (R4.2/D4): the list is the service's own admin query (LEFT
+    // JOINs so deleted accounts still render); dismissal runs inside the
+    // service's transaction, which writes the report_dismissed audit row.
+    // The TUI has no session user, so adminId is null like every other TUI
+    // mutation. A report the sweeper already took out is an error, not a
+    // silent no-op — the screen shows why the row vanished.
+    listReports({ limit = 100 } = {}) {
+      return reports.listReports({ limit });
+    },
+
+    dismissReport(reportId) {
+      const removed = reports.dismissReport({ reportId, adminId: null });
+      if (!removed) fail(`Report #${reportId} no longer exists (swept or already dismissed).`);
+      return { message: `Dismissed report #${reportId}.` };
     },
 
     clockStatus() {

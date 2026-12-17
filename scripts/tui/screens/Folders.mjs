@@ -10,10 +10,12 @@ import { Box, Text, useInput } from 'ink';
 import { html } from '../lib/html.mjs';
 import { palette } from '../lib/theme.mjs';
 import { useKeyCapture } from '../lib/keyboard.mjs';
+import RowMarker from '../components/RowMarker.mjs';
 
 function FolderRow({ folder, selected }) {
   const p = palette();
   return html`<Box backgroundColor=${selected ? (p.highlightBg || undefined) : undefined}>
+    <${RowMarker} selected=${selected} />
     <Box width=${5}><Text>${String(folder.id)}</Text></Box>
     <Box width=${24}><Text>${folder.display_name}</Text></Box>
     <Box flexGrow=${1}><Text dimColor=${Boolean(p.dim)} wrap="truncate-end">${folder.path}</Text></Box>
@@ -110,6 +112,7 @@ export default function FoldersScreen({ ops }) {
     ${error ? html`<Text color=${p.error || undefined} wrap="truncate-end">${error}</Text>` : null}
 
     <Box marginTop=${1}>
+      <Box width=${2}><Text> </Text></Box>
       <Box width=${5}><Text bold=${true} dimColor=${Boolean(p.dim)}>id</Text></Box>
       <Box width=${24}><Text bold=${true} dimColor=${Boolean(p.dim)}>name</Text></Box>
       <Box flexGrow=${1}><Text bold=${true} dimColor=${Boolean(p.dim)}>path</Text></Box>

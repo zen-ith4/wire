@@ -49,6 +49,7 @@ before(async () => {
     clock,
     folderPolicy,
     credentials,
+    reports: R('services/report.service'),
   });
 
   await userService.createAdmin('boss', 'correct-horse-battery');
@@ -185,4 +186,39 @@ test('listAudit returns the newest entries with their source', () => {
   const sources = new Set(rows.map((r) => r.details?.source));
   assert.deepEqual([...sources], ['tui']);
   assert.equal(rows[0].id > rows[rows.length - 1].id, true);
+});
+
+test('listReports returns reports newest-first with joined usernames', () => {
+  const reports = R('services/report.service');
+  const carol = db.prepare("SELECT id FROM users WHERE username = 'carol'").get();
+  const boss = db.prepare("SELECT id FROM users WHERE username = 'boss'").get();
+  const older = reports.createReport({ reporterId: carol.id, reportedId: boss.id, reason: 'spam', details: null });
+  const newer = reports.createReport({ reporterId: carol.id, reportedId: boss.id, reason: 'harassment', details: 'text' });
+
+  const rows = ops.listReports();
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].id, newer, 'newest first');
+  assert.equal(rows[1].id, older);
+  assert.equal(rows[0].reporter_username, 'carol');
+  assert.equal(rows[0].reported_username, 'boss');
+  assert.equal(rows[0].reason, 'harassment');
+});
+
+test('dismissReport removes the report and audits it without reporter text', () => {
+  const reports = R('services/report.service');
+  const carol = db.prepare("SELECT id FROM users WHERE username = 'carol'").get();
+  const boss = db.prepare("SELECT id FROM users WHERE username = 'boss'").get();
+  const id = reports.createReport({ reporterId: carol.id, reportedId: boss.id, reason: 'illegal', details: 'secret note' });
+
+  const result = ops.dismissReport(id);
+  assert.match(result.message, /Dismissed report #\d+/);
+  assert.equal(db.prepare('SELECT id FROM reports WHERE id = ?').get(id), undefined);
+
+  const entry = auditRows().find((r) => r.action === 'report_dismissed');
+  assert.ok(entry, 'dismissal audited');
+  assert.equal(entry.details, null, 'no reporter text reaches the audit log');
+});
+
+test('dismissReport fails for a report that no longer exists', () => {
+  assert.throws(() => ops.dismissReport(999_999), /no longer exists/);
 });

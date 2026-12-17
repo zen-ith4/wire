@@ -10,6 +10,7 @@ import { Box, Text, useInput } from 'ink';
 import { html } from '../lib/html.mjs';
 import { palette, statusColor } from '../lib/theme.mjs';
 import { formatClockTime } from '../lib/format.mjs';
+import RowMarker from '../components/RowMarker.mjs';
 
 const ACTION_KIND = {
   delete_user: 'error',
@@ -31,6 +32,7 @@ function AuditRow({ row, selected }) {
   const p = palette();
   const color = statusColor(ACTION_KIND[row.action] ?? 'dim');
   return html`<Box backgroundColor=${selected ? (p.highlightBg || undefined) : undefined}>
+    <${RowMarker} selected=${selected} />
     <Box width=${6}><Text dimColor=${Boolean(p.dim)}>${`#${row.id}`}</Text></Box>
     <Box width=${10}><Text dimColor=${Boolean(p.dim)}>${formatClockTime(row.created_at)}</Text></Box>
     <Box width=${22}><Text color=${color || undefined}>${row.action}</Text></Box>
@@ -87,6 +89,7 @@ export default function AuditScreen({ ops }) {
     ${error ? html`<Text color=${p.error || undefined} wrap="truncate-end">${error}</Text>` : null}
 
     <Box marginTop=${1}>
+      <Box width=${2}><Text> </Text></Box>
       <Box width=${6}><Text bold=${true} dimColor=${Boolean(p.dim)}>id</Text></Box>
       <Box width=${10}><Text bold=${true} dimColor=${Boolean(p.dim)}>time</Text></Box>
       <Box width=${22}><Text bold=${true} dimColor=${Boolean(p.dim)}>action</Text></Box>

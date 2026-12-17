@@ -62,6 +62,26 @@ test('Users lists accounts with admin and active state', async () => {
   instance.unmount();
 });
 
+test('list rows carry the cursor marker on the selected row only', async () => {
+  const users = render(React.createElement(UsersScreen, { ops: fakeOps() }));
+  await flush();
+  let line = (users.lastFrame() ?? '').split('\n').find((l) => l.includes('boss@x.invalid'));
+  assert.ok(line?.includes('›'), 'Users marks the selected row');
+  users.unmount();
+
+  const folders = render(React.createElement(FoldersScreen, { ops: fakeOps() }));
+  await flush();
+  line = (folders.lastFrame() ?? '').split('\n').find((l) => l.includes('/srv/share'));
+  assert.ok(line?.includes('›'), 'Folders marks the selected row');
+  folders.unmount();
+
+  const audit = render(React.createElement(AuditScreen, { ops: fakeOps() }));
+  await flush();
+  line = (audit.lastFrame() ?? '').split('\n').find((l) => l.includes('create_user'));
+  assert.ok(line?.includes('›'), 'Audit marks the selected row');
+  audit.unmount();
+});
+
 test('Users create form masks the password and never prints it', async () => {
   const ops = fakeOps();
   const instance = render(React.createElement(UsersScreen, { ops }));

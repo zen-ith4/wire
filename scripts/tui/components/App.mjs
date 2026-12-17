@@ -1,8 +1,9 @@
 // scripts/tui/components/App.mjs
 //
-// The shell every screen lives in: header (brand + server state pill), tab
-// bar, screen body, footer key hints — plus the two global overlays (help and
-// the destructive-action confirm dialog). One key map for everything:
+// The shell every screen lives in: header (brand + server state pill +
+// global ? help · q quit hint), tab bar, screen body, footer screen hints —
+// plus the two global overlays (help and the destructive-action confirm
+// dialog). One key map for everything:
 //
 //   1..9        jump to a tab
 //   Tab / → ←   cycle tabs
@@ -169,28 +170,36 @@ export default function App({
         ${!setupPending
           ? html`<Text dimColor=${Boolean(p.dim)}>${supervisor?.host ?? ''}:${supervisor?.port ?? ''}</Text>`
           : null}
+        <Text dimColor=${Boolean(p.dim)}>? help · q quit</Text>
       </Box>
     </Box>
 
     <Box borderStyle="single" borderBottom=${true} borderBottomColor=${p.border || undefined} paddingX=${1} gap=${1}>
-      ${screens.map((screen, index) => html`<Box key=${screen.label}>
-        <Text
-          bold=${index === tab}
-          color=${index === tab ? (p.accent || undefined) : undefined}
-          dimColor=${index !== tab && Boolean(p.dim)}
-        >
-          ${index < 9 ? index + 1 : 0} ${screen.label}
-        </Text>
-      </Box>`)}
+      ${screens.map((screen, index) => {
+        // Digits 1-9 label the first nine tabs and 0 the tenth; beyond ten
+        // tabs (Reports is eleventh) the prefix is dropped — those tabs are
+        // reached with Tab/arrows, never by a number key. The prefix and the
+        // label stay adjacent interpolations so the rendered cell width is
+        // unchanged (the tab bar sits at the terminal's minimum width).
+        const prefix = index < 9 ? String(index + 1) : index === 9 ? '0' : '';
+        return html`<Box key=${screen.label}>
+          <Text
+            bold=${index === tab}
+            color=${index === tab ? (p.accent || undefined) : undefined}
+            dimColor=${index !== tab && Boolean(p.dim)}
+          >
+            ${prefix}${screen.label}
+          </Text>
+        </Box>`;
+      })}
     </Box>
 
     <Box flexGrow=${1} flexDirection="column" padding=${1}>
       ${active.render?.() ?? html`<Text dimColor=${Boolean(p.dim)}>[${active.label}]</Text>`}
     </Box>
 
-    <Box borderStyle="single" borderTop=${true} borderTopColor=${p.border || undefined} paddingX=${1} justifyContent="space-between">
+    <Box borderStyle="single" borderTop=${true} borderTopColor=${p.border || undefined} paddingX=${1}>
       <Text dimColor=${Boolean(p.dim)}>${hints}</Text>
-      <Text dimColor=${Boolean(p.dim)}>? help · q quit</Text>
     </Box>
 
     ${help
@@ -206,6 +215,7 @@ export default function App({
             <Text dimColor=${Boolean(p.dim)}>Checks: r smoke · p prod SELECTs · s stop · c clear</Text>
             <Text dimColor=${Boolean(p.dim)}>Tests: a all · g groups · c crypto · d docs · s stop · r repeat</Text>
             <Text dimColor=${Boolean(p.dim)}>Config: r refresh · j/k scroll (secrets are states only)</Text>
+            <Text dimColor=${Boolean(p.dim)}>Reports: j k select · d dismiss · r refresh (no digit key)</Text>
           </Box>
         </Box>`
       : null}

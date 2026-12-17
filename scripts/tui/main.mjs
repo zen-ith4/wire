@@ -35,6 +35,7 @@ import SetupScreen from './screens/Setup.mjs';
 import ChecksScreen from './screens/Checks.mjs';
 import TestsScreen from './screens/Tests.mjs';
 import ConfigScreen from './screens/Config.mjs';
+import ReportsScreen from './screens/Reports.mjs';
 
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -83,6 +84,7 @@ try {
   services = {
     userService: require(path.join(ROOT, 'services', 'user.service.js')),
     fileService: require(path.join(ROOT, 'services', 'file.service.js')),
+    reports: require(path.join(ROOT, 'services', 'report.service.js')),
   };
   ops = createAdminOps({
     db: tuiDb,
@@ -92,6 +94,7 @@ try {
     clock: require(path.join(ROOT, 'utils', 'clock.js')),
     folderPolicy: require(path.join(ROOT, 'utils', 'folderPolicy.js')),
     credentials: require(path.join(ROOT, 'utils', 'credentials.js')),
+    reports: services.reports,
   });
 } catch {
   // Setup has not completed yet (no schema): the admin screens say why.
@@ -223,6 +226,15 @@ const screens = [
     label: 'Tests',
     hints: 'a all · g groups · c crypto · d docs · s stop · r repeat',
     render: () => html`<${TestsScreen} root=${ROOT} env=${process.env} />`,
+  },
+  // The eleventh tab has no digit key (1-9 and 0 are already taken): reach
+  // it with Tab/arrows. It deliberately sits last so every existing digit
+  // shortcut keeps its meaning.
+  {
+    key: 'reports',
+    label: 'Reports',
+    hints: 'j/k select · d dismiss · r refresh',
+    render: () => html`<${ReportsScreen} ops=${ops} />`,
   },
 ];
 

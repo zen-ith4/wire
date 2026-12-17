@@ -263,7 +263,32 @@ Print this list and check off each step on each target platform.
 | Log out and back in as the same user on the same server | The mute survives (keyed per server origin + user) |
 | Mute conversation A, open conversation B | B is unaffected; only A is marked |
 
-☐ Chrome ☐ Firefox ☐ Safari ☐ APK ☐ Electron
+### Verification status (2026-12-17)
+
+- **Simulated mobile (Chromium, no device):** a throwaway browser harness
+  (15 checks, all pass) drove the real in-process app (same startup as
+  `tests/ui/_helpers.mjs`) in Chromium at desktop 1280×900 and phone
+  390×844 (`isMobile`, touch): the bell renders in the thread header; the
+  unmuted menu shows exactly the four durations plus the note, every item
+  visible and inside the viewport; picking a duration writes the localStorage
+  mirror and flips the bell to muted; the muted menu additionally shows
+  "Unmute"; unmute clears it; no page errors or CSP violations in either
+  viewport. Permanent regression net: `tests/chat-mute.test.mjs` (16/16),
+  plus `conversation-mutes`, `group-notifications` and
+  `dm-unencrypted-notification` (23/23 together).
+- **Android build:** `app-debug.apk` (`com.wireapp.arman` v1.0) rebuilt with
+  the `WireFirebaseMessagingService` content-intent fix (the
+  `updateGroupSummary` call was missing its sixth argument and had
+  misaligned `latestSenderName` into `senderId`); APK `assets/public`
+  verified byte-identical to `public/`, including `mute.js` and
+  `mute-menu.js`.
+- **Physical device: NOT TESTED.** No Android device or emulator exists in
+  this environment (`adb` reports zero devices; the SDK has no
+  emulator/system-images and Google endpoints are blocked). Installing the
+  APK and re-checking the menu on the device is the open item; the ☐ APK box
+  above stays unchecked until that happens.
+
+☐ Chrome ☐ Firefox ☐ Safari ☐ APK ☐ Electron
 
 ---
 

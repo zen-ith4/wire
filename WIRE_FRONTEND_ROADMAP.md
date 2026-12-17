@@ -143,6 +143,10 @@ Finding (corrected): notifications exist for DMs only (`notification-manager.js`
 - UI: bell/menu in the DM header and group header: Mute for 1 hour / 8 hours / 1 week / forever; muted icon in the conversation list; unread count still shown but visually dimmed.
 - Effects: no toast, no sound, no web/Electron notification while muted; expiry handled on read (no timers needed).
 - Limits to state in the UI: does not stop native push yet (R2.3).
+- Verification (2026-12-17): menu behavior verified in Chromium at desktop
+  and phone viewports (simulated mobile — no device/emulator in this
+  environment); physical-device and APK install verification outstanding.
+  Details and the rebuilt-APK identity in `docs/MANUAL_TEST_CHECKLIST.md` §15.
 
 ### R2.3 Native push for groups and server-side mute (P2, M, BE+FE)
 Backend sends a generic push for group messages (no plaintext; the server cannot read it) and honors a per-conversation mute preference (new small prefs table + endpoint). FE syncs R2.2 mute state to it. Do after R2.2.

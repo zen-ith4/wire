@@ -377,7 +377,7 @@ test('M3: the typed transfer confirmation follows a remote rename', async () => 
     assert.equal(err.hidden, true);
     confirmBtn.click();
 
-    assert.ok(await waitFor(alice, () => roleOf(panel, 'bob') === 'owner' ? panel : null),
+    assert.ok(await waitFor(alice, () => roleOf(panel, 'bob') === 'Owner' ? panel : null),
         'the transfer never completed');
     assert.equal(requestCount(alice, 'POST', '/transfer-ownership'), 1,
         'expected exactly one transfer request');
@@ -433,7 +433,7 @@ test('M4: a pending transfer stays disabled through a live refresh and sends exa
     assert.equal(requestCount(alice, 'POST', '/transfer-ownership') - transfersBefore, 1,
         'a re-click during flight must not send a second transfer request');
 
-    assert.ok(await waitFor(alice, () => roleOf(panel, 'bob') === 'owner' ? panel : null),
+    assert.ok(await waitFor(alice, () => roleOf(panel, 'bob') === 'Owner' ? panel : null),
         'the held transfer never completed');
     assert.equal(requestCount(alice, 'POST', '/transfer-ownership') - transfersBefore, 1);
     assert.equal(panel.querySelector('.grp-transfer-confirm'), null,
@@ -466,7 +466,7 @@ test('M4: a pending promote stays disabled through a live refresh and completes 
     assert.ok(refreshed,
         'a live refresh re-enabled the in-flight promote menu item');
 
-    assert.ok(await waitFor(alice, () => roleOf(panel, 'bob') === 'admin' ? panel : null),
+    assert.ok(await waitFor(alice, () => roleOf(panel, 'bob') === 'Admin' ? panel : null),
         'the held promote never completed');
     assert.equal(requestCount(alice, 'POST', `/admins/${bob.ident.id}`), 1,
         'expected exactly one promote request');
@@ -486,7 +486,7 @@ test('M4: a failed role change releases the pending state and restores the contr
 
     // Promote Bob for real first, so the failing call below is a demote.
     clickMenuAction(panel, 'bob', 'promote');
-    assert.ok(await waitFor(alice, () => roleOf(panel, 'bob') === 'admin' ? panel : null),
+    assert.ok(await waitFor(alice, () => roleOf(panel, 'bob') === 'Admin' ? panel : null),
         'control: Bob was not promoted');
 
     alice.actor.failNext('DELETE', new RegExp(`/api/groups/${group.id}/admins/${bob.ident.id}$`));
@@ -510,7 +510,7 @@ test('M4: a failed role change releases the pending state and restores the contr
 
     // And the retry really works.
     retried.click();
-    assert.ok(await waitFor(alice, () => roleOf(panel, 'bob') === 'member' ? panel : null),
+    assert.ok(await waitFor(alice, () => roleOf(panel, 'bob') === 'Member' ? panel : null),
         'the retry after a failure did not demote Bob');
     assert.equal(requestCount(alice, 'DELETE', `/admins/${bob.ident.id}`), 2,
         'expected the failed request plus the successful retry');

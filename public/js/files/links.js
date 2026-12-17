@@ -119,7 +119,7 @@ export function openLinkDialog({ folderId, subpath, file }) {
         <h2 class="fd-title" id="fl-title">${t('files.share_link')}</h2>
         <p class="fd-sub" title="${escapeHtml(file)}">${escapeHtml(file)}</p>
       </div>
-      <button type="button" class="fd-close" aria-label="Close" data-act="close" autofocus>${ICONS.close}</button>
+      <button type="button" class="fd-close" aria-label="${t('files.close')}" data-act="close" autofocus>${ICONS.close}</button>
     </div>
 
     <div class="fd-body">
@@ -165,7 +165,7 @@ export function openLinkDialog({ folderId, subpath, file }) {
     </div>
 
     <div class="fd-foot">
-      <button type="button" class="btn fd-btn" data-act="close">Done</button>
+      <button type="button" class="btn fd-btn" data-act="close">${t('files.done')}</button>
     </div>
   `;
 

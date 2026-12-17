@@ -303,8 +303,11 @@ export function maxCaptionCharsForLimit(fixedMetaBytes) {
 export class GroupAttachmentEnvelopeTooLargeError extends Error {
     constructor(measured, limit, maxCaptionChars) {
         super(
-            `The caption is too long: this message would be ${measured} characters, the limit is ${limit}. `
-            + `At most ${maxCaptionChars} plain characters (fewer if the caption contains newlines, quotes or non-ASCII characters).`
+            t('chat.group.envelope_too_long', {
+                measured,
+                limit,
+                max: maxCaptionChars,
+            })
         );
         this.name = 'GroupAttachmentEnvelopeTooLargeError';
         this.measured = measured;
@@ -590,7 +593,7 @@ export function sniffInlineImageMime(bytes) {
 
 export class GroupAttachmentTooLargeError extends Error {
     constructor(maxMb) {
-        super(`File is larger than ${maxMb} MB`);
+        super(t('chat.group.file_too_large', { max: maxMb }));
         this.name = 'GroupAttachmentTooLargeError';
         this.maxMb = maxMb;
     }
@@ -625,8 +628,7 @@ export async function prepareGroupAttachmentUpload({ file, caption = '', replyTo
     const captionText = String(caption || '');
     if (captionText.length > MAX_GROUP_ATTACHMENT_CAPTION) {
         throw new Error(
-            `The caption is longer than ${MAX_GROUP_ATTACHMENT_CAPTION} characters `
-            + '(fewer if it contains newlines, quotes or non-ASCII characters).'
+            t('chat.group.caption_too_long', { max: MAX_GROUP_ATTACHMENT_CAPTION })
         );
     }
 
@@ -970,7 +972,7 @@ export function groupAttachmentPlaceholderHtml(msg, { name, size, mime } = {}) {
     return `<div class="chat-attachment chat-attachment-lazy" data-group-attachment-id="${id}">
       <span class="chat-attachment-name">${escapeHtml(shown)}</span>
       <span class="chat-attachment-size">${sizeText}${typeText ? ' - ' + typeText : ''}</span>
-      <button type="button" class="chat-attachment-download" data-action="group-attachment-download" data-msg-id="${id}" title="Download">${label}</button>
+      <button type="button" class="chat-attachment-download" data-action="group-attachment-download" data-msg-id="${id}" title="${t('files.download')}">${label}</button>
     </div>`;
 }
 
@@ -1009,7 +1011,7 @@ export function groupAttachmentContentHtml(id, received) {
     const urlAttr = escapeHtml(url);
     const nameAttr = escapeHtml(received.name);
     return `<span class="chat-attachment-name">${name}</span>
-      <a class="chat-attachment-download" href="${urlAttr}" download="${nameAttr}" title="Download">Download</a>`;
+      <a class="chat-attachment-download" href="${urlAttr}" download="${nameAttr}" title="${t('files.download')}">${t('files.download')}</a>`;
 }
 
 /** The per-row placeholder for a file that must not be rendered. */
@@ -1023,9 +1025,9 @@ export function groupAttachmentUnavailableHtml() {
  *  act on (a network error): a retry button. */
 export function groupAttachmentErrorHtml(msg, reason) {
     const id = Number(msg?.id ?? 0);
-    const why = escapeHtml(String(reason || 'download failed').slice(0, 120));
-    return `<span class="chat-attachment-name">Download failed (${why})</span>
-      <button type="button" class="chat-attachment-retry" data-action="group-attachment-retry" data-msg-id="${id}" title="Retry">Retry</button>`;
+    const why = escapeHtml(String(reason || t('chat.group.download_fallback')).slice(0, 120));
+    return `<span class="chat-attachment-name">${t('chat.group.attachment_download_failed', { why })}</span>
+      <button type="button" class="chat-attachment-retry" data-action="group-attachment-retry" data-msg-id="${id}" title="${t('chat.group.retry')}">${t('chat.group.retry')}</button>`;
 }
 
 /**

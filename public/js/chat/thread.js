@@ -400,20 +400,20 @@ export function createMessageThread(config) {
                     <time class="chat-time" datetime="${ts}" title="${fullTs}">${timeText}</time>
                 </div>
                 ${buildReplyQuoteHtml(msg, scope)}
-                ${isForwarded ? '<div class="chat-msg-forwarded">Forwarded</div>' : ''}
+                ${isForwarded ? `<div class="chat-msg-forwarded">${t('chat.messages.forwarded')}</div>` : ''}
                 ${messageText ? messageBodyHtml(messageText) : ''}
                 ${msg.has_attachment ? (msg.__groupAttachmentHtml || unsupportedAttachmentHtml(msg)) : ''}
-                <div class="chat-msg-actions" role="toolbar" aria-label="Message actions">
+                <div class="chat-msg-actions" role="toolbar" aria-label="${t('chat.messages.actions_aria')}">
                     <div class="chat-msg-actions-bar">
-                        ${getComposer() ? `<button type="button" class="chat-msg-reply" title="Reply" aria-label="Reply" data-action="thread-reply" data-scope="${sc}" data-msg-id="${id}">${ICONS.reply}</button>` : ''}
+                        ${getComposer() ? `<button type="button" class="chat-msg-reply" title="${t('chat.messages.reply')}" aria-label="${t('chat.messages.reply')}" data-action="thread-reply" data-scope="${sc}" data-msg-id="${id}">${ICONS.reply}</button>` : ''}
                         ${
                             messageText && !msg.has_attachment
-                                ? `<button type="button" class="chat-msg-forward" title="Forward message" aria-label="Forward message" data-action="thread-forward" data-scope="${sc}" data-msg-id="${id}">${ICONS.share}</button>`
+                                ? `<button type="button" class="chat-msg-forward" title="${t('chat.messages.forward')}" aria-label="${t('chat.messages.forward')}" data-action="thread-forward" data-scope="${sc}" data-msg-id="${id}">${ICONS.share}</button>`
                                 : ''
                         }
                         ${reactButtonHtml(msg, scope)}
-                        ${messageText ? `<button type="button" class="chat-msg-copy" title="Copy message text" aria-label="Copy message text" data-action="thread-copy" data-scope="${sc}" data-msg-id="${id}">${ICONS.copy}</button>` : ''}
-                        ${allowDelete ? `<button type="button" class="chat-msg-delete" title="Delete message" aria-label="Delete message" data-action="thread-delete" data-scope="${sc}" data-msg-id="${id}">${ICONS.trash}</button>` : ''}
+                        ${messageText ? `<button type="button" class="chat-msg-copy" title="${t('chat.messages.copy_text')}" aria-label="${t('chat.messages.copy_text')}" data-action="thread-copy" data-scope="${sc}" data-msg-id="${id}">${ICONS.copy}</button>` : ''}
+                        ${allowDelete ? `<button type="button" class="chat-msg-delete" title="${t('chat.messages.delete')}" aria-label="${t('chat.messages.delete')}" data-action="thread-delete" data-scope="${sc}" data-msg-id="${id}">${ICONS.trash}</button>` : ''}
                     </div>
                 </div>
                 ${renderReactionsRow(msg, scope)}
@@ -563,7 +563,7 @@ export function createMessageThread(config) {
             return await decorate(raw);
         } catch (e) {
             console.error(`[thread:${scope}] failed to decorate message batch:`, e);
-            showToast('Some messages could not be decrypted', 'error');
+            showToast(t('chat.messages.some_undecryptable'), 'error');
             return [];
         }
     }

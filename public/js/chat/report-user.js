@@ -89,14 +89,12 @@ export function openReportUserDialog(userId, username) {
     modal.innerHTML = `
         <div class="modal-content report-user-content">
             <div class="report-user-header">
-                <span class="card-title u-m0" id="report-user-title">${ICONS.alert} Report <bdi>${escapeHtml(name)}</bdi></span>
-                <button type="button" class="icon-btn report-user-close" title="Close" aria-label="Close" data-report-close>${ICONS.close}</button>
+                <span class="card-title u-m0" id="report-user-title">${ICONS.alert} ${t('chat.dm.report', { name: `<bdi>${escapeHtml(name)}</bdi>` })}</span>
+                <button type="button" class="icon-btn report-user-close" title="${t('files.close')}" aria-label="${t('files.close')}" data-report-close>${ICONS.close}</button>
             </div>
 
             <div class="report-user-note">
-                The admin will see the reason you choose and any
-                text you write below. No messages, attachments or
-                account details are shared.
+                ${t('chat.report.privacy_note')}
             </div>
 
             <form id="report-user-form" novalidate>
@@ -114,15 +112,15 @@ export function openReportUserDialog(userId, username) {
                 </fieldset>
 
                 <label class="report-user-details-label" for="report-user-details">
-                    Details (optional)
+                    ${t('chat.report.details_label')}
                 </label>
                 <textarea id="report-user-details" class="report-user-textarea"
                           rows="4" maxlength="${REPORT_MAX_DETAILS}"
-                          placeholder="Tell the admin what happened…"></textarea>
+                          placeholder="${t('chat.report.details_placeholder')}"></textarea>
 
                 <div class="report-user-footer">
-                    <button type="button" class="btn btn-ghost" data-report-close>Cancel</button>
-                    <button type="submit" class="btn btn-danger" id="report-user-submit">Submit report</button>
+                    <button type="button" class="btn btn-ghost" data-report-close>${t('settings.cancel')}</button>
+                    <button type="submit" class="btn btn-danger" id="report-user-submit">${t('chat.report.submit')}</button>
                 </div>
             </form>
         </div>

@@ -1031,8 +1031,8 @@ export function createComposer(
               <button
                 type="button"
                 class="attach-chip-remove"
-                title="Cancel upload"
-                aria-label="Cancel upload"
+                title="${t('chat.composer.cancel_upload')}"
+                aria-label="${t('chat.composer.cancel_upload')}"
                 data-action="composer-cancel-upload"
                 data-staging-id="${stagingId}"
                 data-key="${item.key}"
@@ -1045,8 +1045,8 @@ export function createComposer(
               <button
                 type="button"
                 class="attach-chip-retry"
-                title="Retry upload"
-                aria-label="Retry upload"
+                title="${t('chat.composer.retry_upload')}"
+                aria-label="${t('chat.composer.retry_upload')}"
                 data-action="composer-retry-upload"
                 data-staging-id="${stagingId}"
                 data-key="${item.key}"
@@ -1057,7 +1057,7 @@ export function createComposer(
               <button
                 type="button"
                 class="attach-chip-remove"
-                title="Remove"
+                title="${t('files.remove')}"
                 data-action="composer-attach-remove"
                 data-staging-id="${stagingId}"
                 data-key="${item.key}"
@@ -1069,7 +1069,7 @@ export function createComposer(
               <button
                 type="button"
                 class="attach-chip-remove"
-                title="Remove"
+                title="${t('files.remove')}"
                 data-action="composer-attach-remove"
                 data-staging-id="${stagingId}"
                 data-key="${item.key}"
@@ -1283,9 +1283,9 @@ export function createComposer(
 
       <div class="reply-preview-body">
         <div class="reply-preview-name">
-          Replying to <bdi>${escapeHtml(
+          ${t('chat.composer.replying_to', { name: `<bdi>${escapeHtml(
             currentReply.username
-          )}</bdi>
+          )}</bdi>` })}
         </div>
 
         <div
@@ -1301,7 +1301,7 @@ export function createComposer(
       <button
         type="button"
         class="reply-preview-close"
-        title="Cancel reply"
+        title="${t('chat.composer.cancel_reply')}"
         data-action="composer-reply-close"
         data-staging-id="${stagingId}"
       >
@@ -1425,14 +1425,14 @@ export function createComposer(
 
       <div class="reply-preview-body">
         <div class="reply-preview-name">
-          Editing message
+          ${t('chat.composer.editing')}
         </div>
       </div>
 
       <button
         type="button"
         class="reply-preview-close"
-        title="Cancel edit"
+        title="${t('chat.composer.cancel_edit')}"
         data-action="composer-edit-close"
         data-staging-id="${stagingId}"
       >
@@ -3164,7 +3164,7 @@ export function createComposer(
       clearComposerInput(raw);
 
       showToast(
-        'You\'re sending messages too quickly!',
+        t('chat.composer.rate_limited'),
         'error'
       );
 

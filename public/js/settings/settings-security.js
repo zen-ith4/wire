@@ -432,10 +432,9 @@ function createEmail2FAController() {
 
         if (codeMessage) {
           codeMessage.textContent =
-            `A verification code has been sent to ${
-              data.email ||
-              'your email'
-            }.`;
+            t('settings.security.code_sent', {
+              target: data.email || t('settings.security.your_email'),
+            });
         }
 
         sendCode.style.display =

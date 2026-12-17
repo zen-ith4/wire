@@ -905,7 +905,7 @@ async function decryptConversationPreview(
       'Unsupported encryption format in conversation preview'
     );
 
-    return 'Unable to decrypt';
+    return t('chat.dm.unable_to_decrypt');
   }
 
   const peerId = Number(peerUserId);
@@ -919,7 +919,7 @@ async function decryptConversationPreview(
       peerUserId
     );
 
-    return 'Unable to decrypt';
+    return t('chat.dm.unable_to_decrypt');
   }
 
   try {
@@ -1016,7 +1016,7 @@ function renderDmTyping(usernames) {
     el.classList.remove('active');
     return;
   }
-  el.textContent = `${usernames[0]} is typing…`;
+  el.textContent = t('chat.typing_one', { name: usernames[0] });
   el.classList.add('active');
 }
 
@@ -1095,18 +1095,18 @@ export async function renderDm(openPeerId, opts) {
       <div class="dm-sidebar">
         <div class="conv-header">
           <div class="conv-header-row">
-            <span class="conv-header-label">Conversations</span>
+            <span class="conv-header-label">${t('chat.dm.conversations')}</span>
           </div>
           <div class="conv-search-wrap">
             <span class="conv-search-icon">${ICONS.search}</span>
-            <input type="text" class="conv-search-input" id="dm-conv-search" placeholder="Search conversations…" autocomplete="off">
+            <input type="text" class="conv-search-input" id="dm-conv-search" placeholder="${t('chat.dm.search_conversations')}" autocomplete="off">
           </div>
         </div>
         <div id="dm-conv-list" class="dm-conv-list">${fromCache ? '' : loadingState()}</div>
         ${newChatFabHtml()}
       </div>
       <div class="dm-thread" id="dm-thread">
-        ${emptyState(ICONS.mail, 'Select a conversation', 'Or start a new one with a friend.')}
+        ${emptyState(ICONS.mail, t('chat.dm.empty_title'), t('chat.dm.empty_sub'))}
       </div>
     </div>
   `;
@@ -1217,15 +1217,15 @@ function paintConvRows(preparedConvs, filter = '') {
     list.removeAttribute('aria-label');
   } else {
     list.setAttribute('role', 'listbox');
-    list.setAttribute('aria-label', 'Conversations');
+    list.setAttribute('aria-label', t('chat.dm.conversations'));
   }
 
   let html;
 
   if (filtered.length === 0) {
     html = q
-      ? `<div class="text-muted u-dm-empty-pad">No conversations found</div>`
-      : `<div class="text-muted u-dm-status-pad">No conversations yet. Start one above.</div>`;
+      ? `<div class="text-muted u-dm-empty-pad">${t('chat.dm.no_conversations_found')}</div>`
+      : `<div class="text-muted u-dm-status-pad">${t('chat.dm.no_conversations_yet')}</div>`;
   } else {
     html = filtered
       .map((c) => {
@@ -1333,9 +1333,9 @@ window.openNewDmPicker = async function () {
   const thread = document.getElementById('dm-thread');
   thread.innerHTML = `
     <div class="dm-thread-header">
-      <button class="icon-btn dm-back-btn" title="Back" data-action="dm-close-new-picker">${ICONS.arrowLeft}</button>
-      <div class="card-title u-m0">${ICONS.plus} New message</div>
-      <button class="icon-btn dm-picker-close" title="Close" data-action="dm-close-new-picker">${ICONS.close}</button>
+      <button class="icon-btn dm-back-btn" title="${t('chat.dm.back')}" data-action="dm-close-new-picker">${ICONS.arrowLeft}</button>
+      <div class="card-title u-m0">${ICONS.plus} ${t('ui.fab.new_message')}</div>
+      <button class="icon-btn dm-picker-close" title="${t('files.close')}" data-action="dm-close-new-picker">${ICONS.close}</button>
     </div>
     <div class="dm-picker-body">
       <div class="conv-search-wrap dm-picker-search-wrap">
@@ -1344,12 +1344,12 @@ window.openNewDmPicker = async function () {
           type="text"
           class="conv-search-input dm-picker-search-input"
           id="dm-picker-search"
-          placeholder="Search people…"
+          placeholder="${t('chat.list.search_people')}"
           autocomplete="off"
-          aria-label="Search people">
-        <button type="button" class="icon-btn dm-picker-clear hidden" id="dm-picker-clear" title="Clear search">${ICONS.close}</button>
+          aria-label="${t('chat.list.search_people_aria')}">
+        <button type="button" class="icon-btn dm-picker-clear hidden" id="dm-picker-clear" title="${t('chat.list.clear_search')}">${ICONS.close}</button>
       </div>
-      <div class="dm-picker-list" id="dm-picker-list" role="listbox" aria-label="People"></div>
+      <div class="dm-picker-list" id="dm-picker-list" role="listbox" aria-label="${t('chat.list.people_aria')}"></div>
     </div>
   `;
 
@@ -2007,15 +2007,15 @@ thread.innerHTML = `
         <div class="dm-key-verify-state" id="dm-key-verify-marked"></div>
         <div class="dm-key-verify-warn" id="dm-key-verify-firstcontact-warn" role="alert" hidden></div>
         <div class="dm-key-verify-confirm" id="dm-key-verify-firstcontact-confirm" hidden>
-          <button type="button" class="btn btn-warn" data-action="mark-verified-anyway">Verify anyway</button>
-          <button type="button" class="btn btn-ghost" data-action="mark-verified-cancel">Not yet</button>
+          <button type="button" class="btn btn-warn" data-action="mark-verified-anyway">${t('chat.verify.verify_anyway')}</button>
+          <button type="button" class="btn btn-ghost" data-action="mark-verified-cancel">${t('chat.verify.not_yet')}</button>
         </div>
-        <button type="button" class="btn btn-ghost" data-action="mark-verified">Mark as verified</button>
+        <button type="button" class="btn btn-ghost" data-action="mark-verified">${t('chat.verify.mark_verified')}</button>
       </section>
     </div>
     <div class="chat-messages-wrap">
       <div class="chat-messages" id="dm-messages">${loadingState()}</div>
-      <button type="button" class="jump-to-latest-btn" id="dm-jump-latest" title="Jump to latest" aria-label="Jump to latest messages" data-action="dm-jump-to-latest">
+      <button type="button" class="jump-to-latest-btn" id="dm-jump-latest" title="${t('chat.chrome.jump_latest')}" aria-label="${t('chat.chrome.jump_latest_aria')}" data-action="dm-jump-to-latest">
         ${ICONS.arrowDown}
         <span class="unread-dot" aria-hidden="true"></span>
       </button>
@@ -2026,20 +2026,20 @@ thread.innerHTML = `
       <div class="reply-preview-bar" id="dm-edit-preview"></div>
       <div class="attach-staging" id="dm-attach-staging"></div>
       <div class="composer-recording-bar" id="dm-recording-bar">
-        <button type="button" class="composer-recording-cancel" id="dm-recording-cancel" aria-label="Cancel recording">Cancel</button>
+        <button type="button" class="composer-recording-cancel" id="dm-recording-cancel" aria-label="${t('chat.composer.cancel_recording')}">${t('settings.cancel')}</button>
         <div class="composer-recording-indicator">
           <span class="composer-recording-dot" aria-hidden="true"></span>
           <span id="dm-recording-time">0:00</span>
         </div>
-        <button type="button" class="composer-recording-stop" id="dm-recording-stop" aria-label="Stop recording">${ICONS.stop}</button>
+        <button type="button" class="composer-recording-stop" id="dm-recording-stop" aria-label="${t('chat.composer.stop_recording')}">${ICONS.stop}</button>
       </div>
       <div class="chat-input-area" id="dm-input-area">
         <input type="file" id="dm-file-input" class="hidden" multiple>
-        <button class="btn btn-ghost btn-icon" title="Attach" data-action="dm-attach">${ICONS.paperclip}</button>
-        <button class="btn btn-ghost btn-icon emoji-trigger" title="Emoji" data-action="dm-open-emoji-picker">${ICONS.emoji}</button>
-        <textarea id="dm-input" rows="1" placeholder="Message ${escapeHtml(username)}…"></textarea>
-        <button class="composer-mic-btn" id="dm-mic-btn" aria-label="Record a voice message">${ICONS.mic}</button>
-        <button data-action="dm-send" class="btn-send" title="Send message (Enter) — Shift+Enter for a new line">${ICONS.send}</button>
+        <button class="btn btn-ghost btn-icon" title="${t('chat.composer.attach')}" data-action="dm-attach">${ICONS.paperclip}</button>
+        <button class="btn btn-ghost btn-icon emoji-trigger" title="${t('chat.composer.emoji')}" data-action="dm-open-emoji-picker">${ICONS.emoji}</button>
+        <textarea id="dm-input" rows="1" placeholder="${t('chat.composer.message_placeholder', { target: escapeHtml(username) })}"></textarea>
+        <button class="composer-mic-btn" id="dm-mic-btn" aria-label="${t('chat.composer.record_voice_aria')}">${ICONS.mic}</button>
+        <button data-action="dm-send" class="btn-send" title="${t('chat.composer.send_title')}">${ICONS.send}</button>
       </div>
     </div>
   `;
@@ -2809,7 +2809,7 @@ function dmTicksHtml(msg, own, variant = '') {
 // needs to know a message was changed too); the ticks are own-only.
 function dmEditedSideHtml(msg) {
   if (!msg.edited_at) return '';
-  return `<span class="chat-edited-flag chat-edited-flag-side">Edited</span>`;
+  return `<span class="chat-edited-flag chat-edited-flag-side">${t('chat.messages.edited')}</span>`;
 }
 
 function dmSideStatusHtml(msg, own) {
@@ -2851,7 +2851,7 @@ function buildDmMessageEl(msg, currentUser) {
         <time class="chat-time" datetime="${escapeHtml(msg.timestamp)}" title="${escapeHtml(formatFullDateTime(msg.timestamp))}">${formatTime(msg.timestamp)}</time>
         ${
           msg.edited_at
-            ? `<span class="chat-edited-flag">Edited</span>`
+            ? `<span class="chat-edited-flag">${t('chat.messages.edited')}</span>`
             : ''
         }
         ${dmTicksHtml(msg, own)}
@@ -3189,7 +3189,7 @@ export async function addDmMessage(msg, opts = {}) {
 
           errorEl.innerHTML = `
             <div class="chat-msg-content">
-              <div class="chat-bubble">Unable to decrypt</div>
+              <div class="chat-bubble">${t('chat.dm.unable_to_decrypt')}</div>
             </div>
           `;
 

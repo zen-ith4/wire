@@ -534,7 +534,8 @@ invite-state labels carry keys resolved at render time
 where the wording is identical.
 Theme/accent/background preset names and font stacks stay untranslated by
 design (product names; listed in the meter's `INTENTIONAL`). R5.3 waves
-1–4e are done; R5.4 (RTL QA and bidi) follows.
+1–4e are done; R5.4 (RTL QA and bidi, §26) followed; the 4f catch-up
+(§27) closed the literals the meter could not see.
 
 Test note: `node:test` has no server serving `/js/i18n/*.json`, so
 jsdom tests that assert on rendered wording seed the English catalog
@@ -562,7 +563,7 @@ need no seed.
 | Open My Files (desktop + phone): folder list and sidebar, breadcrumb, sort controls, new-folder form (valid name, too long, invalid characters), empty states, share dialog (summary, permission selects, add/remove), delete confirms (file and folder), drag & drop context messages | All copy follows the active catalog; with `wire-lang=fa` it shows Persian; the share summary and upload toasts pick the right plural form |
 | Open the share-link dialog, an existing link's revoke flow, the file viewer/player (image, video, audio; error states), and a share-view page | All copy follows the active catalog; the expiry line, revoke confirm and viewer error states are translated |
 | Open the admin panel (desktop): Users, Shared Folders, Permissions, Audit log, Registration, Connect, Invites, Reports cards — empty states, table heads, badges (You (admin), Upgraded, Must change password, role, sign-in state, access level, invite state), forms, placeholders, confirms, password dialogs, toasts | All copy follows the active catalog; with `wire-lang=fa` it shows Persian; transferring admin, deleting a user, closing a legacy login and revoking an invite each still work end-to-end |
-| Run `node scripts/i18n-remaining.mjs public/js/files/` | 0 counted literals (the remaining `Upload/Download failed` strings are thrown/rejected errors, English by convention) |
+| Run `node scripts/i18n-remaining.mjs public/js/files/` | 5 pre-existing counted literals: `upload.js` percent-format strings and `download.js`'s throw-only `Session expired`/`Download failed` (which the meter cannot recognize as throws) — English by convention, out of R5.3 scope |
 | Run `node scripts/i18n-remaining.mjs public/js/settings/` | 0 counted literals (R5.3 complete) |
 | Run `node scripts/i18n-remaining.mjs` | Prints the remaining per-file counts for later waves |
 | Run `tests/ui/layout-matrix.playwright.mjs` and `tests/ui/dm-list.playwright.mjs` | Pass including the CSP assertion — catalogs fetch under `connect-src 'self'`, nav and settings render through `t()` |
@@ -607,6 +608,87 @@ not touched.
 | Run `node --test tests/groups/group-roles-ui.test.mjs` | Passes — includes the named assertion that member usernames are `<bdi>`-isolated |
 | Run `npm run test:groups` | Failure set matches the environmental baseline (18 Chromium-harness failures) |
 | Run `node --test tests/csp-xss-render.test.mjs` and `tests/xss-sink-guard.test.mjs` | csp-xss-render passes (element-count pinning unaffected — no `<bdi>` was added inside reactions/reply builders); sink-guard's only failure is the pre-existing electron-client-copy one, byte-identical to a clean tree |
+
+☐ Chrome ☐ Firefox ☐ Safari ☐ APK ☐ Electron
+
+---
+
+## 27. i18n catch-up wave 4f (R5.3)
+
+The meter (`scripts/i18n-remaining.mjs`) counts prose-like literals, but
+waves 1–4e left user-facing strings it could not see: text assembled
+inside template literals with interpolated values — typing indicators,
+empty states built through `emptyState()`, and `title`/`aria-label`/
+`placeholder` attributes on buttons built by interpolation. Wave 4f
+audited every wave-4 file plus `ui/new-chat-fab.js` by hand and extracted
+the remainder: ~126 new keys (catalog 849 → 975 per language), keyed
+under `chat.verify.*`, `chat.chrome.*`, `chat.list.*`, `chat.typing_*`,
+`chat.reply.*`, `settings.background.preview.*`, `settings.shortcuts.*`
+and `ui.fab.*`. Wherever the English wording matched an existing key
+exactly — even across domains — the existing key is reused
+(`settings.cancel`, `files.close`, `files.create`, `files.you`,
+`files.try_again`, `files.done`, `files.remove`, `files.add`,
+`files.volume`, `files.download`, `files.play`, `chat.dm.back`,
+`chat.dm.report`, `chat.dm.no_one_found`, `chat.dm.unable_to_decrypt`,
+`chat.dm.search_messages`, `nav.groups`,
+`settings.categories.message_sounds`,
+`chat.messages.reply`/`forward`/`copy_text`/`delete`/`actions_aria`/
+`forwarded`/`kind_attachment`, `chat.forward.button`,
+`chat.group.make_admin`/`remove_admin`/`transfer_ownership`/
+`transferring`/`leave`/`leaving`).
+
+Scope: user-facing text only. Internal throws, `console.*` output and
+server-derived `e.message` pass-throughs stay English (the convention of
+waves 1–4e). The three group-attachment validation errors
+(`chat.group.file_too_large`, `chat.group.caption_too_long`,
+`chat.group.envelope_too_long`) are the deliberate exception:
+`uploadStagedFile`'s catch puts `e.message` on the staging chip and its
+toast, so they are user-visible and translated at throw-construction
+time. `tests/groups/group-attachment-envelope.test.mjs` ("the refusal
+names the limit and the number of characters that are allowed") and
+`group-attachment-ui.test.mjs` ("the send path refuses an empty file and
+an over-cap file before reading anything") now seed the English catalog
+via `tests/_i18n-seed.mjs` so their message assertions see the wording
+the browser renders; `group-attachment-hostile.test.mjs` already did.
+
+Sites (audited inventory): `chat/group.js` (typing indicator in all
+three forms, group-list chrome and empty/error states, role preview,
+new-group dialog, listbox label, key-verify panel, composer bar, search
+placeholder, member-remove aria, fallback name),
+`chat/group-settings.js` (transfer/delete/rename dialogs, member rows —
+the "you" badge now renders `files.you`, capitalized — role badges via
+a `roleLabel()` resolver, add-member picker, danger zone, more-actions
+menu), `chat/dm.js` (conversation header/search/empty states, new-message
+picker, key-verify panel, thread composer bar, both "Edited" flag
+positions, "Unable to decrypt", typing), `chat/composer.js` (staging
+chips, reply/edit previews, rate-limit toast), `chat/thread.js`
+("Forwarded" badge, message-actions toolbar, undecryptable toast),
+`chat/presence.js` ("Online"/"Offline" — every consumer renders through
+it), `chat/forward.js`, `chat/report-user.js`, `chat/search.js`,
+`chat/message-body.js`, `chat/reply.js`, `chat/group-attachments.js`
+(download buttons, error row, validation errors), `files/share-view.js`,
+`files/links.js`, `files/share.js`, `settings/settings-message-sounds.js`,
+`settings-shortcuts.js`, `settings-bubble-gradient.js`,
+`settings-security.js`, `settings-appearance-custom.js` (the
+PHONE_SCREEN preview; the demo name "Alex", the times and the avatar
+letter stay demo data), and `ui/new-chat-fab.js` (new `t` import).
+
+| Step | Expected |
+|------|----------|
+| Switch the device language to Persian (Settings > Language) and reload | The surfaces below render Persian copy; English remains the fallback |
+| Open the group list, its empty/error states and the new-group dialog | Header, search placeholder, empty states, dialog labels and buttons follow fa |
+| Open a group: typing indicator (second account), key-verify panel, group settings (rename, transfer ownership, delete, add people), member list | All follow fa; the member "you" badge reads "You"; transfer/delete confirms show the typed name |
+| Open a DM: conversation list, empty states, new-message picker, key-verify panel, thread; send from a second account and watch the typing line | All follow fa |
+| Composer: reply, edit a message, stage a too-large file | Reply/edit previews and the staging chip's error text follow fa; the chip shows the translated validation error |
+| Forward a message; report a user; open thread search | Picker title/search/footer, report dialog and search bar follow fa |
+| Open a share-view link (valid and invalid), the share dialog | Cards, "Shared by" line, buttons and the unavailable card follow fa |
+| Settings: message sounds, shortcuts, bubble gradient (other-users row), security verification code, custom-background preview | All follow fa |
+| New-chat FAB (bottom bar) | Menu items and tooltip follow fa |
+| Run `node --test tests/i18n.test.mjs` | Passes — includes the named assertion that the fa catalog mirrors en's keys in order |
+| Run `node --test tests/groups/group-attachment-envelope.test.mjs tests/groups/group-attachment-ui.test.mjs tests/groups/group-attachment-hostile.test.mjs` | Pass — the seeded English catalog renders the translated error wording |
+| Run `node scripts/i18n-remaining.mjs public/js/chat/ public/js/settings/ public/js/ui/` | 0 counted literals |
+| Run `npm run test:groups` | Failure set matches the environmental baseline |
+| Run `npm run test:docs` | 3/3 |
 
 ☐ Chrome ☐ Firefox ☐ Safari ☐ APK ☐ Electron
 

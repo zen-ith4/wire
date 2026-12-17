@@ -213,10 +213,10 @@ function renderGroupTyping(usernames) {
         return;
     }
     const text = usernames.length === 1
-        ? `${usernames[0]} is typing…`
+        ? t('chat.typing_one', { name: usernames[0] })
         : usernames.length === 2
-            ? `${usernames[0]} and ${usernames[1]} are typing…`
-            : `${usernames.length} people are typing…`;
+            ? t('chat.typing_two', { a: usernames[0], b: usernames[1] })
+            : t('chat.typing_many', { count: usernames.length });
     el.textContent = text;
     el.classList.add('active');
 }
@@ -612,7 +612,7 @@ export async function loadGroupsList() {
         groupsLoaded = true;
     } catch (e) {
         console.error('[group] failed to load group list:', e);
-        groupsLoadError = e.message || 'Something went wrong';
+        groupsLoadError = e.message || t('files.something_went_wrong');
     }
     paintGroupList();
 }
@@ -628,14 +628,16 @@ function groupLastMessage(groupId) {
         const text = m.content == null ? '' : String(m.content).replace(/\s+/g, ' ').trim();
         if (!text && !m.has_attachment) continue;
         const own = Number(m.sender_id) === Number(getCurrentUser()?.id);
-        const who = own ? 'You' : (m.sender_username || '');
-        return { text: text || 'Attachment', who, ts: m.timestamp };
+        const who = own ? t('files.you') : (m.sender_username || '');
+        return { text: text || t('chat.messages.kind_attachment'), who, ts: m.timestamp };
     }
     return null;
 }
 
 function groupRolePreview(g) {
-    return g.role === 'owner' ? 'Owner' : g.role === 'admin' ? 'Admin' : 'Member';
+    if (g.role === 'owner') return t('chat.group.role_owner');
+    if (g.role === 'admin') return t('chat.group.role_admin');
+    return t('chat.group.role_member');
 }
 
 function paintGroupList() {
@@ -647,7 +649,7 @@ function paintGroupList() {
     const setListbox = (on) => {
         if (on) {
             list.setAttribute('role', 'listbox');
-            list.setAttribute('aria-label', 'Groups');
+            list.setAttribute('aria-label', t('nav.groups'));
         } else {
             list.removeAttribute('role');
             list.removeAttribute('aria-label');
@@ -657,8 +659,8 @@ function paintGroupList() {
     if (!groupsLoaded && groupsLoadError) {
         setListbox(false);
         list.innerHTML = `
-            ${emptyState(ICONS.empty, 'Couldn’t load groups', escapeHtml(groupsLoadError))}
-            <div class="grp-empty-actions"><button type="button" class="btn btn-primary btn-sm" data-action="group-reload">Try again</button></div>
+            ${emptyState(ICONS.empty, t('chat.group.load_error'), escapeHtml(groupsLoadError))}
+            <div class="grp-empty-actions"><button type="button" class="btn btn-primary btn-sm" data-action="group-reload">${t('files.try_again')}</button></div>
         `;
         list._wireHtml = null;
         return;
@@ -669,10 +671,10 @@ function paintGroupList() {
         list.innerHTML = `
             ${emptyState(
                 ICONS.users || ICONS.chat,
-                'No groups yet',
-                'Create a group to start an encrypted conversation.'
+                t('chat.group.no_groups'),
+                t('chat.group.no_groups_sub')
             )}
-            <div class="grp-empty-actions"><button type="button" class="btn btn-primary btn-sm" data-action="group-new">New group</button></div>
+            <div class="grp-empty-actions"><button type="button" class="btn btn-primary btn-sm" data-action="group-new">${t('chat.group.new_group')}</button></div>
         `;
         list._wireHtml = null;
         return;
@@ -812,7 +814,7 @@ function ensureSenderKeyReady(groupId, members = activeGroupMembers, { quiet = f
             await ensureSenderKeyForGroup(groupId, memberUserIds, membership.key_epoch, { force });
         } catch (e) {
             console.error('[group] failed to ensure Sender Key:', e);
-            if (!quiet) showToast('Could not set up encryption for this group', 'error');
+            if (!quiet) showToast(t('chat.group.encryption_setup_failed'), 'error');
         }
     })().finally(() => {
         // Only the run that currently owns the slot may clear it. A forced run
@@ -894,7 +896,7 @@ export async function openGroup(groupId) {
         members = await loadMembers(groupId);
     } catch (e) {
         console.error('[group] failed to load members:', e);
-        showToast('Failed to load group members', 'error');
+        showToast(t('chat.group.members_load_failed'), 'error');
         return;
     }
 
@@ -959,37 +961,36 @@ function renderActiveGroupShell(group) {
 
     panel.innerHTML = `
         <div class="chat-top-bar">
-            <button type="button" class="icon-btn dm-back-btn" title="Back" aria-label="Back" data-action="group-back">${ICONS.arrowLeft}</button>
+            <button type="button" class="icon-btn dm-back-btn" title="${t('chat.dm.back')}" aria-label="${t('chat.dm.back')}" data-action="group-back">${ICONS.arrowLeft}</button>
             ${groupAvatarHtml(group, 'chat-top-avatar')}
-            <div class="grp-top-main" data-action="group-settings" data-group-id="${Number(group?.id)}" title="Group info">
-                <div class="chat-top-name">${escapeHtml(group?.name || 'Group')}</div>
+            <div class="grp-top-main" data-action="group-settings" data-group-id="${Number(group?.id)}" title="${t('chat.chrome.group_info')}">
+                <div class="chat-top-name">${escapeHtml(group?.name || t('chat.group.fallback_name'))}</div>
                 <div class="chat-top-status" id="group-member-bar"></div>
             </div>
-            <button type="button" class="btn btn-ghost btn-icon" title="Manage group" data-action="group-settings" data-group-id="${Number(group?.id)}">${ICONS.settings || '⚙'}</button>
-            <button type="button" class="icon-btn group-search-btn" title="Search messages" aria-label="Search messages" data-action="group-search">${ICONS.search}</button>
+            <button type="button" class="btn btn-ghost btn-icon" title="${t('chat.chrome.manage_group')}" data-action="group-settings" data-group-id="${Number(group?.id)}">${ICONS.settings || '⚙'}</button>
+            <button type="button" class="icon-btn group-search-btn" title="${t('chat.search.placeholder')}" aria-label="${t('chat.search.placeholder')}" data-action="group-search">${ICONS.search}</button>
             ${muteControlHtml('group', group?.id)}
         </div>
         <div class="dm-key-trust-host" id="group-key-trust-host">
             <div class="dm-key-trust group-key-trust" id="group-key-trust-banner" role="alert"></div>
         </div>
         <section class="dm-key-verify" id="group-key-verify" hidden>
-            <div class="dm-key-verify-head">Safety number</div>
+            <div class="dm-key-verify-head">${t('chat.verify.safety_number')}</div>
             <p class="dm-key-verify-help">
-                Compare these digits with <span id="group-key-verify-who" dir="auto"></span> over a channel the server
-                does not control. If they differ, someone may be intercepting this group member's key.
+                ${t('chat.group.safety_help', { who: '<span id="group-key-verify-who" dir="auto"></span>' })}
             </p>
             <div class="dm-key-verify-number" id="group-key-verify-number"></div>
             <div class="dm-key-verify-state" id="group-key-verify-marked"></div>
             <div class="dm-key-verify-warn" id="group-key-verify-firstcontact-warn" role="alert" hidden></div>
             <div class="dm-key-verify-confirm" id="group-key-verify-firstcontact-confirm" hidden>
-                <button type="button" class="btn btn-warn" data-action="mark-verified-anyway">Verify anyway</button>
-                <button type="button" class="btn btn-ghost" data-action="mark-verified-cancel">Not yet</button>
+                <button type="button" class="btn btn-warn" data-action="mark-verified-anyway">${t('chat.verify.verify_anyway')}</button>
+                <button type="button" class="btn btn-ghost" data-action="mark-verified-cancel">${t('chat.verify.not_yet')}</button>
             </div>
-            <button type="button" class="btn btn-ghost" data-action="mark-verified">Mark as verified</button>
+            <button type="button" class="btn btn-ghost" data-action="mark-verified">${t('chat.verify.mark_verified')}</button>
         </section>
         <div class="chat-messages-wrap">
             <div class="chat-messages" id="group-messages">${loadingState()}</div>
-            <button type="button" class="jump-to-latest-btn" id="group-jump-latest" title="Jump to latest" aria-label="Jump to latest messages" data-action="group-jump-to-latest">
+            <button type="button" class="jump-to-latest-btn" id="group-jump-latest" title="${t('chat.chrome.jump_latest')}" aria-label="${t('chat.chrome.jump_latest_aria')}" data-action="group-jump-to-latest">
                 ${ICONS.arrowDown}
                 <span class="unread-dot" aria-hidden="true"></span>
             </button>
@@ -999,20 +1000,20 @@ function renderActiveGroupShell(group) {
             <div class="reply-preview-bar" id="group-reply-preview"></div>
             ${groupAttachmentsEnabled ? '<div class="attach-staging" id="group-staging-area"></div>' : ''}
             ${groupAttachmentsEnabled ? `<div class="composer-recording-bar" id="group-recording-bar">
-                <button type="button" class="composer-recording-cancel" id="group-recording-cancel" aria-label="Cancel recording">Cancel</button>
+                <button type="button" class="composer-recording-cancel" id="group-recording-cancel" aria-label="${t('chat.composer.cancel_recording')}">${t('settings.cancel')}</button>
                 <div class="composer-recording-indicator">
                     <span class="composer-recording-dot" aria-hidden="true"></span>
                     <span id="group-recording-time">0:00</span>
                 </div>
-                <button type="button" class="composer-recording-stop" id="group-recording-stop" aria-label="Stop recording">${ICONS.stop}</button>
+                <button type="button" class="composer-recording-stop" id="group-recording-stop" aria-label="${t('chat.composer.stop_recording')}">${ICONS.stop}</button>
             </div>` : ''}
             <div class="chat-input-area" id="group-input-area">
                 ${groupAttachmentsEnabled ? `<input type="file" id="group-file-input" class="hidden" multiple>
-                <button class="btn btn-ghost btn-icon" title="Attach" data-action="group-attach">${ICONS.paperclip}</button>` : ''}
-                <button class="btn btn-ghost btn-icon emoji-trigger" title="Emoji" data-action="group-emoji">${ICONS.emoji}</button>
-                <textarea id="group-input" rows="1" placeholder="Message ${escapeHtml(group?.name || 'group')}…"></textarea>
-                ${groupAttachmentsEnabled ? `<button class="composer-mic-btn" id="group-mic-btn" aria-label="Record a voice message">${ICONS.mic}</button>` : ''}
-                <button type="button" data-action="group-send" class="btn-send" title="Send message (Enter) — Shift+Enter for a new line">${ICONS.send}</button>
+                <button class="btn btn-ghost btn-icon" title="${t('chat.composer.attach')}" data-action="group-attach">${ICONS.paperclip}</button>` : ''}
+                <button class="btn btn-ghost btn-icon emoji-trigger" title="${t('chat.composer.emoji')}" data-action="group-emoji">${ICONS.emoji}</button>
+                <textarea id="group-input" rows="1" placeholder="${t('chat.composer.message_placeholder', { target: escapeHtml(group?.name || t('chat.group.fallback_name')) })}"></textarea>
+                ${groupAttachmentsEnabled ? `<button class="composer-mic-btn" id="group-mic-btn" aria-label="${t('chat.composer.record_voice_aria')}">${ICONS.mic}</button>` : ''}
+                <button type="button" data-action="group-send" class="btn-send" title="${t('chat.composer.send_title')}">${ICONS.send}</button>
             </div>
         </div>
     `;
@@ -1169,7 +1170,7 @@ function renderActiveGroupShell(group) {
     // so every callback reads groupThreads at call time.
     registerThreadSearch({
         scope: `group:${Number(group?.id)}`,
-        title: group?.name || 'Group',
+        title: group?.name || t('chat.group.fallback_name'),
         barMountEl: panel,
         containerEl: document.getElementById('group-messages'),
         keyScopeEl: panel,
@@ -1260,18 +1261,18 @@ export async function showGroups(params = {}) {
             <div class="dm-sidebar">
                 <div class="conv-header">
                     <div class="conv-header-row">
-                        <span class="conv-header-label">Groups</span>
+                        <span class="conv-header-label">${t('nav.groups')}</span>
                     </div>
                     <div class="conv-search-wrap">
                         <span class="conv-search-icon">${ICONS.search}</span>
-                        <input type="text" class="conv-search-input" id="group-conv-search" placeholder="Search groups…" autocomplete="off">
+                        <input type="text" class="conv-search-input" id="group-conv-search" placeholder="${t('chat.list.search_groups')}" autocomplete="off">
                     </div>
                 </div>
                 <div class="dm-conv-list" id="group-list">${groupsLoaded ? '' : loadingState()}</div>
                 ${newChatFabHtml()}
             </div>
             <div class="dm-thread" id="group-active-panel">
-                ${emptyState(ICONS.users, 'Select a group', 'Choose a group from the list, or create a new one with the + button.')}
+                ${emptyState(ICONS.users, t('chat.group.empty_title'), t('chat.group.empty_sub'))}
             </div>
         </div>
     `;
@@ -1322,7 +1323,7 @@ function pickerHtml(prefix) {
         <div class="grp-chips" id="${prefix}-chips" hidden></div>
         <div class="conv-search-wrap grp-picker-search">
             <span class="conv-search-icon">${ICONS.search}</span>
-            <input type="text" class="conv-search-input" id="${prefix}-search" placeholder="Search people…" autocomplete="off" aria-label="Search people">
+            <input type="text" class="conv-search-input" id="${prefix}-search" placeholder="${t('chat.list.search_people')}" autocomplete="off" aria-label="${t('chat.list.search_people_aria')}">
         </div>
         <div class="grp-picker-list" id="${prefix}-list" role="listbox" aria-multiselectable="true">${loadingState()}</div>
     `;
@@ -1340,7 +1341,7 @@ function wirePicker(panel, prefix, { emptyTitle, emptySubtitle = '', onChange = 
         chipsEl.hidden = selected.size === 0;
         chipsEl.innerHTML = [...selected.values()]
             .map((u) => `
-                <button type="button" class="grp-chip" data-chip-user="${Number(u.id)}" aria-label="Remove ${escapeHtml(u.username)}">
+                <button type="button" class="grp-chip" data-chip-user="${Number(u.id)}" aria-label="${t('chat.group.remove_user_aria', { name: escapeHtml(u.username) })}">
                     ${avatarHtml(u.id, u.username, 'conv-avatar grp-chip-avatar', false, true)}
                     <span class="grp-chip-name">${escapeHtml(u.username)}</span>
                     <span class="grp-chip-x" aria-hidden="true">×</span>
@@ -1413,20 +1414,20 @@ window.openCreateGroupDialog = async function () {
     panel.classList.add('grp-dialog-panel');
 
     panel.innerHTML = `
-        <h3 class="grp-dialog-title">New group</h3>
+        <h3 class="grp-dialog-title">${t('chat.group.new_group')}</h3>
         <div class="grp-field">
             <div class="grp-field-head">
-                <label class="grp-picker-label" for="new-group-name">Group name</label>
+                <label class="grp-picker-label" for="new-group-name">${t('chat.group.name_label')}</label>
                 <span class="grp-char-count" id="new-group-name-count">0/100</span>
             </div>
-            <input type="text" id="new-group-name" placeholder="e.g. Weekend plans" maxlength="100" class="input grp-name-input" autocomplete="off" aria-describedby="new-group-name-error">
-            <div class="grp-field-error" id="new-group-name-error" role="alert" hidden>Give your group a name.</div>
+            <input type="text" id="new-group-name" placeholder="${t('chat.group.name_placeholder')}" maxlength="100" class="input grp-name-input" autocomplete="off" aria-describedby="new-group-name-error">
+            <div class="grp-field-error" id="new-group-name-error" role="alert" hidden>${t('chat.group.name_required')}</div>
         </div>
-        <div class="grp-picker-label">Add people <span class="grp-picker-count" id="new-group-count"></span></div>
+        <div class="grp-picker-label">${t('chat.group.add_people_label')} <span class="grp-picker-count" id="new-group-count"></span></div>
         ${pickerHtml('new-group')}
         <div class="grp-dialog-actions">
-            <button type="button" class="btn btn-ghost" id="new-group-cancel">Cancel</button>
-            <button type="button" class="btn btn-primary" id="new-group-create">Create</button>
+            <button type="button" class="btn btn-ghost" id="new-group-cancel">${t('settings.cancel')}</button>
+            <button type="button" class="btn btn-primary" id="new-group-create">${t('files.create')}</button>
         </div>
     `;
 
@@ -1497,7 +1498,7 @@ window.openCreateGroupDialog = async function () {
             await openGroup(group.id);
         } catch (e) {
             createBtn.disabled = false;
-            createBtn.textContent = 'Create';
+            createBtn.textContent = t('files.create');
             showToast(e.message, 'error');
         }
     });

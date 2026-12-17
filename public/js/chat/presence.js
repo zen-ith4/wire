@@ -105,8 +105,8 @@ export function formatLastSeen(iso) {
 import { t } from '../core/i18n.js';
 
 export function getPresenceStatusText(userId) {
-  if (isUserOnline(userId)) return 'Online';
-  return formatLastSeen(getLastSeenAt(userId)) || 'Offline';
+  if (isUserOnline(userId)) return t('chat.presence.online');
+  return formatLastSeen(getLastSeenAt(userId)) || t('chat.presence.offline');
 }
 
 export function onPresenceChange(fn) {

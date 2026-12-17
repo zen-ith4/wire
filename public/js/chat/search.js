@@ -121,17 +121,17 @@ function searchBarHtml(p) {
     <div class="thread-search-row">
       <span class="thread-search-icon" aria-hidden="true">${ICONS.search}</span>
       <input type="search" id="thread-search-input" class="thread-search-input"
-             placeholder="Search messages" autocomplete="off"
+             placeholder="${t('chat.search.placeholder')}" autocomplete="off"
              aria-label="${t('chat.search.scope', { where: escapeHtml(p.title) })}">
       <span class="thread-search-count" id="thread-search-count" aria-live="polite"></span>
       <button type="button" class="icon-btn thread-search-prev" id="thread-search-prev"
-              title="Previous match" aria-label="Previous match">${ICONS.arrowUp}</button>
+              title="${t('chat.search.prev')}" aria-label="${t('chat.search.prev')}">${ICONS.arrowUp}</button>
       <button type="button" class="icon-btn thread-search-next" id="thread-search-next"
-              title="Next match" aria-label="Next match">${ICONS.arrowDown}</button>
+              title="${t('chat.search.next')}" aria-label="${t('chat.search.next')}">${ICONS.arrowDown}</button>
       <button type="button" class="btn btn-ghost thread-search-older" id="thread-search-older"
-              title="Search older messages">${ICONS.arrowUp}<span class="thread-search-older-text">Search older</span></button>
+              title="${t('chat.search.older_title')}">${ICONS.arrowUp}<span class="thread-search-older-text">${t('chat.search.older')}</span></button>
       <button type="button" class="icon-btn thread-search-close" id="thread-search-close"
-              title="Close search" aria-label="Close search">${ICONS.close}</button>
+              title="${t('chat.search.close')}" aria-label="${t('chat.search.close')}">${ICONS.close}</button>
     </div>`;
 }
 

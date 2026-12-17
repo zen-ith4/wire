@@ -137,19 +137,18 @@ export function renderOwnBubbleGradientSection() {
         ${config.enabled ? '' : 'hidden'}>
         <div>
           <div class="settings-row-label">
-            Apply to Other Users' Messages
+            ${t('settings.appearance.gradient.others_heading')}
           </div>
 
           <div class="settings-row-sublabel">
-            Use the same gradient on messages you receive, in
-            direct messages and group chats.
+            ${t('settings.appearance.gradient.others_hint')}
           </div>
         </div>
 
         ${switchButton({
           id: 'own-gradient-others-toggle',
           on: config.applyToOthers,
-          label: "Apply the gradient to other users' messages"
+          label: t('settings.appearance.gradient.others_toggle')
         })}
       </div>
 

@@ -35,7 +35,7 @@ import {
 function keyChipsHtml(combo) {
   const parts = formatCombo(combo);
   if (!parts.length) {
-    return '<span class="shortcut-key shortcut-key-empty">Not set</span>';
+    return `<span class="shortcut-key shortcut-key-empty">${t('settings.shortcuts.not_set')}</span>`;
   }
   return parts
     .map((part) => `<kbd class="shortcut-key">${escapeHtml(part)}</kbd>`)
@@ -70,7 +70,7 @@ function shortcutRowHtml(s, recordingId) {
           class="shortcut-edit-btn${recording ? ' recording' : ''}"
           data-action="edit"
           data-id="${escapeHtml(s.id)}"
-          aria-label="Change shortcut for ${escapeHtml(s.label)}">
+          aria-label="${t('settings.shortcuts.change_aria', { name: escapeHtml(s.label) })}">
 
           ${editContent}
 

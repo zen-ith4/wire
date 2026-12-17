@@ -659,36 +659,36 @@ const PHONE_SCREEN = `
 
       <span>
         <div class="cbg-pv-name">Alex</div>
-        <div class="cbg-pv-sub">online</div>
+        <div class="cbg-pv-sub">${t('settings.background.preview.presence')}</div>
       </span>
     </div>
 
     <div class="cbg-pv-messages">
-      <div class="cbg-pv-day">Today</div>
+      <div class="cbg-pv-day">${t('settings.background.preview.today')}</div>
 
       <div class="cbg-pv-bubble">
-        Hey! Did you see the new background?
+        ${t('settings.background.preview.bubble_1')}
         <span class="cbg-pv-time">9:38</span>
       </div>
 
       <div class="cbg-pv-bubble is-own">
-        Just set it up. Is the text easy to read?
+        ${t('settings.background.preview.bubble_2')}
         <span class="cbg-pv-time">9:39</span>
       </div>
 
       <div class="cbg-pv-bubble">
-        Looks great, and messages stay clear on top of it.
+        ${t('settings.background.preview.bubble_3')}
         <span class="cbg-pv-time">9:40</span>
       </div>
 
       <div class="cbg-pv-bubble is-own">
-        Perfect, thanks!
+        ${t('settings.background.preview.bubble_4')}
         <span class="cbg-pv-time">9:41</span>
       </div>
     </div>
 
     <div class="cbg-pv-composer">
-      <span>Message</span>
+      <span>${t('settings.background.preview.composer_placeholder')}</span>
       <i class="cbg-pv-send"></i>
     </div>
 

@@ -25,6 +25,9 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { installWebLocksPolyfill, newDeviceStorage, useDeviceStorage, makeTestIdentity, makeSessionKeyProvider } from './helpers.mjs';
+import { seedEnglish } from '../_i18n-seed.mjs';
+
+seedEnglish();
 
 installWebLocksPolyfill();
 

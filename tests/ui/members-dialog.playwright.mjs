@@ -110,14 +110,14 @@ async function main() {
         assert.equal(rows.length, 4, 'four members are listed');
         assert.equal(await A.textContent('.grp-dialog-sub'), '4', 'title shows the member count');
         const by = Object.fromEntries(rows.map((r) => [r.name, r]));
-        assert.equal(by.alice.role, 'owner', 'Alice is the owner');
+        assert.equal(by.alice.role, 'Owner', 'Alice is the owner');
         assert.equal(by.alice.you, true, 'Alice carries the you tag');
         assert.equal(by.alice.canRemove, false, 'the owner cannot be removed');
-        assert.equal(by.bob.role, 'admin', 'Bob was promoted to admin');
+        assert.equal(by.bob.role, 'Admin', 'Bob was promoted to admin');
         assert.equal(by.bob.canRemove, true, 'the admin has a Remove button (not on the owner)');
         assert.equal(by.bob.you, false, 'Bob has no you tag for Alice');
         for (const n of ['carol', 'dave']) {
-            assert.equal(by[n].role, 'member', `${n} is a member`);
+            assert.equal(by[n].role, 'Member', `${n} is a member`);
             assert.equal(by[n].canRemove, true, `${n} has a Remove button`);
             assert.equal(by[n].you, false, `${n} has no you tag`);
         }
@@ -172,9 +172,9 @@ async function main() {
         await openSettings(B);
         const rows = await roster(B);
         const by = Object.fromEntries(rows.map((r) => [r.name, r]));
-        assert.equal(by.bob.role, 'admin', 'Bob is an admin');
+        assert.equal(by.bob.role, 'Admin', 'Bob is an admin');
         assert.equal(by.bob.you, true, 'Bob carries the you tag');
-        assert.equal(by.alice.role, 'owner', 'Alice is still owner');
+        assert.equal(by.alice.role, 'Owner', 'Alice is still owner');
         assert.equal(by.alice.canRemove, false, 'the admin cannot remove the owner');
         assert.equal(by.carol.canRemove, true, 'the admin can remove a member');
         assert.equal(await B.locator('#add-member-list').count(), 1, 'the admin sees the Add people section');
@@ -188,7 +188,7 @@ async function main() {
         await openSettings(C);
         const rows = await roster(C);
         const me = rows.find((r) => r.name === 'carol');
-        assert.equal(me.role, 'member', 'Carol is a plain member');
+        assert.equal(me.role, 'Member', 'Carol is a plain member');
         assert.equal(me.you, true, 'Carol carries the you tag');
         assert.equal(await C.locator('#add-member-list').count(), 0, 'plain members see no Add people section');
         assert.equal(await C.locator('[data-remove-user]').count(), 0, 'plain members see no Remove buttons');

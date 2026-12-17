@@ -155,6 +155,13 @@ export async function openGroupSettings(groupId, {
 
     const KNOWN_ROLES = new Set(['owner', 'admin', 'member']);
 
+    function roleLabel(role) {
+        if (role === 'owner') return t('chat.group.role_owner');
+        if (role === 'admin') return t('chat.group.role_admin');
+        if (role === 'member') return t('chat.group.role_member');
+        return role;
+    }
+
     function myRole() {
         return getMembership(groupId)?.role || '';
     }
@@ -215,16 +222,16 @@ export async function openGroupSettings(groupId, {
         if (!transferTarget) return '';
         return `
             <div class="grp-transfer-confirm" role="group" aria-labelledby="grp-transfer-title">
-                <h3 class="grp-dialog-title" id="grp-transfer-title">Transfer ownership</h3>
+                <h3 class="grp-dialog-title" id="grp-transfer-title">${t('chat.group.transfer_ownership')}</h3>
                 <p class="grp-transfer-help">
-                    Make <strong>${escapeHtml(transferTarget.username)}</strong> the group owner? You will become an admin.
-                    Type <strong>${escapeHtml(currentName)}</strong> to confirm.
+                    ${t('chat.group.transfer_confirm_body', { name: `<strong><bdi>${escapeHtml(transferTarget.username)}</bdi></strong>` })}
+                    ${t('chat.group.confirm_type', { name: `<strong><bdi>${escapeHtml(currentName)}</bdi></strong>` })}
                 </p>
-                <label class="grp-picker-label" for="grp-transfer-input">Group name</label>
+                <label class="grp-picker-label" for="grp-transfer-input">${t('chat.group.name_label')}</label>
                 <input type="text" id="grp-transfer-input" class="input grp-name-input" autocomplete="off" value="${escapeHtml(transferDraft)}" aria-describedby="grp-transfer-error">
-                <div class="grp-field-error" id="grp-transfer-error" role="alert" hidden>Type the group name to confirm.</div>
+                <div class="grp-field-error" id="grp-transfer-error" role="alert" hidden>${t('chat.group.type_name_to_confirm')}</div>
                 <div class="grp-rename-actions">
-                    <button type="button" class="btn btn-ghost" id="grp-transfer-cancel">Cancel</button>
+                    <button type="button" class="btn btn-ghost" id="grp-transfer-cancel">${t('settings.cancel')}</button>
                     <button type="button" class="btn btn-danger" id="grp-transfer-confirm"${pending.transfer ? ' disabled' : ''}>${pending.transfer ? t('chat.group.transferring') : t('chat.group.transfer_ownership')}</button>
                 </div>
             </div>
@@ -242,17 +249,17 @@ export async function openGroupSettings(groupId, {
         if (!deleting) return '';
         return `
             <div class="grp-transfer-confirm" role="group" aria-labelledby="grp-delete-title">
-                <h3 class="grp-dialog-title" id="grp-delete-title">Delete group</h3>
+                <h3 class="grp-dialog-title" id="grp-delete-title">${t('chat.group.delete_group')}</h3>
                 <p class="grp-transfer-help">
-                    This permanently removes <strong>${escapeHtml(currentName)}</strong>, its messages and its files for everyone.
-                    Type <strong>${escapeHtml(currentName)}</strong> to confirm.
+                    ${t('chat.group.delete_confirm_body', { name: `<strong><bdi>${escapeHtml(currentName)}</bdi></strong>` })}
+                    ${t('chat.group.confirm_type', { name: `<strong><bdi>${escapeHtml(currentName)}</bdi></strong>` })}
                 </p>
-                <label class="grp-picker-label" for="grp-delete-input">Group name</label>
+                <label class="grp-picker-label" for="grp-delete-input">${t('chat.group.name_label')}</label>
                 <input type="text" id="grp-delete-input" class="input grp-name-input" autocomplete="off" value="${escapeHtml(deleteDraft)}" aria-describedby="grp-delete-error">
-                <div class="grp-field-error" id="grp-delete-error" role="alert" hidden>Type the group name to confirm.</div>
+                <div class="grp-field-error" id="grp-delete-error" role="alert" hidden>${t('chat.group.type_name_to_confirm')}</div>
                 <div class="grp-rename-actions">
-                    <button type="button" class="btn btn-ghost" id="grp-delete-cancel">Cancel</button>
-                    <button type="button" class="btn btn-danger" id="grp-delete-confirm"${pending.delete ? ' disabled' : ''}>${pending.delete ? 'Deleting…' : 'Delete group'}</button>
+                    <button type="button" class="btn btn-ghost" id="grp-delete-cancel">${t('settings.cancel')}</button>
+                    <button type="button" class="btn btn-danger" id="grp-delete-confirm"${pending.delete ? ' disabled' : ''}>${pending.delete ? t('chat.group.deleting') : t('chat.group.delete_group')}</button>
                 </div>
             </div>
         `;
@@ -262,14 +269,14 @@ export async function openGroupSettings(groupId, {
         return `
             <div class="grp-field grp-rename-field">
                 <div class="grp-field-head">
-                    <label class="grp-picker-label" for="grp-rename-input">Group name</label>
+                    <label class="grp-picker-label" for="grp-rename-input">${t('chat.group.name_label')}</label>
                     <span class="grp-char-count" id="grp-rename-count">${nameDraft.length}/100</span>
                 </div>
                 <input type="text" id="grp-rename-input" class="input grp-name-input" maxlength="100" autocomplete="off" value="${escapeHtml(nameDraft)}" aria-describedby="grp-rename-error">
-                <div class="grp-field-error" id="grp-rename-error" role="alert" hidden>Give your group a name.</div>
+                <div class="grp-field-error" id="grp-rename-error" role="alert" hidden>${t('chat.group.name_required')}</div>
                 <div class="grp-rename-actions">
-                    <button type="button" class="btn btn-ghost" id="grp-rename-cancel">Cancel</button>
-                    <button type="button" class="btn btn-primary" id="grp-rename-save">Save</button>
+                    <button type="button" class="btn btn-ghost" id="grp-rename-cancel">${t('settings.cancel')}</button>
+                    <button type="button" class="btn btn-primary" id="grp-rename-save">${t('chat.group.save')}</button>
                 </div>
             </div>
         `;
@@ -316,15 +323,15 @@ export async function openGroupSettings(groupId, {
                         : `<h3 class="grp-dialog-title" id="grp-settings-name">${escapeHtml(currentName)}</h3>`}
                     ${canManage && !renaming
                         ? `<div class="grp-settings-actions">
-                            <button type="button" class="btn btn-ghost btn-sm grp-rename-start" id="grp-rename-start">Rename</button>
-                            <button type="button" class="btn btn-ghost btn-sm grp-avatar-change" id="grp-avatar-change"${pending.avatar ? ' disabled' : ''} aria-label="Change group photo">${pending.avatar ? 'Uploading…' : 'Change photo'}</button>
+                            <button type="button" class="btn btn-ghost btn-sm grp-rename-start" id="grp-rename-start">${t('chat.group.rename')}</button>
+                            <button type="button" class="btn btn-ghost btn-sm grp-avatar-change" id="grp-avatar-change"${pending.avatar ? ' disabled' : ''} aria-label="${t('chat.group.change_photo_aria')}">${pending.avatar ? t('chat.group.uploading') : t('chat.group.change_photo')}</button>
                             <input type="file" id="grp-avatar-input" class="hidden" accept="image/jpeg,image/png,image/webp,image/gif">
                         </div>`
                         : ''}
                 </div>
             </div>
             ${transferTarget ? transferConfirmHtml() : ''}
-            <h3 class="grp-dialog-title">Group members <span class="grp-dialog-sub">${members.length}</span></h3>
+            <h3 class="grp-dialog-title">${t('chat.group.members')} <span class="grp-dialog-sub">${members.length}</span></h3>
             <div class="member-list grp-member-list">
                 ${members
                     .map((m) => {
@@ -336,17 +343,17 @@ export async function openGroupSettings(groupId, {
                         <div class="member-row grp-member-row">
                             ${avatarHtml(m.user_id, m.username, 'conv-avatar', false, true)}
                             <div class="grp-member-main">
-                                <div class="grp-member-name"><bdi>${escapeHtml(m.username)}</bdi>${uid === meId ? ' <span class="grp-you">you</span>' : ''}</div>
+                                <div class="grp-member-name"><bdi>${escapeHtml(m.username)}</bdi>${uid === meId ? ` <span class="grp-you">${t('files.you')}</span>` : ''}</div>
                             </div>
-                            <span class="grp-member-role grp-role-badge grp-role-${KNOWN_ROLES.has(m.role) ? m.role : 'other'}">${escapeHtml(m.role)}</span>
+                            <span class="grp-member-role grp-role-badge grp-role-${KNOWN_ROLES.has(m.role) ? m.role : 'other'}">${escapeHtml(roleLabel(m.role))}</span>
                             ${actions.length ? `
-                                <button type="button" class="btn btn-ghost btn-icon grp-member-actions-btn" data-member-actions="${uid}" aria-label="More actions for ${escapeHtml(m.username)}" aria-haspopup="menu" aria-expanded="false" aria-controls="${menuId}" title="More actions">${ICONS.more}</button>
-                                <div class="grp-member-menu" id="${menuId}" role="menu" data-member-menu="${uid}" aria-label="Actions for ${escapeHtml(m.username)}" hidden>
+                                <button type="button" class="btn btn-ghost btn-icon grp-member-actions-btn" data-member-actions="${uid}" aria-label="${t('chat.group.more_actions_for', { name: escapeHtml(m.username) })}" aria-haspopup="menu" aria-expanded="false" aria-controls="${menuId}" title="${t('chat.group.more_actions')}">${ICONS.more}</button>
+                                <div class="grp-member-menu" id="${menuId}" role="menu" data-member-menu="${uid}" aria-label="${t('chat.group.actions_for', { name: escapeHtml(m.username) })}" hidden>
                                     ${actions.map((action) => `<button type="button" class="grp-member-menu-item${action.danger ? ' is-danger' : ''}" role="menuitem" data-member-action="${action.key}" data-user-id="${uid}"${pending.role.has(uid) ? ' disabled' : ''}>${action.label}</button>`).join('')}
                                 </div>`
                             : ''}
                             ${removable
-                                ? `<button type="button" class="btn btn-ghost btn-sm grp-remove-btn" data-remove-user="${uid}"${pending.remove.has(uid) ? ' disabled' : ''} aria-label="Remove ${escapeHtml(m.username)}">Remove</button>`
+                                ? `<button type="button" class="btn btn-ghost btn-sm grp-remove-btn" data-remove-user="${uid}"${pending.remove.has(uid) ? ' disabled' : ''} aria-label="${t('chat.group.remove_user_aria', { name: escapeHtml(m.username) })}">${t('files.remove')}</button>`
                                 : ''}
                         </div>
                     `;
@@ -356,25 +363,25 @@ export async function openGroupSettings(groupId, {
             ${canManage
                 ? `
                     <div class="grp-section">
-                        <div class="grp-picker-label">Add people <span class="grp-picker-count" id="add-member-count"></span></div>
+                        <div class="grp-picker-label">${t('chat.group.add_people_label')} <span class="grp-picker-count" id="add-member-count"></span></div>
                         ${pickerHtml('add-member')}
-                        <button type="button" class="btn btn-primary grp-add-btn" id="add-member-btn" disabled${addable.length ? '' : ' hidden'}>${pending.add ? 'Adding…' : 'Add'}</button>
+                        <button type="button" class="btn btn-primary grp-add-btn" id="add-member-btn" disabled${addable.length ? '' : ' hidden'}>${pending.add ? t('chat.group.adding') : t('files.add')}</button>
                     </div>
                 `
                 : ''}
             ${myRole() === 'owner' && !deleting
                 ? `
                     <div class="grp-section grp-danger-zone">
-                        <div class="grp-picker-label">Danger zone</div>
-                        <p class="grp-transfer-help">Deleting removes the group, its messages and its files for everyone. This cannot be undone.</p>
-                        <button type="button" class="btn btn-danger" id="grp-delete-start"${pending.delete ? ' disabled' : ''}>Delete group</button>
+                        <div class="grp-picker-label">${t('chat.group.danger_zone')}</div>
+                        <p class="grp-transfer-help">${t('chat.group.danger_hint')}</p>
+                        <button type="button" class="btn btn-danger" id="grp-delete-start"${pending.delete ? ' disabled' : ''}>${t('chat.group.delete_group')}</button>
                     </div>
                 `
                 : ''}
             ${deleteConfirmHtml()}
             <div class="grp-settings-footer">
                 <button type="button" class="btn btn-danger" id="leave-group-btn"${pending.leave ? ' disabled' : ''}>${pending.leave ? t('chat.group.leaving') : t('chat.group.leave')}</button>
-                <button type="button" class="btn btn-ghost" id="group-settings-close">Close</button>
+                <button type="button" class="btn btn-ghost" id="group-settings-close">${t('files.close')}</button>
             </div>
         `;
 

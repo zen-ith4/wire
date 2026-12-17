@@ -76,7 +76,7 @@ function renderForwardPickerList() {
 
     if (filtered.length === 0) {
         list.innerHTML = `<div class="text-muted u-pc-pad">${
-            q ? `No one found for \u201C${escapeHtml(pickerState.filter.trim())}\u201D` : 'Nobody to forward to yet.'
+            q ? t('chat.dm.no_one_found', { query: escapeHtml(pickerState.filter.trim()) }) : t('chat.forward.empty')
         }</div>`;
         updateForwardSendButton();
         return;
@@ -284,19 +284,19 @@ export async function openForwardPicker(msg, scope = 'dm') {
     modal.innerHTML = `
         <div class="modal-content forward-picker-content">
             <div class="forward-picker-header">
-                <span class="card-title u-m0" id="forward-picker-title">${ICONS.share} Forward message</span>
-                <button type="button" class="icon-btn forward-picker-close" title="Close" aria-label="Close" data-action="forward-picker-close">${ICONS.close}</button>
+                <span class="card-title u-m0" id="forward-picker-title">${ICONS.share} ${t('chat.messages.forward')}</span>
+                <button type="button" class="icon-btn forward-picker-close" title="${t('files.close')}" aria-label="${t('files.close')}" data-action="forward-picker-close">${ICONS.close}</button>
             </div>
             <div class="conv-search-wrap forward-picker-search">
                 <span class="conv-search-icon">${ICONS.search}</span>
                 <input type="text" class="conv-search-input" id="forward-picker-search"
-                       placeholder="Search people and groups\u2026" autocomplete="off"
-                       aria-label="Search people and groups">
+                       placeholder="${t('chat.forward.search_placeholder')}" autocomplete="off"
+                       aria-label="${t('chat.forward.search_aria')}">
             </div>
-            <div class="forward-picker-list" id="forward-picker-list" role="listbox" aria-label="Forward targets"></div>
+            <div class="forward-picker-list" id="forward-picker-list" role="listbox" aria-label="${t('chat.forward.targets_aria')}"></div>
             <div class="forward-picker-footer">
                 <span class="text-muted u-m0" id="forward-selected-count"></span>
-                <button type="button" class="btn btn-primary" id="forward-send-btn" disabled>Forward</button>
+                <button type="button" class="btn btn-primary" id="forward-send-btn" disabled>${t('chat.forward.button')}</button>
             </div>
         </div>
     `;

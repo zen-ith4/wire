@@ -113,8 +113,8 @@ export function messageBodyHtml(text, { undecryptable = false } = {}) {
       <button
         type="button"
         class="chat-text-card-download"
-        title="Download message.txt"
-        aria-label="Download message.txt"
+        title="${t('chat.messages.download_message_txt')}"
+        aria-label="${t('chat.messages.download_message_txt')}"
         data-action="text-card-download"
         data-filename="message.txt"
       >${ICONS.download}</button>`,

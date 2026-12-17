@@ -8,6 +8,9 @@
 
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
 
 const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' });
@@ -122,4 +125,23 @@ test('seedCatalog installs a catalog directly, without a fetch', () => {
   setLang('xx');
   assert.equal(t('seam.greet'), 'Hello from the seed');
   assert.equal(t('seam.nope'), 'seam.nope');
+});
+
+// ---------- catalog integrity ----------
+
+test('the fa catalog mirrors en: same keys in the same order', () => {
+  // R5.3 invariant: every key added to en.json must land in fa.json at
+  // the same position. Drift is silent at runtime (t() falls back per
+  // key), so it gets a named test instead of a manual audit step.
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const read = (lang) =>
+    JSON.parse(fs.readFileSync(path.join(root, 'public', 'js', 'i18n', `${lang}.json`), 'utf8'));
+  const en = read('en');
+  const fa = read('fa');
+  const enKeys = Object.keys(en);
+  assert.deepEqual(
+    Object.keys(fa),
+    enKeys,
+    'fa catalog key order must mirror en'
+  );
 });

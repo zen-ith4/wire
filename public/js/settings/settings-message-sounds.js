@@ -148,7 +148,7 @@ function customOption(kind, selection, dis) {
         <span class="sound-option-dot" aria-hidden="true"></span>
 
         <span class="sound-option-text">
-          <span class="sound-option-name">Custom</span>
+          <span class="sound-option-name">${t('settings.message_sounds.custom')}</span>
           ${sub}
         </span>
 
@@ -215,7 +215,7 @@ function kindCard(kind, settings, dis) {
             ${t(labels.subKey)}
           </div>
           <div class="sound-current">
-            <span class="sound-current-label">Selected</span>
+            <span class="sound-current-label">${t('settings.message_sounds.selected')}</span>
             <span class="sound-current-name">${currentLabel(selection)}</span>
           </div>
         </div>
@@ -257,11 +257,10 @@ function bodyHtml() {
     <div class="settings-row">
 
       <div>
-        <div class="settings-row-label">Message sounds</div>
+        <div class="settings-row-label">${t('settings.categories.message_sounds')}</div>
 
         <div class="settings-row-sublabel">
-          Play a soft sound when you send a direct message
-          and when a new one arrives
+          ${t('settings.message_sounds.body_hint')}
         </div>
       </div>
 
@@ -273,7 +272,7 @@ function bodyHtml() {
         data-fid="toggle"
         role="switch"
         aria-checked="${settings.enabled}"
-        aria-label="Message sounds">
+        aria-label="${t('settings.categories.message_sounds')}">
 
         <span class="switch-thumb"></span>
 
@@ -287,10 +286,10 @@ function bodyHtml() {
       <div class="settings-row sound-volume-row">
 
         <div>
-          <div class="settings-row-label">Volume</div>
+          <div class="settings-row-label">${t('files.volume')}</div>
 
           <div class="settings-row-sublabel">
-            Only changes Wire's message sounds
+            ${t('settings.message_sounds.volume_hint')}
           </div>
         </div>
 
@@ -305,7 +304,7 @@ function bodyHtml() {
             step="1"
             value="${settings.volume}"
             data-sound-volume="${settings.volume}"
-            aria-label="Message sound volume"${dis}>
+            aria-label="${t('settings.message_sounds.volume_aria')}"${dis}>
 
           <output
             class="sound-volume-value"

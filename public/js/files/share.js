@@ -230,7 +230,7 @@ export function openShareDialog({ folderId, folderName, onChanged }) {
       body.innerHTML = `
         <div class="fd-error" role="alert">
           <p>${escapeHtml(error.message || t('files.load_sharing_failed'))}</p>
-          <button type="button" class="btn fd-btn" data-act="retry">Try again</button>
+          <button type="button" class="btn fd-btn" data-act="retry">${t('files.try_again')}</button>
         </div>
       `;
       summary.textContent = '';

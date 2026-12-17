@@ -148,8 +148,8 @@ test('owner promotes and demotes an admin from the member menu; roles and contro
     const alicePanel = await openSettings(alice, group.id);
     const bobPanel = await openSettings(bob, group.id);
 
-    assert.equal(roleOf(alicePanel, 'alice'), 'owner');
-    assert.equal(roleOf(alicePanel, 'bob'), 'member');
+    assert.equal(roleOf(alicePanel, 'alice'), 'Owner');
+    assert.equal(roleOf(alicePanel, 'bob'), 'Member');
     assert.ok(memberRow(alicePanel, 'bob')?.querySelector('.grp-member-name bdi'),
         'member username is bidi-isolated (R5.4)');
     assert.ok(memberRow(alicePanel, 'alice')?.querySelector('.grp-member-name bdi'),
@@ -186,9 +186,9 @@ test('owner promotes and demotes an admin from the member menu; roles and contro
     assert.equal(makeAdmin.textContent.trim(), 'Make admin');
     makeAdmin.click();
 
-    assert.ok(await waitFor(alice, () => roleOf(alicePanel, 'bob') === 'admin'),
+    assert.ok(await waitFor(alice, () => roleOf(alicePanel, 'bob') === 'Admin'),
         'promoting client did not show Bob as admin');
-    assert.ok(await waitFor(bob, () => roleOf(bobPanel, 'bob') === 'admin'),
+    assert.ok(await waitFor(bob, () => roleOf(bobPanel, 'bob') === 'Admin'),
         'second client did not show Bob as admin without a reload');
     assert.deepEqual(menuLabels(alicePanel, 'bob'),
         ['Remove admin', 'Transfer ownership']);
@@ -227,9 +227,9 @@ test('owner promotes and demotes an admin from the member menu; roles and contro
     const demote = clickMenuAction(alicePanel, 'bob', 'demote');
     assert.equal(demote.textContent.trim(), 'Remove admin');
 
-    assert.ok(await waitFor(alice, () => roleOf(alicePanel, 'bob') === 'member'),
+    assert.ok(await waitFor(alice, () => roleOf(alicePanel, 'bob') === 'Member'),
         'demoting client did not show Bob as member');
-    assert.ok(await waitFor(bob, () => roleOf(bobPanel, 'bob') === 'member'),
+    assert.ok(await waitFor(bob, () => roleOf(bobPanel, 'bob') === 'Member'),
         'second client did not show Bob demoted without a reload');
     assert.deepEqual(menuLabels(alicePanel, 'bob'),
         ['Make admin', 'Transfer ownership']);
@@ -285,7 +285,7 @@ test('owner transfers ownership only after typing the group name; both clients u
     assert.ok(input.classList.contains('has-error'));
     assert.equal(requestCount(alice, 'POST', `/api/groups/${group.id}/transfer-ownership`), 0,
         'wrong group name still sent the transfer request');
-    assert.equal(roleOf(alicePanel, 'alice'), 'owner');
+    assert.equal(roleOf(alicePanel, 'alice'), 'Owner');
 
     // Exact name + Enter submits the transfer.
     input.value = groupName;
@@ -295,13 +295,13 @@ test('owner transfers ownership only after typing the group name; both clients u
         key: 'Enter', bubbles: true,
     }));
 
-    assert.ok(await waitFor(alice, () => roleOf(alicePanel, 'bob') === 'owner'),
+    assert.ok(await waitFor(alice, () => roleOf(alicePanel, 'bob') === 'Owner'),
         'transferring client did not show Bob as owner');
-    assert.ok(await waitFor(alice, () => roleOf(alicePanel, 'alice') === 'admin'),
+    assert.ok(await waitFor(alice, () => roleOf(alicePanel, 'alice') === 'Admin'),
         'transferring client did not show Alice as admin');
-    assert.ok(await waitFor(bob, () => roleOf(bobPanel, 'bob') === 'owner'),
+    assert.ok(await waitFor(bob, () => roleOf(bobPanel, 'bob') === 'Owner'),
         'second client did not show Bob as owner without a reload');
-    assert.ok(await waitFor(bob, () => roleOf(bobPanel, 'alice') === 'admin'),
+    assert.ok(await waitFor(bob, () => roleOf(bobPanel, 'alice') === 'Admin'),
         'second client did not show Alice as admin without a reload');
 
     assert.equal(requestCount(alice, 'POST', `/api/groups/${group.id}/transfer-ownership`), 1,

@@ -47,7 +47,7 @@ export function buildReplyQuoteHtml(msg, scope) {
       <div class="reply-quote reply-quote-deleted">
         <div class="reply-quote-bar"></div>
         <div class="reply-quote-body">
-          <div class="reply-quote-text">Original message deleted</div>
+          <div class="reply-quote-text">${t('chat.reply.deleted')}</div>
         </div>
       </div>
     `;

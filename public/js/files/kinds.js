@@ -6,6 +6,8 @@
 // bytes before streaming, so this list only decides intent.)
 // ============================================================
 
+import { t } from '../core/i18n.js';
+
 const PREVIEW_EXTENSIONS = {
   image: ['jpg', 'jpeg', 'png', 'gif', 'webp'],
   video: ['mp4', 'webm', 'mov'],
@@ -46,14 +48,17 @@ export function tileKind(name, type) {
   return AUDIO_ICON_EXTENSIONS.includes(extensionOf(name)) ? 'audio' : 'file';
 }
 
-const KIND_LABEL = { image: 'Image', video: 'Video', audio: 'Audio' };
+const KIND_LABEL = { image: 'files.kind_image', video: 'files.kind_video', audio: 'files.kind_audio' };
 
 /** "PNG image", "MP3 audio" ... */
 export function describeType(name, kind) {
   const ext = extensionOf(name).toUpperCase();
-  const label = (KIND_LABEL[kind] || 'File').toLowerCase();
+  const label = KIND_LABEL[kind] ? t(KIND_LABEL[kind]) : t('files.kind_file');
 
-  return ext ? `${ext} ${label}` : label[0].toUpperCase() + label.slice(1);
+  // The extension form lowercases the word ("PNG image"); the bare form
+  // keeps it as written — re-capitalizing would eat the first character
+  // of languages without case.
+  return ext ? `${ext} ${label.toLowerCase()}` : label;
 }
 
 export function formatDuration(seconds) {

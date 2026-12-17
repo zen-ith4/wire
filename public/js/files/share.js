@@ -16,6 +16,7 @@
 // listeners, so nothing here is reachable from inline HTML attributes.
 // ============================================================
 
+import { t } from '../core/i18n.js';
 import { api } from '../core/api.js';
 import { ICONS } from '../icons.js';
 import { escapeHtml, showToast } from '../core/utils.js';
@@ -31,10 +32,10 @@ const FOLDER_NAME_PATTERN = /^[a-zA-Z0-9 _.-]+$/;
 export function validateFolderName(raw) {
   const name = String(raw ?? '').trim();
 
-  if (!name) return 'Enter a folder name.';
-  if (name.length > 60) return 'Folder names can be up to 60 characters.';
+  if (!name) return t('files.err_folder_name_required');
+  if (name.length > 60) return t('files.err_folder_name_maxlen');
   if (name === '.' || name === '..' || !FOLDER_NAME_PATTERN.test(name)) {
-    return 'Use letters, numbers, spaces, dots, dashes and underscores.';
+    return t('files.err_folder_name_charset');
   }
 
   return '';
@@ -53,15 +54,15 @@ export async function createShareFolder(rawName) {
 /** Returns true when the folder was deleted. */
 export async function deleteShareFolder(id, name) {
   const confirmed = await showConfirm(
-    `Delete "${name}"? This removes it from Wire for everyone.`,
-    { title: 'Delete folder' }
+    t('files.confirm_delete_folder', { name }),
+    { title: t('files.delete_folder') }
   );
 
   if (!confirmed) return false;
 
   try {
     await api(`/api/share/folders/${id}`, { method: 'DELETE' });
-    showToast('Folder removed', 'success');
+    showToast(t('files.folder_removed'), 'success');
     return true;
   } catch (error) {
     showToast(error.message, 'error');
@@ -103,18 +104,18 @@ export function openShareDialog({ folderId, folderName, onChanged }) {
     <div class="fd-head">
       <div class="files-tile files-tile--folder" aria-hidden="true">${ICONS.folder}</div>
       <div class="fd-titles">
-        <h2 class="fd-title" id="fs-title">Share “${escapeHtml(folderName)}”</h2>
-        <p class="fd-sub fs-summary">Loading…</p>
+        <h2 class="fd-title" id="fs-title">${t('files.share_dialog_title', { name: escapeHtml(folderName) })}</h2>
+        <p class="fd-sub fs-summary">${t('files.loading')}</p>
       </div>
-      <button type="button" class="fd-close" aria-label="Close" data-act="close" autofocus>${ICONS.close}</button>
+      <button type="button" class="fd-close" aria-label="${t('files.close')}" data-act="close" autofocus>${ICONS.close}</button>
     </div>
 
     <div class="fd-body fs-body" aria-live="polite">
-      <div class="fd-loading"><span class="spin" aria-hidden="true"></span> Loading…</div>
+      <div class="fd-loading"><span class="spin" aria-hidden="true"></span> ${t('files.loading')}</div>
     </div>
 
     <div class="fd-foot">
-      <button type="button" class="btn fd-btn" data-act="close">Done</button>
+      <button type="button" class="btn fd-btn" data-act="close">${t('files.done')}</button>
     </div>
   `;
 
@@ -125,8 +126,8 @@ export function openShareDialog({ folderId, folderName, onChanged }) {
     const count = access.length;
     summary.textContent =
       count === 0
-        ? 'Only you can see this folder'
-        : `Shared with ${count} ${count === 1 ? 'person' : 'people'}`;
+        ? t('files.only_you_see_folder')
+        : t('files.shared_with_people', { count });
 
     const alreadyShared = new Set(access.map((a) => a.user_id));
     const available = users.filter((u) => !alreadyShared.has(u.id));
@@ -140,22 +141,22 @@ export function openShareDialog({ folderId, folderName, onChanged }) {
           <div class="fs-avatar" aria-hidden="true">${initialOf(a.username)}</div>
           <div class="fs-person">
             <div class="fs-name">${name}</div>
-            <div class="fs-role">${a.can_write ? 'Can view and upload' : 'Can view only'}</div>
+            <div class="fs-role">${a.can_write ? t('files.perm_view_upload') : t('files.perm_view_only')}</div>
           </div>
           ${confirming ? `
-            <div class="fs-confirm" role="group" aria-label="Confirm removing ${name}">
-              <span class="fs-confirm-text">Remove ${name}’s access?</span>
-              <button type="button" class="btn fd-btn" data-act="remove-cancel">Cancel</button>
-              <button type="button" class="btn btn-danger fd-btn" data-act="remove-confirm" data-user="${a.user_id}">Remove</button>
+            <div class="fs-confirm" role="group" aria-label="${t('files.confirm_removing', { name })}">
+              <span class="fs-confirm-text">${t('files.remove_access_confirm', { name })}</span>
+              <button type="button" class="btn fd-btn" data-act="remove-cancel">${t('files.cancel')}</button>
+              <button type="button" class="btn btn-danger fd-btn" data-act="remove-confirm" data-user="${a.user_id}">${t('files.remove')}</button>
             </div>
           ` : `
             <div class="fs-controls">
-              <select class="fd-select fs-perm" data-user="${a.user_id}" aria-label="Permission for ${name}">
-                <option value="1"${a.can_write ? ' selected' : ''}>Can edit</option>
-                <option value="0"${a.can_write ? '' : ' selected'}>View only</option>
+              <select class="fd-select fs-perm" data-user="${a.user_id}" aria-label="${t('files.permission_for', { name })}">
+                <option value="1"${a.can_write ? ' selected' : ''}>${t('files.perm_can_edit')}</option>
+                <option value="0"${a.can_write ? '' : ' selected'}>${t('files.perm_view_only')}</option>
               </select>
-              <button type="button" class="btn btn-danger-ghost fd-btn fs-remove" data-act="remove" data-user="${a.user_id}" aria-label="Remove ${name}">
-                ${ICONS.trash}<span>Remove</span>
+              <button type="button" class="btn btn-danger-ghost fd-btn fs-remove" data-act="remove" data-user="${a.user_id}" aria-label="${t('files.remove_access_aria', { name })}">
+                ${ICONS.trash}<span>${t('files.remove')}</span>
               </button>
             </div>
           `}
@@ -165,46 +166,46 @@ export function openShareDialog({ folderId, folderName, onChanged }) {
 
     body.innerHTML = `
       <section class="fd-section-block">
-        <h3 class="fd-section">People with access</h3>
+        <h3 class="fd-section">${t('files.people_with_access')}</h3>
         <ul class="fs-list">
           <li class="fs-row fs-row--owner">
             <div class="fs-avatar fs-avatar--owner" aria-hidden="true">${ICONS.user}</div>
             <div class="fs-person">
-              <div class="fs-name">You</div>
-              <div class="fs-role">Owner · full access</div>
+              <div class="fs-name">${t('files.you')}</div>
+              <div class="fs-role">${t('files.owner_full_access')}</div>
             </div>
-            <span class="fs-owner-badge">Owner</span>
+            <span class="fs-owner-badge">${t('files.owner')}</span>
           </li>
           ${rows}
         </ul>
-        ${count === 0 ? '<p class="fd-hint">Not shared with anyone yet.</p>' : ''}
+        ${count === 0 ? `<p class="fd-hint">${t('files.not_shared_yet')}</p>` : ''}
       </section>
 
       <section class="fd-section-block">
-        <h3 class="fd-section">Add someone</h3>
+        <h3 class="fd-section">${t('files.add_someone')}</h3>
         ${available.length ? `
           <div class="fs-add">
             <div class="fs-field">
-              <label class="fd-label" for="fs-user">Person</label>
+              <label class="fd-label" for="fs-user">${t('files.person')}</label>
               <select id="fs-user" class="fd-select fs-add-user">
                 ${available.map((u) => `<option value="${u.id}">${escapeHtml(u.username)}</option>`).join('')}
               </select>
             </div>
             <div class="fs-field">
-              <label class="fd-label" for="fs-can-write">Permission</label>
+              <label class="fd-label" for="fs-can-write">${t('files.permission')}</label>
               <select id="fs-can-write" class="fd-select">
-                <option value="0" selected>View only</option>
-                <option value="1">Can edit</option>
+                <option value="0" selected>${t('files.perm_view_only')}</option>
+                <option value="1">${t('files.perm_can_edit')}</option>
               </select>
             </div>
             <button type="button" class="btn btn-primary fd-btn fs-add-btn" data-act="add">
-              ${ICONS.userPlus}<span>Add</span>
+              ${ICONS.userPlus}<span>${t('files.add')}</span>
             </button>
           </div>
-        ` : `<p class="fd-hint">Everyone on Wire already has access, or there is nobody else to add.</p>`}
+        ` : `<p class="fd-hint">${t('files.add_all_have_access')}</p>`}
         <p class="fd-hint">
-          <strong>Can edit</strong> lets someone upload files into this folder.
-          Only you can manage sharing or delete the folder.
+          <strong>${t('files.perm_can_edit')}</strong> ${t('files.perm_hint_body')}
+          ${t('files.perm_hint_manage')}
         </p>
       </section>
     `;
@@ -228,7 +229,7 @@ export function openShareDialog({ folderId, folderName, onChanged }) {
 
       body.innerHTML = `
         <div class="fd-error" role="alert">
-          <p>${escapeHtml(error.message || 'Couldn’t load sharing settings.')}</p>
+          <p>${escapeHtml(error.message || t('files.load_sharing_failed'))}</p>
           <button type="button" class="btn fd-btn" data-act="retry">Try again</button>
         </div>
       `;
@@ -294,7 +295,7 @@ export function openShareDialog({ folderId, folderName, onChanged }) {
         const canWrite = panel.querySelector('#fs-can-write')?.value === '1';
 
         if (target) {
-          await mutate(() => grant(target, canWrite), 'Access granted');
+          await mutate(() => grant(target, canWrite), t('files.access_granted'));
         }
         break;
       }
@@ -320,7 +321,7 @@ export function openShareDialog({ folderId, folderName, onChanged }) {
             headers: JSON_HEADERS,
             body: JSON.stringify({ folder_id: folderId, target_user_id: userId }),
           }),
-          'Access removed'
+          t('files.access_removed')
         );
         break;
 
@@ -334,7 +335,7 @@ export function openShareDialog({ folderId, folderName, onChanged }) {
 
     mutate(
       () => grant(Number(select.dataset.user), select.value === '1'),
-      'Permission updated'
+      t('files.permission_updated')
     );
   });
 

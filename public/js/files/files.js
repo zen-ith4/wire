@@ -26,6 +26,7 @@
 //     is then removed from the view in place, no reload.
 // ============================================================
 
+import { t } from '../core/i18n.js';
 import { api } from '../core/api.js';
 import { resolveServerUrl } from '../core/server.js';
 import { claimRender, isUserTypingIn } from '../core/view-session.js';
@@ -174,29 +175,29 @@ function mountShell() {
 
   main.innerHTML = `
     <div class="files-layout" id="files-root">
-      <aside class="files-sidebar" aria-label="Folders">
+      <aside class="files-sidebar" aria-label="${t('files.folders')}">
         <div class="files-sidebar-head">
-          <h2 class="files-sidebar-title">Folders</h2>
+          <h2 class="files-sidebar-title">${t('files.folders')}</h2>
           <button type="button" class="files-newbtn" data-act="new-folder" aria-expanded="false" aria-controls="files-newfolder">
-            ${ICONS.plus}<span>New</span>
+            ${ICONS.plus}<span>${t('files.new')}</span>
           </button>
         </div>
 
         <form class="files-newfolder" id="files-newfolder" data-form="new-folder" hidden novalidate>
-          <label class="sr-only" for="new-folder-name">New folder name</label>
+          <label class="sr-only" for="new-folder-name">${t('files.new_folder_name')}</label>
           <div class="files-newfolder-row">
             <input
               type="text"
               id="new-folder-name"
               class="files-input"
-              placeholder="Folder name"
+              placeholder="${t('files.folder_name')}"
               maxlength="60"
               autocomplete="off"
               autocapitalize="off"
               spellcheck="false"
             >
-            <button type="submit" class="btn btn-primary files-btn-sm">Create</button>
-            <button type="button" class="btn files-btn-sm" data-act="new-folder-cancel">Cancel</button>
+            <button type="submit" class="btn btn-primary files-btn-sm">${t('files.create')}</button>
+            <button type="button" class="btn files-btn-sm" data-act="new-folder-cancel">${t('files.cancel')}</button>
           </div>
           <p class="files-newfolder-error" role="alert"></p>
         </form>
@@ -206,26 +207,26 @@ function mountShell() {
         </div>
       </aside>
 
-      <section class="files-main" aria-label="Files">
+      <section class="files-main" aria-label="${t('files.files')}">
         <header class="files-header">
-          <button type="button" class="files-back" data-act="back" aria-label="Back to folders">
+          <button type="button" class="files-back" data-act="back" aria-label="${t('files.back_to_folders')}">
             ${ICONS.arrowLeft}
           </button>
-          <nav class="files-crumbs" aria-label="Breadcrumb"></nav>
+          <nav class="files-crumbs" aria-label="${t('files.breadcrumb')}"></nav>
           <span class="files-count" aria-hidden="true"></span>
-          <button type="button" class="btn btn-primary files-upload" data-act="upload" aria-label="Upload files" hidden>
-            ${ICONS.upload}<span>Upload</span>
+          <button type="button" class="btn btn-primary files-upload" data-act="upload" aria-label="${t('files.upload_files')}" hidden>
+            ${ICONS.upload}<span>${t('files.upload')}</span>
           </button>
         </header>
 
         ${progressBarHtml('file-upload-progress')}
 
         <div class="files-toolbar">
-          <label class="sr-only" for="files-sort-key">Sort by</label>
+          <label class="sr-only" for="files-sort-key">${t('files.sort_by_plain')}</label>
           <select id="files-sort-key" class="files-sort-select" data-change="sort-key">
-            <option value="name">Name</option>
-            <option value="modified">Date modified</option>
-            <option value="size">Size</option>
+            <option value="name">${t('files.sort_name')}</option>
+            <option value="modified">${t('files.sort_date_modified')}</option>
+            <option value="size">${t('files.sort_size')}</option>
           </select>
           <button type="button" class="files-sort-dir" data-act="sort-dir"></button>
         </div>
@@ -266,11 +267,11 @@ function syncPane() {
 function folderSubtitle(folder, mine) {
   if (mine) {
     return mine.shared_with_count > 0
-      ? `Shared with ${mine.shared_with_count}`
-      : 'Only you';
+      ? t('files.shared_with_count', { count: mine.shared_with_count })
+      : t('files.only_you');
   }
 
-  return folder.can_write ? 'Shared with you · Can edit' : 'Shared with you · View only';
+  return folder.can_write ? t('files.shared_can_edit') : t('files.shared_view_only');
 }
 
 function folderRowHtml(folder) {
@@ -291,9 +292,9 @@ function folderRowHtml(folder) {
       ${mine ? `
         <span class="files-folder-actions">
           <button type="button" class="files-action" data-act="folder-share" data-folder="${id}"
-            aria-label="Share folder ${name}" title="Share">${ICONS.userPlus}</button>
+            aria-label="${t('files.share_folder_aria', { name })}" title="${t('files.share')}">${ICONS.userPlus}</button>
           <button type="button" class="files-action files-action--danger" data-act="folder-delete" data-folder="${id}"
-            aria-label="Delete folder ${name}" title="Delete">${ICONS.trash}</button>
+            aria-label="${t('files.delete_folder_aria', { name })}" title="${t('files.delete')}">${ICONS.trash}</button>
         </span>
       ` : ''}
     </li>
@@ -309,8 +310,8 @@ function paintSidebar() {
       <div class="files-side-empty">
         ${emptyState(
           ICONS.folders,
-          'No folders yet',
-          'Create one with “New”, or ask an admin to grant you access.'
+          t('files.no_folders_yet'),
+          t('files.no_folders_hint')
         )}
       </div>
     `;
@@ -328,8 +329,8 @@ function paintSidebar() {
   const labelled = mine.length > 0 && shared.length > 0;
 
   host.innerHTML =
-    group(labelled ? 'Your folders' : '', mine) +
-    group(labelled ? 'Shared with you' : '', shared);
+    group(labelled ? t('files.your_folders') : '', mine) +
+    group(labelled ? t('files.shared_with_you') : '', shared);
 }
 
 // ---- header ----
@@ -341,7 +342,7 @@ function paintHeader() {
   const hasFolders = currentFolders.length > 0;
   const rootName =
     currentFolders.find((f) => Number(f.id) === Number(currentFolderId))?.display_name ||
-    'Files';
+    t('files.files');
 
   const segments = currentSubpath ? currentSubpath.split('/') : [];
 
@@ -376,7 +377,7 @@ function paintHeader() {
 
   countEl.textContent =
     hasFolders && listingState === 'ready'
-      ? `${count} item${count === 1 ? '' : 's'}`
+      ? t('files.count_items', { count })
       : '';
 
   const upload = $('.files-upload');
@@ -387,8 +388,8 @@ function paintHeader() {
   const back = $('.files-back');
   const inSub = currentSubpath !== '';
 
-  back.setAttribute('aria-label', inSub ? 'Up one level' : 'Back to folders');
-  back.title = inSub ? 'Up one level' : 'Folders';
+  back.setAttribute('aria-label', inSub ? t('files.up_one_level') : t('files.back_to_folders'));
+  back.title = inSub ? t('files.up_one_level') : t('files.folders');
 
   // Sort controls (phone toolbar; desktop uses the column headers)
   const keySelect = $('#files-sort-key');
@@ -398,7 +399,7 @@ function paintHeader() {
   if (dirBtn) {
     const asc = sortState.dir === 1;
     dirBtn.textContent = asc ? 'A → Z' : 'Z → A';
-    dirBtn.setAttribute('aria-label', asc ? 'Ascending. Switch to descending' : 'Descending. Switch to ascending');
+    dirBtn.setAttribute('aria-label', asc ? t('files.sort_asc_hint') : t('files.sort_desc_hint'));
   }
 
   $root().classList.toggle('has-folders', hasFolders);
@@ -420,13 +421,13 @@ function sortHeadHtml() {
   const th = (key, label, cls = '') => {
     const active = sortState.key === key;
     const state = active
-      ? (sortState.dir === 1 ? ', sorted ascending' : ', sorted descending')
+      ? (sortState.dir === 1 ? ', ' + t('files.sorted_ascending') : ', ' + t('files.sorted_descending'))
       : '';
 
     return `
       <span class="files-th ${cls}">
         <button type="button" class="files-sort${active ? ' is-active' : ''}" data-act="sort" data-key="${key}"
-          aria-label="Sort by ${label}${state}">
+          aria-label="${t('files.sort_by_column', { column: label })}${state}">
           ${label}<span class="files-sort-caret" aria-hidden="true">${active ? (sortState.dir === 1 ? '↑' : '↓') : ''}</span>
         </button>
       </span>
@@ -435,9 +436,9 @@ function sortHeadHtml() {
 
   return `
     <div class="files-list-head">
-      ${th('name', 'Name')}
-      ${th('size', 'Size', 'is-right')}
-      ${th('modified', 'Modified', 'is-right')}
+      ${th('name', t('files.sort_name'))}
+      ${th('size', t('files.sort_size'), 'is-right')}
+      ${th('modified', t('files.col_modified'), 'is-right')}
       <span class="files-th files-th--actions" aria-hidden="true"></span>
     </div>
   `;
@@ -459,15 +460,15 @@ function entryRowHtml(entry) {
 
   const meta = [size, date].filter(Boolean).join(' · ');
   const openLabel = isDir
-    ? `Open folder ${entry.name}`
-    : kind ? `Preview ${entry.name}` : `Download ${entry.name}`;
+    ? t('files.open_folder', { name: entry.name })
+    : kind ? t('files.preview_entry', { name: entry.name }) : t('files.download_entry', { name: entry.name });
 
   const owner = isOwner(listedFolderId);
   const busy = deleting.has(entryKey(listedFolderId, listedSubpath, entry.name));
 
   const deleteBtn = owner ? `
           <button type="button" class="files-action files-action--danger" data-act="delete"
-            aria-label="Delete ${isDir ? 'folder ' : ''}${name}" title="Delete">${ICONS.trash}</button>
+            aria-label="${isDir ? t('files.delete_folder_aria', { name }) : t('files.delete_entry_aria', { name })}" title="${t('files.delete')}">${ICONS.trash}</button>
   ` : '';
 
   return `
@@ -494,10 +495,10 @@ function entryRowHtml(entry) {
           <span class="files-row-chevron" aria-hidden="true">${ICONS.chevronRight}</span>
         ` : `
           <button type="button" class="files-action" data-act="download"
-            aria-label="Download ${name}" title="Download">${ICONS.download}</button>
+            aria-label="${t('files.download_entry_aria', { name })}" title="${t('files.download')}">${ICONS.download}</button>
           ${owner ? `
             <button type="button" class="files-action" data-act="link"
-              aria-label="Create share link for ${name}" title="Share link">${ICONS.link}</button>
+              aria-label="${t('files.create_link_aria', { name })}" title="${t('files.share_link')}">${ICONS.link}</button>
           ` : ''}
           ${deleteBtn}
         `}
@@ -517,10 +518,10 @@ function paintList() {
       <div class="files-empty">
         ${emptyState(
           ICONS.folders,
-          'No folders yet',
-          'Create one from the Folders list, or ask an admin to grant you access.'
+          t('files.no_folders_yet'),
+          t('files.no_folders_hint_list')
         )}
-        <button type="button" class="btn btn-primary files-empty-cta files-only-phone" data-act="show-folders">Open folders</button>
+        <button type="button" class="btn btn-primary files-empty-cta files-only-phone" data-act="show-folders">${t('files.open_folders')}</button>
       </div>
     `;
     return;
@@ -534,8 +535,8 @@ function paintList() {
   if (listingState === 'error') {
     body.innerHTML = `
       <div class="files-empty" role="alert">
-        ${emptyState(ICONS.empty, 'Couldn’t load this folder', listingError)}
-        <button type="button" class="btn files-empty-cta" data-act="retry">Try again</button>
+        ${emptyState(ICONS.empty, t('files.load_folder_failed'), listingError)}
+        <button type="button" class="btn files-empty-cta" data-act="retry">${t('files.try_again')}</button>
       </div>
     `;
     return;
@@ -546,12 +547,12 @@ function paintList() {
       <div class="files-empty">
         ${emptyState(
           ICONS.folder,
-          'This folder is empty',
+          t('files.folder_empty'),
           currentCanWrite
-            ? 'Upload files, or drop them anywhere in this window.'
-            : 'Nothing has been added yet.'
+            ? t('files.folder_empty_upload')
+            : t('files.folder_empty_none')
         )}
-        ${currentCanWrite ? `<button type="button" class="btn btn-primary files-empty-cta" data-act="upload">${ICONS.upload}<span>Upload files</span></button>` : ''}
+        ${currentCanWrite ? `<button type="button" class="btn btn-primary files-empty-cta" data-act="upload">${ICONS.upload}<span>${t('files.upload_files')}</span></button>` : ''}
       </div>
     `;
     return;
@@ -560,7 +561,7 @@ function paintList() {
   body.innerHTML = `
     <div class="files-table">
       ${sortHeadHtml()}
-      <ul class="files-list" aria-label="Files and folders">
+      <ul class="files-list" aria-label="${t('files.list_aria')}">
         ${sortedEntries().map(entryRowHtml).join('')}
       </ul>
     </div>
@@ -660,7 +661,7 @@ function setListing(folderId, subpath, data) {
 }
 
 function filesErrorHtml(e) {
-  return `<div class="card">${emptyState(ICONS.empty, 'Something went wrong', e.message)}</div>`;
+  return `<div class="card">${emptyState(ICONS.empty, t('files.something_went_wrong'), e.message)}</div>`;
 }
 
 /** Forced fresh load of everything (first visit, folder created/deleted). */
@@ -782,7 +783,7 @@ async function loadListing({ folderId = currentFolderId, subpath = currentSubpat
     paintList();
 
     const label = currentSubpath ? currentSubpath.split('/').pop() : $('.files-crumb.is-root')?.textContent?.trim();
-    announce(`${label || 'Folder'}, ${currentEntries.length} item${currentEntries.length === 1 ? '' : 's'}`);
+    announce(`${label || t('files.folder_word')}, ${t('files.count_items', { count: currentEntries.length })}`);
 
     if (focusBody) $('#files-body')?.focus({ preventScroll: true });
 
@@ -966,7 +967,7 @@ function removeEntryFromView(target) {
 
   paintHeader();
   paintList();
-  announce(`${target.name} deleted`);
+  announce(t('files.entry_deleted', { name: target.name }));
 
   // The button that had focus is gone; keep keyboard users in the list.
   if (!$root().contains(document.activeElement)) {
@@ -1043,7 +1044,7 @@ async function uploadOneDriveFile(file, progressLabel, folderId, subpath) {
 
 export async function uploadFilesMultiple(fileList) {
   if (!currentCanWrite) {
-    showToast("You don't have write access to this folder", 'error');
+    showToast(t('files.no_write_access'), 'error');
     return;
   }
 
@@ -1075,8 +1076,8 @@ export async function uploadFilesMultiple(fileList) {
 
     showToast(
       succeeded === files.length
-        ? `Uploaded ${succeeded} file${succeeded === 1 ? '' : 's'}`
-        : `Uploaded ${succeeded}/${files.length} files`,
+        ? t('files.uploaded', { count: succeeded })
+        : t('files.uploaded_partial', { done: succeeded, total: files.length }),
       succeeded === files.length ? 'success' : 'error'
     );
   }
@@ -1247,7 +1248,7 @@ async function onSubmit(event) {
     await createShareFolder(input.value);
     toggleNewFolder(false);
     await refreshEverything();
-    showToast('Folder created', 'success');
+    showToast(t('files.folder_created'), 'success');
 
   } catch (e) {
     errorEl.textContent = e.message;

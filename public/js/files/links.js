@@ -16,6 +16,7 @@
 // row hides the button for everyone else.
 // ============================================================
 
+import { t } from '../core/i18n.js';
 import { api } from '../core/api.js';
 import { getServerEndpoint, isNativeApp, isRemoteServerMode } from '../core/server.js';
 import { ICONS, fileIcon } from '../icons.js';
@@ -24,11 +25,11 @@ import { openDialog } from './dialog.js';
 import { tileKind } from './kinds.js';
 
 const EXPIRY_OPTIONS = [
-  { value: 3600, label: '1 hour' },
-  { value: 86400, label: '1 day' },
-  { value: 604800, label: '7 days' },
-  { value: 2592000, label: '30 days' },
-  { value: 0, label: 'Never' },
+  { value: 3600, labelKey: 'files.expiry_1_hour' },
+  { value: 86400, labelKey: 'files.expiry_1_day' },
+  { value: 604800, labelKey: 'files.expiry_7_days' },
+  { value: 2592000, labelKey: 'files.expiry_30_days' },
+  { value: 0, labelKey: 'files.never' },
 ];
 
 const DEFAULT_EXPIRY = 604800;
@@ -84,14 +85,13 @@ export async function copyText(text, field = null) {
 }
 
 function expiryText(iso) {
-  if (!iso) return 'Never expires';
+  if (!iso) return t('files.never_expires');
 
   const at = new Date(iso);
 
-  return `Expires ${at.toLocaleString(undefined, {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  })}`;
+  return t('files.expires', {
+    date: at.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }),
+  });
 }
 
 export function openLinkDialog({ folderId, subpath, file }) {
@@ -116,7 +116,7 @@ export function openLinkDialog({ folderId, subpath, file }) {
     <div class="fd-head">
       <div class="files-tile files-tile--${kind}" aria-hidden="true">${fileIcon(file, 'file')}</div>
       <div class="fd-titles">
-        <h2 class="fd-title" id="fl-title">Share link</h2>
+        <h2 class="fd-title" id="fl-title">${t('files.share_link')}</h2>
         <p class="fd-sub" title="${escapeHtml(file)}">${escapeHtml(file)}</p>
       </div>
       <button type="button" class="fd-close" aria-label="Close" data-act="close" autofocus>${ICONS.close}</button>
@@ -124,31 +124,29 @@ export function openLinkDialog({ folderId, subpath, file }) {
 
     <div class="fd-body">
       <p class="fd-help">
-        Anyone signed in to Wire who has the link can open this file, until it
-        expires or you revoke it. The link never gives access to the rest of
-        the folder.
+        ${t('files.link_help')}
       </p>
 
       <div class="fl-create">
-        <label class="fd-label" for="fl-expiry">Link expires after</label>
+        <label class="fd-label" for="fl-expiry">${t('files.link_expires_after')}</label>
         <div class="fl-create-row">
           <select id="fl-expiry" class="fd-select">
             ${EXPIRY_OPTIONS.map((o) =>
-              `<option value="${o.value}"${o.value === DEFAULT_EXPIRY ? ' selected' : ''}>${o.label}</option>`
+              `<option value="${o.value}"${o.value === DEFAULT_EXPIRY ? ' selected' : ''}>${t(o.labelKey)}</option>`
             ).join('')}
           </select>
           <button type="button" class="btn btn-primary fd-btn" data-act="create">
-            ${ICONS.link}<span>Create link</span>
+            ${ICONS.link}<span>${t('files.create_link')}</span>
           </button>
         </div>
       </div>
 
       <div class="fl-result" hidden>
-        <label class="fd-label" for="fl-url">Your new link</label>
+        <label class="fd-label" for="fl-url">${t('files.your_new_link')}</label>
         <div class="fl-url-row">
           <input id="fl-url" class="fl-url" type="text" readonly spellcheck="false" autocomplete="off" autocapitalize="off">
           <button type="button" class="btn btn-primary fd-btn fl-copy" data-act="copy">
-            ${ICONS.copy}<span>Copy</span>
+            ${ICONS.copy}<span>${t('files.copy')}</span>
           </button>
         </div>
         <p class="fl-status" role="status" aria-live="polite"></p>
@@ -158,11 +156,10 @@ export function openLinkDialog({ folderId, subpath, file }) {
       </div>
 
       <div class="fl-existing" hidden>
-        <h3 class="fd-section">Active links <span class="fd-count"></span></h3>
+        <h3 class="fd-section">${t('files.active_links')} <span class="fd-count"></span></h3>
         <ul class="fl-list"></ul>
         <p class="fd-hint">
-          For security a link can only be shown when it is created. Create a
-          new one if you need the address again.
+          ${t('files.link_security_hint')}
         </p>
       </div>
     </div>
@@ -213,21 +210,21 @@ export function openLinkDialog({ folderId, subpath, file }) {
         <li class="fl-item${confirming ? ' is-confirming' : ''}" data-id="${link.id}">
           <div class="fl-item-main">
             <div class="fl-item-title">
-              Created ${escapeHtml(formatDate(link.created_at))}
-              ${isNew ? '<span class="fl-badge">New</span>' : ''}
+              ${t('files.link_created_on', { date: escapeHtml(formatDate(link.created_at)) })}
+              ${isNew ? `<span class="fl-badge">${t('files.new')}</span>` : ''}
             </div>
             <div class="fl-item-sub">${escapeHtml(expiryText(link.expires_at))}</div>
           </div>
           ${confirming ? `
-            <div class="fl-confirm" role="group" aria-label="Confirm revoke">
-              <span class="fl-confirm-text">Revoke? People using it lose access.</span>
-              <button type="button" class="btn fd-btn" data-act="revoke-cancel">Cancel</button>
-              <button type="button" class="btn btn-danger fd-btn" data-act="revoke-confirm" data-id="${link.id}">Revoke</button>
+            <div class="fl-confirm" role="group" aria-label="${t('files.confirm_revoke')}">
+              <span class="fl-confirm-text">${t('files.revoke_confirm_text')}</span>
+              <button type="button" class="btn fd-btn" data-act="revoke-cancel">${t('files.cancel')}</button>
+              <button type="button" class="btn btn-danger fd-btn" data-act="revoke-confirm" data-id="${link.id}">${t('files.revoke')}</button>
             </div>
           ` : `
             <button type="button" class="btn btn-danger-ghost fd-btn" data-act="revoke" data-id="${link.id}"
-              aria-label="Revoke link created ${escapeHtml(formatDate(link.created_at))}">
-              ${ICONS.trash}<span>Revoke</span>
+              aria-label="${t('files.revoke_link_created', { date: escapeHtml(formatDate(link.created_at)) })}">
+              ${ICONS.trash}<span>${t('files.revoke')}</span>
             </button>
           `}
         </li>
@@ -278,9 +275,9 @@ export function openLinkDialog({ folderId, subpath, file }) {
       if (!alive) return;
 
       if (outcome === 'copied') {
-        setStatus('Link created and copied to clipboard.', 'ok');
+        setStatus(t('files.link_created_copied'), 'ok');
       } else {
-        setStatus('Link created. Automatic copy isn’t available here — the link is selected, so copy it manually.', 'warn');
+        setStatus(t('files.link_created_manual'), 'warn');
       }
 
       copyBtn.focus({ preventScroll: true });
@@ -299,10 +296,10 @@ export function openLinkDialog({ folderId, subpath, file }) {
     const outcome = await copyText(created.url, urlInput);
 
     if (outcome === 'copied') {
-      setStatus('Copied to clipboard.', 'ok');
-      showToast('Link copied', 'success');
+      setStatus(t('files.copied_clipboard'), 'ok');
+      showToast(t('files.link_copied'), 'success');
     } else {
-      setStatus('Couldn’t copy automatically. The link is selected — copy it manually.', 'warn');
+      setStatus(t('files.copy_failed_manual'), 'warn');
     }
   }
 
@@ -321,7 +318,7 @@ export function openLinkDialog({ folderId, subpath, file }) {
       pendingRevoke = null;
       links = links.filter((l) => l.id !== id);
       renderLinks();
-      showToast('Link revoked', 'success');
+      showToast(t('files.link_revoked'), 'success');
 
     } catch (error) {
       if (alive) showToast(error.message, 'error');

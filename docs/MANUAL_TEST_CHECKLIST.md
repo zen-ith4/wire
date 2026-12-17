@@ -516,10 +516,18 @@ are likewise resolved at render time), **4c** composer and interactions
 `REPORT_REASONS` carry `labelKey` with render-time resolvers
 `durationLabel()` / `reportReasonLabel()`, and the single-success
 forward toast "Forwarded." stays literal because the plural key's
-one-form wording differs).
+one-form wording differs), **4d** Files tab (`files/files.js`,
+`files/share.js`, `files/delete.js`, `files/dragdrop.js`,
+`files/links.js`, `files/viewer.js`, `files/share-view.js`,
+`files/download.js`, `files/audio-ui.js`, `files/kinds.js`;
+`EXPIRY_OPTIONS` and `KIND_LABEL` carry keys resolved at render time
+(`t(o.labelKey)` / `t(KIND_LABEL[kind])`), `describeType()` no longer
+re-capitalizes (that would eat the first character of non-case
+languages), and thrown/rejected error messages stay English — the
+convention of every previous wave).
 Theme/accent/background preset names and font stacks stay untranslated by
 design (product names; listed in the meter's `INTENTIONAL`). Later waves:
-files, admin last (`settings/admin.js` is the only settings file left).
+admin last (`settings/admin.js` is the only settings file left).
 
 Test note: `node:test` has no server serving `/js/i18n/*.json`, so
 jsdom tests that assert on rendered wording seed the English catalog
@@ -544,6 +552,9 @@ need no seed.
 | Run `node --test tests/i18n.test.mjs` | Passes: fallback chain, params, plurals, missing catalog, `seedCatalog` |
 | Open a group (desktop + phone): thread, member list, add-member picker, group settings (roles, photo, leave), key-trust banner and verify panel, attachment rows | All copy follows the active catalog; with `wire-lang=fa` the group chrome shows Persian; plurals ("Couldn't add N people") pick the right form |
 | Open the composer surface (desktop + phone): reply preview kinds, voice recording errors, upload failure, forward picker (button, toasts, per-target errors), report dialog (reason list, success/failure toasts), mute menu (DM + group; unmuted shows the four durations, muted adds Unmute), search bar scope label, text-card Show all/less, attachment-type labels, reply-to-unloaded toast | All copy follows the active catalog; with `wire-lang=fa` it shows Persian; the forward plural picks the right form; the mute menu still offers all four durations |
+| Open My Files (desktop + phone): folder list and sidebar, breadcrumb, sort controls, new-folder form (valid name, too long, invalid characters), empty states, share dialog (summary, permission selects, add/remove), delete confirms (file and folder), drag & drop context messages | All copy follows the active catalog; with `wire-lang=fa` it shows Persian; the share summary and upload toasts pick the right plural form |
+| Open the share-link dialog, an existing link's revoke flow, the file viewer/player (image, video, audio; error states), and a share-view page | All copy follows the active catalog; the expiry line, revoke confirm and viewer error states are translated |
+| Run `node scripts/i18n-remaining.mjs public/js/files/` | 0 counted literals (the remaining `Upload/Download failed` strings are thrown/rejected errors, English by convention) |
 | Run `node scripts/i18n-remaining.mjs public/js/settings/` | Only `settings/admin.js` remains (admin-last wave) |
 | Run `node scripts/i18n-remaining.mjs` | Prints the remaining per-file counts for later waves |
 | Run `tests/ui/layout-matrix.playwright.mjs` and `tests/ui/dm-list.playwright.mjs` | Pass including the CSP assertion — catalogs fetch under `connect-src 'self'`, nav and settings render through `t()` |

@@ -19,6 +19,7 @@
 // appears in a URL).
 // ============================================================
 
+import { t } from '../core/i18n.js';
 import { getToken, logout } from '../core/auth.js';
 import { resolveServerUrl } from '../core/server.js';
 import { Capacitor, Directory, Filesystem, FileTransfer } from '../vendor/capacitor.js';
@@ -244,7 +245,7 @@ export async function downloadFromSource(source) {
       const result = await downloadNative(source, filename, downloadId);
       // The final name can differ from `filename` if a same-named file
       // already existed in that Wire category folder.
-      showToast(`Downloaded: ${result?.filename || filename}`, 'success');
+      showToast(t('files.downloaded', { name: result?.filename || filename }), 'success');
       return;
     }
 
@@ -255,7 +256,7 @@ export async function downloadFromSource(source) {
     try {
       await downloadWeb(source, filename, downloadId);
       window.__wireDownloadProgress?.finish(downloadId);
-      showToast(`Downloaded: ${filename}`, 'success');
+      showToast(t('files.downloaded', { name: filename }), 'success');
 
     } catch (error) {
       window.__wireDownloadProgress?.fail(downloadId);
@@ -264,7 +265,7 @@ export async function downloadFromSource(source) {
 
   } catch (e) {
     console.error('[Files Download] Failed:', e);
-    showToast('Download failed: ' + (e?.message || 'Unknown error'), 'error');
+    showToast(t('files.download_failed', { error: e?.message || t('files.unknown_error') }), 'error');
   }
 }
 
@@ -319,7 +320,7 @@ export async function saveTextAsFile(filename, text) {
         data: content,
         encoding: 'utf8',
       });
-      showToast(`Downloaded: ${destination.filename}`, 'success');
+      showToast(t('files.downloaded', { name: destination.filename }), 'success');
       return;
     }
 
@@ -337,9 +338,9 @@ export async function saveTextAsFile(filename, text) {
       setTimeout(() => URL.revokeObjectURL(objectURL), 1000);
     }
 
-    showToast(`Downloaded: ${safeName}`, 'success');
+    showToast(t('files.downloaded', { name: safeName }), 'success');
   } catch (e) {
     console.error('[Files Download] Failed to save text file:', e);
-    showToast('Download failed: ' + (e?.message || 'Unknown error'), 'error');
+    showToast(t('files.download_failed', { error: e?.message || t('files.unknown_error') }), 'error');
   }
 }

@@ -11,6 +11,7 @@
 // "where do the bytes come from" part differs.
 // ============================================================
 
+import { t } from '../core/i18n.js';
 import { api } from '../core/api.js';
 import { claimRender } from '../core/view-session.js';
 import { resolveServerUrl } from '../core/server.js';
@@ -101,12 +102,12 @@ export async function renderSharedFile(params = {}) {
   const meta = [
     describeType(name, kind),
     formatBytes(info.size),
-    info.modified ? `Modified ${formatDate(info.modified)}` : null,
+    info.modified ? t('files.modified_date', { date: formatDate(info.modified) }) : null,
   ].filter(Boolean).join(' · ');
 
   const expires = info.expires_at
-    ? `Expires ${new Date(info.expires_at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}`
-    : 'This link doesn’t expire';
+    ? t('files.expires', { date: new Date(info.expires_at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) })
+    : t('files.link_no_expiry');
 
   main.innerHTML = `
     <div class="sv-wrap">

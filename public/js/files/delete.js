@@ -13,6 +13,7 @@
 // removes anything from the DOM on its own.
 // ============================================================
 
+import { t } from '../core/i18n.js';
 import { api } from '../core/api.js';
 import { showToast } from '../core/utils.js';
 import { showConfirm } from '../ui/confirm.js';
@@ -20,18 +21,14 @@ import { showConfirm } from '../ui/confirm.js';
 function confirmCopy({ name, type }) {
   if (type === 'dir') {
     return {
-      title: 'Delete folder',
-      message:
-        `Delete the folder "${name}"? Everything inside it, including all files and subfolders, ` +
-        'will be permanently deleted. This can’t be undone.',
+      title: t('files.delete_folder'),
+      message: t('files.confirm_delete_folder_contents', { name }),
     };
   }
 
   return {
-    title: 'Delete file',
-    message:
-      `Delete "${name}"? It will be permanently deleted and any share links to it will stop working. ` +
-      'This can’t be undone.',
+    title: t('files.delete_file'),
+    message: t('files.confirm_delete_file', { name }),
   };
 }
 
@@ -47,7 +44,7 @@ export async function deleteEntry(target, { onStart } = {}) {
 
   const confirmed = await showConfirm(message, {
     title,
-    confirmText: 'Delete',
+    confirmText: t('files.delete'),
   });
 
   if (!confirmed) return { status: 'cancelled' };
@@ -60,7 +57,7 @@ export async function deleteEntry(target, { onStart } = {}) {
   try {
     await api(`/api/files/item/${target.folderId}?${query}`, { method: 'DELETE' });
 
-    showToast(target.type === 'dir' ? 'Folder deleted' : 'File deleted', 'success');
+    showToast(target.type === 'dir' ? t('files.folder_deleted') : t('files.file_deleted'), 'success');
     return { status: 'deleted' };
 
   } catch (error) {

@@ -25,6 +25,16 @@ public key cannot be changed by recovery`.
   BUILT: the account's key derivation, login, recovery and Settings are
   unchanged by that design. The recovery container deliberately gains no
   Secret Key entry (it wraps the identity independently).
+- **No atomic Recovery Key replacement in recovery `/complete` or in identity
+  rotation.** Today `/complete` deletes the old `recovery_keys` row and the
+  client enrols a new Recovery Key afterwards (or the user acknowledges "no
+  way back"), and identity rotation deletes the record with only a warning.
+  The ROADMAP 08c proposal in `docs/SECRET_KEY_DESIGN.md` §8.5 — `/complete`
+  carries the new Recovery Key record and replaces the old one in the same
+  transaction; rotation while a Secret Key is on must carry and install the
+  new record in the same transaction; the client shows and re-type-confirms
+  the new key before the commit — is **DESIGN ONLY, NOT BUILT**. Everything
+  else in this document remains the current behaviour.
 - No QR code for the Recovery Key at any stage (roadmap rule 8: the only
   QR in the product is the server-generated TOTP enrolment QR; there is no
   client QR library). The key text is shown once, with copy and a
@@ -377,6 +387,44 @@ derived from the security-event log (`takeForcedRecoveryKeyRequirement` in
 reload after recovering and disappears once an enrolment event makes it
 moot; the acknowledgement is remembered per account + server for that
 recovery event only.
+
+### Proposed change (13.2, ROADMAP 08c) — atomic new Recovery Key record
+
+**Status: proposed, DESIGN ONLY, NOT BUILT.** This subsection is the only
+part of this document that is not current behaviour; everything above
+remains an accurate description of what ships today.
+
+The proposal (owner follow-up 4b, 2026-12-17; full evaluation in
+`docs/SECRET_KEY_DESIGN.md` §8.5) closes the record-less window between a
+successful `/complete` and the later enrolment:
+
+- `POST /api/auth/recovery/complete` gains `new_recovery_key`:
+  `{version, iv, ciphertext, recovery_auth_hash}` (the server binds the
+  record's public key to the account's current identity public key; recovery
+  still cannot change it). The field is required — recommended for **all**
+  accounts, one path, pending owner confirmation — and a malformed or
+  re-enrolled record is refused before the ticket is consumed. The old
+  record is replaced in the same transaction as the password change and the
+  identity re-wrap; after a successful commit the account always has a
+  Recovery Key row.
+- The client generates the new Recovery Key, wraps the identity, self-checks,
+  **shows the new key and requires the re-type confirmation before sending
+  `/complete`**. The post-completion forced "Set up a new Recovery Key"
+  dialog and the "I understand I will have no way back" acknowledgement are
+  removed (there is nothing left to force: the record is already installed).
+- If the ticket expires before the commit, nothing changed: the old Recovery
+  Key is still valid and the old password still applies, so the user starts
+  again with the old key.
+- Identity rotation while a Secret Key is on follows the same rule (follow-up
+  4a): the request carries the new record bound to the new identity public
+  key, the server rejects without it, and the old record is replaced in the
+  same transaction. For an account with no Secret Key, rotation keeps the
+  current delete-and-warn behaviour.
+- The current window this closes: from the `/complete` commit (old record
+  deleted) until a later `PUT /api/me/recovery-key` (or an acknowledgement),
+  the account has no `recovery_keys` row; closing the app or a failed fetch
+  in between leaves it without a recovery path. See `docs/SECRET_KEY_DESIGN.md`
+  §8.5 for the exact window and the test anchors.
 
 ### `recovery_attempts`
 

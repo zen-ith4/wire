@@ -1,25 +1,112 @@
 # Forward Secrecy and Secret Key: decision document
 
-**Status: PROPOSED — owner decision pending.**
+**Status: DECIDED 2026-12-16 — stage 13 = option A (Secret Key); option B (forward
+secrecy) = "not now", not "no". Design: `docs/SECRET_KEY_DESIGN.md` (DESIGN ONLY, NOT
+BUILT).**
 
 This document is the roadmap 08 decision gate. It sets out the choice between four
 options for stage 13: **(A) Secret Key**, **(B) forward secrecy through a rotating
-signed prekey**, **(C) both**, or **(D) neither**. It changes nothing by itself: no
-code, wire format, crypto, schema or test is modified here, and no owner decision has
-been made. Every statement about future work is marked **proposed**; every statement
-about current behaviour cites the file and symbol (or named test) it was read from.
-There are no line-number citations. The threat ratings in §1.3 and the cost ratings
-in §3 assess the **proposed** designs in §2; they are not claims about current
-behaviour or guarantees about a future implementation.
+signed prekey**, **(C) both**, or **(D) neither**. The owner decisions of 2026-12-16
+are recorded in the Decision section below. The analysis in §1–§5 is kept as the basis
+for the decision; where the analysis or a proposed default differs from an owner
+decision (for example scheme 3 for Secret Key accounts only vs all accounts, 32 vs 16
+random bytes, bundled-only vs typed on web, or the optional QR exception), the
+Decision section governs. It changes nothing by itself: no code, wire format, crypto,
+schema or test is modified here. Every statement about future work is marked
+**proposed**; every statement about current behaviour cites the file and symbol (or
+named test) it was read from. There are no line-number citations. The threat ratings
+in §1.3 and the cost ratings in §3 assess the **proposed** designs in §2; they are not
+claims about current behaviour or guarantees about a future implementation.
 
-Scope is the bundled Electron client only, as recorded in
+Scope for forward secrecy (B) is the bundled Electron client only, as recorded in
 `docs/FORWARD_SECRECY_DECISION_PENDING.md` (2026-12-12 and 2026-12-14 notes) and in
 `docs/TLS_PINNING_DESIGN.md` (bundled mode only). The web client — and the
 default-mode Electron window, which also loads the server-served client — is served
 by the server it talks to, so a malicious server can replace its code; see
 `docs/SECURITY_CLAIMS.md`, "Threat-model boundary: a malicious server supplies the web
 client" and "What is not protected". Nothing in this document claims protection for
-any server-loaded client against its server.
+any server-loaded client against its server. Decision 5 keeps that boundary: an
+account that already has a Secret Key may type it on the web to log in, with the
+honest label that it protects against a database dump, not against a malicious
+server; the web client never stores it (`docs/SECRET_KEY_DESIGN.md`).
+
+---
+
+## Decision (2026-12-16)
+
+**Decided. Stage 13 = option A (Secret Key). Option B (forward secrecy) = "not now",
+not "no"; the return conditions are those in §4.** The owner's decisions, recorded
+verbatim:
+
+1. Stage 13 = Secret Key (option A). FS (B) = "not now" with return conditions
+   already listed; not "no".
+2. Secret Key OPTIONAL per account (opt-in). Format: scheme 3 for ALL new accounts,
+   clean break, no scheme-1/2 migration (no deployed users). ONE code path: account
+   without Secret Key uses a 16-byte all-zero slot.
+3. Secret Key enters derivation BEFORE HKDF split, so BOTH `authKey` and `wrapKey`
+   depend on it (otherwise a dump attacker can still guess `authKey` offline and log
+   in). Propose exact construction (e.g. master = HKDF over password-KDF output with
+   16-byte slot as salt or IKM part; fresh domain-separation labels;
+   `Wire-Auth-v1`/`Wire-Identity-Wrap-v1` style infos derived from that master),
+   justify it, and say which existing functions change (`deriveCredentials` etc.)
+   without changing them now.
+4. Size/format: 128 random bits, Crockford base32 (26 chars) + CRC-16, groups of 4;
+   visually DISTINCT from the Recovery Key (different prefix/grouping) and separate
+   HKDF info strings; typed-entry parser rejects wrong kind with a clear message. No
+   QR (roadmap rule 8 stays).
+5. Clients: bundled client offers it prominently after the Recovery Key step, not
+   forced. Web: an account WITH a Secret Key can log in on web by typing it, honest
+   label ("protects against a database dump, not against a malicious server"); web
+   NEVER stores it. Bundled stores it per username via safeStorage ONLY when the
+   backend is protected (same rule as the unlock key: refuse `basic_text`); otherwise
+   it is typed each login.
+6. Non-enumeration: server never serves a "has Secret Key" flag.
+   `/api/auth/kdf-params`, `/login` and recovery `/start` stay indistinguishable for
+   accounts with and without it (fake salt path unchanged). Login form always has an
+   optional Secret Key field (or reveals it after first failure); the error is one
+   generic message ("username, password or Secret Key is wrong"). Specify this and
+   proposed test names.
+7. Enabling/disabling/rotating ("upgrade"): requires current password + 2FA if
+   enabled; PREREQUISITE: a Recovery Key must already exist (else refuse). The change
+   is ONE atomic transaction: new authKey hash + re-wrapped identity (CAS on old hash
+   and public key, like `completeRecovery`) + `token_version+1` so other devices sign
+   out and must enter the new Secret Key. Never leave `authKey`/wrap disagreeing
+   (lockout); describe failure/rollback and a client-side round-trip self-check (like
+   recovery-service's) BEFORE the server commit.
+8. Recovery (11.3) interaction: if the account had a Secret Key, completing recovery
+   FORCES creation of a NEW Secret Key (new password + new Secret Key; old password
+   and old Secret Key both invalid; other devices must enter the new one). Mirror the
+   forced "new Recovery Key" step. The recovery container needs NO new entry (it
+   wraps identity independently under `recoveryWrapKey`). "Show Secret Key again" in
+   Settings is allowed only behind password (+2FA).
+9. Loss: password + Secret Key + no Recovery Key = E2EE lost (state plainly); UI
+   warning as strong as the Recovery Key one; Settings show whether a Recovery Key
+   exists.
+10. Review: before FIRST REAL USER (not "never"): internal checklist with
+    known-answer vectors and an independent oracle (second implementation in tests,
+    e.g. `node:crypto` vs WebCrypto), plus light external review of the construction.
+    Not required before that for dev use.
+
+Where the analysis or a proposed default differs from an owner decision, the decision
+governs:
+
+| analysis / proposed default | owner decision |
+| --- | --- |
+| §2.1 makes scheme 3 the scheme for Secret Key accounts (two schemes coexist) | scheme 3 for ALL new accounts, clean break, one zero-slot code path (decision 2) |
+| §2.1 proposes `Wire-Auth-v2` / `Wire-Identity-Wrap-v2` output labels | fresh `Wire-Auth-v3` / `Wire-Identity-Wrap-v3` labels; v1 is in use by scheme 2 (decision 3 requires fresh labels) |
+| §2.1 uses 32 random bytes (256-bit) | 128 random bits, 16-byte slot (decisions 2, 4) |
+| §2.1/§5 Q1 scope the Secret Key to the bundled client | optional per account; bundled client offers it; web can type it to log in and never stores it (decisions 2, 5) |
+| §2.1 and the Appendix mention an optional QR exception to roadmap rule 8 | no QR; rule 8 stays (decision 4) |
+| §2.1/§5 Q3 regenerate a fresh Secret Key during recovery | forced only if the account had a Secret Key (decision 8) |
+| §5 Q5 external review is light and does not block | known-answer vectors + independent oracle + light external review before the FIRST REAL USER (decision 10) |
+| §5 Q6 default clean break | accepted, with one zero-slot code path (decision 2) |
+| §1/§2 not-enumeration wording | server serves no "has Secret Key" flag; `/api/auth/kdf-params`, `/login`, recovery `/start` stay indistinguishable (decision 6) |
+
+The implementation-ready design — exact construction, scheme-3 request/response
+shapes, atomic upgrade transaction, failure matrix, UX copy, proposed tests, stage 13
+PR split and review requirements — is `docs/SECRET_KEY_DESIGN.md` (status: DESIGN
+ONLY, NOT BUILT). Nothing in that document or in this decision changes code, wire
+format, crypto, schema or tests now.
 
 ---
 
@@ -706,10 +793,11 @@ Notes to the table:
 
 ---
 
-## 4. Recommendation
+## 4. Recommendation (basis for the 2026-12-16 decision)
 
-**Recommendation (not a decision) — Stage 13 = Option A (Secret Key); Option B
-(forward secrecy) = "not now", not "no".**
+**Recommendation at the time (not the decision; the Decision section records what was
+chosen) — Stage 13 = Option A (Secret Key); Option B (forward secrecy) = "not now",
+not "no".**
 
 1. Do **A now**: it closes the stated T1 target and the dump half of T4 in one
    place, with no DM envelope change, no new message key schedule and no device
@@ -739,11 +827,10 @@ Notes to the table:
 
 ---
 
-## 5. Open questions for the owner
+## 5. Open questions for the owner (answered 2026-12-16)
 
-Each question has a proposed default; the default is what this document recommends
-if the owner does not choose otherwise. The owner answers these (and the option
-letter) before stage 13 starts.
+These were the questions put to the owner. The answers are in the Decision section,
+which governs where a proposed default differs. The defaults are kept for the record.
 
 1. **Clients for the Secret Key: bundled-only or also web?**
    Default: **bundled-only** for the strong claim; if web must keep working, the web
@@ -787,13 +874,11 @@ letter) before stage 13 starts.
 
 ## Appendix: older documents that disagree with the current code
 
-These are recorded rather than silently fixed; none changes the decision.
+These are recorded rather than silently fixed; none changes the decision. Two items
+recorded in the 08 draft (`docs/RECOVERY_KEY_DESIGN.md` header / "What is still NOT
+built", and `docs/FAKE_SALT_SECRET_DESIGN.md` §2) were corrected in 08b and are no
+longer disagreements.
 
-- `docs/RECOVERY_KEY_DESIGN.md` — its status header and "What is still NOT built"
-  list still say the login-page recovery UI and the forced new-key step are
-  remaining 11.3 client work. The code and tests show that work shipped in PR #31,
-  and the same document later describes the "Client flow and copy (11.3)" section
-  and the forced new key. Treat the later section and the tests as current.
 - The archived RFC (tag `docs-archive-2026-12`, file
   `docs/archive/PHASE3_RFC.md`) is a v2-era draft: its "where DMs are today" table
   and AAD description refer to v2 envelopes and line numbers, it proposes option (a)
@@ -804,16 +889,15 @@ These are recorded rather than silently fixed; none changes the decision.
   this document's D. Its file/line citations and option list are outdated. There is
   no `FS_ROADMAP.md` document in the tree or the archive; the roadmap is the source
   for the stage numbering used here.
-- `docs/FAKE_SALT_SECRET_DESIGN.md` §2 still describes a fake salt derived from
-  `JWT_SECRET`; the document's status header (implemented, roadmap 06a) and
-  `utils/credentials.js` — symbol `fakeKdfSalt` use the independent
-  `KDF_FAKE_SALT_SECRET`. The header and code are current; §2 is the historical
-  investigation text.
-- `docs/RECOVERY_KEY_DESIGN.md` also records roadmap rule 8: the only QR in the
-  product is the server-generated TOTP enrolment QR, and there is no client QR
-  library. The optional client-side QR for Secret Key entry described in §2.1 is
-  therefore an exception to that rule, not an existing capability; typed entry is
-  the default. This is a design constraint, not a code disagreement.
+- `docs/RECOVERY_KEY_DESIGN.md` records roadmap rule 8: the only QR in the product is
+  the server-generated TOTP enrolment QR, and there is no client QR library. The
+  analysis in §2.1 mentioned an optional client-side QR for Secret Key entry as an
+  exception to that rule; **decision 4 keeps rule 8 unchanged and chooses typed entry
+  only**, so there is no Secret Key QR. This is a design constraint, not a code
+  disagreement.
 - `docs/SECURITY_CLAIMS.md` "What is not protected" and "Threat-model boundary"
   remain accurate for this decision: per-message FS and post-compromise security are
-  out of scope today, and the web client is server-supplied.
+  out of scope today, and the web client is server-supplied. The web client may type
+  an existing Secret Key to log in (decision 5), with the honest database-dump-only
+  label; that does not upgrade what server-supplied code can claim against its
+  server.

@@ -14,6 +14,17 @@ v3 wire format fixed in 12.1 (`version: 3`, no header `msgId`,
 `msgId(16) || revision(u32be) || flags(u8) || body`). Changing any of those
 is a new version, not an edit of this one.
 
+## Kept "v2" names mean the key schedule
+
+The v3 envelope keeps the DM key schedule introduced with v2 and keeps its
+historical v2 names: `deriveDmV2Key` (`public/js/crypto/messages/dm-v2.js`),
+the HKDF labels `Wire-E2EE-DM-v2-a2b` / `Wire-E2EE-DM-v2-b2a`, the `DM_V2_*`
+constants (algorithm, validation limits, fingerprint/IV/tag lengths) and the
+`dm-v2*.js` file names. `keyMaterial.scheme` is `ecdh-v2` for the same
+reason. These names mean the **key schedule**, not the envelope version: the
+envelope version is `DM_V3_VERSION` (3), and v2 envelopes are refused
+(12.3). Do not rename them as part of a v3 change.
+
 ## What 12.2 built, and what it did not
 
 - **Sender switched (12.2), v2 encoders deleted (12.3).** All DM sends go

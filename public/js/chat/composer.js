@@ -1283,9 +1283,9 @@ export function createComposer(
 
       <div class="reply-preview-body">
         <div class="reply-preview-name">
-          Replying to ${escapeHtml(
+          Replying to <bdi>${escapeHtml(
             currentReply.username
-          )}
+          )}</bdi>
         </div>
 
         <div

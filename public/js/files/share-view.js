@@ -117,7 +117,7 @@ export async function renderSharedFile(params = {}) {
         </div>
         <h1 class="sv-title" title="${escapeHtml(name)}">${escapeHtml(name)}</h1>
         <p class="sv-meta">${escapeHtml(meta)}</p>
-        <p class="sv-from">Shared by <strong>${escapeHtml(info.shared_by)}</strong> · ${escapeHtml(expires)}</p>
+        <p class="sv-from">Shared by <strong><bdi>${escapeHtml(info.shared_by)}</bdi></strong> · ${escapeHtml(expires)}</p>
         <div class="sv-actions">
           ${kind ? `<button type="button" class="btn btn-primary sv-btn" data-act="preview">${ICONS.eye}<span>${kind === 'image' ? 'View' : 'Play'}</span></button>` : ''}
           <button type="button" class="btn ${kind ? '' : 'btn-primary'} sv-btn" data-act="download">${ICONS.download}<span>Download</span></button>

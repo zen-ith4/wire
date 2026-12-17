@@ -89,7 +89,7 @@ export function openReportUserDialog(userId, username) {
     modal.innerHTML = `
         <div class="modal-content report-user-content">
             <div class="report-user-header">
-                <span class="card-title u-m0" id="report-user-title">${ICONS.alert} Report ${escapeHtml(name)}</span>
+                <span class="card-title u-m0" id="report-user-title">${ICONS.alert} Report <bdi>${escapeHtml(name)}</bdi></span>
                 <button type="button" class="icon-btn report-user-close" title="Close" aria-label="Close" data-report-close>${ICONS.close}</button>
             </div>
 

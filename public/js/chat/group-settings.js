@@ -336,7 +336,7 @@ export async function openGroupSettings(groupId, {
                         <div class="member-row grp-member-row">
                             ${avatarHtml(m.user_id, m.username, 'conv-avatar', false, true)}
                             <div class="grp-member-main">
-                                <div class="grp-member-name">${escapeHtml(m.username)}${uid === meId ? ' <span class="grp-you">you</span>' : ''}</div>
+                                <div class="grp-member-name"><bdi>${escapeHtml(m.username)}</bdi>${uid === meId ? ' <span class="grp-you">you</span>' : ''}</div>
                             </div>
                             <span class="grp-member-role grp-role-badge grp-role-${KNOWN_ROLES.has(m.role) ? m.role : 'other'}">${escapeHtml(m.role)}</span>
                             ${actions.length ? `

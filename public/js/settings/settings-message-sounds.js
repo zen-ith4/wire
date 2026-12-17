@@ -70,7 +70,7 @@ function customMeta(custom) {
 
 function currentLabel(selection) {
   if (selection.useCustom && selection.custom) {
-    return t('settings.message_sounds.custom_label', { name: escapeHtml(selection.custom.name) });
+    return t('settings.message_sounds.custom_label', { name: `<bdi>${escapeHtml(selection.custom.name)}</bdi>` });
   }
   return escapeHtml(presetName(selection.preset));
 }

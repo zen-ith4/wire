@@ -150,6 +150,10 @@ test('owner promotes and demotes an admin from the member menu; roles and contro
 
     assert.equal(roleOf(alicePanel, 'alice'), 'owner');
     assert.equal(roleOf(alicePanel, 'bob'), 'member');
+    assert.ok(memberRow(alicePanel, 'bob')?.querySelector('.grp-member-name bdi'),
+        'member username is bidi-isolated (R5.4)');
+    assert.ok(memberRow(alicePanel, 'alice')?.querySelector('.grp-member-name bdi'),
+        'own username is bidi-isolated (R5.4)');
     assert.equal(memberRow(alicePanel, 'alice').querySelector('[data-member-actions]'), null,
         'owner must not get an actions menu on their own row');
     assert.deepEqual(menuLabels(alicePanel, 'bob'),

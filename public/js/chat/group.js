@@ -975,7 +975,7 @@ function renderActiveGroupShell(group) {
         <section class="dm-key-verify" id="group-key-verify" hidden>
             <div class="dm-key-verify-head">Safety number</div>
             <p class="dm-key-verify-help">
-                Compare these digits with <span id="group-key-verify-who"></span> over a channel the server
+                Compare these digits with <span id="group-key-verify-who" dir="auto"></span> over a channel the server
                 does not control. If they differ, someone may be intercepting this group member's key.
             </p>
             <div class="dm-key-verify-number" id="group-key-verify-number"></div>

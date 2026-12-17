@@ -1555,7 +1555,7 @@ function renderForcedPasswordChange(
 
   <p class="hint">
     ${t('auth.forced_password.hint_before')}
-    <strong>${escapeHtml(username)}</strong>.
+    <strong><bdi>${escapeHtml(username)}</bdi></strong>.
     ${t('auth.forced_password.hint_after', { min: MIN_PASSWORD_LENGTH })}
   </p>
 
@@ -2847,7 +2847,7 @@ export function renderUnlock(
   </div>
 
   <h1>
-    ${t('auth.unlock.hello', { username: escapeHtml(user?.username || '') })}
+    ${t('auth.unlock.hello', { username: `<bdi>${escapeHtml(user?.username || '')}</bdi>` })}
   </h1>
 
   <p class="hint">

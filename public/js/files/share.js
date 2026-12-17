@@ -104,7 +104,7 @@ export function openShareDialog({ folderId, folderName, onChanged }) {
     <div class="fd-head">
       <div class="files-tile files-tile--folder" aria-hidden="true">${ICONS.folder}</div>
       <div class="fd-titles">
-        <h2 class="fd-title" id="fs-title">${t('files.share_dialog_title', { name: escapeHtml(folderName) })}</h2>
+        <h2 class="fd-title" id="fs-title">${t('files.share_dialog_title', { name: `<bdi>${escapeHtml(folderName)}</bdi>` })}</h2>
         <p class="fd-sub fs-summary">${t('files.loading')}</p>
       </div>
       <button type="button" class="fd-close" aria-label="${t('files.close')}" data-act="close" autofocus>${ICONS.close}</button>
@@ -145,7 +145,7 @@ export function openShareDialog({ folderId, folderName, onChanged }) {
           </div>
           ${confirming ? `
             <div class="fs-confirm" role="group" aria-label="${t('files.confirm_removing', { name })}">
-              <span class="fs-confirm-text">${t('files.remove_access_confirm', { name })}</span>
+              <span class="fs-confirm-text">${t('files.remove_access_confirm', { name: `<bdi>${name}</bdi>` })}</span>
               <button type="button" class="btn fd-btn" data-act="remove-cancel">${t('files.cancel')}</button>
               <button type="button" class="btn btn-danger fd-btn" data-act="remove-confirm" data-user="${a.user_id}">${t('files.remove')}</button>
             </div>

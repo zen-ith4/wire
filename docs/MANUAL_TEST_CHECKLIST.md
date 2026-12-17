@@ -572,6 +572,46 @@ need no seed.
 
 ---
 
+## 26. RTL QA and bidi isolation (R5.4)
+
+User-controlled text that sits next to other text on the same line is
+now bidi-isolated: usernames, file/folder names and quoted content are
+wrapped in `<bdi>` (direction resolved from their own content, never
+influencing or perturbed by the surrounding text), and elements that
+carry a single user string get `dir="auto"` where a sibling element
+already had it. The sites (audited inventory): group member rows
+(`chat/group-settings.js`), the key-verify "compare with {who}" spans
+(`chat/dm.js`, `chat/group.js` — `dir="auto"` on the span that
+`renderVerifyView` fills), the DM conversation preview
+(`chat/dm.js` — parity with `chat/group.js`), the reply preview
+("Replying to {name}", `chat/composer.js`), the report dialog title
+(`chat/report-user.js`), the share dialog title and remove-access
+confirm (`files/share.js`), the share-view "Shared by {name}" line
+(`files/share-view.js`), the custom message-sound label
+(`settings/settings-message-sounds.js`) and the auth screens
+(`core/auth.js`: forced-password and unlock headings). Message bubbles,
+text cards, pending-send previews and the composer textarea already
+carried `dir="auto"` (R5.1–R5.3 sites, unchanged). `vendor/bidi-js.js`
+is composer-caret machinery only — it is not a rendering fix and was
+not touched.
+
+| Step | Expected |
+|------|----------|
+| Create users with mixed names (e.g. `علی123`, `ali`, `1234علی`); open a group member list (desktop + phone) | Each username keeps its own direction on the row; the "you" badge and the role badge never jump across the name; removing/promoting a member still works |
+| Open the group and DM key-verify panels | The safety-number prose reads correctly in both directions with a mixed-name member; the username never merges with "Compare these digits with" / "over a channel…" |
+| Reply to a message, open the forward picker, report a user | "Replying to {name}" and "Report {name}" keep the name's direction; quoted text in the reply preview renders per its own content |
+| Share a folder/file with a mixed name; open the share-view page | Dialog title and "Shared by {name} · {expires}" read correctly; the name does not drag the comma/date with it |
+| Upload a message sound with a mixed name; check Settings > Message sounds | "Custom · {file name}" keeps the file name's direction |
+| Sign in as a user with a mixed name; forced-password and unlock screens | "Welcome back, {name}" and the hint's bold name keep their direction |
+| Conversation lists (DM + group): mixed-name peer with an English/Persian last message | Name and preview each render per their own content; no character-order jumps at the name/preview boundary |
+| Run `node --test tests/groups/group-roles-ui.test.mjs` | Passes — includes the named assertion that member usernames are `<bdi>`-isolated |
+| Run `npm run test:groups` | Failure set matches the environmental baseline (18 Chromium-harness failures) |
+| Run `node --test tests/csp-xss-render.test.mjs` and `tests/xss-sink-guard.test.mjs` | csp-xss-render passes (element-count pinning unaffected — no `<bdi>` was added inside reactions/reply builders); sink-guard's only failure is the pre-existing electron-client-copy one, byte-identical to a clean tree |
+
+☐ Chrome ☐ Firefox ☐ Safari ☐ APK ☐ Electron
+
+---
+
 ## Sign-off
 
 | Platform | Tester | Date | All checks passed? |

@@ -1237,7 +1237,7 @@ function paintConvRows(preparedConvs, filter = '') {
           ${avatarHtml(c.peer_id, c.username, 'conv-avatar', true, true)}
           <div class="conv-info">
             <div class="dm-conv-name">${escapeHtml(c.username)}</div>
-            <div class="dm-conv-preview">${escapeHtml(
+            <div class="dm-conv-preview" dir="auto">${escapeHtml(
               c.decrypted_last_message || t('chat.messages.no_messages')
             )}</div>
           </div>
@@ -2001,7 +2001,7 @@ thread.innerHTML = `
       <section class="dm-key-verify" id="dm-key-verify" aria-label="${t('chat.dm.safety_number')}" hidden>
         <div class="dm-key-verify-head">${t('chat.dm.safety_number')}</div>
         <p class="dm-key-verify-help">
-          ${t('chat.dm.safety_help', { who: '<span id="dm-key-verify-who"></span>' })}
+          ${t('chat.dm.safety_help', { who: '<span id="dm-key-verify-who" dir="auto"></span>' })}
         </p>
         <div class="dm-key-verify-number" id="dm-key-verify-number"></div>
         <div class="dm-key-verify-state" id="dm-key-verify-marked"></div>

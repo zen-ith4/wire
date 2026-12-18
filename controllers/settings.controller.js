@@ -17,6 +17,9 @@ const {
 const { isOnline } = require('../services/presence.service');
 const { getDb } = require('../config/database');
 const { isValidAuthKey } = require('../utils/credentials');
+const conversationTimers = require('../services/conversationTimers.service');
+const groupsService = require('../services/groups.service');
+const { emitConversationTimerUpdated } = require('../services/socket.service');
 
 // F12: "confirm your password" steps send the authKey the browser derives from
 // the typed password (never the password). Returns the key to compare against
@@ -353,6 +356,75 @@ async function regenerateTotpRecoveryCodesHandler(req, res) {
   }
 }
 
+// GET /api/settings/disappearing
+//
+// Roadmap R6.3: every disappearing-message timer belonging to
+// conversations the caller participates in (DM peers + groups).
+// Conversations without a timer are absent — the client treats a
+// missing entry as OFF, exactly like a missing database row.
+async function getDisappearing(req, res) {
+  return res.json({
+    timers: conversationTimers.getTimersForUser(req.user.id),
+  });
+}
+
+// PUT /api/settings/disappearing
+//
+// Body: { kind: 'dm'|'group', conversationId, ttlMs }. ttlMs = 0 turns
+// the timer OFF. Permissions live in
+// services/conversationTimers.service.js canManageTimer (either DM
+// participant; group owner/admin only) — the setting is visible to
+// both/all sides but not editable by everyone.
+async function updateDisappearing(req, res) {
+  const body = req.body || {};
+  const { kind, conversationId } = body;
+  const { ttlMs } = body;
+
+  if (kind !== 'dm' && kind !== 'group') {
+    return res.status(400).json({ error: 'kind must be "dm" or "group"' });
+  }
+  if (!Number.isInteger(conversationId) || conversationId <= 0) {
+    return res.status(400).json({ error: 'conversationId must be a positive integer' });
+  }
+  if (ttlMs === undefined || ttlMs === null || !Number.isInteger(ttlMs)) {
+    return res.status(400).json({ error: 'ttlMs is required (0 turns the timer off)' });
+  }
+
+  const permission = conversationTimers.canManageTimer(req.user.id, kind, conversationId);
+  if (!permission.ok) {
+    return res.status(403).json({ error: permission.reason });
+  }
+
+  let timer;
+  try {
+    timer = conversationTimers.setTimer(kind, conversationId, ttlMs, req.user.id);
+  } catch (err) {
+    // setTimer only throws on input it cannot have stored; the same
+    // fields were validated above, so this is defense in depth.
+    return res.status(400).json({ error: err.message });
+  }
+
+  // Tell every device that should show the new setting. DM: both
+  // participants (the requester included — their other devices).
+  // Group: every current member, the same fan-out shape as
+  // emitGroupMessageDeleted. The payload carries no message content.
+  const notifyUserIds = kind === 'dm'
+    ? [conversationId, req.user.id]
+    : groupsService.getMemberUserIds(conversationId);
+  emitConversationTimerUpdated(
+    {
+      kind,
+      conversationId,
+      ttlMs: timer.ttlMs,
+      changedBy: req.user.id,
+      changedByName: req.user.username,
+    },
+    notifyUserIds
+  );
+
+  return res.json({ timer });
+}
+
 module.exports = {
   getSecurity,
   enableEmail2FA,
@@ -363,5 +435,7 @@ module.exports = {
   disableTotp,
   regenerateTotpRecoveryCodes: regenerateTotpRecoveryCodesHandler,
   getPrivacy,
-  updatePrivacy
+  updatePrivacy,
+  getDisappearing,
+  updateDisappearing
 };

@@ -20,7 +20,9 @@ const {
   disableTotp,
   regenerateTotpRecoveryCodes,
   getPrivacy,
-  updatePrivacy
+  updatePrivacy,
+  getDisappearing,
+  updateDisappearing
 } = require('../controllers/settings.controller');
 
 const {
@@ -46,6 +48,21 @@ router.put(
   '/privacy',
   authenticate,
   asyncHandler(updatePrivacy)
+);
+
+
+// Roadmap R6.3: per-conversation disappearing-message timers.
+// Registered before any generic route can shadow them.
+router.get(
+  '/disappearing',
+  authenticate,
+  asyncHandler(getDisappearing)
+);
+
+router.put(
+  '/disappearing',
+  authenticate,
+  asyncHandler(updateDisappearing)
 );
 
 

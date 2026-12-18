@@ -231,6 +231,15 @@ function emitGroupUpdated(memberUserIds, payload) {
   emitToUsers(memberUserIds, 'group:updated', payload);
 }
 
+// Roadmap R6.3: a conversation's disappearing-message timer changed.
+// userIds is whoever should re-render the setting — both DM
+// participants, or every current group member (same fan-out shape as
+// emitGroupMessageDeleted). Payload: {kind, conversationId, ttlMs,
+// changedBy, changedByName} — no message content.
+function emitConversationTimerUpdated(payload, userIds) {
+  emitToUsers(userIds, 'conversation-timer-updated', payload);
+}
+
 // After an account deletion handed owned groups on (see
 // groups.service.js prepareOwnedGroupsForUserDeletion): tell each
 // surviving group that the member is gone (clients rotate Sender Keys on
@@ -277,6 +286,7 @@ module.exports = {
   removeUserFromGroupRoom,
   emitGroupKdmDelivered,
   emitGroupUpdated,
+  emitConversationTimerUpdated,
   emitGroupChangesAfterUserDeletion,
   disconnectUserSockets,
 };

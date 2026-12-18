@@ -145,7 +145,10 @@ async function resolveAudioSource(msg, scope) {
 // attached to the document yet - everything here is scoped to
 // `containerEl`, never to the global document, so there is no
 // dependency on DOM insertion order/timing.
-export async function renderAudio(msg, scope, containerEl) {
+// `preResolved` ({ src, isBlob }): the caller already holds the playable source
+// (group attachments: the DECRYPTED blob of the file, whole, no streaming).
+// When absent the DM/E2EE default (resolveMediaSrc) applies, exactly as before.
+export async function renderAudio(msg, scope, containerEl, preResolved = null) {
   const messageId = String(msg.id);
 
   const container =
@@ -184,6 +187,11 @@ export async function renderAudio(msg, scope, containerEl) {
     if (lazyE2ee) {
       // no source yet; just let the caller attach the container
       await waitUntilAttached(container);
+    } else if (preResolved && preResolved.src) {
+      attachmentIsBlob = !!preResolved.isBlob;
+      attachmentUrl = attachmentIsBlob
+        ? preResolved.src
+        : resolveServerUrl(preResolved.src);
     } else {
       const source = await resolveAudioSource(msg, scope);
       attachmentUrl = source.url;

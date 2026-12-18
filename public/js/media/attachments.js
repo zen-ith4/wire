@@ -1022,6 +1022,12 @@ export async function loadChatImage(
     return;
   }
 
+  // Group images are decrypted by chat/group-attachments.js and carry
+  // their own blob URL; there is nothing to fetch from the chat endpoint.
+  if (scope === 'group') {
+    return el.dataset.blobUrl || undefined;
+  }
+
   const cachedUrl =
     getCachedImageUrl(
       key
@@ -2500,6 +2506,20 @@ async function downloadEncryptedAttachment(
   }
 }
 
+// Scopes whose files never live on the server as a fetchable attachment
+// (group attachments: the bytes are decrypted client-side and held in
+// memory). Such a scope registers its own saver here; downloadAttachment()
+// hands the request over instead of hitting /api/chat/attachments/:id.
+const scopeDownloaders = new Map();
+
+export function registerScopeDownloader(scope, fn) {
+  if (typeof fn === 'function') {
+    scopeDownloaders.set(scope, fn);
+  } else {
+    scopeDownloaders.delete(scope);
+  }
+}
+
 export async function downloadAttachment(
   id,
   name,
@@ -2510,6 +2530,38 @@ export async function downloadAttachment(
     sanitizeFilename(
       name
     );
+
+  const scopeDownloader =
+    scopeDownloaders.get(
+      scope
+    );
+
+  if (
+    scopeDownloader
+  ) {
+    try {
+      await scopeDownloader(
+        id,
+        filename
+      );
+    } catch (e) {
+      console.error(
+        '[Download] Failed:',
+        e
+      );
+
+      showToast(
+        'Download failed: ' +
+          (
+            e?.message ||
+            'Unknown error'
+          ),
+        'error'
+      );
+    }
+
+    return;
+  }
 
   const downloadId =
     `attachment-${scope}-${id}-${Date.now()}-${Math.random()

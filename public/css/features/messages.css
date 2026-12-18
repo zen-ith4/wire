@@ -1914,6 +1914,17 @@ input.conv-search-input:focus{
   height:13px;
 }
 
+/* A loaded group attachment's wrapper (the lazy placeholder, minus its
+   .chat-attachment card chrome). Players mount into the message column, so
+   their slot is hidden; an image's slot is transparent to layout. */
+.chat-group-attachment-slot{
+  display:none;
+}
+
+.chat-group-attachment-slot.chat-group-attachment-slot--bare{
+  display:contents;
+}
+
 .chat-attachment-image-wrap{
   position:relative;
   display:inline-block;

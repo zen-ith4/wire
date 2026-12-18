@@ -11,6 +11,7 @@ user-data/
 resources/
 perf-harness/
 benchmark/
+group-uploads/
 
 # Binary build artifact — the Android self-update payload served by
 # GET /api/apk/download and hashed by GET /api/apk/info.

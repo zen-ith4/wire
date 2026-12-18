@@ -913,15 +913,21 @@ export function formatGroupAttachmentSize(bytes) {
 /**
  * Whether the file may be fetched AUTOMATICALLY when its row becomes
  * visible: an image (by the DECLARED type - the sniffed type decides what is
- * rendered later) that is not bigger than the auto-load limit, or a VOICE
+ * rendered later) that is not bigger than the auto-load limit, a VOICE
  * message (the signed size bounds the recording, and the waveform needs the
- * data, exactly as in the DM path).
+ * data, exactly as in the DM path), or an AUDIO / VIDEO file within the same
+ * limit (the player needs the whole decrypted file, so it is bounded by the
+ * same signed size and the same per-thread budget as everything else; a
+ * bigger one keeps its "Download (X MB)" button).
  */
-export function isAutoLoadableGroupAttachment({ mime, size, voice } = {}) {
+export function isAutoLoadableGroupAttachment({ mime, size, voice, name } = {}) {
     const bytes = Number(size);
     if (!Number.isFinite(bytes) || bytes < 0) return false;
     if (voice === true) {
         // A voice recording: auto-load within the same per-thread budget.
+        return bytes <= GROUP_ATTACHMENT_AUTO_LOAD_MAX_BYTES;
+    }
+    if (groupMediaKind({ mime, name })) {
         return bytes <= GROUP_ATTACHMENT_AUTO_LOAD_MAX_BYTES;
     }
     const type = String(mime || '').toLowerCase();
@@ -998,11 +1004,23 @@ export function groupAttachmentContentHtml(id, received) {
         const url = URL.createObjectURL(new Blob([received.bytes], { type: received.inlineMime }));
         blobUrls.set(String(id), url);
         const urlAttr = escapeHtml(url);
-        const dims = received.w && received.h
-            ? ` width="${Number(received.w)}" height="${Number(received.h)}"`
-            : '';
+        // The attributes the shared image viewer (media/image-viewer.js)
+        // reads off the clicked element: scope, filename, sender, the blob
+        // URL it borrows (so nothing is fetched again) and the action that
+        // opens it. The id ends in the message id (the viewer's nav list
+        // takes it from there). Values are escaped into locals first (the
+        // csp-static guard wants the escaping at the value level).
+        const idAttr = escapeHtml(`grp-att-${Number(id)}`);
+        const nameAttr = escapeHtml(received.name);
+        const userAttr = escapeHtml(received.username || '');
+        const uidAttr = escapeHtml(received.userId ?? '');
+        const ratioAttr = received.w && received.h
+            ? `${Number(received.w)} / ${Number(received.h)}`
+            : '4 / 3';
+        // Same markup as a DM image (media/attachments.js renderAttachment):
+        // the sized, cropped box is the div, the picture is the <img> inside.
         return `<div class="chat-attachment-image-wrap">
-      <img class="chat-attachment-image" src="${urlAttr}" alt="${name}"${dims}>
+      <div class="chat-attachment-image" id="${idAttr}" data-aspect="${ratioAttr}" data-scope="group" data-filename="${nameAttr}" data-username="${userAttr}" data-user-id="${uidAttr}" data-blob-url="${urlAttr}" data-action="open-image-viewer"><img class="loaded" src="${urlAttr}" alt="${name}" data-blob-url="${urlAttr}"></div>
     </div>`;
     }
 
@@ -1070,6 +1088,8 @@ export function registerGroupAttachmentRow(msg, node) {
     row.senderKeyId = info.senderKeyId;
     row.meta = info.meta;
     row.size = info.size;
+    row.username = msg?.sender_username || msg?.username || msg?.sender_name || '';
+    row.userId = msg?.sender_id ?? msg?.user_id ?? '';
 
     if (row.state === 'loaded' || row.state === 'mismatch' || row.state === 'error') {
         // A finished row keeps its outcome across a re-render: the loaded
@@ -1101,6 +1121,7 @@ function ensureObserver() {
             const autoLoadable =
                 isAutoLoadableGroupAttachment({
                     mime: row.meta?.file?.mime,
+                    name: row.meta?.file?.name,
                     size: row.size,
                     voice: isGroupVoiceAttachment({ voice: row.meta?.file?.voice, mime: row.meta?.file?.mime }),
                 }) ||
@@ -1263,6 +1284,11 @@ function finalizeLoadedRow(row) {
     // an allowlisted audio type - a flag on anything else means "normal
     // attachment" (the DM rule, mirrored client-side).
     row.voice = isGroupVoiceAttachment({ voice: row.meta?.file?.voice, mime: row.meta?.file?.mime });
+    // Audio / video (not a voice note, and not an image by its bytes) is
+    // played by the DM players instead of the plain download card.
+    row.mediaKind = !row.voice && !row.inlineMime
+        ? groupMediaKind({ mime: row.meta?.file?.mime, name: row.name })
+        : null;
     // Text-ish files render as an inline preview card (the DM preview
     // parity card) instead of the plain name + download card. The
     // SIGNED size gated the download; the decoded bytes get the final
@@ -1310,6 +1336,7 @@ async function renderGroupVoice(row, container) {
     // Drop the lazy placeholder so the voice player does not sit next to a
     // stale download button once the (decrypted) audio has loaded.
     el.innerHTML = '';
+    setSlot(el, 'hidden');
     const blob = new Blob([bytes], { type: mime });
     const url = URL.createObjectURL(blob);
     const voiceMsg = { id: Number(row.id), is_voice_message: true, attachment_mime: mime };
@@ -1331,6 +1358,7 @@ async function renderGroupVoice(row, container) {
         URL.revokeObjectURL(url);
         row.voicePlayerEl = null;
         // Never leave an empty bubble: fall back to the plain download content.
+        setSlot(el, 'plain');
         el.innerHTML = groupAttachmentContentHtml(row.id, {
             name: row.name,
             mime: metaFile?.mime,
@@ -1455,6 +1483,168 @@ async function renderGroupTextPreview(row, el) {
     });
 }
 
+// ---------------------------------------------------------------------------
+// Audio / video attachments
+//
+// A loaded audio or video file (that is not a voice note) is played by the
+// SAME players DMs use (media/audio-player.js, media/video-player.js), fed the
+// DECRYPTED blob as a pre-resolved { src, isBlob } source - whole file, no
+// streaming, exactly like group voice. The classification looks at the
+// signed-meta mime first and only falls back to the extension when the mime
+// says nothing (generic / empty), so a text file never turns into a player.
+// ---------------------------------------------------------------------------
+const GROUP_AUDIO_EXTS = ['mp3', 'wav', 'flac', 'ogg', 'oga', 'aac', 'm4a', 'opus', 'weba'];
+const GROUP_VIDEO_EXTS = ['mp4', 'webm', 'mov', 'mkv', 'mjpeg', 'm4v', 'ogv'];
+const GROUP_GENERIC_MIMES = ['', 'application/octet-stream', 'binary/octet-stream'];
+
+export function groupMediaKind({ mime, name } = {}) {
+    const base = String(mime || '').split(';')[0].trim().toLowerCase();
+    if (base.startsWith('audio/')) return 'audio';
+    if (base.startsWith('video/')) return 'video';
+    if (!GROUP_GENERIC_MIMES.includes(base)) return null;
+    const ext = String(name || '').split('.').pop().toLowerCase();
+    if (GROUP_AUDIO_EXTS.includes(ext)) return 'audio';
+    if (GROUP_VIDEO_EXTS.includes(ext)) return 'video';
+    return null;
+}
+
+/** The type the player's blob is labelled with (playback only). */
+function groupMediaBlobType(kind, mime, name) {
+    const base = String(mime || '').split(';')[0].trim().toLowerCase();
+    if (kind === 'video') {
+        if (base === 'video/matroska') return 'video/x-matroska';
+        if (base.startsWith('video/')) return base;
+        const ext = String(name || '').split('.').pop().toLowerCase();
+        return ext === 'webm' ? 'video/webm' : ext === 'mov' ? 'video/quicktime' : ext === 'mkv' ? 'video/x-matroska' : 'video/mp4';
+    }
+    return base.startsWith('audio/') ? base : '';
+}
+
+/**
+ * Saves a LOADED group file from the decrypted bytes the row holds (the
+ * player download buttons and the image viewer call downloadAttachment(),
+ * which hands the 'group' scope to this). Always octet-stream, like the
+ * plain download card: the declared type never decides what the browser does.
+ */
+function saveGroupAttachment(id, filename) {
+    const row = rows.get(String(id));
+    if (!row || !row.bytes) throw new Error('The file is not loaded yet');
+    const url = URL.createObjectURL(new Blob([row.bytes], { type: 'application/octet-stream' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = sanitiseGroupFileName(row.name || filename);
+    a.rel = 'noopener';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
+let scopeDownloaderRegistered = false;
+/** Registers saveGroupAttachment with the shared downloader (lazily: media/
+ *  attachments.js is a browser-only module, so it is never imported at load). */
+function ensureGroupDownloader() {
+    if (scopeDownloaderRegistered) return;
+    scopeDownloaderRegistered = true;
+    import('../media/attachments.js')
+        .then((m) => m.registerScopeDownloader('group', saveGroupAttachment))
+        .catch(() => { scopeDownloaderRegistered = false; });
+}
+
+async function renderGroupMedia(row, el, kind) {
+    if (!el || !el.isConnected) return;
+    // Idempotency + synchronous claim, exactly like the voice player: never
+    // two blob URLs / players for one element.
+    if (row.mediaPlayerEl === el) return;
+    row.mediaPlayerEl = el;
+    ensureGroupDownloader();
+
+    const file = (row.meta && row.meta.file) || {};
+    const fallback = () => {
+        row.mediaPlayerEl = null;
+        setSlot(el, 'plain');
+        el.innerHTML = groupAttachmentContentHtml(row.id, {
+            name: row.name,
+            mime: file.mime,
+            bytes: row.bytes,
+            inlineMime: null,
+        });
+    };
+    if (!row.bytes) {
+        fallback();
+        return;
+    }
+
+    // Drop the lazy placeholder so the player does not sit next to a stale
+    // download button once the (decrypted) file has loaded.
+    el.innerHTML = '';
+    setSlot(el, 'hidden');
+    const type = groupMediaBlobType(kind, file.mime, row.name);
+    const url = URL.createObjectURL(new Blob([row.bytes], type ? { type } : undefined));
+    const container = (typeof el.closest === 'function' ? el.closest('.chat-msg') : null) || el;
+    const mediaMsg = {
+        id: Number(row.id),
+        has_attachment: true,
+        attachment_name: row.name,
+        attachment_mime: type || file.mime || '',
+    };
+    // Found by CLASS, never by id: video-player.js puts CSS.escape(id) into the
+    // id ATTRIBUTE (a real browser turns "91" into the literal `vplayer-\39 1`),
+    // so an id selector never matches it - the mount looked failed, the blob
+    // was revoked and the plain download card rendered next to the player.
+    const playerSelector = kind === 'audio' ? '.audio-player' : '.video-player';
+    try {
+        const preResolved = { src: url, isBlob: true };
+        if (kind === 'audio') {
+            const { renderAudio } = await import('../media/audio-player.js');
+            await renderAudio(mediaMsg, 'group', container, preResolved);
+        } else {
+            const { renderVideo } = await import('../media/video-player.js');
+            await renderVideo(mediaMsg, 'group', container, preResolved);
+        }
+        if (!el.isConnected) {
+            // The row went away mid-render (repaint / group switch).
+            URL.revokeObjectURL(url);
+            row.mediaPlayerEl = null;
+            return;
+        }
+        if (!container.querySelector(playerSelector)) {
+            // The player bailed out without mounting: never leave an empty
+            // bubble, and never leak the blob URL.
+            URL.revokeObjectURL(url);
+            fallback();
+        }
+    } catch (e) {
+        // A player that threw AFTER it mounted (a late listener / observer
+        // setup) is still a working player: rolling it back would revoke the
+        // blob it is playing and draw the plain download card next to it.
+        // Only a player that never mounted is replaced by the fallback.
+        if (el.isConnected && container.querySelector(playerSelector)) {
+            console.warn('[group media] player setup threw after mount:', e && e.message);
+            return;
+        }
+        URL.revokeObjectURL(url);
+        fallback();
+    }
+}
+
+// The lazy placeholder element carries the plain .chat-attachment chrome
+// (background, border, padding, 280px cap). Once the file is loaded that box
+// must not frame a player or an image (it showed up as an empty bordered
+// button above the player and as a border around the picture), so the slot
+// is neutralised: 'hidden' for the players (they mount into the message's
+// content column), 'bare' for the image (display: contents, so the image
+// wrap lays out exactly like a DM image). 'plain' restores the card chrome
+// for every fallback that renders the name + download link again.
+const SLOT_CLASS = {
+    plain: 'chat-attachment chat-attachment-lazy',
+    hidden: 'chat-group-attachment-slot',
+    bare: 'chat-group-attachment-slot chat-group-attachment-slot--bare',
+};
+function setSlot(el, mode) {
+    if (el) el.className = SLOT_CLASS[mode];
+}
+
 function renderRow(row) {
     const el = row.el;
     if (!el || !el.isConnected) return;
@@ -1471,6 +1661,11 @@ function renderRow(row) {
             void renderGroupVoice(row, container);
             return;
         }
+        if (row.mediaKind) {
+            // Audio / video: the DM players, fed the decrypted blob.
+            void renderGroupMedia(row, el, row.mediaKind);
+            return;
+        }
         if (row.textPreview) {
             // A text-ish file within the preview cap: the same card the DM
             // attachment previews render (text-card chrome, syntax
@@ -1479,6 +1674,9 @@ function renderRow(row) {
             void renderGroupTextPreview(row, el);
             return;
         }
+        if (row.inlineMime) ensureGroupDownloader();
+        setSlot(el, row.inlineMime ? 'bare' : 'plain');
+        const msgEl = typeof el.closest === 'function' ? el.closest('.chat-msg') : null;
         el.innerHTML = groupAttachmentContentHtml(row.id, {
             name: row.name,
             mime: row.meta?.file?.mime,
@@ -1486,12 +1684,15 @@ function renderRow(row) {
             h: row.meta?.file?.h,
             bytes: row.bytes,
             inlineMime: row.inlineMime,
+            username: row.username || msgEl?.querySelector?.('.chat-sender')?.textContent || '',
+            userId: row.userId ?? '',
         });
         return;
     }
     if (row.state === 'mismatch') {
         row.voicePlayerEl = null;
         row.textPreviewEl = null;
+        row.mediaPlayerEl = null;
         el.innerHTML = groupAttachmentUnavailableHtml();
         return;
     }

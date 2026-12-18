@@ -216,7 +216,7 @@ test('1 honest send and receive: an image renders inline, a PDF is a download', 
     // (STEP 3D item 2).
     const img = await bobSees(w.bobPage, w.gid, '#group-messages .chat-attachment-image');
     assert.ok(img, 'the image must render inline for the recipient');
-    const src = await w.bobPage.$eval('#group-messages .chat-attachment-image', (e) => e.getAttribute('src'));
+    const src = await w.bobPage.$eval('#group-messages .chat-attachment-image img', (e) => e.getAttribute('src'));
     assert.ok(src && src.startsWith('blob:'), `the inline image must be a blob URL, got ${src}`);
 
     // The PDF is NOT auto-loaded: a non-image waits for an explicit click.

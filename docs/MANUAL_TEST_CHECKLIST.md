@@ -709,6 +709,20 @@ letter stay demo data), and `ui/new-chat-fab.js` (new `t` import).
 
 ---
 
+## 29. Own bubbles hide the sender name (R0.4)
+
+| Step | Expected |
+|------|----------|
+| Send a message in a group you are in | Your own bubble shows the time but NO name above it |
+| Look at another member's message in the same group | Their name (with their colour class) is above their bubble, as before |
+| Open a group with an old history and scroll | Existing messages keep their names (except your own) |
+| Send in a DM | Unchanged — DM bubbles behave exactly as before this change |
+| Run `node --test tests/groups/group-roundtrip.test.mjs` | Pass — asserts Bob sees Alice named and Alice's own confirmed row has no name |
+
+☐ Chrome ☐ Firefox ☐ Safari ☐ APK ☐ Electron
+
+---
+
 ## Sign-off
 
 | Platform | Tester | Date | All checks passed? |

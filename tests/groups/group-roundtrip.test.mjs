@@ -178,4 +178,39 @@ test('group.js real round trip: Alice sends, Bob receives and decrypts via the r
         !JSON.stringify(stored).includes(plaintext),
         'sanity check failed: plaintext leaked into the stored/broadcast message content'
     );
+
+    // ---------- R0.4: own bubbles do not repeat the sender name ----------
+
+    // The normal case still names its sender: Bob sees Alice's name
+    // above HER message, with the right username.
+    bob.use();
+    const bobRow = bob.window.document.querySelector('#group-messages .chat-msg');
+    assert.ok(bobRow, "Bob's DOM did not render the message row");
+    const bobSender = bobRow.querySelector('.chat-sender');
+    assert.ok(
+        bobSender,
+        "Bob's view of Alice's message must show her name (the name column still exists for other senders)"
+    );
+    assert.equal(bobSender.textContent, 'alice_rt', "the name must be Alice's username");
+
+    // Alice watches her send confirm: the pending row swaps for the real
+    // one in her own DOM. That confirmed row must NOT repeat her name.
+    alice.use();
+    let aliceRow = null;
+    const confirmDeadline = Date.now() + 5000;
+    while (Date.now() < confirmDeadline) {
+        aliceRow = [...alice.window.document.querySelectorAll('#group-messages .chat-msg')]
+            .find((row) => row.querySelector('.chat-bubble')?.textContent === plaintext);
+        if (aliceRow) break;
+        await sleep(50);
+    }
+    assert.ok(
+        aliceRow,
+        "Alice's own message was never confirmed into her rendered DOM"
+    );
+    assert.equal(
+        aliceRow.querySelector('.chat-sender'),
+        null,
+        "R0.4: Alice's own bubble must not repeat her name above it"
+    );
 });

@@ -392,7 +392,14 @@ export function createMessageThread(config) {
             ${avatarHtml(senderId, senderName, 'chat-avatar', false, true)}
             <div class="chat-msg-content">
                 <div class="chat-meta">
-                    <span class="chat-sender${senderClass}">${escapeHtml(senderName || '')}</span>
+                    ${
+                        // R0.4: your own bubble does not repeat your name
+                        // above it (the time stays). Other senders keep
+                        // their name + colour class.
+                        own
+                            ? ''
+                            : `<span class="chat-sender${senderClass}">${escapeHtml(senderName || '')}</span>`
+                    }
                     <time class="chat-time" datetime="${ts}" title="${fullTs}">${timeText}</time>
                 </div>
                 ${buildReplyQuoteHtml(msg, scope)}

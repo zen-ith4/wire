@@ -204,6 +204,15 @@
   cursor:pointer;
 }
 
+/* R0.6: security disclosure under the remember-me checkbox */
+.auth-remember-hint{
+  display:block;
+  margin-top:calc(4px * var(--wire-density-scale));
+  font-size:calc(11.5px * var(--wire-font-scale));
+  line-height:1.4;
+  color:var(--muted);
+}
+
 /* ---------- Validation Error ---------- */
 .field-error{
   color:var(--error-text);

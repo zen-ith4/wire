@@ -3026,9 +3026,13 @@ async function renderAuthCard(
             <input
               type="checkbox"
               id="auth-remember-me"
+              aria-describedby="auth-remember-hint"
             >
             ${t('auth.remember')}
           </label>
+          <span class="auth-remember-hint" id="auth-remember-hint">
+            ${t('auth.remember_disclosure')}
+          </span>
         `
         : ''
     }
@@ -3796,9 +3800,13 @@ export function renderUnlock(
       <input
         type="checkbox"
         id="unlock-remember-me"
+        aria-describedby="unlock-remember-hint"
       >
       ${t('auth.remember')}
     </label>
+    <span class="auth-remember-hint" id="unlock-remember-hint">
+      ${t('auth.remember_disclosure')}
+    </span>
 
     <button
       type="submit"

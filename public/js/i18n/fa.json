@@ -13,6 +13,7 @@
   "auth.password.placeholder": "رمز عبور",
   "auth.confirm_password.placeholder": "تأیید رمز عبور",
   "auth.remember": "مرا روی این دستگاه به خاطر بسپار",
+  "auth.remember_disclosure": "کلید رمزگشایی روی این دستگاه نگه‌داری می‌شود تا دیگر لازم نباشد دوباره قفل را باز کنید. روی رایانه‌های اشتراکی آن را فعال نکنید.",
   "auth.register.have_account": "قبلاً حساب دارید؟",
   "auth.register.no_account": "حساب ندارید؟",
   "auth.register.create_account": "ساخت حساب",

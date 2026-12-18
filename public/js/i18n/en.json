@@ -13,6 +13,7 @@
   "auth.password.placeholder": "Password",
   "auth.confirm_password.placeholder": "Confirm password",
   "auth.remember": "Remember me on this device",
+  "auth.remember_disclosure": "Keeps your decryption key on this device so you don't have to unlock again. Don't use on shared computers.",
   "auth.register.have_account": "Already have an account?",
   "auth.register.no_account": "Don't have an account?",
   "auth.register.create_account": "Create account",

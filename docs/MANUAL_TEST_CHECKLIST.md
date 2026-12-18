@@ -694,6 +694,21 @@ letter stay demo data), and `ui/new-chat-fab.js` (new `t` import).
 
 ---
 
+## 28. Remember-me security disclosure (R0.6)
+
+| Step | Expected |
+|------|----------|
+| Open the login card (sign-in mode) | Below the "Remember me on this device" checkbox: "Keeps your decryption key on this device so you don't have to unlock again. Don't use on shared computers." |
+| Open the unlock screen for a remembered user | Same sentence below the checkbox |
+| Switch the language to Persian and repeat both | The sentence renders in Persian (fa catalog), mirrored correctly in RTL |
+| Tab to the checkbox | The screen reader reads the checkbox label AND the disclosure sentence (aria-describedby link) |
+| Register mode | No checkbox, no disclosure (registration has no remember-me) |
+| Run `node --test tests/auth-remember-disclosure.test.mjs` | 3/3 pass |
+
+☐ Chrome ☐ Firefox ☐ Safari ☐ APK ☐ Electron
+
+---
+
 ## Sign-off
 
 | Platform | Tester | Date | All checks passed? |

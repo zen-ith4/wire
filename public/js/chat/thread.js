@@ -40,6 +40,10 @@ import { ICONS } from '../icons.js';
 import { splitForwardedText } from './forward-marker.js';
 import { avatarHtml } from '../ui/avatar.js';
 import { showConfirm } from '../ui/confirm.js';
+// R6.3: countdown label for messages under a disappearing-message
+// timer (the same label the DM rows carry; chat/timers.js refreshes
+// every data-expiry-at element once a minute).
+import { formatCountdown } from './timers.js';
 import { renderReactionsRow, reactButtonHtml, updateMessageReactions } from './reactions.js';
 import {
     formatTime,
@@ -401,6 +405,14 @@ export function createMessageThread(config) {
                             : `<span class="chat-sender${senderClass}">${escapeHtml(senderName || '')}</span>`
                     }
                     <time class="chat-time" datetime="${ts}" title="${fullTs}">${timeText}</time>
+                    ${
+                        // R6.3: countdown for messages under a disappearing-
+                        // message timer; refreshed once a minute by
+                        // chat/timers.js (no per-message timers).
+                        msg.expires_at
+                            ? `<span class="chat-expiry" data-expiry-at="${Number(msg.expires_at)}" title="${escapeHtml(formatFullDateTime(msg.expires_at))}">${escapeHtml(formatCountdown(Number(msg.expires_at) - Date.now()))}</span>`
+                            : ''
+                    }
                 </div>
                 ${buildReplyQuoteHtml(msg, scope)}
                 ${isForwarded ? `<div class="chat-msg-forwarded">${t('chat.messages.forwarded')}</div>` : ''}
@@ -422,6 +434,11 @@ export function createMessageThread(config) {
                 ${renderReactionsRow(msg, scope)}
             </div>
             <time class="chat-time chat-time-side" datetime="${ts}" title="${fullTs}" aria-hidden="true">${timeText}</time>
+            ${
+                msg.expires_at
+                    ? `<span class="chat-expiry" aria-hidden="true" data-expiry-at="${Number(msg.expires_at)}" title="${escapeHtml(formatFullDateTime(msg.expires_at))}">${escapeHtml(formatCountdown(Number(msg.expires_at) - Date.now()))}</span>`
+                    : ''
+            }
         `;
 
         return div;

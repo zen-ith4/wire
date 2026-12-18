@@ -68,6 +68,12 @@ mock.module(js('chat/pending-send.js'), {
 mock.module(js('media/attachments.js'), {
     namedExports: { cleanupImageUrls: () => {}, revokeAttachmentImage: () => {} },
 });
+// R6.3: thread.js renders a countdown label for messages under a
+// disappearing-message timer; timers.js is part of that mocked render
+// graph (formatCountdown is presentation only).
+mock.module(js('chat/timers.js'), {
+    namedExports: { formatCountdown: () => '' },
+});
 
 const { createMessageThread, createLoadMoreAutoLoader } = await import(js('chat/thread.js'));
 

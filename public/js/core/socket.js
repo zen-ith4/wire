@@ -41,6 +41,11 @@ import {
 
 import { updateMessageReactions } from '../chat/reactions.js';
 
+// R6.3: disappearing-message timer changes land on every device of
+// both participants (or every group member). chat/timers.js applies
+// them to its store and repaints the open conversation.
+import { applyTimerUpdated } from '../chat/timers.js';
+
 import {
   refreshAvatarEverywhere,
   refreshBannerEverywhere
@@ -314,6 +319,14 @@ export function initSocket(token) {
   socket.on(
     'group-message-deleted',
     handleGroupMessageDeleted
+  );
+
+  // R6.3: a conversation's disappearing-message timer changed (by
+  // anyone on any device). Payload: {kind, userIds|conversationId,
+  // ttlMs, changedBy, changedByName} — no message content.
+  socket.on(
+    'conversation-timer-updated',
+    (payload) => applyTimerUpdated(payload)
   );
 
   socket.on(

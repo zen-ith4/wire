@@ -32,6 +32,12 @@ import { initKeyboardShortcuts } from './shortcuts.js';
 
 import { syncMutesFromServer } from '../chat/mute.js';
 import { loadBlocks } from './blocks.js';
+// R6.3: disappearing messages — pull the server-side timer store once
+// per session, and start the two minute ticks that keep expired rows
+// and countdown labels honest (chat/expiry.js watch, chat/timers.js
+// countdown refresh).
+import { hydrateTimers, startExpiryCountdown } from '../chat/timers.js';
+import { startExpiryWatch } from '../chat/expiry.js';
 
 import {
   initAccent,
@@ -566,6 +572,16 @@ async function startApplication(
   // event dropping, group-message hiding). Like the mute sync above,
   // it catches internally and never throws; a failure is non-fatal.
   void loadBlocks();
+
+  // R6.3: pull every disappearing-message timer belonging to this
+  // user once per session, then start the minute ticks: expiry.js's
+  // watch removes crossed rows from mounted conversations (through the
+  // same purge paths the server delete event uses), timers.js's
+  // countdown refresh keeps visible expires_at labels honest. Both
+  // catch internally; a failure is non-fatal.
+  void hydrateTimers();
+  startExpiryWatch();
+  startExpiryCountdown();
 
 
   try {

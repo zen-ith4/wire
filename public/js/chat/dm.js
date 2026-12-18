@@ -147,6 +147,16 @@ import { maybeNotifyDM } from '../notifications/notification-manager.js';
 import { messageSoundManager } from '../notifications/message-sounds.js';
 import { muteControlHtml, bindMuteControl, muteRowIconHtml, rowMutedClass } from './mute-menu.js';
 import { isMuted } from './mute.js';
+// R6.3: disappearing-message timers — header control, list-row clock
+// glyph, and the setting store (server-authoritative).
+import { timerControlHtml, bindTimerControl, timerRowIconHtml, refreshTimerControl } from './timer-menu.js';
+import {
+  getTimer,
+  isTimerOn,
+  noticeText,
+  renderTimerNotice,
+  formatCountdown,
+} from './timers.js';
 import {
   draftKey,
   flushDraft,
@@ -241,6 +251,38 @@ window.addEventListener('wire:mute-changed', () => {
   if (!document.getElementById('dm-conv-list') || !dmConvsLoaded) return;
   const filter = document.getElementById('dm-conv-search')?.value || '';
   void renderConvListRows(Array.from(dmConvMap.values()), filter);
+});
+
+// R6.3: a timer changed (menu action, another device, login
+// hydration) — repaint the open thread's header control and the
+// conversation list rows, and show the system notice when the change
+// belongs to the conversation that is open. `all: true` is the login
+// hydration: no notice, just repaints.
+window.addEventListener('wire:timers-changed', (e) => {
+  const detail = e?.detail || {};
+  if (document.getElementById('dm-conv-list') && dmConvsLoaded) {
+    const filter = document.getElementById('dm-conv-search')?.value || '';
+    void renderConvListRows(Array.from(dmConvMap.values()), filter);
+  }
+  if (detail.kind !== 'dm' || !dmActivePeer) return;
+  if (detail.id !== Number(dmActivePeer.id)) return;
+
+  const btn = document.querySelector(
+    `.timer-control[data-timer-kind="dm"][data-timer-id="${Number(dmActivePeer.id)}"]`
+  );
+  if (btn) refreshTimerControl(btn, 'dm', dmActivePeer.id);
+
+  // The notice fires on real changes only — never on the login
+  // hydration (`all: true` carries no kind/id).
+  if (detail.all) return;
+  const ttl = getTimer('dm', dmActivePeer.id);
+  const container = document.getElementById('dm-messages');
+  if (ttl && container) {
+    renderTimerNotice(container, noticeText('dm', ttl));
+  } else if (container) {
+    // Turned OFF: retire any notice from a previous change.
+    container.querySelectorAll('.chat-timer-notice').forEach((n) => n.remove());
+  }
 });
 
 // R4.1: a block/unblock made elsewhere (profile card, settings,
@@ -1329,6 +1371,7 @@ function paintConvRows(preparedConvs, filter = '') {
           </div>
           <div class="conv-meta">
             ${muteRowIconHtml('dm', c.peer_id)}
+            ${timerRowIconHtml('dm', c.peer_id)}
             ${
               c.last_timestamp
                 ? `<span class="conv-time">${formatDate(c.last_timestamp)}</span>`
@@ -2080,6 +2123,7 @@ thread.innerHTML = `
         <button type="button" class="icon-btn dm-report-btn" id="dm-report-btn" title="${t('chat.dm.report', { name: escapeHtml(username) })}" aria-label="${t('chat.dm.report', { name: escapeHtml(username) })}" data-action="dm-report">${ICONS.alert}</button>
         <button type="button" class="dm-verify-btn" id="dm-key-verify-open" data-peer-id="${peerId}" data-verified="false" aria-controls="dm-key-verify" aria-expanded="false" title="${t('chat.dm_key_trust.title_verify')}">${t('chat.dm_key_trust.btn_verify')}</button>
         ${muteControlHtml('dm', peerId)}
+        ${timerControlHtml('dm', peerId)}
       </div>
       <div class="dm-key-trust-host" id="dm-key-trust-banner-host">
         <div class="dm-key-trust" id="dm-key-trust-banner" role="alert"></div>
@@ -2159,6 +2203,10 @@ thread.innerHTML = `
 
   // R2.2: the mute control lives in the thread header, next to Verify.
   bindMuteControl('dm', peerId, document.getElementById('dm-thread-top'));
+  // R6.3: the disappearing-message control sits next to the mute
+  // control. Both DM participants may change it (the server allows
+  // either side), so `canManage` is always true here.
+  bindTimerControl('dm', peerId, document.getElementById('dm-thread-top'));
 
   if (dmComposer) dmComposer.destroy();
 
@@ -2988,6 +3036,16 @@ function buildDmMessageEl(msg, currentUser) {
         <span class="chat-sender">${escapeHtml(msg.sender_username)}</span>
         <time class="chat-time" datetime="${escapeHtml(msg.timestamp)}" title="${escapeHtml(formatFullDateTime(msg.timestamp))}">${formatTime(msg.timestamp)}</time>
         ${
+          // R6.3: countdown for messages under a disappearing-message
+          // timer. The text is refreshed once a minute by
+          // chat/timers.js's single interval (no per-message timers);
+          // rows that cross expiry are removed by chat/expiry.js's
+          // watch, so this label never shows a negative value.
+          msg.expires_at
+            ? `<span class="chat-expiry" data-expiry-at="${Number(msg.expires_at)}" title="${escapeHtml(formatFullDateTime(msg.expires_at))}">${escapeHtml(formatCountdown(Number(msg.expires_at) - Date.now()))}</span>`
+            : ''
+        }
+        ${
           dmIsEdited(msg)
             ? `<span class="chat-edited-flag">${t('chat.messages.edited')}</span>`
             : ''
@@ -3033,6 +3091,11 @@ function buildDmMessageEl(msg, currentUser) {
       ${undecryptable ? '' : renderReactionsRow(msg, 'dm')}
     </div>
     <time class="chat-time chat-time-side" datetime="${escapeHtml(msg.timestamp)}" title="${escapeHtml(formatFullDateTime(msg.timestamp))}" aria-hidden="true">${formatTime(msg.timestamp)}</time>
+    ${
+      msg.expires_at
+        ? `<span class="chat-expiry" aria-hidden="true" data-expiry-at="${Number(msg.expires_at)}" title="${escapeHtml(formatFullDateTime(msg.expires_at))}">${escapeHtml(formatCountdown(Number(msg.expires_at) - Date.now()))}</span>`
+        : ''
+    }
     ${dmSideStatusHtml(msg, own)}
   `;
 

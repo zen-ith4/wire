@@ -26,6 +26,11 @@ const {
 } = require('./pushToken.service');
 
 const { isConversationMuted } = require('./conversationMutes.service');
+// R6.3: a conversation with an active disappearing-message timer gets
+// a suppressed push preview (title only, no body) — the content
+// preview is the largest plaintext leak window a timed conversation
+// has on a locked screen (design doc §8.2 item 1).
+const conversationTimers = require('./conversationTimers.service');
 
 const { signPushAvatarToken } = require('../utils/jwt');
 const constants = require('../config/constants');
@@ -101,6 +106,19 @@ function tryInitFirebase() {
 // the one place the push preview differs from the rich, real preview
 // notification-manager.js's buildPreview() shows for a live,
 // already-decrypted app — see PLATFORM-NOTES.md for this tradeoff.
+// R6.3: does this conversation have an active disappearing-message
+// timer? A timer lookup failure must not silently drop or alter
+// pushes: fail OPEN (push as usual) — same reasoning as the mute
+// filter above.
+function isTimerActive(kind, conversationId) {
+  try {
+    return Boolean(conversationTimers.getTimer(kind, conversationId));
+  } catch (e) {
+    console.error('[Push] timer lookup failed, failing open:', e.message);
+    return false;
+  }
+}
+
 function buildSafePushPreview(message) {
   if (message.is_voice_message) return '🎤 Voice message';
 
@@ -188,6 +206,11 @@ async function sendDmPush(message) {
   const avatarUrl = buildAvatarUrl(message);
   const messaging = getMessaging(app);
 
+  // R6.3 §8.2 item 1: a timed conversation gets a title-only push —
+  // no body preview, no preview in data. The message itself still
+  // delivers over Socket.IO; only the lock-screen preview shrinks.
+  const suppressPreview = isTimerActive('dm', message.sender_id);
+
   const results = await Promise.allSettled(
     tokens.map(({ token }) =>
       messaging.send({
@@ -195,7 +218,7 @@ async function sendDmPush(message) {
 
         notification: {
           title: message.sender_username || 'New message',
-          body: preview,
+          ...(suppressPreview ? {} : { body: preview }),
         },
 
         // Everything Android needs to route a tap to the right DM.
@@ -205,7 +228,7 @@ async function sendDmPush(message) {
           senderId: String(message.sender_id),
           senderName: message.sender_username || '',
           messageId: String(message.id),
-          preview,
+          ...(suppressPreview ? {} : { preview }),
         },
 
         android: {
@@ -326,6 +349,10 @@ async function sendGroupPush({ groupId, message, memberUserIds }) {
   const avatarUrl = buildAvatarUrl(message);
   const messaging = getMessaging(app);
 
+  // R6.3 §8.2 item 1: same as the DM path — a timed group gets a
+  // title-only push (no body preview, no preview in data).
+  const suppressPreview = isTimerActive('group', gid);
+
   const results = await Promise.allSettled(
     tokens.map(({ token }) =>
       messaging.send({
@@ -333,7 +360,7 @@ async function sendGroupPush({ groupId, message, memberUserIds }) {
 
         notification: {
           title: message.sender_username || 'New message',
-          body: preview,
+          ...(suppressPreview ? {} : { body: preview }),
         },
 
         // Everything Android needs to route a tap to the right group.
@@ -344,7 +371,7 @@ async function sendGroupPush({ groupId, message, memberUserIds }) {
           senderId: String(senderId),
           senderName: message.sender_username || '',
           messageId: String(message.id),
-          preview,
+          ...(suppressPreview ? {} : { preview }),
         },
 
         android: {

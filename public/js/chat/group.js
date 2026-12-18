@@ -58,6 +58,10 @@ import {
 import { groupAvatarHtml } from './group-avatar.js';
 import { muteControlHtml, bindMuteControl, muteRowIconHtml, rowMutedClass } from './mute-menu.js';
 import { isMuted } from './mute.js';
+// R6.3: disappearing-message timers — header control (read-only for
+// non-elevated members), list-row clock glyph, setting store.
+import { timerControlHtml, bindTimerControl, timerRowIconHtml, refreshTimerControl } from './timer-menu.js';
+import { getTimer, noticeText, renderTimerNotice } from './timers.js';
 import {
     draftKey,
     flushDraft,
@@ -141,6 +145,32 @@ if (typeof window !== 'undefined' && window.addEventListener) {
     // changed a mute -- repaint the list so the row markers follow.
     window.addEventListener('wire:mute-changed', () => {
         if (document.getElementById('group-list')) paintGroupList();
+    });
+
+    // R6.3: a disappearing-message timer changed (menu action, another
+    // device, login hydration) — repaint the list so the row glyphs
+    // follow, refresh the open thread's header control, and show the
+    // system notice when the change belongs to the open group.
+    // `all: true` is the login hydration: no notice, just repaints.
+    window.addEventListener('wire:timers-changed', (e) => {
+        const detail = e?.detail || {};
+        if (document.getElementById('group-list') && groupsLoaded) paintGroupList();
+        if (detail.kind !== 'group' || !activeGroupId) return;
+        if (detail.id !== Number(activeGroupId)) return;
+
+        const btn = document.querySelector(
+            `.timer-control[data-timer-kind="group"][data-timer-id="${Number(activeGroupId)}"]`
+        );
+        if (btn) refreshTimerControl(btn, 'group', activeGroupId);
+
+        if (detail.all) return;
+        const ttl = getTimer('group', activeGroupId);
+        const container = document.getElementById('group-messages');
+        if (ttl && container) {
+            renderTimerNotice(container, noticeText('group', ttl));
+        } else if (container) {
+            container.querySelectorAll('.chat-timer-notice').forEach((n) => n.remove());
+        }
     });
 
     // R4.1: a block/unblock made on this device (profile card, DM
@@ -731,7 +761,7 @@ function paintGroupList() {
                     <div class="dm-conv-name">${escapeHtml(g.name)}</div>
                     <div class="dm-conv-preview" dir="auto">${preview}</div>
                 </div>
-                <div class="conv-meta">${muteRowIconHtml('group', g.id)}${last?.ts ? `<span class="conv-time">${formatDate(last.ts)}</span>` : ''}</div>
+                <div class="conv-meta">${muteRowIconHtml('group', g.id)}${timerRowIconHtml('group', g.id)}${last?.ts ? `<span class="conv-time">${formatDate(last.ts)}</span>` : ''}</div>
             </div>
         `;
         })
@@ -997,6 +1027,7 @@ function renderActiveGroupShell(group) {
             <button type="button" class="btn btn-ghost btn-icon" title="${t('chat.chrome.manage_group')}" data-action="group-settings" data-group-id="${Number(group?.id)}">${ICONS.settings || '⚙'}</button>
             <button type="button" class="icon-btn group-search-btn" title="${t('chat.search.placeholder')}" aria-label="${t('chat.search.placeholder')}" data-action="group-search">${ICONS.search}</button>
             ${muteControlHtml('group', group?.id)}
+            ${timerControlHtml('group', group?.id)}
         </div>
         <div class="dm-key-trust-host" id="group-key-trust-host">
             <div class="dm-key-trust group-key-trust" id="group-key-trust-banner" role="alert"></div>
@@ -1191,6 +1222,15 @@ function renderActiveGroupShell(group) {
 
     // R2.2: the mute control lives in the header, next to Manage group.
     bindMuteControl('group', group?.id, panel);
+
+    // R6.3: the disappearing-message control sits next to it. Only
+    // owner/admin may change it (the server refuses everyone else's
+    // PUT with a 403), so the menu is read-only for them — and the
+    // role is read when the menu OPENS, because membership loads
+    // asynchronously after this shell renders.
+    bindTimerControl('group', group?.id, panel, {
+        canManage: () => isElevated(myMembership(group?.id)?.role),
+    });
 
     // R3.4: register this group's thread as the search provider. The
     // thread instance is created by openGroup AFTER this shell renders,

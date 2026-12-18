@@ -276,14 +276,14 @@ In `allowRequest` also reject WebSocket upgrades whose `Origin` is present and n
 | WebSocket origin check | R7.7 | S |
 | Self-conversation or saved-items store (only if D5 chooses it) | R6.7 | M |
 
-## 13. Decisions to make (before the dependent items start)
+## 13. Decisions (all made 2026-12-18)
 
-- **D1 Search/drafts persistence:** session-only (no new plaintext at rest) or an encrypted persistent index. Recommendation: session-only now.
-- **D2 Forward label / envelope fields:** ship forwarding as plain copies first; add envelope fields (forward label, mentions, timers, polls) together under one versioning scheme.
-- **D3 Link previews:** recommendation: none by default; if added, sender-side and opt-in.
-- **D4 Report evidence vs the "audit log never stores message content" promise.**
-- **D5 Saved messages design:** local references vs backend self-conversation.
-- **D6 Invite links:** only as join requests because of sender-key distribution.
+- **D1 Search/drafts persistence — decided: session-only.** No new plaintext at rest; drafts/search indexes stay in memory (matches R3.1/R3.4). R6.4's persistent index is not built unless this is reopened.
+- **D2 Envelope fields — decided: one versioning scheme for all.** Forward label, mentions, timers, polls and any future envelope extension ship together under a single versioning scheme (compat plan as in rule 6), never ad hoc.
+- **D3 Link previews — decided: trusted-domain allowlist.** Previews only for an explicit, strict allowlist of reputable domains; generated server-side through a hardened fetch proxy with SSRF protection; never arbitrary URL fetching and never recipient-side requests; opt-in per user; must not compromise E2EE or expose private data. R6.6 builds against this.
+- **D4 Report evidence — decided: metadata only (already implemented).** Reports carry no message content — fixed reason list plus the reporter's own optional text; documented in database/tables/reports.tabels.js and SECURITY_CLAIMS.md.
+- **D5 Saved messages — decided: backend self-conversation.** A dedicated self-conversation per user; messages encrypted client-side with the user's E2EE keys before upload; the server stores and syncs only encrypted payloads and metadata, never plaintext or keys; supports cross-device sync, deletion and key rotation; no server-side decryption. Requires lifting the self-message rejection in dm.controller.js for that conversation. R6.7 builds against this.
+- **D6 Invite links — decided: per-link policy, both modes.** The creator chooses per invite link: (1) approval required — join request the admins approve, or (2) direct join — immediate membership. The policy is stored and enforced server-side per link. Direct joins must receive the current sender keys before accessing group messages; key rotation and membership-change handling apply to both modes. Creators/authorized admins can revoke links and change policies. R6.9 builds against this.
 
 ## 14. Risks
 

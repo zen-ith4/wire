@@ -1,5 +1,8 @@
 // Stage 2 (A): Socket.IO CORS for the bundled origin.
 // Tests T1-T6 using the real setupSocketIO and a real spawned server.
+// T7-T11 (roadmap R7.7, F-007): the allowRequest origin gate that
+// decides whether a connection is ACCEPTED at all, beside the CORS
+// headers T1-T6 assert.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -284,5 +287,107 @@ test('T6: explicit CLIENT_URL wins over .env CLIENT_URL', async () => {
   } finally {
     await srv.stop();
     try { fs.rmSync(work, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+  }
+});
+
+// ---------------------------------------------------------------------------
+// R7.7 (F-007): the allowRequest origin GATE. The `cors` option above only
+// decides whether a browser MAY READ the response; allowRequest decides
+// whether the handshake is accepted at all. A present-but-unlisted Origin is
+// refused on both transports; a MISSING Origin stays allowed so non-browser
+// clients (native socket clients, test harnesses) keep working — rejecting
+// them would break legitimate use without adding protection the session
+// token does not already provide.
+// ---------------------------------------------------------------------------
+
+function rawUpgrade(port, origin) {
+  return new Promise((resolve, reject) => {
+    const headers = {
+      Connection: 'Upgrade',
+      Upgrade: 'websocket',
+      'Sec-WebSocket-Key': 'dG9sb25zIOWM784Uv2f0Qg==',
+      'Sec-WebSocket-Version': '13',
+    };
+    if (origin !== undefined) headers.Origin = origin;
+    const req = http.request({ host: '127.0.0.1', port, method: 'GET', path: '/socket.io/?EIO=4&transport=websocket', headers });
+    req.on('upgrade', (res, socket) => {
+      socket.destroy();
+      resolve({ status: res.statusCode, headers: res.headers, upgraded: true });
+    });
+    req.on('response', (res) => {
+      let body = '';
+      res.on('data', (d) => { body += d; });
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body }));
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+test('T7: polling accepted without an Origin header (non-browser clients)', async () => {
+  const { server, io, port } = await startServer('');
+  try {
+    const res = await rawRequest(port, 'GET', '/socket.io/?EIO=4&transport=polling', {});
+    assert.equal(res.status, 200, 'a missing Origin must not be rejected — native clients rely on it');
+    assert.match(res.body, /^0\{/, 'the handshake payload must still be served');
+    assert.equal(res.headers['access-control-allow-origin'], undefined, 'no Origin means no CORS grant');
+  } finally {
+    io.close();
+    server.close();
+  }
+});
+
+test('T8: WebSocket upgrade with the bundled origin is accepted', async () => {
+  const { server, io, port } = await startServer('');
+  try {
+    const res = await rawUpgrade(port, BUNDLED_APP_ORIGIN);
+    assert.equal(res.upgraded, true, 'the bundled origin must be able to open a WebSocket');
+    assert.equal(res.status, 101);
+    assert.match(res.headers['sec-websocket-accept'] || '', /^[A-Za-z0-9+/=]+$/, 'a valid accept key must be handed out');
+    assert.equal(res.headers['access-control-allow-origin'], BUNDLED_APP_ORIGIN);
+  } finally {
+    io.close();
+    server.close();
+  }
+});
+
+test('T9: polling with a hostile origin is refused at the accept gate', async () => {
+  const { server, io, port } = await startServer('');
+  try {
+    const res = await rawRequest(port, 'GET', '/socket.io/?EIO=4&transport=polling', { Origin: 'https://evil.example' });
+    assert.ok(res.status >= 400, 'a present-but-unlisted Origin must be rejected, got ' + res.status);
+    assert.doesNotMatch(res.body, /^0\{/, 'no handshake payload may be served to a hostile origin');
+    assert.equal(res.headers['access-control-allow-origin'], undefined);
+  } finally {
+    io.close();
+    server.close();
+  }
+});
+
+test('T10: WebSocket upgrade with a hostile origin never upgrades', async () => {
+  const { server, io, port } = await startServer('');
+  try {
+    const res = await rawUpgrade(port, 'https://evil.example');
+    assert.notEqual(res.upgraded, true, 'a hostile Origin must not open a WebSocket');
+    assert.notEqual(res.status, 101, 'no 101 Switching Protocols for a hostile origin');
+    assert.equal(res.headers['sec-websocket-accept'], undefined, 'no accept key may be handed out');
+  } finally {
+    io.close();
+    server.close();
+  }
+});
+
+test('T11: CLIENT_URL origin accepted at the gate; Origin-less WebSocket still upgrades', async () => {
+  const { server, io, port } = await startServer('https://chat.example.com');
+  try {
+    const allowed = await rawRequest(port, 'GET', '/socket.io/?EIO=4&transport=polling', { Origin: 'https://chat.example.com' });
+    assert.equal(allowed.status, 200, 'CLIENT_URL origin must be accepted');
+    assert.match(allowed.body, /^0\{/, 'the handshake payload must be served');
+
+    const upgraded = await rawUpgrade(port, undefined);
+    assert.equal(upgraded.upgraded, true, 'a WebSocket without Origin (native client) must still upgrade');
+  } finally {
+    io.close();
+    server.close();
   }
 });

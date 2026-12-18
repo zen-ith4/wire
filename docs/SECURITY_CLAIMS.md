@@ -408,12 +408,23 @@ Decision (2026-12-12): **Option B — token stays in localStorage for now; revis
 `CLIENT_URL` when set. This is CORS, not an authentication bypass: the
 handshake still requires a valid session token.
 
+The origin gate in `allowRequest` is the acceptance side of the same list
+(R7.7): a handshake whose `Origin` is present but unlisted is refused on
+both the polling and the WebSocket transport. A missing `Origin` — the
+non-browser-client case — is admitted, matching Socket.IO's own default;
+for those clients the session token remains the gate.
+
 - `config/socket.js` — symbol `BUNDLED_APP_ORIGIN`
 - `config/socket.js` — symbol `allowedSocketOrigins`
+- `config/socket.js` — symbol `setupSocketIO`
 - `config/socket.js` — symbol `verifySessionToken`
 - `tests/socket-cors-bundled.test.mjs` — test `T1: CLIENT_URL unset — polling GET with Origin wire-bundled://app gets ACAO`
 - `tests/socket-cors-bundled.test.mjs` — test `T3: hostile origins get no Access-Control-Allow-Origin`
 - `tests/socket-cors-bundled.test.mjs` — test `T4: authenticated polling-only connects with a valid session token`
+- `tests/socket-cors-bundled.test.mjs` — test `T7: polling accepted without an Origin header (non-browser clients)`
+- `tests/socket-cors-bundled.test.mjs` — test `T9: polling with a hostile origin is refused at the accept gate`
+- `tests/socket-cors-bundled.test.mjs` — test `T10: WebSocket upgrade with a hostile origin never upgrades`
+- `tests/socket-cors-bundled.test.mjs` — test `T11: CLIENT_URL origin accepted at the gate; Origin-less WebSocket still upgrades`
 
 ## Public domain mode: ipRestrict cannot be the only gate
 

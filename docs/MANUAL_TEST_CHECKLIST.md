@@ -738,6 +738,22 @@ letter stay demo data), and `ui/new-chat-fab.js` (new `t` import).
 
 ---
 
+## 31. WebSocket origin gate (R7.7, F-007)
+
+Backend-only; verified with curl plus the app still connecting normally.
+
+| Step | Expected |
+|------|----------|
+| `curl -i "http://SERVER/socket.io/?EIO=4&transport=polling" -H "Origin: https://evil.example"` | 403 (or similar 4xx), no `0{...}` handshake body |
+| Same request without the Origin header | 200 with a `0{"sid":...}` handshake — non-browser clients keep working |
+| Same request with `-H "Origin: wire-bundled://app"` | 200 handshake with an `Access-Control-Allow-Origin: wire-bundled://app` header |
+| Open the app normally in a browser (desktop + mobile) | Socket connects; presence and messages still arrive live |
+| Run `node --test tests/socket-cors-bundled.test.mjs` | 15 tests pass (T7–T11 are the gate) |
+
+☐ Chrome ☐ Firefox ☐ Safari ☐ APK ☐ Electron
+
+---
+
 ## Sign-off
 
 | Platform | Tester | Date | All checks passed? |

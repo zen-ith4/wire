@@ -434,6 +434,132 @@
       "docs": [
         "docs/RECOVERY_KEY_DESIGN.md"
       ]
+    },
+    {
+      "fact": "SECRET_KEY_BYTES",
+      "code": "public/js/crypto/secret-key.js",
+      "regex": "SECRET_KEY_BYTES = (\\d+);",
+      "docs": [
+        "docs/CRYPTO_CONSTANTS.md",
+        "docs/SECRET_KEY_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "SECRET_KEY_CHARS",
+      "code": "public/js/crypto/secret-key.js",
+      "regex": "SECRET_KEY_CHARS = (\\d+);",
+      "docs": [
+        "docs/CRYPTO_CONSTANTS.md",
+        "docs/SECRET_KEY_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "SECRET_KEY_CRC_CHARS",
+      "code": "public/js/crypto/secret-key.js",
+      "regex": "SECRET_KEY_CRC_CHARS = (\\d+);",
+      "docs": [
+        "docs/CRYPTO_CONSTANTS.md",
+        "docs/SECRET_KEY_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "SECRET_KEY_DATA_CHARS",
+      "code": "public/js/crypto/secret-key.js",
+      "regex": "SECRET_KEY_DATA_CHARS = (\\d+);",
+      "docs": [
+        "docs/CRYPTO_CONSTANTS.md",
+        "docs/SECRET_KEY_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "SECRET_KEY_PREFIX",
+      "code": "public/js/crypto/secret-key.js",
+      "regex": "SECRET_KEY_PREFIX = '([^']+)';",
+      "docs": [
+        "docs/CRYPTO_CONSTANTS.md",
+        "docs/SECRET_KEY_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "SECRET_KEY_GROUP_SIZE",
+      "code": "public/js/crypto/secret-key.js",
+      "regex": "SECRET_KEY_GROUP_SIZE = (\\d+);",
+      "docs": [
+        "docs/CRYPTO_CONSTANTS.md",
+        "docs/SECRET_KEY_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "SECRET_KEY_DISPLAY_LENGTH",
+      "code": "public/js/crypto/secret-key.js",
+      "regex": "SECRET_KEY_DISPLAY_LENGTH = (\\d+);",
+      "docs": [
+        "docs/CRYPTO_CONSTANTS.md",
+        "docs/SECRET_KEY_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "SECRET_KEY_SLOT_BYTES",
+      "code": "public/js/crypto/secret-key.js",
+      "regex": "SECRET_KEY_SLOT_BYTES = (\\d+);",
+      "docs": [
+        "docs/CRYPTO_CONSTANTS.md",
+        "docs/SECRET_KEY_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "SCHEME3_KDF_NAME",
+      "code": "public/js/crypto/credentials.js",
+      "regex": "SCHEME3_KDF_NAME = '([^']+)';",
+      "docs": [
+        "docs/CRYPTO_CONSTANTS.md",
+        "docs/SECRET_KEY_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "SCHEME3_IDENTITY_VERSION",
+      "code": "public/js/crypto/credentials.js",
+      "regex": "SCHEME3_IDENTITY_VERSION = (\\d+);",
+      "docs": [
+        "docs/CRYPTO_CONSTANTS.md",
+        "docs/SECRET_KEY_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "SCHEME3_KDF_MIX_INFO",
+      "code": "public/js/crypto/credentials.js",
+      "regex": "SCHEME3_KDF_MIX_INFO = '([^']+)';",
+      "docs": [
+        "docs/CRYPTO_CONSTANTS.md",
+        "docs/SECRET_KEY_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "SCHEME3_AUTH_INFO",
+      "code": "public/js/crypto/credentials.js",
+      "regex": "SCHEME3_AUTH_INFO = '([^']+)';",
+      "docs": [
+        "docs/CRYPTO_CONSTANTS.md",
+        "docs/SECRET_KEY_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "SCHEME3_WRAP_INFO",
+      "code": "public/js/crypto/credentials.js",
+      "regex": "SCHEME3_WRAP_INFO = '([^']+)';",
+      "docs": [
+        "docs/CRYPTO_CONSTANTS.md",
+        "docs/SECRET_KEY_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "SCHEME3_SECRET_KEY_SLOT_BYTES",
+      "code": "public/js/crypto/credentials.js",
+      "regex": "SCHEME3_SECRET_KEY_SLOT_BYTES = (\\d+);",
+      "docs": [
+        "docs/CRYPTO_CONSTANTS.md",
+        "docs/SECRET_KEY_DESIGN.md"
+      ]
     }
   ]
 }

@@ -145,7 +145,8 @@ export function formatRecoveryKeyText(keyBytes) {
  * Distinct typed errors, raised before any server call could happen:
  * ERR_RECOVERY_KEY_LENGTH (wrong normalised length),
  * ERR_RECOVERY_KEY_CHARACTER (outside the Crockford alphabet),
- * ERR_RECOVERY_KEY_CHECKSUM (CRC mismatch or non-canonical final char).
+ * ERR_RECOVERY_KEY_CHECKSUM (CRC mismatch or non-canonical final char),
+ * ERR_RECOVERY_KEY_WRONG_KIND (text starts with the Secret Key prefix WSK1).
  *
  * Normalisation is ASCII-only (roadmap 11.2 follow-up): only the ASCII
  * hyphen-minus and ASCII whitespace are stripped, and upper-casing is
@@ -169,6 +170,9 @@ export function parseRecoveryKey(keyOrText) {
         fail('ERR_RECOVERY_KEY_CHARACTER', 'Recovery Key contains a character that is not in the recovery alphabet.');
     }
     const normalised = stripped.replace(/[a-z]/g, (c) => c.toUpperCase());
+    if (normalised.startsWith('WSK1')) {
+        fail('ERR_RECOVERY_KEY_WRONG_KIND', 'This looks like a Secret Key, not a Recovery Key.');
+    }
     if (normalised.length !== RECOVERY_KEY_TEXT_LENGTH) {
         fail('ERR_RECOVERY_KEY_LENGTH', `Recovery Key text must be ${RECOVERY_KEY_TEXT_LENGTH} characters.`);
     }

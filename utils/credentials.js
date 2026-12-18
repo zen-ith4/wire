@@ -26,6 +26,15 @@ const WRAP_INFO = 'Wire-Identity-Wrap-v1';
 const IDENTITY_KDF_NAME = 'PBKDF2-SHA-256+HKDF-SHA-256';
 const IDENTITY_VERSION = 2;
 
+// ROADMAP 13.1: additive scheme-3 constants (SCHEME3_-prefixed while the
+// scheme-2 constants above remain in use; 13.2 renames them).
+const SCHEME3_KDF_NAME = 'PBKDF2-SHA-256+HKDF-SHA-256+SK-v1';
+const SCHEME3_IDENTITY_VERSION = 3;
+const SCHEME3_KDF_MIX_INFO = 'Wire-KDF-Mix-v1';
+const SCHEME3_AUTH_INFO = 'Wire-Auth-v3';
+const SCHEME3_WRAP_INFO = 'Wire-Identity-Wrap-v3';
+const SCHEME3_SECRET_KEY_SLOT_BYTES = 16;
+
 const AUTH_KEY_RE = /^[A-Za-z0-9_-]{43}$/;
 
 function isValidAuthKey(v) {
@@ -69,6 +78,65 @@ function deriveCredentialsNode(password, saltB64, iterations = KDF_ITERATIONS) {
   const wrapKey = Buffer.from(crypto.hkdfSync('sha256', master, zeroSalt, Buffer.from(WRAP_INFO), 32));
   master.fill(0);
   return { authKey: toB64Url(authKey), wrapKey };
+}
+
+// ROADMAP 13.1 additive Node twin of the browser scheme-3 derivation (NOT
+// called by production code yet). Construction: docs/SECRET_KEY_DESIGN.md §5.1.
+// Validation mirrors the browser function; master and kdfOutput are zeroed
+// before returning, and secretKeyBytes is never modified by this function.
+function deriveCredentialsNodeV3(password, saltB64, iterations = KDF_ITERATIONS, secretKeyBytes = null) {
+  if (typeof password !== 'string' || password.length === 0) {
+    throw new Error('Password is required');
+  }
+  if (!Number.isInteger(iterations) || iterations < KDF_ITERATIONS) {
+    throw new Error('Refusing a weaker KDF than the client minimum');
+  }
+  if (typeof saltB64 !== 'string' || !saltB64) {
+    throw new Error('Invalid Base64 data');
+  }
+  // Match atob()'s standard-base64 refusal in the browser twin.
+  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(saltB64) || saltB64.length % 4 !== 0) {
+    throw new Error('Invalid Base64 data');
+  }
+  const salt = Buffer.from(saltB64, 'base64');
+  if (salt.length !== KDF_SALT_BYTES) {
+    throw new Error('Invalid KDF salt length');
+  }
+
+  const slot = Buffer.alloc(SCHEME3_SECRET_KEY_SLOT_BYTES);
+  if (secretKeyBytes !== null && secretKeyBytes !== undefined) {
+    if (
+      !(secretKeyBytes instanceof Uint8Array) ||
+      secretKeyBytes.length !== SCHEME3_SECRET_KEY_SLOT_BYTES
+    ) {
+      throw new Error('Invalid Secret Key slot length');
+    }
+    slot.set(secretKeyBytes);
+  }
+
+  const kdfOutput = crypto.pbkdf2Sync(
+    Buffer.from(password, 'utf8'), salt, iterations, 32, 'sha256'
+  );
+  let master = null;
+  try {
+    master = Buffer.from(crypto.hkdfSync(
+      'sha256', kdfOutput, slot, Buffer.from(SCHEME3_KDF_MIX_INFO), 32
+    ));
+    const zeroSalt = Buffer.alloc(32);
+    const auth = Buffer.from(crypto.hkdfSync(
+      'sha256', master, zeroSalt, Buffer.from(SCHEME3_AUTH_INFO), 32
+    ));
+    const wrap = Buffer.from(crypto.hkdfSync(
+      'sha256', master, zeroSalt, Buffer.from(SCHEME3_WRAP_INFO), 32
+    ));
+    const authKey = toB64Url(auth);
+    auth.fill(0);
+    return { authKey, wrapKey: wrap };
+  } finally {
+    kdfOutput.fill(0);
+    if (master) master.fill(0);
+    slot.fill(0);
+  }
 }
 
 // Validates a v2 identity wrapper sent by the browser. It must be wrapped with
@@ -117,6 +185,12 @@ module.exports = {
   KDF_ITERATIONS,
   IDENTITY_KDF_NAME,
   IDENTITY_VERSION,
+  SCHEME3_KDF_NAME,
+  SCHEME3_IDENTITY_VERSION,
+  SCHEME3_KDF_MIX_INFO,
+  SCHEME3_AUTH_INFO,
+  SCHEME3_WRAP_INFO,
+  SCHEME3_SECRET_KEY_SLOT_BYTES,
   isValidAuthKey,
   isValidKdfSalt,
   isValidIterations,
@@ -125,4 +199,5 @@ module.exports = {
   newKdfSalt,
   validateIdentityV2,
   deriveCredentialsNode,
+  deriveCredentialsNodeV3,
 };

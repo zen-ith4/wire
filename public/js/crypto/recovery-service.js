@@ -411,6 +411,8 @@ const RECOVERY_LOGIN_COMPLETE_ENDPOINT = '/api/auth/recovery/complete';
 // not useful, and a wrong key must feel the same as a mistyped one.
 const INVALID_KEY_TEXT_MESSAGE =
     'That does not look like a Recovery Key. It has 55 characters in groups of four; check it for typos.';
+const WRONG_KIND_KEY_TEXT_MESSAGE =
+    'That looks like a Secret Key, not a Recovery Key. Enter your Recovery Key on this screen, or use the Secret Key field when signing in.';
 
 export class RecoveryLoginError extends Error {
     constructor(code, message, status) {
@@ -433,7 +435,10 @@ export function recoveryKeyTextError(text) {
     try {
         zero(parseRecoveryKey(text));
         return null;
-    } catch {
+    } catch (error) {
+        if (error && error.code === 'ERR_RECOVERY_KEY_WRONG_KIND') {
+            return WRONG_KIND_KEY_TEXT_MESSAGE;
+        }
         return INVALID_KEY_TEXT_MESSAGE;
     }
 }

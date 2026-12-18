@@ -291,3 +291,51 @@ EXIT 1
   accumulate none; the drop boot creates exactly one fresh backup. Both
   backups' `VACUUM INTO` runs under a temporary `umask(077)` (chmod kept as
   fallback), pinned by `tests/database/backup-permissions.test.mjs`.
+
+## Update 2026-12-12 (3) — `roadmap/13-1-secret-key-primitives` side tasks
+
+- **`group lifecycle in real Chromium` hang — root cause and fix
+  (Side Task A).** The timeout was a test-harness interaction, not a product
+  bug: after Alice's second tab sent a message, her first tab was hidden, and
+  Puppeteer's `page.click('#group-input')` entered
+  `ElementHandle.click()` → `scrollIntoViewIfNeeded()` →
+  `isIntersectingViewport()`, which awaits an `IntersectionObserver` promise.
+  Headless Chromium does not deliver `IntersectionObserver` callbacks in a
+  hidden tab, so the CDP `Runtime.callFunctionOn` stayed pending until
+  `protocolTimeout` (~180 s). A raw CDP probe showed both tabs were responsive,
+  and an `IntersectionObserver` promise on `#group-input` resolved immediately
+  in the visible tab but never in the hidden tab. Fix in
+  `tests/groups/group-e2e-browser.test.mjs` helper `send`: call
+  `await page.bringToFront()` before clicking the composer, matching a real
+  user switching tabs. Baseline before the fix was 3/3 timeouts with
+  `Runtime.callFunctionOn timed out`; solo verification after the fix was
+  **3/3 pass** (19.2 s, 18.1 s, 17.8 s).
+- **`xss sink guard` attribution (Side Task B).** The blob-URL `href` sink in
+  `public/js/core/auth.js` was attributed to `clearKeyDisplay` by the guard's
+  last-named-function heuristic; the sink actually lives in the download
+  handler inside `renderRecoveryNewKey`. The guard now honors an explicit
+  `// xss-sink-owner: <function>` marker on the line immediately before a
+  sink, used for the previously heuristic rows in `public/js/core/auth.js`,
+  `public/js/settings/admin.js` and `public/js/settings/settings-security.js`.
+  The allowlist and `docs/XSS_SINK_INVENTORY.md` now use the real enclosing
+  functions. New test `xss sink guard: a new unlisted href or innerHTML sink
+  is rejected (negative control)` injects one unlisted `href` and one
+  unlisted `innerHTML` sink into copies of the auth source and asserts the
+  existing allowlist rejects both.
+
+Full root suite on this branch (same host/harness, `CHROMIUM_DIR` set to the
+project Chromium):
+
+```text
+# tests 1811
+# pass 1796
+# fail 0
+# cancelled 0
+# skipped 1
+# todo 14
+# duration_ms 1986194.013809
+EXIT 0
+```
+
+- `group lifecycle in real Chromium: create, send, receive, reply, delete,
+  add/remove member, rotation, two tabs` passed in this full run.

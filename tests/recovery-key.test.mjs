@@ -394,7 +394,7 @@ test('wrap: production wrapRecoveryContainer ignores a caller-supplied iv', asyn
 
 /* ---------------------------------------------------------- wiring (11.2) */
 
-test('wiring: recovery-service.js is the only app importer of the recovery module', () => {
+test('wiring: only recovery-service.js and secret-key.js import the recovery module', () => {
     const importers = [];
     const walk = (dir) => {
         for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -409,7 +409,11 @@ test('wiring: recovery-service.js is the only app importer of the recovery modul
         }
     };
     walk(path.join(ROOT, 'public/js'));
-    assert.deepEqual(importers, ['public/js/crypto/recovery-service.js']);
+    importers.sort();
+    assert.deepEqual(importers, [
+        'public/js/crypto/recovery-service.js',
+        'public/js/crypto/secret-key.js',
+    ]);
 });
 
 test('wiring: no app code imports the deterministic-IV test export', () => {

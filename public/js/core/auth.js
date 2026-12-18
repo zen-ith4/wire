@@ -2718,6 +2718,7 @@ async function renderRecoveryNewKey(pending, ticketBody, ctx, onSuccess) {
     const blob = new Blob([pending.keyText], { type: 'text/plain' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
+    // xss-sink-owner: renderRecoveryNewKey
     a.href = url;
     a.download = 'wire-recovery-key.txt';
     a.click();

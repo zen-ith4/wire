@@ -724,6 +724,7 @@ function createTotpController() {
         body: JSON.stringify({ current_auth_key: await deriveOwnAuthKey(password) })
       });
       if (qrImg && data.qrDataUrl) {
+        // xss-sink-owner: createTotpController
         qrImg.src = data.qrDataUrl;
         qrImg.hidden = false;
       }
@@ -832,6 +833,7 @@ function createTotpController() {
     const blob = new Blob([recoveryText?.value || ''], { type: 'text/plain' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
+    // xss-sink-owner: createTotpController
     a.href = url;
     a.download = 'wire-recovery-codes.txt';
     a.click();
@@ -1115,6 +1117,7 @@ function createRecoveryEnrolmentFlow(refs) {
     const blob = new Blob([refs.keyTextEl?.value || ''], { type: 'text/plain' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
+    // xss-sink-owner: createRecoveryEnrolmentFlow
     a.href = url;
     a.download = 'wire-recovery-key.txt';
     a.click();

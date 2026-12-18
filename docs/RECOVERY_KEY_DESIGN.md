@@ -29,10 +29,11 @@ key`.
 
 - No password-reset flow, and no admin reset of a Recovery Key (or admin
   password reset at all).
-- No Secret Key (stage 13). `docs/SECRET_KEY_DESIGN.md` is DESIGN ONLY, NOT
-  BUILT: the account's key derivation, login, recovery and Settings are
-  unchanged by that design. The recovery container deliberately gains no
-  Secret Key entry (it wraps the identity independently).
+- No Secret Key wiring (stage 13). ROADMAP 13.1 built the Secret Key format and
+  scheme-3 derivation primitives (`docs/SECRET_KEY_DESIGN.md`); the account's
+  key derivation, login, recovery and Settings are still on scheme 2 and
+  unchanged, and the rest of that design is not built. The recovery container
+  deliberately has no Secret Key entry (it wraps the identity independently).
 - **No record-less state after recovery or rotation.** `/complete` and
   identity rotation now replace an existing `recovery_keys` row in the same
   transaction, so an account that had a Recovery Key still has one after

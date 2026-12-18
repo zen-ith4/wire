@@ -160,6 +160,15 @@
       ]
     },
     {
+      "fact": "GROUP_INVITE_CODE_LENGTH",
+      "code": "services/groupInvite.service.js",
+      "regex": "GROUP_INVITE_CODE_PATTERN = /\\^\\[A-Za-z0-9_-\\]\\{(\\d+)\\}\\$/",
+      "docs": [
+        "docs/GROUP_INVITES_DESIGN.md",
+        "docs/SECURITY_CLAIMS.md"
+      ]
+    },
+    {
       "fact": "INVITE_LABEL_MAX",
       "code": "services/invite.service.js",
       "regex": "INVITE_LABEL_MAX = (\\d+);",

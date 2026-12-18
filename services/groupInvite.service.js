@@ -223,10 +223,11 @@ function listGroupInvites(groupId) {
  * Resolve a presented token and carry out the policy. Runs in ONE
  * transaction so a failure anywhere rolls the use back.
  *
- * Outcomes:
- *   { status: 'joined', group_id }        direct mode, membership added
- *   { status: 'already_member', group_id } caller was already in — no use
- *                                          consumed, idempotent success
+ * Outcomes (group_name rides along on all of them so the client can
+ * toast "you joined X" without a second lookup):
+ *   { status: 'joined', group_id, group_name }        direct mode, added
+ *   { status: 'already_member', group_id, group_name } caller was already
+ *                                          in — no use consumed, idempotent
  *   { status: 'requested', group_id, group_name } approve mode, pending
  *                                          request recorded
  *
@@ -260,11 +261,13 @@ function resolveGroupInvite(rawToken, userId) {
     if (!invite) throw groupInviteNotValid();
 
     const groupId = invite.group_id;
+    const group = db.prepare('SELECT name FROM groups WHERE id = ?').get(groupId);
+    if (!group) throw groupInviteNotValid();
 
     // Already a member: nothing happened, so nothing is consumed. This is
     // also what makes a re-join idempotent for direct links.
     if (db.prepare('SELECT 1 FROM group_members WHERE group_id = ? AND user_id = ?').get(groupId, userId)) {
-      return { status: 'already_member', group_id: groupId };
+      return { status: 'already_member', group_id: groupId, group_name: group.name };
     }
 
     // Approve mode with a pending request already open: refuse WITHOUT
@@ -310,11 +313,8 @@ function resolveGroupInvite(rawToken, userId) {
         ON CONFLICT(group_id, user_id) DO NOTHING
       `).run(groupId, userId, groupId);
 
-      return { status: 'joined', group_id: groupId };
+      return { status: 'joined', group_id: groupId, group_name: group.name };
     }
-
-    const group = db.prepare('SELECT name FROM groups WHERE id = ?').get(groupId);
-    if (!group) throw groupInviteNotValid();
 
     db.prepare(`
       INSERT INTO group_join_requests (group_id, requester_id)

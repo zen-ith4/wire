@@ -31,6 +31,7 @@ import {
   handleGroupKdmDelivered as onGroupKdmDelivered,
   handleGroupUpdated as onGroupUpdated,
   handleGroupSocketConnected as onGroupSocketConnected,
+  handleGroupJoinRequest as onGroupJoinRequest,
 } from '../chat/group.js';
 
 import {
@@ -363,6 +364,14 @@ export function initSocket(token) {
   socket.on(
     'group:updated',
     onGroupUpdated
+  );
+
+  // R6.9: a pending join request landed for a group. Emitted to the
+  // group's elevated members only; metadata only (ids + requester
+  // username).
+  socket.on(
+    'group:join-request',
+    onGroupJoinRequest
   );
 
   // Profile updates

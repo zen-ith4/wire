@@ -54,6 +54,7 @@ import {
     openGroupSettings as openGroupSettingsDialog,
     refreshOpenGroupSettings,
     closeOpenGroupSettings,
+    hasOpenGroupSettings,
 } from './group-settings.js';
 import { groupAvatarHtml } from './group-avatar.js';
 import { muteControlHtml, bindMuteControl, muteRowIconHtml, rowMutedClass } from './mute-menu.js';
@@ -759,6 +760,7 @@ function paintGroupList() {
                 ${groupAvatarHtml(g, 'conv-avatar')}
                 <div class="conv-info">
                     <div class="dm-conv-name">${escapeHtml(g.name)}</div>
+                    ${g.description ? `<div class="dm-conv-desc" dir="auto">${escapeHtml(g.description)}</div>` : ''}
                     <div class="dm-conv-preview" dir="auto">${preview}</div>
                 </div>
                 <div class="conv-meta">${muteRowIconHtml('group', g.id)}${timerRowIconHtml('group', g.id)}${last?.ts ? `<span class="conv-time">${formatDate(last.ts)}</span>` : ''}</div>
@@ -1915,12 +1917,39 @@ export async function handleGroupSocketConnected() {
     }
 }
 
+// R6.9: a pending join request arrived for a group. Metadata only
+// (decision D4): requester id + username, never anything about the
+// requester's account. If the settings dialog for that group is open,
+// the requests section refresh is the notification; otherwise an
+// elevated member gets a toast (only elevated members receive the
+// event, so this can never ping a plain member).
+export function handleGroupJoinRequest(payload) {
+    const groupId = Number(payload?.group_id);
+    if (!Number.isInteger(groupId) || groupId <= 0) return;
+
+    if (hasOpenGroupSettings(groupId)) {
+        refreshOpenGroupSettings(groupId);
+        return;
+    }
+
+    const name = String(payload?.requester_username || '');
+    showToast(
+        name
+            ? t('chat.group.request_pending_toast', { name: `<bdi>${escapeHtml(name)}</bdi>` })
+            : t('chat.group.request_pending'),
+        'info'
+    );
+}
+
 export function handleGroupUpdated(payload) {
     const group = groupsList.find((g) => g.id === payload?.group_id);
     if (group) {
         const avatarChanged = !!payload.avatar_path && group.avatar_path !== payload.avatar_path;
         if (payload.name) group.name = payload.name;
         if (payload.avatar_path) group.avatar_path = payload.avatar_path;
+        // R6.9: description rides the same event; an explicit null clears
+        // the subtitle (the server sends null, not "field absent").
+        if (payload.description !== undefined) group.description = payload.description;
         if (avatarChanged) invalidateGroupAvatar(payload.group_id, payload.avatar_path);
         paintGroupList();
     }
@@ -1929,10 +1958,11 @@ export function handleGroupUpdated(payload) {
     // Feed the committed fields to it so a remote rename or avatar change
     // does not leave a stale prompt; renderPanel never overwrites an
     // unsaved rename draft.
-    refreshOpenGroupSettings(payload?.group_id, {
-        name: payload?.name,
-        avatar_path: payload?.avatar_path,
-    });
+    const settingsDetails = { name: payload?.name, avatar_path: payload?.avatar_path };
+    // Only carry description when the event actually has it: a rename
+    // event must not clear an open dialog's description field.
+    if (payload && 'description' in payload) settingsDetails.description = payload.description;
+    refreshOpenGroupSettings(payload?.group_id, settingsDetails);
     if (payload?.group_id === activeGroupId) {
         // Rebuilding the shell replaces the whole panel, including the
         // message list and composer; put the thread back afterwards.

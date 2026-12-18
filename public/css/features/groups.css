@@ -291,3 +291,110 @@
 /* ---- group list: empty / error call to action ---- */
 .grp-empty-actions { display: flex; justify-content: center; padding: 0 16px 16px; }
 .group-row .dm-conv-preview { max-width: 100%; }
+
+/* ---- R6.9: group list description subtitle ---- */
+.group-row .dm-conv-desc {
+  font-size: calc(11.5px * var(--wire-font-scale));
+  color: var(--muted2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  direction: inherit;
+}
+
+/* ---- R6.9: settings — description field ---- */
+.grp-desc-section { margin-bottom: calc(16px * var(--wire-density-scale)); }
+.grp-desc-section .grp-field { margin-bottom: 0; }
+.grp-desc-input {
+  width: 100%;
+  resize: vertical;
+  min-height: calc(64px * var(--wire-density-scale));
+  font-family: inherit;
+}
+/* Read-only description for plain members. Direction comes from the
+   element's own dir="auto" — descriptions may be written in either
+   direction, so the panel must not force one. */
+.grp-desc-view {
+  margin: 0 0 calc(14px * var(--wire-density-scale));
+  font-size: calc(13px * var(--wire-font-scale));
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+/* ---- R6.9: settings — invite links / join requests sections ---- */
+.grp-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: calc(6px * var(--wire-density-scale));
+}
+.grp-section-head .grp-dialog-title {
+  margin: 0;
+  font-size: calc(14.5px * var(--wire-font-scale));
+}
+.grp-field-row {
+  display: flex;
+  gap: 10px;
+  align-items: flex-end;
+}
+.grp-field-row .grp-field { flex: 1; min-width: 0; margin-bottom: calc(12px * var(--wire-density-scale)); }
+
+.grp-mgmt-list { display: flex; flex-direction: column; gap: 8px; }
+.grp-mgmt-row {
+  display: flex;
+  align-items: center;
+  gap: calc(10px * var(--wire-density-scale));
+  padding: calc(8px * var(--wire-density-scale)) calc(10px * var(--wire-density-scale));
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  min-width: 0;
+}
+.grp-mgmt-main { flex: 1; min-width: 0; }
+.grp-mgmt-title {
+  font-size: calc(13px * var(--wire-font-scale));
+  font-weight: 550;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.grp-mgmt-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin-top: 2px;
+  font-size: calc(11.5px * var(--wire-font-scale));
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.grp-mgmt-sep { opacity: .55; }
+.grp-mgmt-state { font-weight: 550; }
+.grp-mgmt-state-active { color: rgb(var(--green, 16, 185, 129)); }
+.grp-mgmt-state-revoked,
+.grp-mgmt-state-used_up,
+.grp-mgmt-state-expired { color: var(--muted2); }
+.grp-mgmt-empty {
+  font-size: calc(12.5px * var(--wire-font-scale));
+  color: var(--muted);
+  padding: calc(8px * var(--wire-density-scale)) 2px;
+}
+.grp-mgmt-actions { display: flex; gap: 6px; flex-shrink: 0; }
+
+/* One-time link box (shown once after a successful create). */
+.grp-mgmt-created {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: calc(10px * var(--wire-density-scale));
+  margin-bottom: calc(10px * var(--wire-density-scale));
+  background: var(--hover);
+}
+.grp-mgmt-created .grp-mgmt-title { margin-bottom: 4px; }
+.grp-mgmt-hint {
+  margin: 0 0 calc(8px * var(--wire-density-scale));
+  font-size: calc(12px * var(--wire-font-scale));
+  color: var(--muted);
+}
+.grp-mgmt-link-row { display: flex; gap: 8px; align-items: stretch; }
+.grp-mgmt-link-input { flex: 1; min-width: 0; font-size: calc(12px * var(--wire-font-scale)); }
+.grp-mgmt-link-row .btn { flex-shrink: 0; }

@@ -32,6 +32,12 @@ import { initKeyboardShortcuts } from './shortcuts.js';
 
 import { syncMutesFromServer } from '../chat/mute.js';
 import { loadBlocks } from './blocks.js';
+
+// R6.9: group invite links arrive as ?invite=<token> — a QUERY parameter,
+// not the hash router's fragment, so the token survives the login screen
+// without a router change. captureInviteEntry() takes it off the URL and
+// consumes it (or stashes it); both are non-fatal startup steps.
+import { captureInviteEntry, processPendingInvite } from '../chat/invite-join.js';
 // R6.3: disappearing messages — pull the server-side timer store once
 // per session, and start the two minute ticks that keep expired rows
 // and countdown labels honest (chat/expiry.js watch, chat/timers.js
@@ -612,6 +618,21 @@ async function startApplication(
       err
     );
   }
+
+
+  /*
+   * R6.9: consume an invite token captured at bootstrap (or stashed by
+   * a logged-out visit before login). Non-fatal like every step above:
+   * a failure leaves the user on whatever view opened instead.
+   */
+  try {
+    processPendingInvite();
+  } catch (err) {
+    console.error(
+      '[startApplication] invite join failed (non-fatal):',
+      err
+    );
+  }
 }
 
 
@@ -680,6 +701,18 @@ async function bootstrap() {
       showRemoteModeErrorScreen(remoteError);
       return;
     }
+  }
+
+  /*
+   * R6.9: an invite link may be sitting in the URL as ?invite=<token>.
+   * Take it off the address bar and park it before anything else runs;
+   * startApplication() consumes it once the session and the router are
+   * up (and login completes without a reload, the logged-out case).
+   */
+  try {
+    captureInviteEntry();
+  } catch (err) {
+    console.error('[bootstrap] invite capture failed (non-fatal):', err);
   }
 
   /*

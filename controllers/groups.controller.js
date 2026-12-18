@@ -687,11 +687,11 @@ function joinInviteLinkHandler(req, res) {
       by_user_id: req.user.id,
     }, getMemberUserIds(outcome.group_id));
 
-    return res.json({ joined: true, group_id: outcome.group_id });
+    return res.json({ joined: true, group_id: outcome.group_id, group_name: outcome.group_name ?? null });
   }
 
   if (outcome.status === 'already_member') {
-    return res.json({ joined: true, group_id: outcome.group_id });
+    return res.json({ joined: true, group_id: outcome.group_id, group_name: outcome.group_name ?? null });
   }
 
   // 'requested' — the approve-policy path: nothing else to do here, the

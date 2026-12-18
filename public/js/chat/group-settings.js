@@ -20,6 +20,9 @@ import { avatarHtml } from '../ui/avatar.js';
 import { AVATAR_MAX_BYTES, validateImageFile } from '../ui/image-validation.js';
 import { showConfirm, cancelPendingConfirm } from '../ui/confirm.js';
 import { openDialog } from '../files/dialog.js';
+// R6.9: invite links + join requests sections (docs/GROUP_INVITES_DESIGN.md).
+// That module imports nothing from here, so there is no cycle.
+import { refreshManagement } from './group-management.js';
 
 // Open settings dialogs registered for live role/membership refreshes. Each
 // client keeps its own module instance, so this is per tab/device; group.js
@@ -37,6 +40,17 @@ export function refreshOpenGroupSettings(groupId, details = null) {
         }
         if (entry.groupId === id) entry.refresh(details || null);
     }
+}
+
+// R6.9: does an open settings dialog exist for this group? The join-
+// request toast suppresses itself when the dialog is already on screen —
+// the requests section refresh is the notification in that case.
+export function hasOpenGroupSettings(groupId) {
+    const id = Number(groupId);
+    for (const entry of openSettingsDialogs) {
+        if (entry.panel.isConnected && entry.groupId === id) return true;
+    }
+    return false;
 }
 
 // Close every registered settings dialog for one group. group.js calls this
@@ -123,6 +137,12 @@ export async function openGroupSettings(groupId, {
     let currentAvatarPath = getGroup(groupId)?.avatar_path || '';
     let renaming = false;
     let nameDraft = '';
+    // R6.9 description: elevated members edit it (same trust level as
+    // the name); everyone else reads it when it exists. The draft is a
+    // closure variable exactly like nameDraft, so a live refresh that
+    // re-renders the panel mid-edit does not eat the typed text.
+    let currentDescription = String(getGroup(groupId)?.description ?? '');
+    let descriptionDraft = currentDescription;
     let transferTarget = null;
     let transferDraft = '';
     let deleting = false;
@@ -151,6 +171,7 @@ export async function openGroupSettings(groupId, {
         remove: new Set(),  // user ids with an in-flight remove
         leave: false,
         delete: false,      // owner deleting the whole group
+        desc: false,        // R6.9: description save in flight
     };
 
     const KNOWN_ROLES = new Set(['owner', 'admin', 'member']);
@@ -282,6 +303,54 @@ export async function openGroupSettings(groupId, {
         `;
     }
 
+    // R6.9: group description. Elevated members edit it (the same trust
+    // level as renaming); plain members only read it when one exists —
+    // the description is group metadata, not an access control surface.
+    function descriptionSectionHtml() {
+        if (canManageNow()) {
+            return `
+                <div class="grp-section grp-desc-section">
+                    <div class="grp-field">
+                        <div class="grp-field-head">
+                            <label class="grp-picker-label" for="grp-desc-input">${t('chat.group.description_label')}</label>
+                            <span class="grp-char-count" id="grp-desc-count">${descriptionDraft.length}/500</span>
+                        </div>
+                        <textarea id="grp-desc-input" class="input grp-desc-input" rows="3" maxlength="500" placeholder="${t('chat.group.description_placeholder')}" aria-describedby="grp-desc-count">${escapeHtml(descriptionDraft)}</textarea>
+                        <div class="grp-rename-actions">
+                            <button type="button" class="btn btn-primary btn-sm" id="grp-desc-save"${pending.desc ? ' disabled' : ''}>${t('chat.group.save')}</button>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+        return currentDescription
+            ? `<p class="grp-desc-view" dir="auto">${escapeHtml(currentDescription)}</p>`
+            : '';
+    }
+
+    // R6.9: invite links + join requests sections, elevated members only.
+    // group-management.js fetches and paints both containers after this
+    // panel's HTML is in place (refreshManagement, called at the end of
+    // renderPanel below).
+    function managementSectionsHtml() {
+        return `
+            <div class="grp-section">
+                <div class="grp-section-head">
+                    <h4 class="grp-dialog-title">${t('chat.group.invites_title')}</h4>
+                </div>
+                <p class="grp-transfer-help">${t('chat.group.invites_hint')}</p>
+                <div id="grp-link-create-slot"></div>
+                <div id="grp-invites-body" class="grp-mgmt-list"></div>
+            </div>
+            <div class="grp-section">
+                <div class="grp-section-head">
+                    <h4 class="grp-dialog-title">${t('chat.group.requests_title')}</h4>
+                </div>
+                <div id="grp-requests-body" class="grp-mgmt-list"></div>
+            </div>
+        `;
+    }
+
     function renderPanel(details = null) {
         // A group:updated refresh (a remote rename / avatar change) feeds
         // the committed name and avatar back into this dialog, so the
@@ -290,6 +359,13 @@ export async function openGroupSettings(groupId, {
         // overwritten here -- only the committed fields move.
         if (details?.name) currentName = String(details.name);
         if (details?.avatar_path) currentAvatarPath = String(details.avatar_path);
+        // Same rule as the rename draft: a remote description change only
+        // reaches an untouched draft — text the user is typing wins.
+        if (details && 'description' in details) {
+            const incoming = String(details.description ?? '');
+            if (descriptionDraft === currentDescription) descriptionDraft = incoming;
+            currentDescription = incoming;
+        }
 
         const members = getMembers();
         const memberIds = new Set(members.map((m) => Number(m.user_id)));
@@ -331,6 +407,7 @@ export async function openGroupSettings(groupId, {
                 </div>
             </div>
             ${transferTarget ? transferConfirmHtml() : ''}
+            ${descriptionSectionHtml()}
             <h3 class="grp-dialog-title">${t('chat.group.members')} <span class="grp-dialog-sub">${members.length}</span></h3>
             <div class="member-list grp-member-list">
                 ${members
@@ -367,6 +444,7 @@ export async function openGroupSettings(groupId, {
                         ${pickerHtml('add-member')}
                         <button type="button" class="btn btn-primary grp-add-btn" id="add-member-btn" disabled${addable.length ? '' : ' hidden'}>${pending.add ? t('chat.group.adding') : t('files.add')}</button>
                     </div>
+                    ${managementSectionsHtml()}
                 `
                 : ''}
             ${myRole() === 'owner' && !deleting
@@ -826,6 +904,51 @@ export async function openGroupSettings(groupId, {
                 if (panel.isConnected) renderPanel();
             }
         });
+
+        // R6.9: description save. Dedicated endpoint — a rename request
+        // never has to carry it. The draft lives in the closure so a live
+        // refresh during typing does not eat the text; the commit updates
+        // both the draft and the committed value.
+        const descInput = panel.querySelector('#grp-desc-input');
+        if (descInput) {
+            const descCount = panel.querySelector('#grp-desc-count');
+            const descSave = panel.querySelector('#grp-desc-save');
+
+            descInput.addEventListener('input', () => {
+                descriptionDraft = descInput.value;
+                if (descCount) descCount.textContent = `${descInput.value.length}/500`;
+            });
+
+            descSave?.addEventListener('click', async () => {
+                if (pending.desc) return;
+                pending.desc = true;
+                descSave.disabled = true;
+                try {
+                    const saved = await api(`/api/groups/${groupId}/description`, {
+                        method: 'PATCH',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ description: descriptionDraft.trim() }),
+                    });
+                    currentDescription = String(saved?.description ?? '');
+                    descriptionDraft = currentDescription;
+                    showToast(t('chat.group.description_saved'), 'success');
+                } catch (e) {
+                    showToast(e.message, 'error');
+                } finally {
+                    pending.desc = false;
+                    if (panel.isConnected) renderPanel();
+                }
+            });
+        }
+
+        // R6.9: fill the invite-links and join-requests sections. Fire and
+        // forget — group-management.js guards against stale paints with a
+        // per-panel generation counter, and both endpoints are
+        // elevated-only server-side, so a role change mid-flight simply
+        // fails the fetches and leaves the sections empty.
+        if (canManage) {
+            void refreshManagement(panel, groupId, { confirmInDialog, loadMembers, renderMemberBar });
+        }
     }
 
     liveEntry = {

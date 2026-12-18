@@ -174,6 +174,17 @@ details); approval runs the same addMember + epoch-bump path. Link creation,
 listing, revoke, and the request approve/decline surface are elevated-only;
 the join endpoint is the only unprivileged one.
 
+The client half never widens that: `?invite=` tokens are stripped from the
+address bar before routing and parked in sessionStorage, presented exactly once
+(cleared on use, so a refresh cannot re-join through a spent token), and an
+unknown/revoked/expired/used-up link surfaces the single invalid-link toast
+with no navigation and no crash. The management UI renders the invite and
+request sections only for elevated members, and the elevated endpoints are
+never called for plain members — the server still enforces every gate. The
+join response carries only the group id and name (enough to deep-link or
+toast); the group description is visible to every member and editable only by
+elevated members through the dedicated `PATCH /api/groups/:id/description`.
+
 - `database/tables/groupInvites.tabels.js` — symbol `group_invites`
 - `database/tables/groupJoinRequests.tabels.js` — symbol `group_join_requests`
 - `services/groupInvite.service.js` — symbol `generateGroupInviteCode`
@@ -190,6 +201,10 @@ the join endpoint is the only unprivileged one.
 - `tests/groups/group-invites.test.mjs` — test `a direct link joins immediately, bumps the epoch and emits added`
 - `tests/groups/group-invites.test.mjs` — test `an approve link records a request and tells elevated members only`
 - `tests/groups/group-invites.test.mjs` — test `a duplicate presentation of an approve link refuses without consuming a use`
+- `tests/group-invite-ui.test.mjs` — test `with a session the stashed token is consumed exactly once`
+- `tests/group-invite-ui.test.mjs` — test `an invalid link toasts once and never throws`
+- `tests/group-invite-ui.test.mjs` — test `plain members see neither section, only the read-only description`
+- `tests/group-invite-ui.test.mjs` — test `description save PATCHes the dedicated endpoint with a JSON header and trimmed value`
 
 ## DM v3: revision rollback and caption/metadata binding
 

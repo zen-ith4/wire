@@ -146,6 +146,8 @@ and other devices pick the message up from the conversations list on load.
 - `tests/saved-messages-server.test.mjs` — test `conversation timers still refuse self-conversations`
 - `tests/saved-messages-server.test.mjs` — test `a self-conversation emits no FCM push`
 - `tests/saved-messages-server.test.mjs` — test `an ordinary DM still emits an FCM push (the guard is self-only)`
+- `tests/chat-saved-messages.test.mjs` — test `saveDmMessage encrypts to yourself and POSTs the v3 envelope to your own id`
+- `tests/chat-saved-messages.test.mjs` — test `a server refusal surfaces as the failure toast and never throws`
 
 ## DM v3: revision rollback and caption/metadata binding
 

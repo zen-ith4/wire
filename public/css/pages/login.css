@@ -86,7 +86,9 @@
   background:rgb(var(--surface));
   color:var(--text);
 
-  border:1px solid rgb(var(--border));
+  /* --border is a hex token, not an RGB triplet: rgb(var(--border))
+     was invalid CSS and left the inputs borderless at rest. */
+  border:1px solid var(--border);
   border-radius:var(--radius-md);
 
   font:inherit;
@@ -192,7 +194,7 @@
   flex:0 0 15px;
 
   padding:0;
-  border:1px solid rgb(var(--border));
+  border:1px solid var(--border);
   border-radius:4px;
 
   appearance:auto;
@@ -202,9 +204,18 @@
   cursor:pointer;
 }
 
+/* R0.6: security disclosure under the remember-me checkbox */
+.auth-remember-hint{
+  display:block;
+  margin-top:calc(4px * var(--wire-density-scale));
+  font-size:calc(11.5px * var(--wire-font-scale));
+  line-height:1.4;
+  color:var(--muted);
+}
+
 /* ---------- Validation Error ---------- */
 .field-error{
-  color:#D6A3A3;
+  color:var(--error-text);
   font-size:calc(12.5px * var(--wire-font-scale));
   line-height:1.4;
   min-height:16px;
@@ -309,7 +320,7 @@
 /* ---- Inline-style replacements from js/core/auth.js (CSP: no style="" attrs).
    Same declarations as the inline styles they replace. JS still toggles the
    editor with el.style.display (CSSOM), which overrides .auth-is-hidden. ---- */
-.auth-link-btn{margin-left:4px;}
+.auth-link-btn{margin-inline-start:4px;}
 .auth-server-row--native{margin-top:16px;display:flex;flex-direction:column;gap:8px;}
 .auth-server-head{display:flex;align-items:center;justify-content:space-between;gap:10px;}
 .auth-server-value--native{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;opacity:.75;font-size:.9em;}
@@ -327,7 +338,7 @@
 }
 
 .remote-error-card h1{
-  color:#E0A0A0;
+  color:var(--error-text);
 }
 
 .remote-error-card p.hint{

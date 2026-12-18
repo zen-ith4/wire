@@ -14,6 +14,7 @@ import {
 } from '../ui/avatar.js';
 
 import { registerActions } from '../ui/actions.js';
+import { t } from '../core/i18n.js';
 
 
 // ============================================================
@@ -83,7 +84,7 @@ async function saveBio() {
     setCurrentUser(me);
 
     showToast(
-      'Bio saved',
+      t('settings.profile.bio_saved'),
       'success'
     );
 

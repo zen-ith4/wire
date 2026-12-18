@@ -30,10 +30,10 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const js = (rel) => pathToFileURL(path.join(ROOT, 'public/js', rel)).href;
 
 // ---- Browser-faithful minimal DOM stub ----
-// escapeHtml() in core/utils.js is textContent -> innerHTML. Real
-// browsers serialize text nodes escaping & < > (and nbsp) but NOT
-// quote characters -- that detail is exactly why title="..." values need
-// escapeHtmlAttr rather than escapeHtml, so the stub must match it.
+// escapeHtml() in core/utils.js is the ONE escaper: it escapes & < > " '
+// and ` itself, so quote characters never reach text nodes or attributes
+// unescaped. The stub below mimics how a browser serializes text nodes
+// (& < > and nbsp); attribute safety is the escaper's job, not the stub's.
 const clickHandlers = [];
 globalThis.window = globalThis;
 globalThis.document = {

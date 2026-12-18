@@ -1,4 +1,5 @@
 import { api } from '../core/api.js';
+import { t } from '../core/i18n.js';
 
 import {
   showToast
@@ -23,6 +24,10 @@ import {
 import {
   reconnectSocket
 } from '../core/socket.js';
+
+import {
+  loadBlocks
+} from '../core/blocks.js';
 
 import {
   renderSettings
@@ -99,14 +104,14 @@ async function changePassword() {
 
   if (!currentPassword) {
     errorElement.textContent =
-      'Current password is required';
+      t('settings.security.error.current_required');
 
     return;
   }
 
   if (!newPassword) {
     errorElement.textContent =
-      'New password is required';
+      t('settings.security.error.new_required');
 
     return;
   }
@@ -114,14 +119,14 @@ async function changePassword() {
   // Client-side policy only: the server never sees the password.
   if (newPassword.length < MIN_PASSWORD_LENGTH) {
     errorElement.textContent =
-      `New password must be at least ${MIN_PASSWORD_LENGTH} characters`;
+      t('settings.security.error.new_min', { min: MIN_PASSWORD_LENGTH });
 
     return;
   }
 
   if (newPassword !== confirmation) {
     errorElement.textContent =
-      "New passwords don't match";
+      t('settings.security.error.new_mismatch');
 
     return;
   }
@@ -187,7 +192,7 @@ async function changePassword() {
     confirmInput.value = '';
 
     showToast(
-      'Password updated',
+      t('settings.security.toast.password_updated'),
       'success'
     );
 
@@ -199,7 +204,7 @@ async function changePassword() {
 
     errorElement.textContent =
       error.message ||
-      'Failed to update password';
+      t('settings.security.error.password_update_failed');
 
   } finally {
     if (button) {
@@ -394,7 +399,7 @@ function createEmail2FAController() {
 
       if (!password) {
         setError(
-          'Current password is required'
+          t('settings.security.error.current_required')
         );
 
         currentPassword?.focus();
@@ -447,10 +452,9 @@ function createEmail2FAController() {
 
         if (codeMessage) {
           codeMessage.textContent =
-            `A verification code has been sent to ${
-              data.email ||
-              'your email'
-            }.`;
+            t('settings.security.code_sent', {
+              target: data.email || t('settings.security.your_email'),
+            });
         }
 
         sendCode.style.display =
@@ -466,7 +470,7 @@ function createEmail2FAController() {
       } catch (error) {
         setError(
           error.message ||
-          'Failed to send verification code'
+          t('settings.security.error.send_code_failed')
         );
 
       } finally {
@@ -492,7 +496,7 @@ function createEmail2FAController() {
 
       if (!challengeId) {
         setError(
-          'Verification session is missing'
+          t('settings.security.error.no_session')
         );
 
         return;
@@ -500,7 +504,7 @@ function createEmail2FAController() {
 
       if (!/^\d{6}$/.test(code)) {
         setError(
-          'Enter the 6-digit verification code'
+          t('settings.security.error.code_required')
         );
 
         codeInput?.focus();
@@ -532,7 +536,7 @@ function createEmail2FAController() {
         );
 
         showToast(
-          'Email 2FA enabled',
+          t('settings.security.toast.email_enabled'),
           'success'
         );
 
@@ -543,7 +547,7 @@ function createEmail2FAController() {
       } catch (error) {
         setError(
           error.message ||
-          'Invalid verification code'
+          t('settings.security.error.invalid_code')
         );
 
       } finally {
@@ -569,7 +573,7 @@ function createEmail2FAController() {
 
       if (!password) {
         setError(
-          'Current password is required'
+          t('settings.security.error.current_required')
         );
 
         disablePassword?.focus();
@@ -603,7 +607,7 @@ function createEmail2FAController() {
         );
 
         showToast(
-          'Email 2FA disabled',
+          t('settings.security.toast.email_disabled'),
           'success'
         );
 
@@ -614,7 +618,7 @@ function createEmail2FAController() {
       } catch (error) {
         setError(
           error.message ||
-          'Failed to disable Email 2FA'
+          t('settings.security.error.email_disable_failed')
         );
 
       } finally {
@@ -638,10 +642,10 @@ function createEmail2FAController() {
 function clockDiffText(serverRawMs) {
   if (!serverRawMs) return '';
   const diffSec = Math.round((Number(serverRawMs) - Date.now()) / 1000);
-  if (Math.abs(diffSec) < 2) return 'Server clock matches your device clock.';
+  if (Math.abs(diffSec) < 2) return t('auth.clock.ok');
   return diffSec > 0
-    ? `Server clock is about ${diffSec}s ahead of your device clock.`
-    : `Server clock is about ${-diffSec}s behind your device clock.`;
+    ? t('auth.clock.ahead', { sec: diffSec })
+    : t('auth.clock.behind', { sec: -diffSec });
 }
 
 function createTotpController() {
@@ -711,7 +715,7 @@ function createTotpController() {
     setError('');
     const password = currentPassword?.value || '';
     if (!password) {
-      setError('Current password is required');
+      setError(t('settings.security.error.current_required'));
       currentPassword?.focus();
       return;
     }
@@ -734,7 +738,7 @@ function createTotpController() {
       beginBtn.style.display = 'none';
       confirmCode?.focus();
     } catch (error) {
-      setError(error.message || 'Failed to start authenticator setup');
+      setError(error.message || t('settings.security.error.auth_setup_failed'));
     } finally {
       beginBtn.disabled = false;
     }
@@ -744,7 +748,7 @@ function createTotpController() {
     setError('');
     const code = confirmCode?.value.trim() || '';
     if (!/^\d{6}$/.test(code)) {
-      setError('Enter the 6-digit code from your authenticator app');
+      setError(t('settings.security.error.auth_code_required'));
       confirmCode?.focus();
       return;
     }
@@ -756,11 +760,11 @@ function createTotpController() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ code })
       });
-      showToast('Authenticator enabled', 'success');
+      showToast(t('settings.security.toast.auth_enabled'), 'success');
       await renderSettings();
       if (Array.isArray(data.recoveryCodes)) showRecoveryCodes(data.recoveryCodes);
     } catch (error) {
-      setError(error.message || 'Invalid verification code');
+      setError(error.message || t('settings.security.error.invalid_code'));
     } finally {
       confirmBtn.disabled = false;
     }
@@ -771,12 +775,12 @@ function createTotpController() {
     const password = managePassword?.value || '';
     const code = manageCode?.value.trim() || '';
     if (!password) {
-      setError('Current password is required');
+      setError(t('settings.security.error.current_required'));
       managePassword?.focus();
       return;
     }
     if (!code) {
-      setError('Enter your authenticator or recovery code');
+      setError(t('settings.security.error.auth_or_recovery_required'));
       manageCode?.focus();
       return;
     }
@@ -793,7 +797,7 @@ function createTotpController() {
       showToast(doneMessage, 'success');
       return data;
     } catch (error) {
-      setError(error.message || 'Invalid verification code');
+      setError(error.message || t('settings.security.error.invalid_code'));
       return null;
     }
   }
@@ -801,7 +805,7 @@ function createTotpController() {
   regenBtn?.addEventListener('click', async () => {
     regenBtn.disabled = true;
     try {
-      const data = await manageAction('/api/settings/2fa/totp/recovery-codes/regenerate', 'Recovery codes regenerated');
+      const data = await manageAction('/api/settings/2fa/totp/recovery-codes/regenerate', t('settings.security.toast.codes_regenerated'));
       if (data && Array.isArray(data.recoveryCodes)) showRecoveryCodes(data.recoveryCodes);
     } finally {
       regenBtn.disabled = false;
@@ -811,7 +815,7 @@ function createTotpController() {
   disableBtn?.addEventListener('click', async () => {
     disableBtn.disabled = true;
     try {
-      const data = await manageAction('/api/settings/2fa/totp/disable', 'Authenticator disabled');
+      const data = await manageAction('/api/settings/2fa/totp/disable', t('settings.security.toast.auth_disabled'));
       if (data) await renderSettings();
     } catch {
       // manageAction already reported the error.
@@ -823,7 +827,7 @@ function createTotpController() {
   copyBtn?.addEventListener('click', async () => {
     try {
       await navigator.clipboard.writeText(recoveryText?.value || '');
-      showToast('Recovery codes copied', 'success');
+      showToast(t('settings.security.toast.codes_copied'), 'success');
     } catch {
       recoveryText?.select();
     }
@@ -926,7 +930,7 @@ async function togglePrivacySetting(toggle, key) {
 
     const message =
       error.message ||
-      'Failed to update privacy setting';
+      t('settings.security.error.privacy_update_failed');
 
     if (errorElement) {
       errorElement.textContent = message;
@@ -1606,6 +1610,31 @@ export function bindSecuritySettings() {
   createPrivacyController();
 }
 
+// R4.1: Unblock from the blocked-users list in Security. The write
+// itself changes nothing locally that a repaint needs — core/blocks.js's
+// loadBlocks() announces the change, and settings.js's
+// wire:blocks-changed listener refetches and repaints this screen, so
+// this handler deliberately does not re-render on its own.
+async function unblockUserFromSettings(el) {
+  const userId = Number(el.dataset.userId);
+
+  if (!Number.isInteger(userId) || userId <= 0) return;
+
+  try {
+    await api(
+      `/api/blocks/${userId}`,
+      {
+        method: 'DELETE',
+      }
+    );
+
+    await loadBlocks();
+  } catch (e) {
+    showToast(e.message || t('settings.security.error.unblock_failed'), 'error');
+  }
+}
+
 registerActions({
   'settings-change-password': () => changePassword(),
+  'settings-unblock-user': (el) => unblockUserFromSettings(el),
 });

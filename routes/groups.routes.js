@@ -4,7 +4,7 @@ const router = express.Router();
 
 const constants = require('../config/constants');
 const { authenticate } = require('../middleware/authenticate');
-const { mediaAuth } = require('../middleware/mediaAuth');
+const { mediaAuth, groupAvatarMediaAuth } = require('../middleware/mediaAuth');
 const { groupAvatarUpload, groupUpload } = require('../config/multer');
 const { chatWriteLimiter, uploadLimiter } = require('../middleware/rateLimiter');
 const { asyncHandler } = require('../middleware/asyncHandler');
@@ -22,7 +22,16 @@ const {
   transferOwnershipHandler,
   deleteGroupHandler,
   renameGroupHandler,
+  setGroupDescriptionHandler,
+  createInviteLinkHandler,
+  listInviteLinksHandler,
+  revokeInviteLinkHandler,
+  joinInviteLinkHandler,
+  listJoinRequestsHandler,
+  approveJoinRequestHandler,
+  declineJoinRequestHandler,
   setAvatarHandler,
+  getGroupAvatar,
   getRecentMessagesHandler,
   getMessagesBeforeHandler,
   getMessagesSinceHandler,
@@ -83,7 +92,31 @@ router.post('/:groupId/transfer-ownership', authenticate, transferOwnershipHandl
 router.delete('/:groupId', authenticate, deleteGroupHandler);
 
 router.patch('/:groupId', authenticate, renameGroupHandler);
+router.patch('/:groupId/description', authenticate, setGroupDescriptionHandler);
+
+// ----- Invite links + join requests (R6.9) -----
+//
+// Order matters only for readability: every path here is either
+// `/:groupId/...` or the fixed `/invites/join`, and no two collide
+// (`/invites/join`'s second segment is `join`, so it can never be
+// captured as a `:groupId` by the two-segment patterns below).
+//
+// The join endpoint is the only unprivileged one: any authenticated
+// user can present a token. Link creation/listing/revoke and the
+// request approve/decline surface are elevated-only inside the
+// handlers.
+router.post('/invites/join', authenticate, chatWriteLimiter, joinInviteLinkHandler);
+
+router.post('/:groupId/invites', authenticate, createInviteLinkHandler);
+router.get('/:groupId/invites', authenticate, listInviteLinksHandler);
+router.delete('/:groupId/invites/:inviteId', authenticate, revokeInviteLinkHandler);
+
+router.get('/:groupId/join-requests', authenticate, listJoinRequestsHandler);
+router.post('/:groupId/join-requests/:requestId/approve', authenticate, approveJoinRequestHandler);
+router.post('/:groupId/join-requests/:requestId/decline', authenticate, declineJoinRequestHandler);
+
 router.post('/:groupId/avatar', authenticate, uploadLimiter, groupAvatarUpload.single('avatar'), asyncHandler(setAvatarHandler));
+router.get('/:groupId/avatar', groupAvatarMediaAuth, asyncHandler(getGroupAvatar));
 
 // ----- Messages (ciphertext relay only) -----
 

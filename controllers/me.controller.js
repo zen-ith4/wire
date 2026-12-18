@@ -21,6 +21,10 @@ const {
   getStorageUsage,
   isShowLastSeenEnabled,
 } = require('../services/user.service');
+const {
+  getConversationMutes: getConversationMutesForUser,
+  replaceConversationMutes
+} = require('../services/conversationMutes.service');
 const { isOnline } = require('../services/presence.service');
 
 const { comparePassword } = require('../utils/password');
@@ -73,7 +77,8 @@ function getMe(req, res) {
     has_banner: !!user.banner_path,
     accent_color: user.accent_color || null,
     created_at: user.created_at,
-    groups_enabled: !!constants.GROUPS_ENABLED
+    groups_enabled: !!constants.GROUPS_ENABLED,
+    group_attachments_enabled: !!constants.GROUP_ATTACHMENTS_UI_ENABLED
   });
 }
 
@@ -1208,6 +1213,51 @@ function deregisterPushToken(req, res) {
 
 
 // ============================================================
+// Per-conversation mutes (roadmap R2.3)
+// ------------------------------------------------------------
+// GET /me/conversation-mutes -> the full server-side mirror.
+// PUT   /me/conversation-mutes -> full replacement from the client's
+// local store (chat/mute.js syncs its whole blob here on every
+// change). Validation lives in
+// services/conversationMutes.service.js; these handlers only shape
+// the HTTP surface. The client is the source of truth for WHICH
+// conversations are muted — the server copy exists so the push path
+// can honour mutes while the app is backgrounded/killed.
+// ============================================================
+
+// GET /me/conversation-mutes
+function getConversationMutes(req, res) {
+  const mutes = getConversationMutesForUser(req.user.id);
+
+  res.json({
+    mutes
+  });
+}
+
+// PUT /me/conversation-mutes
+function updateConversationMutes(req, res) {
+  const { mutes } = req.body || {};
+
+  try {
+    const stored = replaceConversationMutes(req.user.id, mutes);
+
+    res.json({
+      success: true,
+      mutes: stored
+    });
+  } catch (e) {
+    const status = Number.isInteger(e.statusCode) ? e.statusCode : 500;
+    if (status >= 500) {
+      console.error('[Mutes] sync failed:', e.message);
+    }
+    res.status(status).json({
+      error: e.statusCode ? e.message : 'Mute sync failed'
+    });
+  }
+}
+
+
+// ============================================================
 // Recovery Key enrolment (roadmap 11.2)
 //
 // GET    /me/recovery-key  -> {enabled, createdAt, version} only
@@ -1470,7 +1520,6 @@ function getSecurityEvents(req, res) {
   });
 }
 
-
 module.exports = {
   getMe,
   updateBio,
@@ -1491,6 +1540,8 @@ module.exports = {
   getIdentityKeyHistory,
   registerPushToken,
   deregisterPushToken,
+  getConversationMutes,
+  updateConversationMutes,
   getRecoveryKey,
   setRecoveryKey,
   removeRecoveryKey,

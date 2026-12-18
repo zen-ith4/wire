@@ -38,6 +38,8 @@ const {
   getUserIdentityPublicKey,
   registerPushToken,
   deregisterPushToken,
+  getConversationMutes,
+  updateConversationMutes,
 } = require('../controllers/me.controller');
 
 
@@ -188,6 +190,25 @@ router.delete(
     authenticate,
     pushTokenLimiter,
     deregisterPushToken
+);
+
+// Per-conversation mutes (R2.3): the server-side mirror of the
+// client's chat/mute.js store, used by the push path to skip muted
+// members while the app is backgrounded/killed. User-scoped
+// preference data, so no group-protocol gate — the same
+// authenticate-only shape as the privacy settings routes. Registered
+// BEFORE the generic '/:userId' below, or 'conversation-mutes' would
+// be swallowed as a user id.
+router.get(
+    '/conversation-mutes',
+    authenticate,
+    getConversationMutes
+);
+
+router.put(
+    '/conversation-mutes',
+    authenticate,
+    updateConversationMutes
 );
 
 // Generic single-segment pattern must stay last.

@@ -21,6 +21,21 @@
 .bg{position:fixed;inset:0;z-index:0;pointer-events:none;background:transparent;}
 .bg-blob{display:none;}
 .bg-grid{display:none;}
+
+/* ---------- Keyboard focus ----------
+   One visible focus ring for every interactive element that doesn't
+   define its own. Browsers already suppress the default outline on
+   pointer focus (:focus-visible narrows it to keyboard/nav), and the
+   :not(:focus-visible) guard below keeps mouse users from ever seeing
+   a ring; components with their own ring (file rows, pickers, the
+   range slider) override this by specificity. */
+:focus-visible{
+  outline:var(--focus-ring);
+  outline-offset:var(--focus-offset);
+}
+:focus:not(:focus-visible){
+  outline:none;
+}
 /* Blur radius shared by #ambient-underlay and the mobile .dm-thread
    background copy (responsive.css) so the two can never drift apart. */
 :root{--ambient-blur:40px;}

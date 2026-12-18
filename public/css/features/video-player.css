@@ -34,8 +34,8 @@
    mobile player. */
 .video-player-controls {
   position: absolute;
-  left: 0;
-  right: 0;
+  inset-inline-start: 0;
+  inset-inline-end: 0;
   bottom: 0;
   display: flex;
   align-items: center;
@@ -164,7 +164,7 @@
   border: none;
   cursor: pointer;
   margin-top: calc(-1 * (4px * var(--wire-density-scale)));
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+  box-shadow: var(--shadow-1);
   transition: transform var(--ease-fast);
 }
 
@@ -191,7 +191,7 @@
   background: rgb(var(--indigo));
   border: none;
   cursor: pointer;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+  box-shadow: var(--shadow-1);
   transition: transform var(--ease-fast);
 }
 
@@ -257,7 +257,7 @@
 .video-volume-wrap:hover .video-volume-slider {
   width: 60px;
   opacity: 1;
-  margin-left: calc(6px * var(--wire-density-scale));
+  margin-inline-start: calc(6px * var(--wire-density-scale));
 }
 
 .video-volume-slider::-webkit-slider-runnable-track {
@@ -274,7 +274,7 @@
   background: rgb(var(--indigo));
   margin-top: calc(-1 * (4px * var(--wire-density-scale)));
   cursor: pointer;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+  box-shadow: var(--shadow-1);
 }
 
 .video-volume-slider::-moz-range-track {
@@ -296,7 +296,7 @@
   background: rgb(var(--indigo));
   border: none;
   cursor: pointer;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+  box-shadow: var(--shadow-1);
 }
 
 /* Touch has no hover, so :hover-to-reveal (above) never fires.
@@ -312,7 +312,7 @@
   .video-volume-wrap.open .video-volume-slider {
     width: 56px;
     opacity: 1;
-    margin-left: calc(6px * var(--wire-density-scale));
+    margin-inline-start: calc(6px * var(--wire-density-scale));
   }
 
   .video-volume-slider::-webkit-slider-thumb {

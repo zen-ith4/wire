@@ -17,6 +17,9 @@
 import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
+import { seedEnglish } from './_i18n-seed.mjs';
+
+seedEnglish();
 
 const jsPath = (rel) => new URL(`../public/js/${rel}`, import.meta.url).href;
 
@@ -87,20 +90,77 @@ mock.module(jsPath('core/api.js'), {
     },
 });
 mock.module(jsPath('core/auth.js'), {
-    namedExports: { getCurrentUser: () => ({ id: 1, username: 'alice', is_admin: false, groups_enabled: true }), getToken: () => 't', logout() {} },
+    namedExports: {
+        getCurrentUser: () => ({ id: 1, username: 'alice', is_admin: false, groups_enabled: true }),
+        getToken: () => 't',
+        // The rest of the auth surface: pulled in by the settings modules
+        // (R2.1's import chain reaches settings-render.js). Never called
+        // by this test -- inert stubs.
+        setCurrentUser() {},
+        setToken() {},
+        login: async () => { throw new Error('auth.login called in CSP test'); },
+        register: async () => { throw new Error('auth.register called in CSP test'); },
+        logout() {},
+        initializeIdentity: async () => {},
+        attemptAutoUnlock: async () => false,
+        clearPersistedUnlockKey() {},
+        verifyEmail: async () => {},
+        resendVerification: async () => {},
+        verifyTwoFactor: async () => {},
+        renderLogin() {},
+        renderRegister() {},
+        renderUnlock() {},
+    },
 });
-mock.module(jsPath('core/socket.js'), { namedExports: { getSocket: () => null } });
+mock.module(jsPath('core/socket.js'), { namedExports: { getSocket: () => null, initSocket() {}, disconnectSocket() {}, reconnectSocket: async () => {} } });
 
 const pickerCalls = [];
 mock.module(jsPath('ui/emoji-picker.js'), {
     namedExports: { openEmojiPicker: (o) => pickerCalls.push(o), closeEmojiPicker() {}, isEmojiPickerOpen: () => false },
 });
-mock.module(jsPath('ui/avatar.js'), { namedExports: { avatarHtml: () => '<div class="avatar-stub"></div>' } });
-mock.module(jsPath('ui/confirm.js'), { namedExports: { showConfirm: async () => true } });
+mock.module(jsPath('ui/avatar.js'), {
+    namedExports: {
+        avatarHtml: () => '<div class="avatar-stub"></div>',
+        bannerHtml: () => '<div class="profile-banner"></div>',
+        // notification-manager.js (R2.1) fetches sender avatars for
+        // notification icons.
+        getAvatarUrl: async () => null,
+        applyGroupAvatar() {},
+        invalidateGroupAvatar() {},
+        // The rest of the avatar surface: inert stubs (pulled in by
+        // profile-card/settings via the R2.1 import chain).
+        getBannerUrl: async () => null,
+        getGroupAvatarUrl: async () => null,
+        applyAvatar: async () => {},
+        applyBanner: async () => {},
+        invalidateAvatar() {},
+        invalidateBanner() {},
+        refreshAvatarEverywhere() {},
+        refreshBannerEverywhere() {},
+        abortAvatarLoad() {},
+        revokeAllAvatars() {},
+    },
+});
+mock.module(jsPath('ui/confirm.js'), { namedExports: { showConfirm: async () => true, cancelPendingConfirm: () => false } });
 mock.module(jsPath('chat/message-accent.js'), {
     namedExports: { setMessageAccent() {}, repaintAllMessageAccents() {} },
 });
-mock.module(jsPath('chat/presence.js'), { namedExports: { isUserOnline: () => false } });
+// dm.js (pulled in via notification-manager -> router, R2.1) imports
+// the full presence surface, not just isUserOnline.
+mock.module(jsPath('chat/presence.js'), {
+    namedExports: {
+        isUserOnline: () => false,
+        setUserOnline() {},
+        setUserOffline() {},
+        onPresenceChange() {},
+        setOnlineSnapshot() {},
+        getPresenceStatusText: () => '',
+        setLastSeenAt() {},
+        getLastSeenAt: () => undefined,
+        formatLastSeen: () => '',
+        refreshPresenceDisplay() {},
+    },
+});
 mock.module(jsPath('chat/typing.js'), {
     namedExports: {
         createTypingEmitter: () => ({}),
@@ -115,11 +175,16 @@ mock.module(jsPath('media/attachments.js'), {
     namedExports: {
         renderAttachment: () => '',
         loadChatImage() {},
+        loadTextPreview() {},
         mountAttachmentMedia() {},
         cleanupImageUrls() {},
         revokeAttachmentImage() {},
         revokeMediaPlayerBlobUrls() {},
         imageDownloadButtonHtml: () => '',
+        // Inert stubs for the rest of the surface dm.js pulls in.
+        cancelAllAttachmentLoads() {},
+        clearAttachmentImageCache() {},
+        downloadAttachment: async () => {},
     },
 });
 
@@ -302,8 +367,10 @@ const HOSTILE_MEMBER = `<b onmouseover=alert(1)>mallory</b>`;
 const HOSTILE_ROLE = `admin"><script>alert(1)</script>`;
 const HOSTILE_USER_OPT = `</option><img src=x onerror=alert(1)>`;
 
+const HOSTILE_AVATAR_PATH = `"><img src=x onerror=alert(1)>`;
+
 apiRoutes = {
-    '/api/groups': [{ id: 5, name: HOSTILE_GROUP_NAME, role: 'owner', key_epoch: 1 }],
+    '/api/groups': [{ id: 5, name: HOSTILE_GROUP_NAME, avatar_path: HOSTILE_AVATAR_PATH, role: 'owner', key_epoch: 1 }],
     '/api/groups/5/members': [
         { user_id: 1, username: 'alice', role: 'owner', key_epoch: 1 },
         { user_id: 2, username: HOSTILE_MEMBER, role: HOSTILE_ROLE },
@@ -333,6 +400,8 @@ test('group UI: renders hostile data inertly, with no inline handlers or style a
     assert.ok(row, 'group row rendered');
     assert.equal(row.querySelector('.dm-conv-name').textContent, HOSTILE_GROUP_NAME);
     assert.equal(row.querySelector('.group-avatar-badge').getAttribute('title'), HOSTILE_GROUP_NAME);
+    assert.equal(row.querySelector('.group-avatar-badge').getAttribute('data-group-avatar-path'), HOSTILE_AVATAR_PATH,
+        'hostile avatar_path must round-trip escaped in the data attribute');
 
     row.click();
     await settle(30);
@@ -394,8 +463,45 @@ test('group UI: Send / Emoji / Manage / + New work via delegated listeners', asy
     assert.equal(panel.querySelectorAll('script,img,iframe').length, 0);
     const roles = [...panel.querySelectorAll('.grp-member-role')].map((n) => n.textContent);
     assert.ok(roles.includes(HOSTILE_ROLE), 'role must render as text (previously interpolated raw)');
-    const opt = [...panel.querySelectorAll('#add-member-select option')].find((o) => o.value === '3');
+    const opt = panel.querySelector('#add-member-list .grp-picker-row[data-user-id="3"] .dm-picker-name');
     assert.equal(opt.textContent, HOSTILE_USER_OPT);
+    panel.remove();
+});
+
+test('group rename UI: hostile name and editor render inertly; empty name warns without a request', async () => {
+    const content = document.getElementById('content-area');
+    content.querySelector('[data-action="group-settings"]').click();
+    await settle(20);
+    const panel = lastDialog.panel;
+    assertNoActiveAttrs(panel, 'group settings header');
+    const title = panel.querySelector('#grp-settings-name');
+    assert.equal(title.textContent, HOSTILE_GROUP_NAME);
+    assert.equal(panel.querySelectorAll('script,img,iframe').length, 0);
+
+    assert.ok(panel.querySelector('#grp-avatar-change'), 'owner must get the change-photo control');
+    assert.equal(panel.querySelector('.grp-settings-avatar').getAttribute('data-group-avatar-path'), HOSTILE_AVATAR_PATH,
+        'hostile avatar_path must stay escaped in the settings header');
+    assert.equal(panel.querySelectorAll('script,img,iframe').length, 0);
+    assertNoActiveAttrs(panel, 'settings header');
+
+    const start = panel.querySelector('#grp-rename-start');
+    assert.ok(start, 'owner must get the rename control');
+    start.click();
+    const input = panel.querySelector('#grp-rename-input');
+    assert.ok(input, 'rename editor must open');
+    assert.equal(input.value, HOSTILE_GROUP_NAME);
+    assert.equal(panel.querySelectorAll('script,img,iframe').length, 0);
+    assertNoActiveAttrs(panel, 'rename editor');
+
+    // Empty submit shows the role="alert" error and sends no PATCH.
+    input.value = '   ';
+    input.dispatchEvent(new window.Event('input'));
+    panel.querySelector('#grp-rename-save').click();
+    await settle();
+    const err = panel.querySelector('#grp-rename-error');
+    assert.equal(err.getAttribute('role'), 'alert');
+    assert.equal(err.hidden, false);
+    assert.equal(apiCalls.filter((c) => c.method === 'PATCH').length, 0, 'empty name must not send a PATCH');
     panel.remove();
 });
 
@@ -468,4 +574,95 @@ test('thread UI: after switching A -> B -> A, Reply/Delete act on A (not the las
     await settle();
     assert.deepEqual(apiCalls.filter((c) => c.method === 'DELETE').map((c) => c.url),
         ['/api/groups/7/messages/21'], 'Delete must target the group actually on screen');
+});
+
+// ---------------------------------------------------------------------------
+// R6.1: receive-side message formatting (chat/formatting.js, wired through
+// chat/message-body.js). Rendered through the same sink the app uses
+// (host.innerHTML) and inspected via parse5: hostile markers must become
+// inert escaped text, never markup.
+// ---------------------------------------------------------------------------
+
+const { formatMessageHtml } = await import(jsPath('chat/formatting.js'));
+
+test('R6.1: hostile markup inside markers stays inert text', () => {
+    for (const hostile of HOSTILE) {
+        const root = parse(formatMessageHtml(`**${hostile}** and _${hostile}_`));
+        assertNoActiveAttrs(root, `formatMessageHtml(**${hostile.slice(0, 24)}…**)`);
+        assert.equal(root.querySelector(FORBIDDEN_TAGS), null, `no forbidden element for ${hostile.slice(0, 24)}`);
+        // The hostile characters are escaped, not parsed.
+        assert.equal(root.querySelectorAll('img,script,iframe,style').length, 0);
+    }
+});
+
+test('R6.1: markers render as fixed tags; plain text is untouched', () => {
+    assert.equal(formatMessageHtml('plain hello'), 'plain hello');
+    assert.equal(formatMessageHtml('**bold**'), '<strong>bold</strong>');
+    assert.equal(formatMessageHtml('_it_'), '<em>it</em>');
+    assert.equal(formatMessageHtml('`code`'), '<code class="chat-code">code</code>');
+    assert.equal(formatMessageHtml('***both***'), '<strong><em>both</em></strong>');
+});
+
+test('R6.1: word boundaries keep snake_case literal; unclosed markers stay literal', () => {
+    assert.equal(formatMessageHtml('snake_case_name'), 'snake_case_name');
+    assert.match(formatMessageHtml('unclosed ** marker'), /\*\*/);
+    assert.equal(formatMessageHtml('_unclosed tail'), '_unclosed tail');
+    assert.equal(formatMessageHtml('**open'), '**open');
+});
+
+test('R6.1: nesting works — links inside bold, italic inside bold', () => {
+    const root = parse(formatMessageHtml('**see https://example.com/p now**'));
+    const link = root.querySelector('strong a.chat-link');
+    assert.ok(link, 'a link inside bold must survive');
+    assert.equal(link.getAttribute('href'), 'https://example.com/p');
+    assert.equal(link.getAttribute('rel'), 'noopener noreferrer');
+
+    const nested = parse(formatMessageHtml('**bold _italic_ here**'));
+    assert.ok(nested.querySelector('strong em'), 'italic inside bold must render');
+});
+
+test('R6.1: a URL is never chopped in half by emphasis rules', () => {
+    const root = parse(formatMessageHtml('https://example.com/**x**'));
+    const a = root.querySelector('a.chat-link');
+    assert.ok(a, 'the whole URL must linkify');
+    assert.equal(a.textContent, 'https://example.com/**x**');
+    assert.equal(root.querySelector('strong'), null, 'markers inside a URL are literal');
+});
+
+test('R6.1: fenced code blocks become pre/code with highlight spans', () => {
+    const root = parse(formatMessageHtml('```js\nconst x = 1;\n```'));
+    const pre = root.querySelector('pre.chat-code-block > code');
+    assert.ok(pre, 'a known language must produce a code block');
+    assert.ok(pre.querySelector('.hl-keyword'), 'the language must be highlighted');
+    // The code content keeps its own trailing newline (the closing
+    // fence sits after it); the fence markers themselves are syntax.
+    assert.equal(pre.textContent, 'const x = 1;\n', 'fence markers are syntax, not content');
+
+    const unclosed = parse(formatMessageHtml('```js\nx = 1;'));
+    assert.ok(unclosed.querySelector('pre.chat-code-block'), 'an unclosed fence swallows the rest');
+});
+
+test('R6.1: hostile input inside a fenced block stays inert', () => {
+    const root = parse(formatMessageHtml('```html\n<img src=x onerror=alert(1)>\n```'));
+    assertNoActiveAttrs(root, 'fenced html block');
+    assert.equal(root.querySelector('img'), null);
+    assert.ok(root.textContent.includes('<img src=x onerror=alert(1)>'), 'the source shows as escaped text');
+});
+
+test('R6.1: pathological lengths fall back to escape+linkify only', () => {
+    const html = formatMessageHtml('a'.repeat(260000) + '**b**');
+    assert.equal(html.includes('<strong>'), false, 'above the cap no emphasis may be parsed');
+    assert.equal(html.length, 260005);
+});
+
+test('R6.1: messageBodyHtml renders markers in bubbles and keeps undecryptable rows plain', async () => {
+    const { messageBodyHtml } = await import(jsPath('chat/message-body.js'));
+
+    const formatted = parse(messageBodyHtml('**hi** there'));
+    assert.ok(formatted.querySelector('.chat-bubble strong'), 'bubble text goes through formatting');
+
+    const undecryptable = parse(messageBodyHtml('<img src=x onerror=alert(1)>', { undecryptable: true }));
+    assertNoActiveAttrs(undecryptable, 'undecryptable bubble');
+    assert.equal(undecryptable.querySelector('img'), null);
+    assert.equal(undecryptable.querySelector('strong,em,code'), null, 'no formatting on undecryptable rows');
 });

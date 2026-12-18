@@ -91,6 +91,9 @@ mock.module(js('media/lazy-e2ee-media.js'), {
 const { setCurrentUser, getCurrentUser } = await import(
     js('core/auth.js')
 );
+const groupAttachmentFlag = await import(
+    js('chat/group-attachments-flag.js')
+);
 
 function resetApiMock(responses) {
     apiCallLog = [];
@@ -131,6 +134,38 @@ test('setCurrentUser(null) (logout) does not trigger a refresh call', async () =
     await flush();
     assert.equal(getCurrentUser(), null);
     assert.deepEqual(apiCallLog, [], 'logout must not fire an /api/me request');
+    assert.equal(
+        groupAttachmentFlag.isGroupAttachmentsUiEnabled(),
+        false,
+        'signing out restores the shipped default'
+    );
+});
+
+test('the operator group-attachments flag follows /api/me, never the caller', async () => {
+    // Off by default, and a login-style payload (no group_attachments_enabled)
+    // must not turn it on: the backfill below reads it from /api/me.
+    groupAttachmentFlag.applyServerGroupAttachmentsFlag(false);
+    assert.equal(groupAttachmentFlag.isGroupAttachmentsUiEnabled(), false);
+
+    resetApiMock([{ body: { groups_enabled: true, group_attachments_enabled: true } }]);
+    setCurrentUser({ id: 1, username: 'alice' });
+    await flush();
+
+    assert.equal(
+        groupAttachmentFlag.isGroupAttachmentsUiEnabled(),
+        true,
+        'GROUP_ATTACHMENTS_UI_ENABLED=true reaches the client through GET /api/me'
+    );
+
+    // A full /api/me payload is applied without another request, and the
+    // omitted key means off (older server or a page that never got it).
+    resetApiMock([]);
+    setCurrentUser({ id: 2, username: 'bob', groups_enabled: true, group_attachments_enabled: false });
+    assert.equal(groupAttachmentFlag.isGroupAttachmentsUiEnabled(), false);
+    assert.deepEqual(apiCallLog, [], 'a full /api/me payload needs no refetch');
+
+    setCurrentUser(null);
+    assert.equal(groupAttachmentFlag.isGroupAttachmentsUiEnabled(), false);
 });
 
 test('a slow/stale /api/me response never clobbers a newer currentUser (race guard)', async () => {

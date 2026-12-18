@@ -307,6 +307,83 @@ const ALLOWLIST = [
     "reason": "experiment timing harness (elapsed measurement only, not server runtime)"
   },
   {
+    "file": "scripts/tui/lib/checks.mjs",
+    "fn": "runProdChecks",
+    "kind": "new Date()",
+    "count": 1,
+    "reason": "display timestamp for the read-only checks panel (not an expiry decision)"
+  },
+  {
+    "file": "scripts/tui/lib/logstream.mjs",
+    "fn": "push",
+    "kind": "new Date()",
+    "count": 1,
+    "reason": "capture timestamp for a log row (display only, not an expiry decision)"
+  },
+  {
+    "file": "scripts/tui/lib/overview.mjs",
+    "fn": "createOverviewProvider",
+    "kind": "Date.now",
+    "count": 1,
+    "reason": "overview cache TTL and uptime display only (not an expiry decision)"
+  },
+  {
+    "file": "scripts/tui/lib/supervisor.mjs",
+    "fn": "uptimeMs",
+    "kind": "Date.now",
+    "count": 1,
+    "reason": "supervised child uptime display only (not an expiry decision)"
+  },
+  {
+    "file": "scripts/tui/lib/supervisor.mjs",
+    "fn": "start",
+    "kind": "Date.now",
+    "count": 1,
+    "reason": "supervised child start timestamp for uptime display"
+  },
+  {
+    "file": "scripts/tui/screens/Checks.mjs",
+    "fn": "statusWord",
+    "kind": "Date.now",
+    "count": 1,
+    "reason": "elapsed display for a running check child (not an expiry decision)"
+  },
+  {
+    "file": "scripts/tui/screens/Checks.mjs",
+    "fn": "runSmoke",
+    "kind": "Date.now",
+    "count": 1,
+    "reason": "start timestamp for the check child's elapsed display"
+  },
+  {
+    "file": "scripts/tui/screens/Clock.mjs",
+    "fn": "parseTarget",
+    "kind": "Date.now",
+    "count": 1,
+    "reason": "operator-explicit 'now' reset target (raw clock by design, like admin-cli)"
+  },
+  {
+    "file": "scripts/tui/screens/Logs.mjs",
+    "fn": "exportStamp",
+    "kind": "new Date()",
+    "count": 1,
+    "reason": "export filename timestamp only (not an expiry decision)"
+  },
+  {
+    "file": "scripts/tui/screens/Tests.mjs",
+    "fn": "start",
+    "kind": "Date.now",
+    "count": 1,
+    "reason": "start timestamp for the test child's elapsed display"
+  },
+  {
+    "file": "scripts/tui/screens/Tests.mjs",
+    "fn": "repeat",
+    "kind": "Date.now",
+    "count": 1,
+    "reason": "component render elapsed calculation only (not an expiry decision)"
+  },
+  {
     "file": "utils/clock.js",
     "fn": "(top-level)",
     "kind": "CURRENT_TIMESTAMP",

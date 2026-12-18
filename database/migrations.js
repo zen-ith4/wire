@@ -60,6 +60,13 @@ const VALID_COLUMNS = {
     role_changed_at: "role_changed_at TEXT"
   },
 
+  // Roadmap R6.9 (docs/GROUP_INVITES_DESIGN.md): group descriptions.
+  // Additive; NULL on every pre-existing group ("no description"), and the
+  // client shows a placeholder rather than an error.
+  groups: {
+    description: "description TEXT"
+  },
+
   messages: {
     attachment_path: "attachment_path TEXT",
     attachment_name: "attachment_name TEXT",
@@ -102,7 +109,29 @@ const VALID_COLUMNS = {
     // dm.service.js's updateDmMessageContent). Null for every message
     // that has never been edited, including all pre-existing rows —
     // no backfill needed since NULL is exactly "never edited".
-    edited_at: "edited_at TEXT DEFAULT NULL"
+    edited_at: "edited_at TEXT DEFAULT NULL",
+
+    // Roadmap R6.3 (docs/DISAPPEARING_MESSAGES_DESIGN.md): expiry
+    // timestamp stamped by the server at insert when the conversation
+    // has an active timer (conversation_timers table). NULL on every
+    // pre-existing row — which is exactly "never expires", so no
+    // backfill is needed either.
+    expires_at: "expires_at INTEGER"
+  },
+
+  group_messages: {
+    // Same semantics as direct_messages.expires_at (R6.3): server-
+    // stamped expiry from the conversation timer; NULL = never expires
+    // for every pre-existing row.
+    expires_at: "expires_at INTEGER"
+  },
+
+  // Roadmap R6.7 (docs/SAVED_MESSAGES_DESIGN.md): gates messaging
+  // yourself (Saved messages as an encrypted self-conversation).
+  // Default ON, matching a fresh database; flipping it off restores
+  // the permanent self-send refusal without a code deploy.
+  server_settings: {
+    saved_messages_enabled: "saved_messages_enabled INTEGER NOT NULL DEFAULT 1"
   }
 };
 

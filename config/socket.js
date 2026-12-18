@@ -64,8 +64,28 @@ function setupSocketIO(server) {
     // HTTP request that bypasses Express, so the client address comes from
     // clientAddressFromRequest(), which honors X-Forwarded-For only under
     // the same trust-proxy rule Express uses.
+    //
+    // R7.7 (F-007): origin gate. The `cors` option above only decides whether
+    // a browser MAY READ the response; without this hook a page from any
+    // origin could still open the socket. Browsers always send Origin on
+    // the handshake (both transports), so an Origin that is present but not
+    // in the allow-list is rejected. A MISSING Origin means a non-browser
+    // client (native socket clients, test harnesses), which Socket.IO's own
+    // default also admits — rejecting those would break legitimate non-browser
+    // use without adding protection the token already provides.
     allowRequest: (req, callback) => {
-      callback(null, checkClientAddress(clientAddressFromRequest(req)) === null);
+      if (checkClientAddress(clientAddressFromRequest(req)) !== null) {
+        return callback(null, false);
+      }
+
+      const origin = req.headers.origin;
+      if (typeof origin === 'string' && origin !== '') {
+        if (!allowedSocketOrigins(process.env.CLIENT_URL).includes(origin)) {
+          return callback(null, false);
+        }
+      }
+
+      callback(null, true);
     },
   });
 

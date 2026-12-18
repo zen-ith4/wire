@@ -44,6 +44,8 @@
 @import url("features/video-player.css");
 @import url("features/voice-message.css");
 @import url("features/groups.css");
+@import url("features/mute.css");
+@import url("features/timers.css");
 
 /* Pages */
 @import url("pages/login.css");
@@ -51,3 +53,7 @@
 /* Responsive overrides + utilities (must load last) */
 @import url("responsive.css");
 @import url("utilities.css");
+
+/* RTL mirror rules (roadmap R5.2) — last so [dir="rtl"] overrides
+   win the cascade; every rule is inert while dir is ltr. */
+@import url("rtl.css");

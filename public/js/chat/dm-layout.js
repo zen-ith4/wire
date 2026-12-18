@@ -39,6 +39,9 @@
 // formatDate() in core/utils.js.
 // ============================================================
 
+import { t } from '../core/i18n.js';
+import { isMessageExpired } from './expiry.js';
+
 const JOIN_PREV = 'chat-msg--joined-prev';
 const JOIN_NEXT = 'chat-msg--joined-next';
 const DIVIDER = 'dm-divider';
@@ -81,7 +84,7 @@ export function formatFullDateTime(iso) {
 
 // role="separator" + aria-label announces the date once; the visible
 // text is aria-hidden so it isn't read a second time.
-function buildDateSeparatorEl(iso) {
+export function buildDateSeparatorEl(iso) {
   const label = formatDayLabel(iso);
   const el = document.createElement('div');
   el.className = `${DIVIDER} ${DIVIDER}--date`;
@@ -99,11 +102,11 @@ function buildUnreadMarkerEl() {
   const el = document.createElement('div');
   el.className = `${DIVIDER} ${DIVIDER}--unread`;
   el.setAttribute('role', 'separator');
-  el.setAttribute('aria-label', 'New messages');
+  el.setAttribute('aria-label', t('chat.divider.new_messages'));
   const span = document.createElement('span');
   span.className = 'dm-divider-label';
   span.setAttribute('aria-hidden', 'true');
-  span.textContent = 'New messages';
+  span.textContent = t('chat.divider.new_messages');
   el.appendChild(span);
   return el;
 }
@@ -177,6 +180,9 @@ function groupStartFor(join, prev, prevStart, msg) {
  */
 export function findFirstUnreadId(messages, myId) {
   for (const m of messages) {
+    // R6.3: expired rows never count unread — they are hidden, so
+    // they cannot mark anything as new below them.
+    if (isMessageExpired(m)) continue;
     if (Number(m.sender_id) !== Number(myId) && m.read_at == null) {
       return m.id;
     }
@@ -195,12 +201,31 @@ export function findFirstUnreadId(messages, myId) {
  */
 export function createLayoutBuilder(
   parent,
-  { prevMsg = null, prevEl = null, boundaryId = null, myId = null } = {}
+  {
+    prevMsg = null,
+    prevEl = null,
+    boundaryId = null,
+    myId = null,
+    // When given, rows are inserted BEFORE this element instead of at
+    // the end of `parent`. Used to swap an optimistic "sending…" row
+    // for the confirmed message in place, so confirmations arriving
+    // out of order still land in send order. The anchor must already
+    // be in `parent`; if it isn't, placement falls back to append.
+    anchorEl = null,
+  } = {}
 ) {
   let pMsg = prevMsg;
   let pEl = prevEl;
   let pDay = prevMsg ? dayKey(prevMsg.timestamp) : null;
   let pStart = prevEl ? readGroupStart(prevEl) : NaN;
+
+  const place = (node) => {
+    if (anchorEl && anchorEl.parentElement === parent) {
+      parent.insertBefore(node, anchorEl);
+    } else {
+      parent.appendChild(node);
+    }
+  };
 
   const builder = {
     unreadInserted: false,
@@ -209,9 +234,9 @@ export function createLayoutBuilder(
       const newDay = pMsg === null || day !== pDay;
       const isBoundary = boundaryId != null && msg.id === boundaryId;
 
-      if (newDay) parent.appendChild(buildDateSeparatorEl(msg.timestamp));
+      if (newDay) place(buildDateSeparatorEl(msg.timestamp));
       if (isBoundary) {
-        parent.appendChild(buildUnreadMarkerEl());
+        place(buildUnreadMarkerEl());
         builder.unreadInserted = true;
       }
 
@@ -226,7 +251,7 @@ export function createLayoutBuilder(
       pStart = groupStartFor(join, pMsg, pStart, msg);
       writeGroupStart(el, pStart);
 
-      parent.appendChild(el);
+      place(el);
       pMsg = msg;
       pEl = el;
       pDay = day;

@@ -33,7 +33,7 @@ Classification vocabulary:
 - `blob/media URL` — `.href`/`.src` assigned only a `URL.createObjectURL`
   blob URL or a same-origin media-token URL, never user text.
 
-Summary counts (post-fix): blob/media URL: 29, constant: 42, constant (at callers): 1, constant (bundled data): 3, constant (test-only): 4, escaped: 66, escaped (at producers): 1, escaped (blob URL): 7, escaped (via builder): 25.
+Summary counts (post-fix, recounted from the merged tables): blob/media URL: 31, constant: 51, constant (at callers): 1, constant (bundled data): 3, constant (test-only): 4, escaped: 70, escaped (at producers): 1, escaped (blob URL): 8, escaped (via builder): 25, escaped + constant: 1, escaped (post-fix): 1, escaped (via emptyState): 1.
 
 Trusted-parameter re-audit (follow-up, 2026-12-12): the first classification
 pass missed sinks where a *data* value flows into a parameter a builder
@@ -92,7 +92,7 @@ a byte-identical copy (classic script, no module loader), pinned by
 | loadRecentDm | .innerHTML = | escaped | subtitle goes through emptyState(), which escapes title/subtitle |
 | loadRecentDm | .innerHTML = | escaped | subtitle goes through emptyState(), which escapes title/subtitle |
 | loadRecentDm | .innerHTML = | escaped | subtitle goes through emptyState(), which escapes title/subtitle |
-| buildDmMessageEl | .innerHTML = | escaped | sender/preview via escapeHtml/linkifyHtml + builders; ids numeric |
+| buildDmMessageEl | .innerHTML = | escaped | sender via escapeHtml; bubble body via message-body.js → formatting.js (escape-first, fixed tags only) → linkifyHtml; builders escape; ids numeric |
 | copyDmMessageText | .innerHTML = | constant | literal/empty/icon-only RHS, no interpolation |
 | copyDmMessageText | .innerHTML = | constant | literal/empty/icon-only RHS, no interpolation |
 | addDmMessage | .innerHTML = | constant | literal/empty/icon-only RHS, no interpolation |
@@ -101,6 +101,13 @@ a byte-identical copy (classic script, no module loader), pinned by
 | markDmMessagesSeen | .innerHTML = | constant | literal/empty/icon-only RHS, no interpolation |
 | updateDmMessage | .innerHTML = | escaped (via builder) | RHS is a builder result; builder audited (see builder sinks in same file) |
 | siblingRow | .innerHTML = | escaped | username is in an emptyState() subtitle in outer removeDmMessage, escaped by emptyState |
+## public/js/chat/forward.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| openForwardPicker | .innerHTML = | constant | literal modal shell; ICONS constants only, no user data interpolated |
+| renderForwardPickerList | .innerHTML = | escaped | rows: name via escapeHtml, ids numeric, kind enum, ICONS.check; empty state escapes the search filter |
+
 ## public/js/chat/group-attachments.js
 
 | Enclosing function | Sink | Class | Evidence |
@@ -111,6 +118,13 @@ a byte-identical copy (classic script, no module loader), pinned by
 | container | .innerHTML = | escaped (via builder) | RHS is a builder result; builder audited (see builder sinks in same file) |
 | container | .innerHTML = | escaped (via builder) | RHS is a builder result; builder audited (see builder sinks in same file) |
 | container | .innerHTML = | escaped (via builder) | RHS is a builder result; builder audited (see builder sinks in same file) |
+## public/js/chat/group-settings.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| renderPanel | .innerHTML = | escaped | group name, avatar_path, rename/transfer input values and transfer target username via escapeHtml; avatar markup via groupAvatarHtml builder (escaped); usernames/roles and member actions via escapeHtml; ids Number(); action labels are internal constants |
+
+`public/js/chat/group-avatar.js` (`groupAvatarHtml`) has no HTML sink of its own: it returns a builder string whose class/title/data attributes and initials are all escaped and whose group id is `Number()`; callers insert it into their already-inventoried `.innerHTML` sinks.
 ## public/js/chat/group.js
 
 | Enclosing function | Sink | Class | Evidence |
@@ -124,13 +138,31 @@ a byte-identical copy (classic script, no module loader), pinned by
 | paintPeople | .innerHTML = | constant | literal/empty/icon-only RHS, no interpolation |
 | paintPeople | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
 | toggleRow | .innerHTML = | constant | literal/empty/icon-only RHS, no interpolation |
-| renderPanel | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
+## public/js/chat/mute-menu.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| refreshControl | .innerHTML = | constant | RHS is `ICONS.bellOff \|\| ICONS.bell` — internal constant icons, no interpolation |
+
+## public/js/chat/pending-send.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| buildPendingSendRow | .innerHTML = | escaped | username via escapeHtml/avatarHtml; preview text through linkifyHtml (the optimistic row is plain; the confirmed bubble renders through message-body.js → formatting.js); reply quote through buildReplyQuoteHtml; times/icons are constants |
+| setPendingSendState | .innerHTML = | constant | Failure labels resolve through the seeded catalog (`t()`) — no user-data interpolation; retry glyph is `ICONS.reset`; the R0.2 peer-no-key explanation is static catalog text with no Retry button |
+
 ## public/js/chat/reactions.js
 
 | Enclosing function | Sink | Class | Evidence |
 |---|---|---|---|
 | updateMessageReactions | .outerHTML = | escaped (via builder) | RHS is a builder result; builder audited (see builder sinks in same file) |
 | updateMessageReactions | insertAdjacentHTML( | escaped (via builder) | RHS is a builder result; builder audited (see builder sinks in same file) |
+## public/js/chat/search.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| buildBar | .innerHTML = | escaped + constant | searchBarHtml(): title via escapeHtml, ICONS constants only, no user data elsewhere; match marks wrap text-node contents via fragments and never rewrite message HTML (R3.4) |
+
 ## public/js/chat/swipe-reply.js
 
 | Enclosing function | Sink | Class | Evidence |
@@ -140,7 +172,7 @@ a byte-identical copy (classic script, no module loader), pinned by
 
 | Enclosing function | Sink | Class | Evidence |
 |---|---|---|---|
-| buildMessageEl | .innerHTML = | escaped | sender via escapeHtml; bubble via linkifyHtml; quote/reactions builders escape |
+| buildMessageEl | .innerHTML = | escaped | sender via escapeHtml; bubble body via message-body.js → formatting.js (escape-first, fixed tags only) → linkifyHtml; quote/reactions builders escape |
 | renderEmptyState | .innerHTML = | constant | literal/empty/icon-only RHS, no interpolation |
 | paintFromCache | .innerHTML = | constant | literal/empty/icon-only RHS, no interpolation |
 | loadRecent | .innerHTML = | constant | literal/empty/icon-only RHS, no interpolation |

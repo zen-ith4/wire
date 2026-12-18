@@ -14,7 +14,11 @@ export function isWebNotificationSupported() {
 }
 
 export function getWebNotificationPermission() {
-  return isWebNotificationSupported() ? Notification.permission : 'unsupported';
+  // window.Notification, not the bare global: in a real browser the
+  // two are identical, but this module is also loaded inside the test
+  // harness's per-actor realm, where the bare global belongs to the
+  // test process, not the actor.
+  return isWebNotificationSupported() ? window.Notification.permission : 'unsupported';
 }
 
 // Only ever called from an explicit user action (turning the
@@ -25,16 +29,17 @@ export function getWebNotificationPermission() {
 // so this function is never the thing that decides to re-prompt.
 export async function requestWebNotificationPermission() {
   if (!isWebNotificationSupported()) return 'unsupported';
-  if (Notification.permission !== 'default') return Notification.permission;
+  if (window.Notification.permission !== 'default') return window.Notification.permission;
 
   try {
-    return await Notification.requestPermission();
+    return await window.Notification.requestPermission();
   } catch {
-    return Notification.permission;
+    return window.Notification.permission;
   }
 }
 
 export function showWebNotification({
+  conversationType,
   conversationId,
   messageId,
   senderId,
@@ -43,21 +48,27 @@ export function showWebNotification({
   icon,
 }) {
   if (!isWebNotificationSupported()) return;
-  if (Notification.permission !== 'granted') return;
+  if (window.Notification.permission !== 'granted') return;
+
+  // 'dm' for payloads from before group notifications existed (R2.1).
+  const type = conversationType === 'group' ? 'group' : 'dm';
 
   let notification;
   try {
-    notification = new Notification(senderName, {
+    notification = new window.Notification(senderName, {
       body: preview,
       // Falls back to the existing default app icon whenever no
       // avatar was available (or couldn't be loaded) — see
-      // notification-manager.js's maybeNotifyDM(), which is the only
-      // caller and the only place that decides what `icon` is.
+      // notification-manager.js's maybeNotifyDM()/maybeNotifyGroup(),
+      // the only callers and the only place that decides `icon`.
       icon: icon || '/img/logo.jpg',
-      // One notification per peer, not one per message — a second
-      // DM from the same person while the first is still showing
-      // replaces it instead of stacking.
-      tag: `wire-dm-${conversationId}`,
+      // One notification per conversation, not one per message — a
+      // second message while the first is still showing replaces it
+      // instead of stacking. The tag is scoped by conversation type:
+      // group ids and user ids are independent id spaces, so a DM
+      // tag `wire-dm-<peer>` and a group tag `wire-group-<id>` can
+      // never clobber each other even when the numbers coincide.
+      tag: `wire-${type}-${conversationId}`,
       renotify: true,
       data: { conversationId, messageId, senderId },
     });
@@ -68,7 +79,13 @@ export function showWebNotification({
 
   notification.onclick = () => {
     window.focus();
-    navigate('messages', { id: conversationId, username: senderName });
+    // Same routing the Electron/FCM click path uses: a group
+    // notification deep-links into that group, a DM into its thread.
+    if (type === 'group') {
+      navigate('groups', { groupId: conversationId });
+    } else {
+      navigate('messages', { id: conversationId, username: senderName });
+    }
     notification.close();
   };
 }

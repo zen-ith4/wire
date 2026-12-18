@@ -1,0 +1,81 @@
+/* ---- Conversation mute (roadmap R2.2) ---- */
+/* Header control: a bell button inside a relative wrapper so the */
+/* absolutely-positioned menu anchors to the button without inline */
+/* styles (style-src 'self' forbids them). */
+.mute-control-wrap {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.mute-control.is-muted {
+  color: var(--muted);
+}
+
+.mute-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  inset-inline-end: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 150px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--ink2);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .22);
+}
+
+.mute-menu-item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 10px;
+  border: none;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--text);
+  font-family: inherit;
+  font-size: calc(13px * var(--wire-font-scale));
+  font-weight: 500;
+  text-align:start;
+  cursor: pointer;
+  transition: background var(--ease-fast);
+}
+
+.mute-menu-item:hover,
+.mute-menu-item:focus-visible {
+  background: var(--hover);
+  outline: none;
+}
+
+.mute-menu-note {
+  padding: 6px 10px 4px;
+  border-top: 1px solid var(--border);
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: calc(11px * var(--wire-font-scale));
+  line-height: 1.4;
+}
+
+/* List-row marker: muted bell next to the timestamp, and the DM
+   unread badge stays visible but dimmed while the conversation is
+   muted (groups have no unread badge to dim). */
+.conv-muted-badge {
+  display: inline-flex;
+  align-items: center;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.conv-muted-badge svg {
+  width: 12px;
+  height: 12px;
+}
+
+.dm-conv.is-muted .dm-unread-badge {
+  opacity: .55;
+}

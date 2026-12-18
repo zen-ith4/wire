@@ -6,7 +6,7 @@
   background:rgba(var(--ink-rgb), var(--sf-sidebar-alpha, .42));
   backdrop-filter:var(--sf-sidebar-filter,none);-webkit-backdrop-filter:var(--sf-sidebar-filter,none);
   display:flex;flex-direction:column;
-  border-right:1px solid var(--border);
+  border-inline-end:1px solid var(--border);
   user-select:none;z-index:10;
 }
 
@@ -44,8 +44,8 @@
 .sidebar-resize-handle{
   flex-shrink:0;
   width:5px;
-  margin-left:calc(-1 * (2px * var(--wire-density-scale)));
-  margin-right:calc(-1 * (3px * var(--wire-density-scale)));
+  margin-inline-start:calc(-1 * (2px * var(--wire-density-scale)));
+  margin-inline-end:calc(-1 * (3px * var(--wire-density-scale)));
   position:relative;
   z-index:11;
   cursor:col-resize;
@@ -81,13 +81,16 @@ body.sidebar-resizing *{
   user-select:none !important;
 }
 
+/* Section labels are sentence case, not tracked-out caps: at 11px the
+   all-caps treatment reads as decoration and costs legibility, while
+   a normal "Workspace" is instantly parseable and calmer next to the
+   nav rows below it. */
 .nav-group-label,
 .nav-section-label{
-  font-size:calc(10px * var(--wire-font-scale));
-  font-weight:550;
-  text-transform:uppercase;
-  letter-spacing:.06em;
-  color:var(--muted2);
+  font-size:calc(11px * var(--wire-font-scale));
+  font-weight:600;
+  letter-spacing:.01em;
+  color:var(--muted);
   padding:calc(14px * var(--wire-density-scale)) calc(20px * var(--wire-density-scale)) calc(8px * var(--wire-density-scale));
 }
 
@@ -124,6 +127,11 @@ body.sidebar-resizing *{
   color:var(--text);
 }
 
+.nav-link:focus-visible{
+  outline:2px solid var(--accent-ring);
+  outline-offset:2px;
+}
+
 .nav-link.active{
   background:var(--accent-bg);
   color:var(--text);
@@ -133,12 +141,12 @@ body.sidebar-resizing *{
 .nav-link.active::before{
   content:'';
   position:absolute;
-  left:-10px;
+  inset-inline-start:-10px;
   top:50%;
   transform:translateY(-50%);
   width:3px;
   height:20px;
-  border-radius:0 3px 3px 0;
+  border-start-start-radius:0;border-start-end-radius:3px;border-end-end-radius:3px;border-end-start-radius:0;
   background:rgb(var(--indigo));
   animation:motion-fade-in var(--motion-fast) var(--motion-ease);
 }
@@ -156,7 +164,7 @@ body.sidebar-resizing *{
 }
 
 .nav-badge{
-  margin-left:auto;
+  margin-inline-start:auto;
   background:rgba(var(--indigo),.16);
   color:var(--text);
   border:1px solid rgba(var(--indigo),.3);
@@ -238,8 +246,8 @@ body.sidebar-resizing *{
 
 :root.sidebar-collapsed .brand{
   justify-content:center;
-  padding-left:calc(10px * var(--wire-density-scale));
-  padding-right:calc(10px * var(--wire-density-scale));
+  padding-inline-start:calc(10px * var(--wire-density-scale));
+  padding-inline-end:calc(10px * var(--wire-density-scale));
 }
 
 :root.sidebar-collapsed .brand-name{
@@ -247,8 +255,8 @@ body.sidebar-resizing *{
 }
 
 :root.sidebar-collapsed #nav-links{
-  padding-left:calc(8px * var(--wire-density-scale));
-  padding-right:calc(8px * var(--wire-density-scale));
+  padding-inline-start:calc(8px * var(--wire-density-scale));
+  padding-inline-end:calc(8px * var(--wire-density-scale));
 }
 
 :root.sidebar-collapsed .nav-group-label,
@@ -259,8 +267,8 @@ body.sidebar-resizing *{
 :root.sidebar-collapsed .nav-link{
   justify-content:center;
   gap:0;
-  padding-left:calc(10px * var(--wire-density-scale));
-  padding-right:calc(10px * var(--wire-density-scale));
+  padding-inline-start:calc(10px * var(--wire-density-scale));
+  padding-inline-end:calc(10px * var(--wire-density-scale));
 }
 
 :root.sidebar-collapsed .nav-link span,

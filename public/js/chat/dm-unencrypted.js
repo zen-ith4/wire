@@ -28,14 +28,30 @@
 import { getPeerTrustContext } from '../crypto/keys/peer-key-gate.js';
 import { getPeerPin, noteEncryptedRow } from '../crypto/keys/peer-trust.js';
 
-export const HIDDEN_UNENCRYPTED_TEXT = 'Message hidden: it was not encrypted';
+import { t } from '../core/i18n.js';
+import { escapeHtml } from '../core/utils.js';
 
-const NOT_ENCRYPTED_LABEL = 'Not encrypted';
+// The hidden placeholder is a KEY, not resolved text: the module loads
+// before the catalogs (which are fetched asynchronously), so a
+// module-level t() would bake in the key/fallback. Renderers call
+// hiddenUnencryptedText() at paint time; node:test sees the key.
+export const HIDDEN_UNENCRYPTED_KEY = 'chat.dm.hidden_unencrypted';
+
+export function hiddenUnencryptedText() {
+  return t(HIDDEN_UNENCRYPTED_KEY);
+}
+
+export function notEncryptedLabel() {
+  return t('chat.dm.not_encrypted');
+}
 
 // A line of its own under the message. A joined row hides its meta line, and the first
 // row of a short thread starts under the floating header, and a server can arrange
-// both. So the mark goes in neither place.
-export const NOT_ENCRYPTED_MARK_HTML = `<div class="dm-not-encrypted" title="This message has no encryption, so Wire can't confirm who wrote it.">${NOT_ENCRYPTED_LABEL}</div>`;
+// both. So the mark goes in neither place. A function, not a constant: the
+// label and title are localized at render time, not module load.
+export function notEncryptedMarkHtml() {
+  return `<div class="dm-not-encrypted" title="${escapeHtml(t('chat.dm.not_encrypted_title'))}">${notEncryptedLabel()}</div>`;
+}
 
 // The server writes these itself for a row with a file and no caption
 // (getConversationsHandler). No one authored them, and marking them would put
@@ -179,8 +195,8 @@ export async function judgeQuotedRow(peerId, msg) {
   // envelope must never reach the screen.
   const text = quote.content && !parseDmPayload(quote.content) ? quote.content : 'file';
   const content = (await mayShowUnencryptedRow(peerId, rowId))
-    ? `${NOT_ENCRYPTED_LABEL}: ${text}`
-    : HIDDEN_UNENCRYPTED_TEXT;
+    ? `${notEncryptedLabel()}: ${text}`
+    : hiddenUnencryptedText();
 
   return { id: quote.id, username: quote.username, content, has_attachment: false };
 }
@@ -197,6 +213,6 @@ export async function unencryptedPreview(peerId, text) {
   }
 
   return (await mayShowUnencryptedRow(peerId, null))
-    ? `${NOT_ENCRYPTED_LABEL}: ${text}`
-    : HIDDEN_UNENCRYPTED_TEXT;
+    ? `${notEncryptedLabel()}: ${text}`
+    : hiddenUnencryptedText();
 }

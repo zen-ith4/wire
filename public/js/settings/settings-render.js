@@ -1,6 +1,7 @@
 import { ICONS } from '../icons.js';
 
 import { escapeHtml } from '../core/utils.js';
+import { t } from '../core/i18n.js';
 
 import { bannerHtml } from '../ui/avatar.js';
 
@@ -44,10 +45,12 @@ import {
 } from './settings-bubble-gradient.js';
 
 import {
-  getDmNotificationsEnabled
+  getDmNotificationsEnabled,
+  getGroupNotificationsEnabled
 } from '../notifications/notification-manager.js';
 import { renderMessageSounds } from './settings-message-sounds.js';
 import { renderShortcuts } from './settings-shortcuts.js';
+import { renderLanguageSettings } from './settings-language.js';
 
 
 // ============================================================
@@ -194,10 +197,8 @@ function renderAppearance({
               : ''
           }"
           data-level="${i}"
-          title="Level ${i + 1}"
-          aria-label="Set ambient background intensity to level ${
-            i + 1
-          } of ${AMBIENT_LEVELS.length}">
+          title="${t('settings.appearance.level_title', { level: i + 1 })}"
+          aria-label="${t('settings.appearance.level_aria', { level: i + 1, total: AMBIENT_LEVELS.length })}">
           ${i + 1}
         </button>
       `)
@@ -210,9 +211,9 @@ function renderAppearance({
     getUIDensity();
 
   const densityLabels = {
-    compact: 'Compact',
-    default: 'Default',
-    comfortable: 'Comfortable'
+    compact: t('settings.appearance.density.compact'),
+    default: t('settings.appearance.density.default'),
+    comfortable: t('settings.appearance.density.comfortable')
   };
 
   const densityToggleHtml =
@@ -240,10 +241,10 @@ function renderAppearance({
     getFontSize();
 
   const fontSizeLabels = {
-    small: 'Small',
-    default: 'Default',
-    large: 'Large',
-    'extra-large': 'Extra Large'
+    small: t('settings.appearance.fontsize.small'),
+    default: t('settings.appearance.fontsize.default'),
+    large: t('settings.appearance.fontsize.large'),
+    'extra-large': t('settings.appearance.fontsize.extra_large')
   };
 
   const fontSizeToggleHtml =
@@ -344,7 +345,7 @@ function renderAppearance({
     <div class="settings-section">
 
       <div class="settings-section-title">
-        Appearance
+        ${t('settings.appearance.section')}
       </div>
 
 
@@ -354,11 +355,11 @@ function renderAppearance({
 
         <div>
           <div class="settings-row-label">
-            Theme
+            ${t('settings.appearance.theme')}
           </div>
 
           <div class="settings-row-sublabel">
-            Switch between dark and light
+            ${t('settings.appearance.theme_hint')}
           </div>
         </div>
 
@@ -376,7 +377,7 @@ function renderAppearance({
             data-theme="dark">
 
             ${ICONS.moon || ''}
-            <span>Dark</span>
+            <span>${t('settings.appearance.dark')}</span>
 
           </button>
 
@@ -390,7 +391,7 @@ function renderAppearance({
             data-theme="light">
 
             ${ICONS.sun || ''}
-            <span>Light</span>
+            <span>${t('settings.appearance.light')}</span>
 
           </button>
 
@@ -405,12 +406,11 @@ function renderAppearance({
 
         <div>
           <div class="settings-row-label">
-            UI density
+            ${t('settings.appearance.density')}
           </div>
 
           <div class="settings-row-sublabel">
-            Adjust spacing throughout the app without
-            changing the visual design
+            ${t('settings.appearance.density_hint')}
           </div>
         </div>
 
@@ -431,11 +431,11 @@ function renderAppearance({
 
         <div>
           <div class="settings-row-label">
-            Font size
+            ${t('settings.appearance.fontsize')}
           </div>
 
           <div class="settings-row-sublabel">
-            Adjust the size of text throughout the app
+            ${t('settings.appearance.fontsize_hint')}
           </div>
         </div>
 
@@ -456,11 +456,11 @@ function renderAppearance({
 
         <div>
           <div class="settings-row-label">
-            Accent color
+            ${t('settings.appearance.accent')}
           </div>
 
           <div class="settings-row-sublabel">
-            Choose a preset or pick any custom color
+            ${t('settings.appearance.accent_hint')}
           </div>
         </div>
 
@@ -481,11 +481,11 @@ function renderAppearance({
 
         <div>
           <div class="settings-row-label">
-            Custom accent
+            ${t('settings.appearance.custom_accent')}
           </div>
 
           <div class="settings-row-sublabel">
-            Pick any HEX color you want
+            ${t('settings.appearance.custom_accent_hint')}
           </div>
         </div>
 
@@ -493,13 +493,13 @@ function renderAppearance({
 
           <span
             class="custom-accent-swatch-wrap"
-            title="Choose custom accent color">
+            title="${t('settings.appearance.custom_accent_aria')}">
 
             <input
               type="color"
               id="custom-accent-color"
               value="${escapeHtml(currentAccentHex)}"
-              title="Choose custom accent color"
+              title="${t('settings.appearance.custom_accent_aria')}"
             />
 
           </span>
@@ -519,7 +519,7 @@ function renderAppearance({
             class="btn btn-sm btn-primary"
             id="save-custom-accent">
 
-            Apply
+            ${t('settings.appearance.apply')}
 
           </button>
 
@@ -534,11 +534,11 @@ function renderAppearance({
 
         <div>
           <div class="settings-row-label">
-            Background intensity
+            ${t('settings.appearance.bg_intensity')}
           </div>
 
           <div class="settings-row-sublabel">
-            How strong the ambient glow behind the app is
+            ${t('settings.appearance.bg_intensity_hint')}
           </div>
         </div>
 
@@ -560,11 +560,11 @@ function renderAppearance({
 
         <div>
           <div class="settings-row-label">
-            Background
+            ${t('settings.appearance.background')}
           </div>
 
           <div class="settings-row-sublabel">
-            Choose the atmosphere behind the interface
+            ${t('settings.appearance.background_hint')}
           </div>
         </div>
 
@@ -597,8 +597,8 @@ function renderAppearance({
                   <span class="bg-more-toggle-label">
                     ${
                       moreBackgroundsOpen
-                        ? 'Show less'
-                        : 'Show more'
+                        ? t('settings.show_less')
+                        : t('settings.show_more')
                     }
                   </span>
 
@@ -647,11 +647,11 @@ function renderAppearance({
 
         <div>
           <div class="settings-row-label">
-            Message bubbles
+            ${t('settings.appearance.bubbles')}
           </div>
 
           <div class="settings-row-sublabel">
-            Choose how chat messages are displayed
+            ${t('settings.appearance.bubbles_hint')}
           </div>
         </div>
 
@@ -671,13 +671,13 @@ function renderAppearance({
               class="bubble-style-preview bubble-style-preview-filled">
 
               <span class="bubble-style-preview-bubble">
-                Hello
+                ${t('settings.appearance.sample_text')}
               </span>
 
             </span>
 
             <span class="bubble-style-option-label">
-              Filled
+              ${t('settings.appearance.bubble_style.filled')}
             </span>
 
           </button>
@@ -695,13 +695,13 @@ function renderAppearance({
               class="bubble-style-preview bubble-style-preview-soft">
 
               <span class="bubble-style-preview-bubble">
-                Hello
+                ${t('settings.appearance.sample_text')}
               </span>
 
             </span>
 
             <span class="bubble-style-option-label">
-              Soft
+              ${t('settings.appearance.bubble_style.soft')}
             </span>
 
           </button>
@@ -719,13 +719,13 @@ function renderAppearance({
               class="bubble-style-preview bubble-style-preview-outline">
 
               <span class="bubble-style-preview-bubble">
-                Hello
+                ${t('settings.appearance.sample_text')}
               </span>
 
             </span>
 
             <span class="bubble-style-option-label">
-              Outline
+              ${t('settings.appearance.bubble_style.outline')}
             </span>
 
           </button>
@@ -743,13 +743,13 @@ function renderAppearance({
               class="bubble-style-preview bubble-style-preview-clean">
 
               <span class="bubble-style-preview-bubble">
-                Hello
+                ${t('settings.appearance.sample_text')}
               </span>
 
             </span>
 
             <span class="bubble-style-option-label">
-              Clean
+              ${t('settings.appearance.bubble_style.clean')}
             </span>
 
           </button>
@@ -770,20 +770,20 @@ function renderAppearance({
 
         <div>
           <div class="settings-row-label">
-            Interface font
+            ${t('settings.appearance.font')}
           </div>
 
           <div class="settings-row-sublabel">
-            Choose the font used throughout Wire
+            ${t('settings.appearance.font_hint')}
           </div>
         </div>
 
         <select
           id="font-family-select"
-          aria-label="Interface font">
+          aria-label="${t('settings.appearance.font')}">
 
           <option value="system">
-            System
+            ${t('settings.appearance.font_system')}
           </option>
 
           <option value="inter">
@@ -815,7 +815,7 @@ function renderAppearance({
           </option>
 
           <option value="monospace">
-            Monospace
+            ${t('settings.appearance.font_monospace')}
           </option>
 
         </select>
@@ -829,11 +829,11 @@ function renderAppearance({
 
         <div>
           <div class="settings-row-label">
-            Use accent color for chat bubbles
+            ${t('settings.appearance.use_accent_bubbles')}
           </div>
 
           <div class="settings-row-sublabel">
-            When off, message bubbles use the app's normal colors
+            ${t('settings.appearance.use_accent_bubbles_hint')}
           </div>
         </div>
 
@@ -847,7 +847,7 @@ function renderAppearance({
           id="bubble-accent-toggle"
           role="switch"
           aria-checked="${useAccentForBubbles}"
-          aria-label="Use accent color for chat bubbles">
+          aria-label="${t('settings.appearance.use_accent_bubbles')}">
 
           <span class="switch-thumb"></span>
 
@@ -865,13 +865,11 @@ function renderAppearance({
 
               <div>
                 <div class="settings-row-label">
-                  Show timestamp and seen on message touch
+                  ${t('settings.appearance.timestamp')}
                 </div>
 
                 <div class="settings-row-sublabel">
-                  Tapping a message reveals its timestamp and seen
-                  indicator. On desktop this is always shown on hover
-                  instead.
+                  ${t('settings.appearance.timestamp_hint')}
                 </div>
               </div>
 
@@ -885,7 +883,7 @@ function renderAppearance({
                 id="dm-tap-timestamp-toggle"
                 role="switch"
                 aria-checked="${dmTapTimestampEnabled}"
-                aria-label="Show timestamp and seen on message touch">
+                aria-label="${t('settings.appearance.timestamp')}">
 
                 <span class="switch-thumb"></span>
 
@@ -903,12 +901,11 @@ function renderAppearance({
 
         <div>
           <div class="settings-row-label">
-            Animations
+            ${t('settings.appearance.animations')}
           </div>
 
           <div class="settings-row-sublabel">
-            Subtle motion for page transitions, messages,
-            modals and more throughout Wire
+            ${t('settings.appearance.animations_hint')}
           </div>
         </div>
 
@@ -922,7 +919,7 @@ function renderAppearance({
           id="animations-toggle"
           role="switch"
           aria-checked="${animationsEnabled}"
-          aria-label="Animations">
+          aria-label="${t('settings.appearance.animations')}">
 
           <span class="switch-thumb"></span>
 
@@ -943,11 +940,11 @@ function renderAppearance({
 
         <div>
           <div class="settings-row-label">
-            Animation speed
+            ${t('settings.appearance.anim_speed')}
           </div>
 
           <div class="settings-row-sublabel">
-            Scale how fast the motion above plays
+            ${t('settings.appearance.anim_speed_hint')}
           </div>
         </div>
 
@@ -971,13 +968,11 @@ function renderAppearance({
 
               <div>
                 <div class="settings-row-label">
-                  Hardware acceleration
+                  ${t('settings.appearance.hw_accel')}
                 </div>
 
                 <div class="settings-row-sublabel">
-                  Use your GPU to render the app.
-                  Turning this off can help with graphics
-                  issues; takes effect after restarting Wire.
+                  ${t('settings.appearance.hw_accel_hint')}
                 </div>
               </div>
 
@@ -991,7 +986,7 @@ function renderAppearance({
                 id="hardware-acceleration-toggle"
                 role="switch"
                 aria-checked="${hardwareAccelerationEnabled}"
-                aria-label="Hardware acceleration">
+                aria-label="${t('settings.appearance.hw_accel')}">
 
                 <span class="switch-thumb"></span>
 
@@ -1024,12 +1019,14 @@ function renderAppearance({
 function renderNotifications() {
   const dmNotificationsEnabled =
     getDmNotificationsEnabled();
+  const groupNotificationsEnabled =
+    getGroupNotificationsEnabled();
 
   return `
     <div class="settings-section">
 
       <div class="settings-section-title">
-        Notifications
+        ${t('settings.categories.notifications')}
       </div>
 
 
@@ -1039,12 +1036,11 @@ function renderNotifications() {
 
         <div>
           <div class="settings-row-label">
-            DM Notifications
+            ${t('settings.appearance.dm_notifications')}
           </div>
 
           <div class="settings-row-sublabel">
-            Get notified about new direct messages when
-            you're not already looking at that conversation
+            ${t('settings.appearance.dm_notifications_hint')}
           </div>
         </div>
 
@@ -1058,7 +1054,39 @@ function renderNotifications() {
           id="dm-notifications-toggle"
           role="switch"
           aria-checked="${dmNotificationsEnabled}"
-          aria-label="DM Notifications">
+          aria-label="${t('settings.appearance.dm_notifications')}">
+
+          <span class="switch-thumb"></span>
+
+        </button>
+
+      </div>
+
+      <!-- Group notifications -->
+
+      <div class="settings-row">
+
+        <div>
+          <div class="settings-row-label">
+            ${t('settings.appearance.group_notifications')}
+          </div>
+
+          <div class="settings-row-sublabel">
+            ${t('settings.appearance.group_notifications_hint')}
+          </div>
+        </div>
+
+        <button
+          type="button"
+          class="switch${
+            groupNotificationsEnabled
+              ? ' on'
+              : ''
+          }"
+          id="group-notifications-toggle"
+          role="switch"
+          aria-checked="${groupNotificationsEnabled}"
+          aria-label="${t('settings.appearance.group_notifications')}">
 
           <span class="switch-thumb"></span>
 
@@ -1097,7 +1125,7 @@ function renderBanner(me) {
           data-action="settings-change-banner">
 
           ${ICONS.camera}
-          Change banner
+          ${t('settings.profile.change_banner')}
 
         </button>
 
@@ -1109,7 +1137,7 @@ function renderBanner(me) {
                 class="btn btn-sm btn-glass btn-danger"
                 data-action="settings-remove-banner">
 
-                Remove
+                ${t('settings.remove')}
 
               </button>
             `
@@ -1142,7 +1170,7 @@ function renderProfile(me) {
     <div class="settings-section">
 
       <div class="settings-section-title">
-        Profile
+        ${t('settings.categories.profile')}
       </div>
 
 
@@ -1198,7 +1226,7 @@ function renderProfile(me) {
             data-action="settings-change-avatar">
 
             ${ICONS.camera}
-            Change photo
+            ${t('settings.profile.change_photo')}
 
           </button>
 
@@ -1210,7 +1238,7 @@ function renderProfile(me) {
                   class="btn btn-sm btn-danger"
                   data-action="settings-remove-avatar">
 
-                  Remove
+                  ${t('settings.remove')}
 
                 </button>
               `
@@ -1237,7 +1265,7 @@ function renderProfile(me) {
           class="settings-label"
           for="settings-bio">
 
-          About me
+          ${t('settings.profile.about_me')}
 
         </label>
 
@@ -1265,7 +1293,7 @@ function renderProfile(me) {
             class="btn btn-primary btn-sm"
             data-action="settings-save-bio">
 
-            Save bio
+            ${t('settings.profile.save_bio')}
 
           </button>
 
@@ -1282,7 +1310,7 @@ function renderProfile(me) {
 // Security
 // ============================================================
 
-function renderSecurity(security, privacy) {
+function renderSecurity(security, privacy, blocks) {
   const emailFeatureEnabled =
     Boolean(
       security?.email_enabled
@@ -1311,7 +1339,7 @@ function renderSecurity(security, privacy) {
     <div class="settings-section">
 
       <div class="settings-section-title">
-        Security
+        ${t('settings.security.section')}
       </div>
 
 
@@ -1325,14 +1353,14 @@ function renderSecurity(security, privacy) {
           class="settings-label"
           for="pw-current">
 
-          Change password
+          ${t('settings.security.change_password')}
 
         </label>
 
         <input
           type="password"
           id="pw-current"
-          placeholder="Current password"
+          placeholder="${t('settings.security.current_password')}"
           autocomplete="current-password"
         />
 
@@ -1361,7 +1389,7 @@ function renderSecurity(security, privacy) {
           data-action="settings-change-password"
          >
 
-          Update password
+          ${t('settings.security.update_password')}
 
         </button>
 
@@ -1595,10 +1623,11 @@ function renderSecurity(security, privacy) {
               class="settings-row-sublabel"
               id="totp-2fa-description">
 
-              Require a 6-digit code from your authenticator app when signing in${
-                totpEnabled
-                  ? ` (enabled${totpRecoveryRemaining ? `, ${totpRecoveryRemaining} recovery codes left` : ''})`
-                  : ''
+              ${totpEnabled
+                ? totpRecoveryRemaining
+                  ? t('settings.security.totp_enabled_left', { count: totpRecoveryRemaining })
+                  : t('settings.security.totp_enabled')
+                : t('settings.security.totp_desc')
               }
 
             </div>
@@ -1616,7 +1645,7 @@ function renderSecurity(security, privacy) {
             id="totp-2fa-toggle"
             role="switch"
             aria-checked="${totpEnabled}"
-            aria-label="Enable or disable authenticator two-factor authentication">
+            aria-label="${t('settings.security.totp_aria')}">
 
             <span class="switch-thumb"></span>
 
@@ -1632,7 +1661,7 @@ function renderSecurity(security, privacy) {
           <input
             type="password"
             id="totp-current-password"
-            placeholder="Current password"
+            placeholder="${t('settings.security.current_password')}"
             autocomplete="current-password"
           />
 
@@ -1642,7 +1671,7 @@ function renderSecurity(security, privacy) {
             id="totp-enable-begin"
            >
 
-            Set up authenticator
+            ${t('settings.security.setup_authenticator')}
 
           </button>
 
@@ -1653,7 +1682,7 @@ function renderSecurity(security, privacy) {
 
             <img
               id="totp-qr"
-              alt="Authenticator setup QR code"
+              alt="${t('settings.security.qr_alt')}"
               width="240"
               height="240"
               hidden
@@ -1683,7 +1712,7 @@ function renderSecurity(security, privacy) {
               id="totp-confirm-enable"
              >
 
-              Verify and enable
+              ${t('settings.security.verify_enable')}
 
             </button>
 
@@ -1704,7 +1733,7 @@ function renderSecurity(security, privacy) {
           <input
             type="password"
             id="totp-manage-password"
-            placeholder="Current password"
+            placeholder="${t('settings.security.current_password')}"
             autocomplete="current-password"
           />
 
@@ -1713,7 +1742,7 @@ function renderSecurity(security, privacy) {
             id="totp-manage-code"
             inputmode="text"
             autocomplete="one-time-code"
-            placeholder="Authenticator or recovery code"
+            placeholder="${t('settings.security.auth_code')}"
           />
 
           <button
@@ -1722,7 +1751,7 @@ function renderSecurity(security, privacy) {
             id="totp-regenerate-codes"
            >
 
-            Regenerate recovery codes
+            ${t('settings.security.regen_codes')}
 
           </button>
 
@@ -1732,7 +1761,7 @@ function renderSecurity(security, privacy) {
             id="totp-disable-confirm"
            >
 
-            Disable authenticator
+            ${t('settings.security.disable_auth')}
 
           </button>
 
@@ -1759,14 +1788,14 @@ function renderSecurity(security, privacy) {
               class="btn btn-sm"
               id="totp-recovery-copy"
             >
-              Copy codes
+              ${t('settings.security.copy_codes')}
             </button>
             <button
               type="button"
               class="btn btn-sm"
               id="totp-recovery-download"
             >
-              Download codes
+              ${t('settings.security.download_codes')}
             </button>
           </div>
 
@@ -1794,14 +1823,14 @@ function renderSecurity(security, privacy) {
                 <div>
 
                   <div class="settings-row-label">
-                    Email 2FA
+                    ${t('settings.appearance.email_2fa')}
                   </div>
 
                   <div
                     class="settings-row-sublabel"
                     id="email-2fa-description">
 
-                    Require a verification code from your email when signing in
+                    ${t('settings.security.email_desc')}
 
                   </div>
 
@@ -1818,7 +1847,7 @@ function renderSecurity(security, privacy) {
                   id="email-2fa-toggle"
                   role="switch"
                   aria-checked="${email2FAEnabled}"
-                  aria-label="Enable or disable Email 2FA">
+                  aria-label="${t('settings.security.email_2fa_aria')}">
 
                   <span class="switch-thumb"></span>
 
@@ -1836,7 +1865,7 @@ function renderSecurity(security, privacy) {
                 <input
                   type="password"
                   id="email-2fa-current-password"
-                  placeholder="Current password"
+                  placeholder="${t('settings.security.current_password')}"
                   autocomplete="current-password"
                 />
 
@@ -1846,7 +1875,7 @@ function renderSecurity(security, privacy) {
                   id="email-2fa-send-code"
                  >
 
-                  Send verification code
+                  ${t('settings.security.send_code')}
 
                 </button>
 
@@ -1879,7 +1908,7 @@ function renderSecurity(security, privacy) {
                     id="email-2fa-verify"
                    >
 
-                    Verify and enable
+                    ${t('settings.security.verify_enable')}
 
                   </button>
 
@@ -1896,14 +1925,14 @@ function renderSecurity(security, privacy) {
 
                 <div class="settings-row-sublabel">
 
-                  Enter your current password to disable Email 2FA.
+                  ${t('settings.appearance.email_2fa_disable_hint')}
 
                 </div>
 
                 <input
                   type="password"
                   id="email-2fa-disable-password"
-                  placeholder="Current password"
+                  placeholder="${t('settings.security.current_password')}"
                   autocomplete="current-password"
                 />
 
@@ -1913,7 +1942,7 @@ function renderSecurity(security, privacy) {
                   id="email-2fa-confirm-disable"
                  >
 
-                  Disable Email 2FA
+                  ${t('settings.appearance.email_2fa_disable')}
 
                 </button>
 
@@ -1940,7 +1969,7 @@ function renderSecurity(security, privacy) {
     <div class="settings-section">
 
       <div class="settings-section-title">
-        Privacy
+        ${t('settings.security.privacy')}
       </div>
 
       <!-- Show Last Seen & Online Status -->
@@ -1949,11 +1978,11 @@ function renderSecurity(security, privacy) {
 
         <div>
           <div class="settings-row-label">
-            Show Last Seen &amp; Online Status
+            ${t('settings.security.last_seen')}
           </div>
 
           <div class="settings-row-sublabel">
-            When off, other people can't see when you're online or your last seen time
+            ${t('settings.security.last_seen_hint')}
           </div>
         </div>
 
@@ -1967,7 +1996,7 @@ function renderSecurity(security, privacy) {
           id="show-last-seen-toggle"
           role="switch"
           aria-checked="${showLastSeenEnabled}"
-          aria-label="Show Last Seen &amp; Online Status">
+          aria-label="${t('settings.security.last_seen')}">
 
           <span class="switch-thumb"></span>
 
@@ -1981,11 +2010,11 @@ function renderSecurity(security, privacy) {
 
         <div>
           <div class="settings-row-label">
-            Send Read Receipts
+            ${t('settings.security.read_receipts')}
           </div>
 
           <div class="settings-row-sublabel">
-            When off, other people won't see a "read" tick on messages you've read
+            ${t('settings.security.read_receipts_hint')}
           </div>
         </div>
 
@@ -1999,7 +2028,7 @@ function renderSecurity(security, privacy) {
           id="send-read-receipts-toggle"
           role="switch"
           aria-checked="${sendReadReceiptsEnabled}"
-          aria-label="Send Read Receipts">
+          aria-label="${t('settings.security.read_receipts')}">
 
           <span class="switch-thumb"></span>
 
@@ -2011,6 +2040,60 @@ function renderSecurity(security, privacy) {
         id="privacy-settings-error"
         class="field-error">
       </div>
+
+    </div>
+
+
+    <!-- ============================================================
+         Blocked users (R4.1)
+         ============================================================ -->
+
+    <div class="settings-section">
+
+      <div class="settings-section-title">
+        ${t('settings.security.blocked_users')}
+      </div>
+
+      <div class="settings-row settings-stack">
+
+        <div class="settings-row-label">
+          ${t('settings.security.blocking')}
+        </div>
+
+        <div class="settings-row-sublabel">
+          ${t('settings.security.blocking_hint')}
+        </div>
+
+      </div>
+
+      ${(blocks || []).length === 0 ? `
+        <div class="settings-row">
+
+          <div class="settings-row-sublabel">
+            ${t('settings.security.no_blocked')}
+          </div>
+
+        </div>
+      ` : (blocks || []).map((u) => `
+        <div class="settings-row settings-row-between-wide">
+
+          <div class="settings-row-label">
+            ${escapeHtml(u.username)}
+          </div>
+
+          <button
+            type="button"
+            class="btn btn-ghost btn-sm"
+            data-action="settings-unblock-user"
+            data-user-id="${Number(u.id)}"
+            data-username="${escapeHtml(u.username)}">
+
+            ${t('settings.security.unblock')}
+
+          </button>
+
+        </div>
+      `).join('')}
 
     </div>
   `;
@@ -2026,7 +2109,7 @@ function renderAccount() {
     <div class="settings-section">
 
       <div class="settings-section-title">
-        Account
+        ${t('settings.categories.account')}
       </div>
 
       <div class="settings-row">
@@ -2034,11 +2117,11 @@ function renderAccount() {
         <div>
 
           <div class="settings-row-label">
-            Sign out
+            ${t('settings.account.sign_out')}
           </div>
 
           <div class="settings-row-sublabel">
-            End your session on this device
+            ${t('settings.account.sign_out_hint')}
           </div>
 
         </div>
@@ -2048,7 +2131,7 @@ function renderAccount() {
           class="btn btn-sm btn-danger"
           id="sign-out-button">
 
-          Sign out
+          ${t('settings.account.sign_out')}
 
         </button>
 
@@ -2079,44 +2162,50 @@ function renderAccount() {
 export const SETTINGS_CATEGORIES = [
   {
     id: 'appearance',
-    label: 'Appearance',
-    sublabel: 'Theme, accent, background, fonts, animations',
+    labelKey: 'settings.categories.appearance',
+    sublabelKey: 'settings.categories.appearance_sublabel',
     icon: ICONS.palette || ''
   },
   {
     id: 'profile',
-    label: 'Profile',
-    sublabel: 'Photo, banner and bio',
+    labelKey: 'settings.categories.profile',
+    sublabelKey: 'settings.categories.profile_sublabel',
     icon: ICONS.user || ''
   },
   {
     id: 'notifications',
-    label: 'Notifications',
-    sublabel: 'Direct message notifications',
+    labelKey: 'settings.categories.notifications',
+    sublabelKey: 'settings.categories.notifications_sublabel',
     icon: ICONS.mail || ''
   },
   {
     id: 'message-sounds',
-    label: 'Message sounds',
-    sublabel: 'Sounds, volume and custom files',
+    labelKey: 'settings.categories.message_sounds',
+    sublabelKey: 'settings.categories.message_sounds_sublabel',
     icon: ICONS.volume || ''
   },
   {
     id: 'security',
-    label: 'Security & Privacy',
-    sublabel: 'Password, two-factor authentication, and privacy',
+    labelKey: 'settings.categories.security',
+    sublabelKey: 'settings.categories.security_sublabel',
     icon: ICONS.shield || ''
   },
   {
     id: 'keyboard-shortcuts',
-    label: 'Keyboard Shortcuts',
-    sublabel: 'View and customize shortcuts',
+    labelKey: 'settings.categories.shortcuts',
+    sublabelKey: 'settings.categories.shortcuts_sublabel',
     icon: ICONS.keyboard || ''
   },
   {
+    id: 'language',
+    labelKey: 'settings.categories.language',
+    sublabelKey: 'settings.categories.language_sublabel',
+    icon: ICONS.globe || ''
+  },
+  {
     id: 'account',
-    label: 'Account',
-    sublabel: 'Sign out of this device',
+    labelKey: 'settings.categories.account',
+    sublabelKey: 'settings.categories.account_sublabel',
     icon: ICONS.logout || ''
   }
 ];
@@ -2142,7 +2231,7 @@ function renderCategoryListHtml() {
           id="settings-category-row-${escapeHtml(cat.id)}"
           data-category="${escapeHtml(cat.id)}"
           role="listitem"
-          aria-label="${escapeHtml(cat.label)}: ${escapeHtml(cat.sublabel)}">
+          aria-label="${escapeHtml(t(cat.labelKey))}: ${escapeHtml(t(cat.sublabelKey))}">
 
           <span
             class="settings-category-row-icon"
@@ -2155,11 +2244,11 @@ function renderCategoryListHtml() {
           <span class="settings-category-row-text">
 
             <span class="settings-category-row-label">
-              ${escapeHtml(cat.label)}
+              ${escapeHtml(t(cat.labelKey))}
             </span>
 
             <span class="settings-category-row-sublabel">
-              ${escapeHtml(cat.sublabel)}
+              ${escapeHtml(t(cat.sublabelKey))}
             </span>
 
           </span>
@@ -2207,6 +2296,7 @@ export function renderCategoryBodyHtml(
     me,
     security,
     privacy,
+    blocks,
     hardwareAccelerationEnabled
   }
 ) {
@@ -2242,10 +2332,13 @@ export function renderCategoryBodyHtml(
       return renderMessageSounds();
 
     case 'security':
-      return renderSecurity(security, privacy);
+      return renderSecurity(security, privacy, blocks);
 
     case 'keyboard-shortcuts':
       return renderShortcuts();
+
+    case 'language':
+      return renderLanguageSettings();
 
     case 'account':
       return renderAccount();
@@ -2278,6 +2371,7 @@ export function renderSettingsHtml({
   me,
   security,
   privacy,
+  blocks,
   hardwareAccelerationEnabled,
   activeCategoryId
 }) {
@@ -2294,6 +2388,7 @@ export function renderSettingsHtml({
             me,
             security,
             privacy,
+            blocks,
             hardwareAccelerationEnabled
           }
         )
@@ -2324,10 +2419,10 @@ export function renderSettingsHtml({
             type="button"
             class="settings-category-back"
             id="settings-category-back"
-            aria-label="Back to Settings">
+            aria-label="${t('settings.back_aria')}">
 
             ${ICONS.arrowLeft || ''}
-            <span>Settings</span>
+            <span>${t('settings.back_label')}</span>
 
           </button>
 
@@ -2337,7 +2432,7 @@ export function renderSettingsHtml({
 
             ${
               activeCategory
-                ? escapeHtml(activeCategory.label)
+                ? escapeHtml(t(activeCategory.labelKey))
                 : ''
             }
 

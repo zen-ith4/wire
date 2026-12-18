@@ -9,6 +9,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { seedEnglish } from '../_i18n-seed.mjs';
 
 // The upload/data dirs below are set for the same reason. config/multer.js calls
 // fs.mkdirSync for AVATAR_DIR, BANNER_DIR, CHAT_UPLOAD_DIR, DM_UPLOAD_DIR and
@@ -31,3 +32,8 @@ process.env.GROUP_UPLOAD_DIR = path.join(TEST_ROOT, 'group-uploads');
 process.env.AVATAR_DIR = path.join(TEST_ROOT, 'avatars');
 process.env.BANNER_DIR = path.join(TEST_ROOT, 'banners');
 process.env.USER_DATA_ROOT = path.join(TEST_ROOT, 'user-data');
+
+// The group test server skips static hosting, so the catalogs never
+// load by themselves; seed English so t() renders the strings the
+// browser would (see tests/_i18n-seed.mjs).
+seedEnglish();

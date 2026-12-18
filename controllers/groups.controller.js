@@ -1,7 +1,8 @@
 const path = require('path');
 const fs = require('fs');
 const constants = require('../config/constants');
-const { effectiveIso } = require('../utils/clock');
+const { AVATAR_MIME_MAP } = require('../config/multer');
+const { effectiveIso, effectiveNowMs } = require('../utils/clock');
 const { signMediaToken, MEDIA_TOKEN_TTL_SECONDS } = require('../utils/jwt');
 const { clampLimit, withAttachmentFlag, withReactions } = require('../utils/helpers');
 
@@ -49,6 +50,22 @@ const {
 
 const { findUserById } = require('../services/user.service');
 
+// Roadmap R6.9 (docs/GROUP_INVITES_DESIGN.md): invite links + join
+// requests. One module, because both live in the same guarded-UPDATE
+// consumption pattern as the registration invites.
+const {
+  GROUP_INVITE_POLICIES,
+  GROUP_INVITE_NOT_VALID,
+  createGroupInvite,
+  revokeGroupInvite,
+  listGroupInvites,
+  resolveGroupInvite,
+  listPendingJoinRequests,
+  approveJoinRequest,
+  declineJoinRequest,
+  setGroupDescription,
+} = require('../services/groupInvite.service');
+
 const {
   toggleReaction,
   getReactionsForMessage,
@@ -61,6 +78,7 @@ const {
   emitGroupMembershipChanged,
   emitGroupKdmDelivered,
   emitGroupUpdated,
+  emitGroupJoinRequest,
   emitGroupReactionUpdate,
   removeUserFromGroupRoom,
 } = require('../services/socket.service');
@@ -487,6 +505,299 @@ function renameGroupHandler(req, res) {
   res.json({ success: true, name });
 }
 
+// ---------------------------------------------------------------
+// Group description (R6.9) — group metadata, elevated-only like
+// rename, written through its own endpoint so a rename request
+// never has to carry it.
+// ---------------------------------------------------------------
+
+function setGroupDescriptionHandler(req, res) {
+  const groupId = parseGroupId(req);
+  if (!groupId) return res.status(400).json({ error: 'Invalid group id' });
+
+  const membership = requireMembership(req, res, groupId);
+  if (!membership) return;
+
+  if (!isElevated(membership.role)) {
+    return res.status(403).json({ error: 'Only the owner or an admin can edit the group description' });
+  }
+
+  const description = req.body?.description;
+  if (description !== undefined && description !== null && typeof description !== 'string') {
+    return res.status(400).json({ error: 'Invalid group description' });
+  }
+
+  try {
+    setGroupDescription(groupId, description);
+  } catch (e) {
+    if (e.code === 'INVALID_DESCRIPTION') {
+      return res.status(400).json({ error: 'Group description is too long' });
+    }
+    throw e;
+  }
+
+  const saved = findGroupById(groupId);
+  emitGroupUpdated(getMemberUserIds(groupId), { group_id: groupId, description: saved?.description ?? null });
+  res.json({ success: true, description: saved?.description ?? null });
+}
+
+// ---------------------------------------------------------------
+// Invite links (R6.9, decision D6) — per-link approve/direct
+// policy, enforced server-side. Codes are shown to the creator
+// exactly once; only their SHA-256 hashes are stored (see
+// services/groupInvite.service.js).
+// ---------------------------------------------------------------
+
+function createInviteLinkHandler(req, res) {
+  const groupId = parseGroupId(req);
+  if (!groupId) return res.status(400).json({ error: 'Invalid group id' });
+
+  const membership = requireMembership(req, res, groupId);
+  if (!membership) return;
+
+  if (!isElevated(membership.role)) {
+    return res.status(403).json({ error: 'Only the owner or an admin can create invite links' });
+  }
+
+  const policy = req.body?.policy;
+  if (!GROUP_INVITE_POLICIES.includes(policy)) {
+    return res.status(400).json({ error: 'Invalid invite policy' });
+  }
+
+  // Optional expiry as a duration in seconds from now, converted to an
+  // effective-clock epoch here so the client never sends a raw timestamp.
+  let expiresAtMs = null;
+  const expiresIn = req.body?.expires_in_seconds;
+  if (expiresIn !== undefined && expiresIn !== null) {
+    const seconds = Number(expiresIn);
+    if (!Number.isInteger(seconds) || seconds <= 0 || seconds > 31536000) {
+      return res.status(400).json({ error: 'Invalid invite expiry' });
+    }
+    expiresAtMs = effectiveNowMs() + seconds * 1000;
+  }
+
+  try {
+    const invite = createGroupInvite({
+      groupId,
+      createdBy: req.user.id,
+      policy,
+      maxUses: req.body?.max_uses ?? null,
+      expiresAtMs,
+      label: req.body?.label ?? null,
+    });
+
+    res.json({
+      id: invite.id,
+      group_id: groupId,
+      policy: invite.policy,
+      max_uses: invite.max_uses,
+      expires_at: invite.expires_at,
+      label: invite.label,
+      code: invite.code,
+    });
+  } catch (e) {
+    if (e.code === 'INVALID_LABEL') return res.status(400).json({ error: 'Invalid invite label' });
+    if (e.code === 'INVALID_MAX_USES') return res.status(400).json({ error: 'Invalid invite max uses' });
+    if (e.code === 'INVALID_EXPIRY') return res.status(400).json({ error: 'Invalid invite expiry' });
+    throw e;
+  }
+}
+
+function listInviteLinksHandler(req, res) {
+  const groupId = parseGroupId(req);
+  if (!groupId) return res.status(400).json({ error: 'Invalid group id' });
+
+  const membership = requireMembership(req, res, groupId);
+  if (!membership) return;
+
+  if (!isElevated(membership.role)) {
+    return res.status(403).json({ error: 'Only the owner or an admin can view invite links' });
+  }
+
+  res.json({ invites: listGroupInvites(groupId) });
+}
+
+function revokeInviteLinkHandler(req, res) {
+  const groupId = parseGroupId(req);
+  if (!groupId) return res.status(400).json({ error: 'Invalid group id' });
+
+  const membership = requireMembership(req, res, groupId);
+  if (!membership) return;
+
+  if (!isElevated(membership.role)) {
+    return res.status(403).json({ error: 'Only the owner or an admin can revoke invite links' });
+  }
+
+  const inviteId = parseCanonicalId(req.params.inviteId);
+  if (!inviteId) return res.status(400).json({ error: 'Invalid invite id' });
+
+  try {
+    revokeGroupInvite(groupId, inviteId);
+  } catch (e) {
+    // One indistinguishable failure for missing AND already-revoked
+    // links (docs/GROUP_INVITES_DESIGN.md): the list re-fetch shows
+    // the state either way.
+    if (e.code === GROUP_INVITE_NOT_VALID) {
+      return res.status(404).json({ error: 'Invite link not found' });
+    }
+    if (e.code === 'INVALID_INVITE_ID') {
+      return res.status(400).json({ error: 'Invalid invite id' });
+    }
+    throw e;
+  }
+
+  res.json({ success: true });
+}
+
+// POST /api/groups/invites/join — any authenticated user, one guarded
+// resolution of a presented token (docs/GROUP_INVITES_DESIGN.md §3).
+// The token rides the URL query (?invite=) client-side; here it arrives
+// in the body. Every invalid link state answers the SAME 404, so no
+// failure reveals which of revoked/expired/used-up/unknown it was.
+function joinInviteLinkHandler(req, res) {
+  const token = req.body?.token;
+
+  if (typeof token !== 'string' || token.length === 0 || token.length > 64) {
+    return res.status(404).json({ error: 'Invalid invite link' });
+  }
+
+  let outcome;
+  try {
+    outcome = resolveGroupInvite(token, req.user.id);
+  } catch (e) {
+    if (e.code === GROUP_INVITE_NOT_VALID) {
+      return res.status(404).json({ error: 'Invalid invite link' });
+    }
+    if (e.code === 'JOIN_REQUEST_PENDING') {
+      return res.status(409).json({ error: 'You already have a pending join request for this group' });
+    }
+    throw e;
+  }
+
+  if (outcome.status === 'joined') {
+    // Same post-add steps as addMemberHandler: bump the epoch so every
+    // member's client rotates and re-wraps including this newcomer (the
+    // server never hands existing Sender Keys to anyone), then tell the
+    // group. by_user_id is the joiner themselves — they joined via the
+    // link, not via an admin.
+    bumpEpochForRemainingMembers(outcome.group_id);
+    emitGroupMembershipChanged(outcome.group_id, {
+      type: 'added',
+      user_ids: [req.user.id],
+      by_user_id: req.user.id,
+    }, getMemberUserIds(outcome.group_id));
+
+    return res.json({ joined: true, group_id: outcome.group_id });
+  }
+
+  if (outcome.status === 'already_member') {
+    return res.json({ joined: true, group_id: outcome.group_id });
+  }
+
+  // 'requested' — the approve-policy path: nothing else to do here, the
+  // elevated members got the group:join-request event and the settings
+  // dialog lists it.
+  emitJoinRequestToElevated(outcome.group_id, req.user.id, req.user.username);
+
+  return res.json({ requested: true, group_id: outcome.group_id, group_name: outcome.group_name });
+}
+
+// Notify the group's elevated members that a join request landed.
+// Metadata only (D4-style): ids + requester username.
+function emitJoinRequestToElevated(groupId, requesterId, requesterUsername) {
+  const elevatedIds = getMembers(groupId)
+    .filter(m => isElevated(m.role))
+    .map(m => m.user_id);
+
+  emitGroupJoinRequest(elevatedIds, {
+    group_id: groupId,
+    requester_id: requesterId,
+    requester_username: requesterUsername ?? null,
+  });
+}
+
+// ---------------------------------------------------------------
+// Join requests (R6.9) — elevated members approve or decline the
+// pending requests approve-policy links create. Approval runs the
+// ordinary addMember path plus the epoch bump and 'added' emit, so
+// key delivery works exactly like a hand-added member.
+// ---------------------------------------------------------------
+
+function listJoinRequestsHandler(req, res) {
+  const groupId = parseGroupId(req);
+  if (!groupId) return res.status(400).json({ error: 'Invalid group id' });
+
+  const membership = requireMembership(req, res, groupId);
+  if (!membership) return;
+
+  if (!isElevated(membership.role)) {
+    return res.status(403).json({ error: 'Only the owner or an admin can view join requests' });
+  }
+
+  res.json({ requests: listPendingJoinRequests(groupId) });
+}
+
+function approveJoinRequestHandler(req, res) {
+  const groupId = parseGroupId(req);
+  if (!groupId) return res.status(400).json({ error: 'Invalid group id' });
+
+  const membership = requireMembership(req, res, groupId);
+  if (!membership) return;
+
+  if (!isElevated(membership.role)) {
+    return res.status(403).json({ error: 'Only the owner or an admin can approve join requests' });
+  }
+
+  const requestId = parseCanonicalId(req.params.requestId);
+  if (!requestId) return res.status(400).json({ error: 'Invalid join request id' });
+
+  let approved;
+  try {
+    approved = approveJoinRequest(groupId, requestId, req.user.id);
+  } catch (e) {
+    if (e.code === 'JOIN_REQUEST_NOT_PENDING') {
+      return res.status(409).json({ error: 'This join request is no longer pending' });
+    }
+    throw e;
+  }
+
+  // Same post-add steps as addMemberHandler / joinInviteLinkHandler.
+  bumpEpochForRemainingMembers(groupId);
+  emitGroupMembershipChanged(groupId, {
+    type: 'added',
+    user_ids: [approved.user_id],
+    by_user_id: req.user.id,
+  }, getMemberUserIds(groupId));
+
+  res.json({ success: true, user_id: approved.user_id });
+}
+
+function declineJoinRequestHandler(req, res) {
+  const groupId = parseGroupId(req);
+  if (!groupId) return res.status(400).json({ error: 'Invalid group id' });
+
+  const membership = requireMembership(req, res, groupId);
+  if (!membership) return;
+
+  if (!isElevated(membership.role)) {
+    return res.status(403).json({ error: 'Only the owner or an admin can decline join requests' });
+  }
+
+  const requestId = parseCanonicalId(req.params.requestId);
+  if (!requestId) return res.status(400).json({ error: 'Invalid join request id' });
+
+  try {
+    declineJoinRequest(groupId, requestId, req.user.id);
+  } catch (e) {
+    if (e.code === 'JOIN_REQUEST_NOT_PENDING') {
+      return res.status(409).json({ error: 'This join request is no longer pending' });
+    }
+    throw e;
+  }
+
+  res.json({ success: true });
+}
+
 function setAvatarHandler(req, res) {
   const groupId = parseGroupId(req);
   if (!groupId) return res.status(400).json({ error: 'Invalid group id' });
@@ -516,6 +827,46 @@ function setAvatarHandler(req, res) {
   setGroupAvatar(groupId, req.file.filename);
   emitGroupUpdated(getMemberUserIds(groupId), { group_id: groupId, avatar_path: req.file.filename });
   res.json({ success: true, avatar_path: req.file.filename });
+}
+
+// GET /api/groups/:groupId/avatar
+//
+// Mirrors me.controller.js's getAvatar: the stored avatar_path is an
+// opaque server-generated filename, never derived from the request.
+// Members only -- requireMembership runs before any lookup or filesystem
+// access so a non-member cannot probe whether a group has an avatar.
+function getGroupAvatar(req, res) {
+  const groupId = parseGroupId(req);
+  if (!groupId) return res.status(400).json({ error: 'Invalid group id' });
+
+  const membership = requireMembership(req, res, groupId);
+  if (!membership) return;
+
+  const group = findGroupById(groupId);
+
+  if (!group || !group.avatar_path) {
+    return res.status(404).json({ error: 'No avatar' });
+  }
+
+  const filePath = path.join(constants.AVATAR_DIR, group.avatar_path);
+
+  if (!fs.existsSync(filePath)) {
+    return res.status(404).json({ error: 'Avatar file not found' });
+  }
+
+  const ext = path.extname(group.avatar_path).toLowerCase();
+  const mime = AVATAR_MIME_MAP[ext] || 'application/octet-stream';
+
+  res.setHeader('Content-Type', mime);
+  res.setHeader('Cache-Control', 'no-cache');
+
+  const avatarStream = fs.createReadStream(filePath);
+  // Same early-abort protection as getAvatar/getAttachment: a client that
+  // navigates away mid-load must not leave the file being read for no one.
+  req.on('close', () => {
+    if (!avatarStream.destroyed) avatarStream.destroy();
+  });
+  avatarStream.pipe(res);
 }
 
 // ---------------------------------------------------------------
@@ -1020,7 +1371,16 @@ module.exports = {
   transferOwnershipHandler,
   deleteGroupHandler,
   renameGroupHandler,
+  setGroupDescriptionHandler,
+  createInviteLinkHandler,
+  listInviteLinksHandler,
+  revokeInviteLinkHandler,
+  joinInviteLinkHandler,
+  listJoinRequestsHandler,
+  approveJoinRequestHandler,
+  declineJoinRequestHandler,
   setAvatarHandler,
+  getGroupAvatar,
   getRecentMessagesHandler,
   getMessagesBeforeHandler,
   getMessagesSinceHandler,

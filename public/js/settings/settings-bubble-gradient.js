@@ -14,6 +14,7 @@ import { applyDynamicVars } from '../ui/dynamic-vars.js';
 
 import { ICONS } from '../icons.js';
 import { escapeHtml, showToast } from '../core/utils.js';
+import { t } from '../core/i18n.js';
 
 import {
   OWN_BUBBLE_GRADIENT_LIMITS,
@@ -65,8 +66,8 @@ function stopsHtml(stops) {
           class="own-gradient-color"
           value="${escapeHtml(stop.color)}"
           data-og-color="${index}"
-          aria-label="Color ${index + 1}"
-          title="Color ${index + 1}">
+          aria-label="${t('settings.appearance.gradient.color_aria', { n: index + 1 })}"
+          title="${t('settings.appearance.gradient.color_aria', { n: index + 1 })}">
 
         <div class="own-gradient-stop-position">
           <div class="sound-volume-control">
@@ -81,7 +82,7 @@ function stopsHtml(stops) {
               data-unit="%"
               data-og-position="${index}"
               data-sound-volume="${stop.position}"
-              aria-label="Color ${index + 1} position">
+              aria-label="${t('settings.appearance.gradient.color_position_aria', { n: index + 1 })}">
 
             <output
               class="sound-volume-value"
@@ -93,8 +94,8 @@ function stopsHtml(stops) {
           type="button"
           class="btn btn-sm btn-ghost"
           data-og-remove="${index}"
-          aria-label="Remove color ${index + 1}"
-          title="Remove color"
+          aria-label="${t('settings.appearance.gradient.remove_color_aria', { n: index + 1 })}"
+          title="${t('settings.appearance.gradient.remove_color')}"
           ${stops.length <= minStops ? 'disabled' : ''}>
           ${ICONS.close || '×'}
         </button>
@@ -115,18 +116,18 @@ export function renderOwnBubbleGradientSection() {
       <div class="own-gradient-head">
         <div>
           <div class="settings-row-label">
-            My message colors
+            ${t('settings.appearance.gradient.heading')}
           </div>
 
           <div class="settings-row-sublabel">
-            Give the bubbles you send a gradient.
+            ${t('settings.appearance.gradient.heading_hint')}
           </div>
         </div>
 
         ${switchButton({
           id: 'own-gradient-toggle',
           on: config.enabled,
-          label: 'Use a gradient for my message bubbles'
+          label: t('settings.appearance.gradient.use')
         })}
       </div>
 
@@ -136,19 +137,18 @@ export function renderOwnBubbleGradientSection() {
         ${config.enabled ? '' : 'hidden'}>
         <div>
           <div class="settings-row-label">
-            Apply to Other Users' Messages
+            ${t('settings.appearance.gradient.others_heading')}
           </div>
 
           <div class="settings-row-sublabel">
-            Use the same gradient on messages you receive, in
-            direct messages and group chats.
+            ${t('settings.appearance.gradient.others_hint')}
           </div>
         </div>
 
         ${switchButton({
           id: 'own-gradient-others-toggle',
           on: config.applyToOthers,
-          label: "Apply the gradient to other users' messages"
+          label: t('settings.appearance.gradient.others_toggle')
         })}
       </div>
 
@@ -156,7 +156,7 @@ export function renderOwnBubbleGradientSection() {
         class="own-bubble-preview"
         id="own-bubble-preview"
         role="img"
-        aria-label="Preview of your message bubbles">
+        aria-label="${t('settings.appearance.gradient.preview_aria')}">
 
         <div class="chat-msg">
           <div class="chat-msg-content">
@@ -179,8 +179,8 @@ export function renderOwnBubbleGradientSection() {
 
         ${sliderRow({
           id: 'own-gradient-angle',
-          label: 'Direction',
-          hint: 'The angle the colors flow along',
+          label: t('settings.appearance.gradient.direction'),
+          hint: t('settings.appearance.gradient.direction_hint'),
           min: OWN_BUBBLE_GRADIENT_LIMITS.minAngle,
           max: OWN_BUBBLE_GRADIENT_LIMITS.maxAngle,
           value: config.angle,
@@ -306,14 +306,14 @@ function syncActions() {
   const messages = [];
 
   if (dirty) {
-    messages.push('Unsaved changes');
+    messages.push(t('settings.appearance.gradient.unsaved'));
   }
 
   if (
     draft.enabled &&
     getOwnBubbleTextContrast(draft) < MIN_READABLE_CONTRAST
   ) {
-    messages.push('Text may be hard to read with these colors');
+    messages.push(t('settings.appearance.gradient.contrast'));
   }
 
   const status = $('own-gradient-status');
@@ -387,7 +387,7 @@ function saveDraft() {
   draft = normalizeOwnBubbleGradient(config);
 
   syncUi();
-  showToast('Message colors saved', 'success');
+  showToast(t('settings.appearance.gradient.saved'), 'success');
 }
 
 function discardDraft() {
@@ -402,7 +402,7 @@ function resetToDefault() {
   draft = normalizeOwnBubbleGradient(saved);
 
   syncUi();
-  showToast('Message colors reset', 'success');
+  showToast(t('settings.appearance.gradient.reset'), 'success');
 }
 
 // ---------------- binding ----------------

@@ -136,16 +136,14 @@ test('group.js real round trip: Alice sends, Bob receives and decrypts via the r
     input.value = plaintext;
 
     // composer.js's send() intentionally has no meaningful return value
-    // (see its `return;` after both the success and catch paths, and
-    // the no-op `onMessage` group.js wires up — the sent message comes
-    // back over the socket like any other, deliberately avoiding a
-    // double-add). Success is instead observed the same way a user
-    // watching the screen would see it: the input is cleared only on
-    // the success path (composer.js clears it before `clearReply()`,
-    // inside the try block — never on the catch path), and the
-    // decrypted text actually lands in the recipient's DOM below.
+    // (see its `return;` after both the success and catch paths). The
+    // composer clears the input the MOMENT a send starts (payload
+    // snapshotted first), so "the input is empty" no longer proves the
+    // send SUCCEEDED — it proves the send STARTED. Actual delivery is
+    // proven below, the same way a user watching the screen would see
+    // it: the decrypted text lands in the recipient's DOM.
     await alice.window.sendGroupMessage();
-    assert.equal(input.value, '', 'Alice: composer input was not cleared — send() likely hit its catch branch');
+    assert.equal(input.value, '', 'Alice: composer input was not cleared — send() did not start');
 
     // ---------- Receiving through the REAL path: the real server
     //            emitting 'new-group-message' over the real socket
@@ -179,5 +177,40 @@ test('group.js real round trip: Alice sends, Bob receives and decrypts via the r
     assert.ok(
         !JSON.stringify(stored).includes(plaintext),
         'sanity check failed: plaintext leaked into the stored/broadcast message content'
+    );
+
+    // ---------- R0.4: own bubbles do not repeat the sender name ----------
+
+    // The normal case still names its sender: Bob sees Alice's name
+    // above HER message, with the right username.
+    bob.use();
+    const bobRow = bob.window.document.querySelector('#group-messages .chat-msg');
+    assert.ok(bobRow, "Bob's DOM did not render the message row");
+    const bobSender = bobRow.querySelector('.chat-sender');
+    assert.ok(
+        bobSender,
+        "Bob's view of Alice's message must show her name (the name column still exists for other senders)"
+    );
+    assert.equal(bobSender.textContent, 'alice_rt', "the name must be Alice's username");
+
+    // Alice watches her send confirm: the pending row swaps for the real
+    // one in her own DOM. That confirmed row must NOT repeat her name.
+    alice.use();
+    let aliceRow = null;
+    const confirmDeadline = Date.now() + 5000;
+    while (Date.now() < confirmDeadline) {
+        aliceRow = [...alice.window.document.querySelectorAll('#group-messages .chat-msg')]
+            .find((row) => row.querySelector('.chat-bubble')?.textContent === plaintext);
+        if (aliceRow) break;
+        await sleep(50);
+    }
+    assert.ok(
+        aliceRow,
+        "Alice's own message was never confirmed into her rendered DOM"
+    );
+    assert.equal(
+        aliceRow.querySelector('.chat-sender'),
+        null,
+        "R0.4: Alice's own bubble must not repeat her name above it"
     );
 });

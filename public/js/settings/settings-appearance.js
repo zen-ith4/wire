@@ -1,4 +1,5 @@
 import { api } from '../core/api.js';
+import { t } from '../core/i18n.js';
 
 import {
   showToast
@@ -464,7 +465,7 @@ function bindAccentPresets() {
         );
 
         showToast(
-          'Accent color updated',
+          t('settings.appearance.accent_updated'),
           'success'
         );
 
@@ -591,7 +592,7 @@ function bindCustomAccent() {
         )
       ) {
         showToast(
-          'Invalid HEX color. Example: #5F84AD',
+          t('settings.appearance.hex_invalid'),
           'error'
         );
 
@@ -655,7 +656,7 @@ function bindCustomAccent() {
         );
 
         showToast(
-          'Custom accent saved',
+          t('settings.appearance.accent_saved'),
           'success'
         );
 
@@ -1007,7 +1008,7 @@ async function bindHardwareAcceleration(
 
       } catch (error) {
         showToast(
-          'Could not save that setting.',
+          t('settings.appearance.save_failed'),
           'error'
         );
 
@@ -1026,18 +1027,20 @@ async function bindHardwareAcceleration(
 
       const shouldRestart =
         await showConfirm(
-          `Hardware acceleration is now ${
-            next ? 'on' : 'off'
-          }. Restart Wire now to apply this change?`,
+          t('settings.appearance.hw_restart_body', {
+            state: next
+              ? t('settings.appearance.hw_restart_on')
+              : t('settings.appearance.hw_restart_off')
+          }),
           {
             title:
-              'Restart required',
+              t('settings.appearance.restart_required'),
 
             confirmText:
-              'Restart now',
+              t('settings.appearance.restart_now'),
 
             cancelText:
-              'Later',
+              t('settings.appearance.later'),
 
             danger:
               false
@@ -1050,7 +1053,7 @@ async function bindHardwareAcceleration(
 
       } else {
         showToast(
-          'Setting saved — will apply next time Wire starts.'
+          t('settings.appearance.saved_pending')
         );
       }
     }
@@ -1158,8 +1161,8 @@ function bindBackgrounds() {
     if (label) {
       label.textContent =
         open
-          ? 'Show less'
-          : 'Show more';
+          ? t('settings.show_less')
+          : t('settings.show_more');
     }
   };
 

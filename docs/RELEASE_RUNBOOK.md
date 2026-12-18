@@ -154,8 +154,9 @@ client does after a rollback to a server that does not advertise `sha256`.
 - `/api/apk/info` must continue to return the same `sha256` as the file on disk.
 - Deactivated accounts (if any) now get `401` on media URLs — confirm they
   cannot stream attachments.
-- Group attachments UI stays hidden (`GROUP_ATTACHMENTS_UI_ENABLED=false` in
-  `public/js/chat/group-attachments-flag.js`).
+- Group attachments UI stays hidden unless the operator set
+  `GROUP_ATTACHMENTS_UI_ENABLED=true` in `.env` (default false; the client
+  reads it from `GET /api/me`).
 - Error logs for `script-src-attr` CSP violations (should be zero if front-end
   is CSP-clean).
 - Upload refusals: multer 2.x returns 400 `{error:"Upload failed"}` for

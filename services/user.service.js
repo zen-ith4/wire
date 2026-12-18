@@ -1043,17 +1043,28 @@ function listUsers() {
 
 
 function listUsersExcept(userId) {
-
+  // R4.1: the directory / new-chat picker excludes BOTH directions of
+  // a block — people this user has blocked AND people who have
+  // blocked this user — so neither side can discover from the list
+  // whether they were blocked. The send-side refusal
+  // (controllers/dm.controller.js's generic 'User not found') stays
+  // as the backstop.
   return getDb()
     .prepare(`
       SELECT
-        id,
-        username
-      FROM users
-      WHERE id != ?
-      ORDER BY username
+        u.id,
+        u.username
+      FROM users u
+      LEFT JOIN blocks b1
+        ON b1.blocker_id = u.id AND b1.blocked_id = ?
+      LEFT JOIN blocks b2
+        ON b2.blocked_id = u.id AND b2.blocker_id = ?
+      WHERE u.id != ?
+        AND b1.blocker_id IS NULL
+        AND b2.blocked_id IS NULL
+      ORDER BY u.username
     `)
-    .all(userId);
+    .all(userId, userId, userId);
 }
 
 

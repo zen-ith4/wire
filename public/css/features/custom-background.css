@@ -278,7 +278,7 @@
 }
 
 .custom-bg-status.is-error{
-  color:#D6A3A3;
+  color:var(--error-text);
 }
 
 .custom-bg-controls.is-off{

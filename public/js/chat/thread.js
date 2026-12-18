@@ -23,14 +23,43 @@
 //   fuller reconciliation still needs its own logic for that, same
 //   as chat.js has today.
 
+import { t } from '../core/i18n.js';
 import { getCurrentUser } from '../core/auth.js';
-import { escapeHtml, linkifyHtml, emptyState, showToast, animateRemoval, formatDate } from '../core/utils.js';
+import {
+    escapeHtml,
+    emptyState,
+    showToast,
+    animateRemoval,
+    formatDate,
+} from '../core/utils.js';
+import { messageBodyHtml } from './message-body.js';
 import { ICONS } from '../icons.js';
+// R3.3: the "Forwarded" marker convention (label + content strip).
+// Import-free on purpose: renderers and their tests must not pull in
+// the api/crypto/send stack (see forward-marker.js).
+import { splitForwardedText } from './forward-marker.js';
 import { avatarHtml } from '../ui/avatar.js';
 import { showConfirm } from '../ui/confirm.js';
-import { renderReactionsRow, updateMessageReactions } from './reactions.js';
+// R6.3: countdown label for messages under a disappearing-message
+// timer (the same label the DM rows carry; chat/timers.js refreshes
+// every data-expiry-at element once a minute).
+import { formatCountdown } from './timers.js';
+import { renderReactionsRow, reactButtonHtml, updateMessageReactions } from './reactions.js';
+import {
+    formatTime,
+    formatFullDateTime,
+    joinsPrevious,
+    messageTime,
+    dayKey,
+    buildDateSeparatorEl,
+} from './dm-layout.js';
+import { copyText } from '../files/links.js';
 import { buildReplyQuoteHtml, buildReplyPreview } from './reply.js';
 import { setMessageAccent } from './message-accent.js';
+import {
+    buildPendingSendRow,
+    setPendingSendState,
+} from './pending-send.js';
 import {
     cleanupImageUrls,
     revokeAttachmentImage,
@@ -110,6 +139,12 @@ const registry = new Map();
  *   {html} to render a placeholder bubble, or null/omit to silently
  *   drop the message — matches dm.js's current "never let ciphertext
  *   reach the DOM" behavior.
+ * @param {(msg: object) => void} [config.onDecrypted] called once per
+ *   live message AFTER it decrypted successfully and entered the
+ *   cache, BEFORE any DOM drawing (R2.1: group.js uses it to run the
+ *   notification decision for the open-group case). Never called for
+ *   bulk/history loads, for undecryptable rows, or for arrivals
+ *   marked silent (reconnect reconciliation).
  * @param {(msg: object) => number} [config.getSenderId] default: msg.sender_id
  * @param {(msg: object) => string} [config.getSenderName] default: msg.sender_username
  * @param {(msg: object, currentUser: object) => boolean} config.canDelete
@@ -118,6 +153,14 @@ const registry = new Map();
  *   depends on group role, a dimension neither of those has, so
  *   there is no safe shared default to fall back to.
  * @param {(id: number) => Promise<void>} config.deleteMessage DELETE call
+ * @param {(id: number) => void} [config.onMessageRemoved] called (best
+ *   effort, exceptions swallowed) right after a message is dropped from
+ *   the thread cache, BEFORE its DOM node is removed, when the message is
+ *   deleted — locally or by the server. Gives the owning scope a hook to
+ *   invalidate per-message caches of its own: group attachments keep their
+ *   decrypted bytes keyed by message id (see group-attachments.js's
+ *   forgetGroupAttachmentRow), which nothing else on the deletion path
+ *   touches.
  * @param {() => object|null} [config.getComposer] returns the
  *   createComposer() instance, for setReplyTo wiring
  * @param {() => boolean} [config.isMounted] is THIS thread the one
@@ -127,6 +170,78 @@ const registry = new Map();
  *   B's visible list (audit F-E). Defaults to true (chat/dm style
  *   single-thread consumers). Cache updates happen either way.
  */
+// ---------- Auto-load older messages on scroll (R3.2) ----------
+// Moved from dm.js so DMs and groups share one implementation. The
+// observer watches the "Load older messages" row (#chat-load-more-row)
+// with IntersectionObserver and invokes the same callback the manual
+// button already uses — rather than a parallel scroll-position/
+// pixel-threshold system. The loader's own reentrancy guard
+// (loadingOlder / hasMore) is what actually prevents duplicate/
+// concurrent requests; the observer may fire more than once while the
+// row is in view.
+//
+// Without IntersectionObserver (old engines, some embedded WebViews)
+// this degrades to the manual button, which stays rendered by the
+// threads regardless — the roadmap keeps that as the explicit
+// fallback.
+export function createLoadMoreAutoLoader(onLoadMore, { rootMargin = '200px 0px 0px 0px' } = {}) {
+    const supported = typeof IntersectionObserver !== 'undefined';
+    let observer = null;
+
+    const onIntersect = (entries) => {
+        for (const entry of entries) {
+            if (entry.isIntersecting) void onLoadMore();
+        }
+    };
+
+    return {
+        /**
+         * Point the observer at a container (root margin on top only:
+         * fires a bit before the row is actually on-screen so the next
+         * page is ready by the time the user gets there) and watch the
+         * row inside it. Re-attaching disconnects the previous observer
+         * first, so a rebuilt container never leaves a stale root
+         * holding its detached subtree alive.
+         */
+        attach(container) {
+            if (!supported || !container) return;
+            observer?.disconnect();
+            observer = new IntersectionObserver(onIntersect, {
+                root: container,
+                rootMargin,
+                threshold: 0,
+            });
+            this.observeRow(container);
+        },
+
+        /**
+         * Re-watch the row after a paint: there is ever only one
+         * load-more row at a time, so disconnecting before re-observing
+         * is enough — no stale targets pile up.
+         */
+        observeRow(container) {
+            if (!observer || !container) return;
+            observer.disconnect();
+            const row = container.querySelector('#chat-load-more-row');
+            if (row) observer.observe(row);
+        },
+
+        disconnect() {
+            observer?.disconnect();
+            observer = null;
+        },
+    };
+}
+
+// Only ONE thread is mounted at a time (same container id, same
+// reasoning as the shared #chat-load-more-row id). activate() must not
+// leave the previously mounted thread's observer attached: its root is
+// a detached container after the switch, and an observer holding a
+// detached root keeps that whole subtree alive.
+let mountedAutoLoader = null;
+
+const NEAR_BOTTOM_PX = 80;
+
 export function createMessageThread(config) {
     const {
         scope,
@@ -137,14 +252,36 @@ export function createMessageThread(config) {
         fetchSince,
         decorate = async (raw) => raw,
         onDecorateError = null,
+        onDecrypted = null,
         // Called with (msg, element) AFTER the element is in the DOM. The
         // group attachment loader uses it to watch a rendered row for
         // visibility (STEP 3D item 2). Absent = nothing happens.
         afterRender = null,
+        // R3.2: called with (atBottom, scrollTop) after every scroll of
+        // the thread's container — the group's jump-to-latest button
+        // follows it. Absent = the position is still tracked in the
+        // cache, nobody else is told.
+        onScrollState = null,
+        // R3.2: called when a RECEIVED message lands while the user is
+        // reading scrollback (not at the bottom, not their own message)
+        // — the group flags its jump-to-latest button from here, the
+        // same indicator dm.js adds to #dm-jump-latest.
+        onAwayArrival = null,
+        // R4.1: a message this user should not SEE (its sender is
+        // blocked — group threads only; DM blocking is enforced
+        // server-side, so dm.js never uses this hook). Hidden
+        // messages stay in the cache — pagination cursors, the seen
+        // marker and unblock-restores-them all depend on the cache
+        // staying complete — but are never DRAWN, so they appear
+        // neither in the thread nor in in-conversation search, and
+        // group.js gates their notification/sound from here too.
+        // Default: nothing is hidden.
+        isHiddenMessage = () => false,
         getSenderId = (m) => m.sender_id,
         getSenderName = (m) => m.sender_username,
         canDelete,
         deleteMessage: deleteMessageApi,
+        onMessageRemoved = null,
         getComposer = () => null,
         isMounted = () => true,
     } = config;
@@ -180,6 +317,32 @@ export function createMessageThread(config) {
 
     function container() {
         return document.getElementById(containerId);
+    }
+
+    // R3.2: the shared auto-load observer (moved from dm.js) and the
+    // scroll-position tracker both hang off this thread; see
+    // createLoadMoreAutoLoader's doc above for the IntersectionObserver
+    // fallback rule.
+    const autoLoader = createLoadMoreAutoLoader(loadOlder);
+
+    function isNearBottom(el) {
+        return (
+            el.scrollHeight - el.scrollTop - el.clientHeight
+        ) <= NEAR_BOTTOM_PX;
+    }
+
+    // The scroll listener survives repaints (innerHTML='' keeps the
+    // same element); a rebuilt container gets a fresh one on its first
+    // paint, and the old listener dies with the old element.
+    function wireScrollTracking(el) {
+        if (!el || el.__threadScrollWired) return;
+        el.__threadScrollWired = true;
+
+        el.addEventListener('scroll', () => {
+            cache.scrollTop = el.scrollTop;
+            cache.atBottom = isNearBottom(el);
+            if (onScrollState) onScrollState(cache.atBottom, cache.scrollTop);
+        }, { passive: true });
     }
 
     const EPOCH_ISO = '1970-01-01T00:00:00.000Z';
@@ -218,25 +381,108 @@ export function createMessageThread(config) {
         // not the sender's — see message-accent.js's doc comment.
         setMessageAccent(div);
 
-        const messageText = msg.content == null ? '' : String(msg.content);
+        // R3.3: a forwarded copy carries a marker inside the encrypted
+        // content; strip it for the bubble and render the label instead.
+        const { forwarded: isForwarded, text: messageText } = splitForwardedText(msg.content);
+        const sc = escapeHtml(scope);
+        const id = Number(msg.id);
+        const ts = escapeHtml(msg.timestamp || '');
+        const fullTs = escapeHtml(formatFullDateTime(msg.timestamp));
+        const timeText = formatTime(msg.timestamp);
+        // Stable per-sender name colour (8 CSS classes in features/groups.css).
+        const senderClass = own ? '' : ` chat-sender--c${Math.abs(Number(senderId) || 0) % 8}`;
 
         div.innerHTML = `
             ${avatarHtml(senderId, senderName, 'chat-avatar', false, true)}
             <div class="chat-msg-content">
                 <div class="chat-meta">
-                    <span class="chat-sender">${escapeHtml(senderName || '')}</span>
-                    <span class="chat-time">${formatDate(msg.timestamp)}</span>
-                    ${getComposer() ? `<button type="button" class="chat-msg-reply" title="Reply" data-action="thread-reply" data-scope="${escapeHtml(scope)}" data-msg-id="${Number(msg.id)}">${ICONS.reply}</button>` : ''}
-                    ${allowDelete ? `<button type="button" class="chat-msg-delete" title="Delete message" data-action="thread-delete" data-scope="${escapeHtml(scope)}" data-msg-id="${Number(msg.id)}">${ICONS.trash}</button>` : ''}
+                    ${
+                        // R0.4: your own bubble does not repeat your name
+                        // above it (the time stays). Other senders keep
+                        // their name + colour class.
+                        own
+                            ? ''
+                            : `<span class="chat-sender${senderClass}">${escapeHtml(senderName || '')}</span>`
+                    }
+                    <time class="chat-time" datetime="${ts}" title="${fullTs}">${timeText}</time>
+                    ${
+                        // R6.3: countdown for messages under a disappearing-
+                        // message timer; refreshed once a minute by
+                        // chat/timers.js (no per-message timers).
+                        msg.expires_at
+                            ? `<span class="chat-expiry" data-expiry-at="${Number(msg.expires_at)}" title="${escapeHtml(formatFullDateTime(msg.expires_at))}">${escapeHtml(formatCountdown(Number(msg.expires_at) - Date.now()))}</span>`
+                            : ''
+                    }
                 </div>
                 ${buildReplyQuoteHtml(msg, scope)}
-                ${messageText ? `<div class="chat-bubble">${linkifyHtml(messageText)}</div>` : ''}
+                ${isForwarded ? `<div class="chat-msg-forwarded">${t('chat.messages.forwarded')}</div>` : ''}
+                ${messageText ? messageBodyHtml(messageText) : ''}
                 ${msg.has_attachment ? (msg.__groupAttachmentHtml || unsupportedAttachmentHtml(msg)) : ''}
+                <div class="chat-msg-actions" role="toolbar" aria-label="${t('chat.messages.actions_aria')}">
+                    <div class="chat-msg-actions-bar">
+                        ${getComposer() ? `<button type="button" class="chat-msg-reply" title="${t('chat.messages.reply')}" aria-label="${t('chat.messages.reply')}" data-action="thread-reply" data-scope="${sc}" data-msg-id="${id}">${ICONS.reply}</button>` : ''}
+                        ${
+                            messageText && !msg.has_attachment
+                                ? `<button type="button" class="chat-msg-forward" title="${t('chat.messages.forward')}" aria-label="${t('chat.messages.forward')}" data-action="thread-forward" data-scope="${sc}" data-msg-id="${id}">${ICONS.share}</button>`
+                                : ''
+                        }
+                        ${reactButtonHtml(msg, scope)}
+                        ${messageText ? `<button type="button" class="chat-msg-copy" title="${t('chat.messages.copy_text')}" aria-label="${t('chat.messages.copy_text')}" data-action="thread-copy" data-scope="${sc}" data-msg-id="${id}">${ICONS.copy}</button>` : ''}
+                        ${allowDelete ? `<button type="button" class="chat-msg-delete" title="${t('chat.messages.delete')}" aria-label="${t('chat.messages.delete')}" data-action="thread-delete" data-scope="${sc}" data-msg-id="${id}">${ICONS.trash}</button>` : ''}
+                    </div>
+                </div>
                 ${renderReactionsRow(msg, scope)}
             </div>
+            <time class="chat-time chat-time-side" datetime="${ts}" title="${fullTs}" aria-hidden="true">${timeText}</time>
+            ${
+                msg.expires_at
+                    ? `<span class="chat-expiry" aria-hidden="true" data-expiry-at="${Number(msg.expires_at)}" title="${escapeHtml(formatFullDateTime(msg.expires_at))}">${escapeHtml(formatCountdown(Number(msg.expires_at) - Date.now()))}</span>`
+                    : ''
+            }
         `;
 
         return div;
+    }
+
+    // Sender grouping + date separators, same rules and classes as the DM
+    // list (dm-layout.js): consecutive messages from one sender join into a
+    // run (hidden avatar/name, tighter corners) and a divider introduces
+    // each new calendar day. Pure presentation, derived from the cache, so
+    // it is safe to re-run after any DOM change.
+    function relayout() {
+        const el = container();
+        if (!el || !isMounted()) return;
+        const myId = getCurrentUser()?.id ?? null;
+
+        el.querySelectorAll(':scope > .dm-divider--date').forEach((n) => n.remove());
+
+        let prev = null;
+        let prevEl = null;
+        let prevStart = NaN;
+
+        for (const row of el.querySelectorAll(':scope > .chat-msg[data-msg-id]')) {
+            row.classList.remove('chat-msg--joined-prev', 'chat-msg--joined-next');
+            const msg = cache.byId.get(Number(row.dataset.msgId));
+            if (!msg || !msg.timestamp) {
+                prev = null;
+                prevEl = null;
+                continue;
+            }
+
+            if (!prev || dayKey(prev.timestamp) !== dayKey(msg.timestamp)) {
+                el.insertBefore(buildDateSeparatorEl(msg.timestamp), row);
+            }
+
+            const join = joinsPrevious(prev, prevStart, msg, { myId });
+            if (join) {
+                row.classList.add('chat-msg--joined-prev');
+                prevEl.classList.add('chat-msg--joined-next');
+            } else {
+                prevStart = messageTime(msg);
+            }
+            prev = msg;
+            prevEl = row;
+        }
     }
 
     function buildLoadMoreEl(onClick) {
@@ -245,7 +491,7 @@ export function createMessageThread(config) {
         row.id = 'chat-load-more-row'; // literal, shared id — only one thread is ever mounted at a time, same as chat.js/dm.js today
         const btn = document.createElement('button');
         btn.className = 'load-more-btn';
-        btn.textContent = 'Load older messages';
+        btn.textContent = t('chat.messages.load_older');
         btn.onclick = onClick;
         row.appendChild(btn);
         return row;
@@ -255,7 +501,7 @@ export function createMessageThread(config) {
         const el = container();
         if (!el) return;
         const cfg = typeof emptyStateConfig === 'function' ? emptyStateConfig() : emptyStateConfig;
-        const { icon = ICONS.chat, title = 'No messages yet', subtitle = '' } = cfg || {};
+        const { icon = ICONS.chat, title = t('chat.messages.no_messages'), subtitle = '' } = cfg || {};
         el.innerHTML = emptyState(icon, title, subtitle);
     }
 
@@ -276,12 +522,20 @@ export function createMessageThread(config) {
 
         cleanupImageUrls(el, scope);
 
+        // R3.2: scroll tracking + the shared auto-load observer follow
+        // every paint. attach() is idempotent per container (it only
+        // re-points the observer), and the element survives repaints,
+        // so this runs once per mount in practice.
+        wireScrollTracking(el);
+        autoLoader.attach(el);
+
         if (cache.messages.length === 0) {
             renderEmptyState();
             // A full page may still have had nothing we could decrypt;
             // keep offering older history instead of dead-ending.
             if (cache.hasMore && cache.oldest) el.insertBefore(buildLoadMoreEl(loadOlder), el.firstChild);
             else cache.hasMore = false;
+            autoLoader.observeRow(el);
             return;
         }
 
@@ -293,16 +547,31 @@ export function createMessageThread(config) {
         }
 
         for (const msg of cache.messages) {
+            // R4.1: blocked senders' rows are cached but never drawn.
+            if (isHiddenMessage(msg)) continue;
             const node = buildMessageEl(msg);
             frag.appendChild(node);
             built.push([msg, node]);
         }
 
+        if (built.length === 0) {
+            // Every cached row is hidden (a block made since the last
+            // paint). Keep the empty state honest, and "load older"
+            // still pages through history when there is more.
+            renderEmptyState();
+            if (cache.hasMore && cache.oldest) el.insertBefore(buildLoadMoreEl(loadOlder), el.firstChild);
+            autoLoader.observeRow(el);
+            return;
+        }
+
         el.innerHTML = '';
         el.appendChild(frag);
+        relayout();
 
         // The elements are in the DOM now, so a row can be observed.
         notifyRendered(built);
+
+        autoLoader.observeRow(el);
 
         el.scrollTop = cache.atBottom ? el.scrollHeight : cache.scrollTop;
     }
@@ -314,7 +583,7 @@ export function createMessageThread(config) {
             return await decorate(raw);
         } catch (e) {
             console.error(`[thread:${scope}] failed to decorate message batch:`, e);
-            showToast('Some messages could not be decrypted', 'error');
+            showToast(t('chat.messages.some_undecryptable'), 'error');
             return [];
         }
     }
@@ -358,7 +627,7 @@ export function createMessageThread(config) {
             // flight were parked (see addLiveMessage); replay them now.
             for (const m of earlyLive.splice(0)) await addLiveMessage(m);
         } catch (e) {
-            if (el && isMounted()) el.innerHTML = emptyState(ICONS.empty, 'Failed to load', e.message);
+            if (el && isMounted()) el.innerHTML = emptyState(ICONS.empty, t('chat.messages.failed_to_load'), e.message);
         }
     }
 
@@ -404,8 +673,12 @@ export function createMessageThread(config) {
             const built = [];
 
             for (const msg of fresh) {
+                // R4.1: the cache stays complete (hidden rows keep the
+                // cursors and come back on unblock) — only the DOM
+                // skips blocked senders' rows.
                 cache.ids.add(msg.id);
                 cache.byId.set(msg.id, msg);
+                if (isHiddenMessage(msg)) continue;
                 const node = buildMessageEl(msg);
                 frag.appendChild(node);
                 built.push([msg, node]);
@@ -414,15 +687,26 @@ export function createMessageThread(config) {
             cache.messages = [...fresh, ...cache.messages];
 
             if (el && isMounted()) {
-                if (fresh.length > 0) el.querySelector('.empty-state')?.remove();
+                if (built.length > 0) el.querySelector('.empty-state')?.remove();
                 el.insertBefore(frag, el.firstChild);
+                relayout();
                 notifyRendered(built);
+                // R3.2: the row above was just rebuilt — re-point the
+                // auto-load observer at it (or drop it if history is
+                // now exhausted).
+                autoLoader.observeRow(el);
                 el.scrollTop = oldTop + (el.scrollHeight - prevHeight);
             }
         } catch (e) {
             cache.loadingOlder = false;
             const btnRow3 = isMounted() ? document.getElementById('chat-load-more-row') : null;
-            if (btnRow3) btnRow3.querySelector('.load-more-btn').textContent = 'Load older messages';
+            if (btnRow3) btnRow3.querySelector('.load-more-btn').textContent = t('chat.messages.load_older');
+            // Same as dm.js's loadOlderDm: stop auto-triggering on this
+            // row after a failure — it is still in the viewport (that is
+            // what triggered this call), so the observer would otherwise
+            // refire immediately in a retry loop. The manual button is
+            // the fallback and calls loadOlder() directly.
+            autoLoader.disconnect();
             showToast(e.message, 'error');
         }
     }
@@ -450,7 +734,10 @@ export function createMessageThread(config) {
             if (raw.length === 0) return;
 
             for (const rawMsg of raw) {
-                await addLiveMessage(rawMsg);
+                // Reconciliation catch-up is not a live arrival: the
+                // user was away, the messages waited -- no notification
+                // decision for them (R2.1).
+                await addLiveMessage(rawMsg, { silent: true });
             }
         } catch (e) {
             console.error(`[thread:${scope}] sync failed:`, e);
@@ -470,13 +757,110 @@ export function createMessageThread(config) {
     // Ids currently being decrypted, so the same message arriving twice
     // at once (socket event + syncSince after a reconnect) is rendered
     // once. cache.ids is only updated AFTER the async decrypt, so it
-    // alone cannot guard that window.
-    const inflight = new Set();
+    // alone cannot guard that window. A Map of the in-flight promise so
+    // a second arrival can AWAIT the first instead of silently
+    // dropping out — optimistic sends rely on that await.
+    const inflight = new Map();
     // Live messages that arrive before the first loadRecent() finished.
     const earlyLive = [];
 
-    async function addLiveMessage(rawMsg) {
-        if (cache.ids.has(rawMsg.id) || inflight.has(rawMsg.id)) return;
+    // Optimistic "sending…" placeholder rows, keyed by the composer's
+    // pending-send key (see chat/pending-send.js). DOM-only — these
+    // never enter `cache` — replaced in place when the server confirms
+    // the send, or flipped to a retry affordance when it fails.
+    const pendingSends = new Map();
+    let pendingSendSeq = 0;
+
+    function renderPendingSend(preview) {
+        const el = container();
+        if (!el || !isMounted()) return null;
+
+        pendingSendSeq += 1;
+        const key = `group-pending-${scope}-${pendingSendSeq}-${Date.now()}`;
+
+        const row = buildPendingSendRow({
+            key,
+            preview,
+            scope,
+            currentUser: getCurrentUser(),
+        });
+
+        el.querySelector('.empty-state')?.remove();
+        el.appendChild(row);
+        el.scrollTop = el.scrollHeight;
+        cache.atBottom = true;
+        pendingSends.set(key, row);
+        return key;
+    }
+
+    function markPendingSendFailed(key) {
+        const row = pendingSends.get(key);
+        if (!row) return;
+
+        // Group sends keep the generic failure surface: the
+        // peer-no-key explanation is a DM concept (R0.2), group
+        // recipients receive their sender keys through the KDM path.
+        setPendingSendState(row, 'failed', {
+            onRetry: () => {
+                if (!row.isConnected) return;
+                setPendingSendState(row, 'sending');
+                Promise.resolve(
+                    getComposer()?.retryPendingSend?.(key)
+                ).then((started) => {
+                    if (!started && pendingSends.get(key) === row) {
+                        markPendingSendFailed(key);
+                    }
+                });
+            },
+        });
+    }
+
+    /**
+     * Swap a pending "sending…" row for the confirmed message, rendering
+     * it AT the placeholder's position so a batch of sends whose
+     * server confirmations land out of order still comes back in the
+     * order they were sent. Called from the composer's onMessage hook
+     * with the pending key it handed out.
+     */
+    async function resolvePendingSend(key, rawMsg) {
+        const row = pendingSends.get(key);
+        pendingSends.delete(key);
+        if (!row) return;
+
+        const el = container();
+        if (!el || !isMounted() || !row.isConnected) {
+            // This thread is not on screen (or was rebuilt while the
+            // send was in flight): take the ordinary arrival path.
+            row.remove();
+            await addLiveMessage(rawMsg);
+            return;
+        }
+
+        if (cache.ids.has(rawMsg.id)) {
+            // The socket echo beat the HTTP response to rendering the
+            // real row — the placeholder is now redundant.
+            row.remove();
+            return;
+        }
+
+        try {
+            await addLiveMessage(rawMsg, { anchorEl: row });
+        } catch (e) {
+            console.error(
+                `[thread:${scope}] optimistic swap failed for message ${rawMsg.id}:`,
+                e
+            );
+        } finally {
+            // Whatever happened (a concurrent delivery rendered the
+            // row elsewhere, decrypt failed with no placeholder…), the
+            // placeholder must not stay stuck on "Sending…".
+            if (row.isConnected) row.remove();
+        }
+    }
+
+    async function addLiveMessage(rawMsg, opts = {}) {
+        const id = rawMsg.id;
+        if (cache.ids.has(id)) return;
         noteSeen(rawMsg.timestamp);
 
         if (!cache.initialized) {
@@ -484,15 +868,21 @@ export function createMessageThread(config) {
             return;
         }
 
-        inflight.add(rawMsg.id);
-        try {
-            await addLiveMessageInner(rawMsg);
-        } finally {
-            inflight.delete(rawMsg.id);
+        let running = inflight.get(id);
+        if (!running) {
+            running = addLiveMessageInner(
+                rawMsg,
+                opts.anchorEl ?? null,
+                opts
+            ).finally(() => {
+                inflight.delete(id);
+            });
+            inflight.set(id, running);
         }
+        await running;
     }
 
-    async function addLiveMessageInner(rawMsg) {
+    async function addLiveMessageInner(rawMsg, anchorEl, opts = {}) {
         let decorated = null;
         let placeholder = null;
 
@@ -523,6 +913,24 @@ export function createMessageThread(config) {
         cache.byId.set(rawMsg.id, finalMsg);
         cache.messages.push(finalMsg);
 
+        // R4.1: cached (above) but never drawn AND never announced —
+        // a blocked sender's message must not reach the notification
+        // hook (group.js gates sound/notification from here, and
+        // skipping the hook means a blocked sender cannot make this
+        // device ring even if a future consumer forgets its own
+        // gate). Unblocking repaints the thread from the cache.
+        if (isHiddenMessage(finalMsg)) return;
+
+        // R2.1: the owning scope gets one callback per successfully
+        // decrypted live message -- group.js runs the notification
+        // decision from here, exactly once, after the cache update and
+        // before any drawing. Silent arrivals (reconnect
+        // reconciliation) and undecryptable rows never reach this line,
+        // so history sync and catch-up never ring the device.
+        if (!opts.silent && onDecrypted) {
+            onDecrypted(finalMsg);
+        }
+
         // Only draw if this thread is the one on screen; otherwise it is
         // repainted from cache when the user opens it (audit F-E).
         if (!isMounted()) return;
@@ -535,15 +943,64 @@ export function createMessageThread(config) {
 
         const node = buildMessageEl(finalMsg);
         node.classList.add('msg-enter');
-        el.appendChild(node);
+        if (
+            anchorEl &&
+            anchorEl.isConnected &&
+            anchorEl.parentElement === el
+        ) {
+            // Optimistic-send swap: land the confirmed message exactly
+            // where its "sending…" placeholder was, so confirmations
+            // arriving out of order keep send order.
+            el.insertBefore(node, anchorEl);
+            anchorEl.remove();
+        } else {
+            el.appendChild(node);
+        }
+        relayout();
         notifyRendered([[finalMsg, node]]);
 
         const currentUser = getCurrentUser();
         const isOwn = decorated && Number(getSenderId(decorated)) === Number(currentUser?.id);
 
+        // One's own message always lands at the bottom — but a send's
+        // composer clears its staged chips/input after onMessage()
+        // resolves, so the container grows a beat after this append.
+        // Re-measure on the second frame so the scroll lands on the
+        // true bottom instead of short of the fold by the composer's
+        // post-send shrink. Received messages keep the synchronous
+        // scroll: wasAtBottom is the reader's own position and must
+        // not be overridden.
+        const pinToBottom = () => {
+          if (!isMounted()) return;
+          const live = container();
+          if (!live || !live.querySelector(`.chat-msg[data-msg-id="${finalMsg.id}"]`)) return;
+          live.scrollTop = live.scrollHeight;
+          cache.atBottom = true;
+        };
+
         if (cache.atBottom || isOwn) {
-            el.scrollTop = el.scrollHeight;
-            cache.atBottom = true;
+            if (isOwn) {
+                // Pin synchronously AND re-measure on the second frame.
+                // The swap replaces a 5-line-clamped pending preview with
+                // the full confirmed bubble, which is usually taller:
+                // waiting two frames to pin left ~75px of the new message
+                // below the fold for a frame before snapping — an
+                // un-pinned intermediate frame on every optimistic swap.
+                // The second-frame pass still catches the composer's
+                // post-send shrink (see the note above pinToBottom).
+                pinToBottom();
+                requestAnimationFrame(() => {
+                    requestAnimationFrame(pinToBottom);
+                });
+            } else {
+                el.scrollTop = el.scrollHeight;
+                cache.atBottom = true;
+            }
+        } else if (onAwayArrival) {
+            // R3.2: a received message landed while the user is reading
+            // scrollback — leave their position alone, but let the
+            // consumer flag the jump-to-latest button.
+            onAwayArrival(finalMsg);
         }
     }
 
@@ -579,7 +1036,7 @@ export function createMessageThread(config) {
                             const el = container();
                             if (el && isMounted()) {
                                 const old = el.querySelector(`.chat-msg[data-msg-id="${Number(ph.id)}"]`);
-                                if (old) old.replaceWith(buildMessageEl(next));
+                                if (old) { old.replaceWith(buildMessageEl(next)); relayout(); }
                             }
                         }
                     }
@@ -598,17 +1055,40 @@ export function createMessageThread(config) {
             const el = container();
             if (el && isMounted()) {
                 const old = el.querySelector(`.chat-msg[data-msg-id="${Number(ph.id)}"]`);
-                if (old) old.replaceWith(buildMessageEl(decorated));
+                if (old) { old.replaceWith(buildMessageEl(decorated)); relayout(); }
             }
         }
 
         return resolved;
     }
 
-    function removeMessage(id) {
-        cache.ids.delete(id);
-        cache.byId.delete(id);
-        cache.messages = cache.messages.filter((m) => m.id !== id);
+    function removeMessage(id, opts = {}) {
+        // R6.3 keepInCache: the disappearing-messages minute watch
+        // calls this when a cached row crosses expiry locally. Derived
+        // data, the onMessageRemoved hook and the DOM removal still run;
+        // the cache bookkeeping is skipped — the row stays in the cache
+        // until the server's delete event retires it via a plain call.
+        const keepInCache = Boolean(opts && opts.keepInCache);
+        if (!keepInCache) {
+            cache.ids.delete(id);
+            cache.byId.delete(id);
+            cache.messages = cache.messages.filter((m) => m.id !== id);
+        }
+
+        // Scope-specific per-message cleanup, BEFORE any DOM work: the
+        // scope may keep decrypted per-message state outside this module
+        // (group attachments keep their decrypted bytes in group-
+        // attachments.js's rows map, and voice messages a waveform entry
+        // in media/voice-waveform.js), which nothing else on the deletion
+        // path touches. Best effort: a throwing hook must never block the
+        // removal itself.
+        if (typeof onMessageRemoved === 'function') {
+            try {
+                onMessageRemoved(id);
+            } catch (e) {
+                console.error(`[thread:${scope}] onMessageRemoved failed:`, e);
+            }
+        }
 
         const el = container();
         if (!el) {
@@ -624,6 +1104,7 @@ export function createMessageThread(config) {
         revokeMediaPlayerBlobUrls(node);
         animateRemoval(node, () => {
             if (!el.querySelector('.chat-msg')) renderEmptyState();
+            else relayout();
         });
     }
 
@@ -657,6 +1138,15 @@ export function createMessageThread(config) {
             cache.scrollTop = scrollTop;
         },
 
+        // ---------- Optimistic sends ----------
+        // Driven by the composer's onSendStart/onSendFailed hooks and
+        // its onMessage hook (see chat/pending-send.js for the row
+        // itself). These live on the instance so the group composer
+        // (created per open group) can reach them through getComposer.
+        renderPendingSend,
+        markPendingSendFailed,
+        resolvePendingSend,
+
         replyTo(id) {
             const msg = cache.byId.get(id);
             const composer = getComposer();
@@ -664,10 +1154,44 @@ export function createMessageThread(config) {
             composer.setReplyTo(buildReplyPreview(msg));
         },
 
+        // Copies the decrypted plain text of one message (never ids, names
+        // or timestamps), same behaviour as the DM copy button.
+        async copyMessageText(id, btn = null) {
+            const msg = cache.byId.get(id);
+            // A forwarded copy's marker is stripped: the clipboard gets
+            // exactly what the bubble shows (see forward-marker.js).
+            const text = msg && msg.content != null ? splitForwardedText(msg.content).text : '';
+            if (!text) {
+                showToast(t('chat.messages.nothing_to_copy'), 'info');
+                return;
+            }
+            const field = document.createElement('textarea');
+            field.value = text;
+            field.setAttribute('readonly', '');
+            field.setAttribute('aria-hidden', 'true');
+            field.className = 'u-offscreen-copy';
+            document.body.appendChild(field);
+            let result;
+            try {
+                result = await copyText(text, field);
+            } finally {
+                field.remove();
+            }
+            if (result === 'copied') {
+                showToast(t('chat.messages.copied'), 'success');
+                if (btn) {
+                    btn.innerHTML = ICONS.check;
+                    setTimeout(() => { if (btn.isConnected) btn.innerHTML = ICONS.copy; }, 1200);
+                }
+            } else {
+                showToast(t('chat.messages.copy_failed'), 'error');
+            }
+        },
+
         async deleteMessage(id) {
             const confirmed = await showConfirm(
-                'Delete this message? This cannot be undone.',
-                { title: 'Delete message' }
+                t('chat.messages.delete_confirm'),
+                { title: t('chat.messages.delete') }
             );
             if (!confirmed) return;
 
@@ -679,6 +1203,18 @@ export function createMessageThread(config) {
             }
         },
 
+        /**
+         * R4.1: re-draw the thread from cache after the hidden set
+         * changed — a block/unblock made on this device or pulled at
+         * login. paintFromCache is a no-op when this thread is not
+         * the one on screen (its cache is already complete and the
+         * next open repaints it), so callers may fire this for every
+         * cached thread.
+         */
+        repaint() {
+            paintFromCache();
+        },
+
         // The registry has ONE slot per scope, but group.js keeps one
         // thread per group for the whole session. Creating a second
         // group's thread overwrites the first's slot, so without this
@@ -688,6 +1224,14 @@ export function createMessageThread(config) {
         // whenever this thread becomes the visible one.
         activate() {
             registry.set(scope, instance);
+
+            // R3.2: only one thread is mounted at a time — the previously
+            // mounted one's auto-load observer must not keep its now-
+            // detached container (and its whole subtree) alive.
+            if (mountedAutoLoader && mountedAutoLoader !== autoLoader) {
+                mountedAutoLoader.disconnect();
+            }
+            mountedAutoLoader = autoLoader;
         },
 
         destroy() {
@@ -697,6 +1241,11 @@ export function createMessageThread(config) {
             // mounted right now needs its blob: URL revoked before
             // this thread's DOM goes away for good.
             revokeMediaPlayerBlobUrls(container());
+            // Optimistic rows belong to this thread's DOM, which goes
+            // away with the container; sends still in flight complete
+            // server-side and land in the cache when the thread is
+            // reopened.
+            pendingSends.clear();
             if (registry.get(scope) === instance) registry.delete(scope);
         },
     };
@@ -725,10 +1274,12 @@ window.threadDelete = function (scope, id) {
 // be inert in a real browser (audit CSP finding). Delegated instead,
 // like dm.js/reactions.js/reply.js.
 if (typeof document !== 'undefined') document.addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-action="thread-reply"], [data-action="thread-delete"]');
+    const btn = e.target.closest('[data-action="thread-reply"], [data-action="thread-delete"], [data-action="thread-copy"], [data-action="thread-forward"]');
     if (!btn) return;
     const { action, scope, msgId } = btn.dataset;
     if (action === 'thread-reply') window.threadReply(scope, Number(msgId));
+    else if (action === 'thread-copy') void registry.get(scope)?.copyMessageText(Number(msgId), btn);
+    else if (action === 'thread-forward') window.threadForward?.(scope, Number(msgId));
     else window.threadDelete(scope, Number(msgId));
 });
 

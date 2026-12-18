@@ -13,6 +13,18 @@
 // real multi-core deployment without over-subscribing a small host.
 process.env.UV_THREADPOOL_SIZE = process.env.UV_THREADPOOL_SIZE || '8';
 
+// The TUI is a separate entry point: `node server.js --tui` renders the
+// terminal UI (which itself supervises this file as a child process) instead
+// of booting the server. The ink import is dynamic and only on this branch,
+// so a plain `node server.js` — systemd, tests — never loads the TUI.
+if (process.argv.includes('--tui')) {
+  import('./scripts/tui/main.mjs').then(() => {}, (error) => {
+    console.error('Failed to start the TUI:', error);
+    process.exit(1);
+  });
+  return;
+}
+
 require('dotenv').config();
 
 // First-run pre-flight: a copied .env.example (or empty/quoted/placeholder
@@ -50,6 +62,15 @@ async function startServer() {
     initDatabase();
     require('./services/usernameAudit.service').logUsernameAuditWarning(require('./config/database').getDb());
     require('./services/groupKdm.service').startDevicePruner();
+    // R4.2 / decision D4: the age-based retention sweep — a report
+    // disappears REPORT_RETENTION_DAYS after filing (boot sweep +
+    // daily repeat, unref'd; see services/report.service.js).
+    require('./services/report.service').startReportSweeper();
+    // R6.3: disappearing messages — delete message rows whose
+    // expires_at has passed (files, reactions, rows) and emit the
+    // existing deletion events (boot sweep + 60s repeat, unref'd;
+    // see services/expirySweeper.js).
+    require('./services/expirySweeper').startExpirySweeper();
 
     // 2. Run setup wizard (only if SETUP_COMPLETED is not 'true')
     await runSetupWizard();
@@ -115,6 +136,13 @@ async function startServer() {
     );
     app.use('/api/files', require('./routes/files.routes'));
     app.use('/api/dm', require('./routes/dm.routes'));
+    // R4.1: block management (the block LIST itself — enforcement
+    // lives in the DM send paths, the socket guard and the directory;
+    // see controllers/blocks.controller.js).
+    app.use('/api/blocks', require('./routes/blocks.routes'));
+    // R4.2: report filing (POST /api/reports — any signed-in user);
+    // listing/resolving are admin-only inside routes/admin.routes.js.
+    app.use('/api/reports', require('./routes/reports.routes'));
     app.use('/api/groups', require('./routes/groups.routes'));
     app.use('/api/share', require('./routes/share.routes'));
     app.use('/api/admin', require('./routes/admin.routes'));

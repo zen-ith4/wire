@@ -140,6 +140,27 @@ const ALLOWLIST = [
     "reason": "escaped: message via the pinned unified escaper copy; kind allowlisted info/ok/error"
   },
   {
+    "file": "public/js/chat/forward.js",
+    "fn": "openForwardPicker",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: literal modal shell, ICONS constants only (R3.3 forward picker)"
+  },
+  {
+    "file": "public/js/chat/forward.js",
+    "fn": "renderForwardPickerList",
+    "kind": "innerHTML",
+    "count": 2,
+    "reason": "escaped: name via escapeHtml, ids numeric, kind enum, ICONS; empty state escapes the filter (R3.3 forward picker)"
+  },
+  {
+    "file": "public/js/chat/search.js",
+    "fn": "buildBar",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped + constant: title via escapeHtml, ICONS constants only; match marks wrap text nodes, never rewrite HTML (R3.4 search bar)"
+  },
+  {
     "file": "public/js/chat/composer.js",
     "fn": "renderEditPreview",
     "kind": "innerHTML",
@@ -280,6 +301,13 @@ const ALLOWLIST = [
     "reason": "escaped (via builder): RHS is a builder result; builder audited (see builder sinks in same file)"
   },
   {
+    "file": "public/js/chat/group-settings.js",
+    "fn": "renderPanel",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: group name/avatar_path, rename/transfer input values and transfer username via escapeHtml; avatar markup via groupAvatarHtml builder (escaped); usernames/roles/actions via escapeHtml; ids Number()"
+  },
+  {
     "file": "public/js/chat/group.js",
     "fn": "paintGroupList",
     "kind": "innerHTML",
@@ -309,13 +337,6 @@ const ALLOWLIST = [
   },
   {
     "file": "public/js/chat/group.js",
-    "fn": "renderPanel",
-    "kind": "innerHTML",
-    "count": 1,
-    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence)"
-  },
-  {
-    "file": "public/js/chat/group.js",
     "fn": "showGroups",
     "kind": "innerHTML",
     "count": 2,
@@ -334,6 +355,13 @@ const ALLOWLIST = [
     "kind": "insertAdjacentHTML",
     "count": 1,
     "reason": "escaped (via builder): RHS is a builder result; builder audited (see builder sinks in same file)"
+  },
+  {
+    "file": "public/js/chat/mute-menu.js",
+    "fn": "refreshControl",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: RHS is ICONS.bellOff || ICONS.bell, internal constant icons, no interpolation"
   },
   {
     "file": "public/js/chat/reactions.js",
@@ -390,6 +418,20 @@ const ALLOWLIST = [
     "kind": "innerHTML",
     "count": 1,
     "reason": "constant: literal/empty/icon-only RHS, no interpolation"
+  },
+  {
+    "file": "public/js/chat/pending-send.js",
+    "fn": "buildPendingSendRow",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: username via escapeHtml/avatarHtml, preview text via the shared linkifyHtml, reply quote via buildReplyQuoteHtml; times/icons are constants"
+  },
+  {
+    "file": "public/js/chat/pending-send.js",
+    "fn": "setPendingSendState",
+    "kind": "innerHTML",
+    "count": 3,
+    "reason": "constant: failure labels come from the seeded catalog via t(), retry glyph is an ICONS constant; no user-data interpolation (R0.2)"
   },
   {
     "file": "public/js/core/app.js",

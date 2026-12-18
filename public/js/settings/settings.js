@@ -54,6 +54,10 @@ import {
 } from './settings-shortcuts.js';
 
 import {
+  bindLanguageSettings
+} from './settings-language.js';
+
+import {
   initAccent
 } from './theme.js';
 
@@ -114,6 +118,43 @@ window.addEventListener(
   dropSettingsSnapshot
 );
 
+/*
+ * R4.1: a block/unblock made on this device (profile card, DM header,
+ * or another device pulled at login) changes the blocked-users list
+ * rendered in Security. If that category is the one currently open,
+ * refetch and repaint — same guards as showSettings' background
+ * refresh: never clobber a screen that is typing somewhere else, and
+ * never repaint when the fresh data says nothing changed.
+ */
+window.addEventListener(
+  'wire:blocks-changed',
+  async () => {
+    if (!settingsSnapshot) return;
+
+    if (getActiveSettingsCategory() !== 'security') return;
+
+    const main = document.getElementById('content-area');
+    if (main && isUserTypingIn(main)) return;
+
+    try {
+      const fresh = await fetchSettingsData();
+
+      if (
+        fresh.sig === settingsSnapshot.sig
+      ) {
+        return;
+      }
+
+      void renderSettings({
+        data: fresh
+      });
+    } catch {
+      // A failed background refresh is not fatal — the next paint
+      // fetches fresh anyway (same as showSettings below).
+    }
+  }
+);
+
 
 // ============================================================
 // Data
@@ -123,21 +164,25 @@ window.addEventListener(
  * These requests are independent, so run them in parallel.
  */
 async function fetchSettingsData() {
-  const [me, security, privacy] =
+  const [me, security, privacy, blocks] =
     await Promise.all([
       api('/api/me'),
       api('/api/settings/security'),
-      api('/api/settings/privacy')
+      api('/api/settings/privacy'),
+      // R4.1: the blocked-users list rendered in Security & Privacy.
+      api('/api/blocks')
     ]);
 
   return {
     me,
     security,
     privacy,
+    blocks,
     sig: JSON.stringify([
       me,
       security,
-      privacy
+      privacy,
+      blocks
     ])
   };
 }
@@ -283,7 +328,8 @@ export async function renderSettings(opts) {
     const {
       me,
       security,
-      privacy
+      privacy,
+      blocks
     } = data;
 
     /*
@@ -327,6 +373,7 @@ export async function renderSettings(opts) {
         me,
         security,
         privacy,
+        blocks,
         hardwareAccelerationEnabled,
         activeCategoryId
       });
@@ -382,6 +429,10 @@ export async function renderSettings(opts) {
           bindShortcutSettings();
           break;
 
+        case 'language':
+          bindLanguageSettings();
+          break;
+
         case 'account':
           bindAccountSettings();
           break;
@@ -398,6 +449,7 @@ export async function renderSettings(opts) {
             me,
             security,
             privacy,
+            blocks,
             hardwareAccelerationEnabled
           }
         )

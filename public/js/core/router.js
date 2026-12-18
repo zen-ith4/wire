@@ -22,6 +22,7 @@ import {
   renderAdminFolders,
   renderAdminPermissions,
   renderAdminAudit,
+  renderAdminReports,
   renderAdminRegistration,
 } from '../settings/admin.js';
 
@@ -86,6 +87,11 @@ const routes = {
   'admin-permissions': {
     title: 'Permissions',
     render: renderAdminPermissions,
+  },
+
+  'admin-reports': {
+    title: 'Reports',
+    render: renderAdminReports,
   },
 
   'admin-audit': {

@@ -25,7 +25,7 @@
   width:var(--conv-panel-width);
   min-width:var(--conv-panel-width);
   height:100%;
-  border-right:1px solid var(--border);
+  border-inline-end:1px solid var(--border);
   display:flex;
   flex-direction:column;
   min-height:0;
@@ -62,7 +62,7 @@
 
 input.conv-search-input{
   width:100%;
-  padding:calc(8px * var(--wire-density-scale)) calc(12px * var(--wire-density-scale)) calc(8px * var(--wire-density-scale)) calc(34px * var(--wire-density-scale));
+  padding-block: calc(8px * var(--wire-density-scale)) calc(8px * var(--wire-density-scale)); padding-inline: calc(34px * var(--wire-density-scale)) calc(12px * var(--wire-density-scale));
   border-radius:var(--radius);
   border:1px solid var(--border);
   background:var(--ink2);
@@ -90,7 +90,7 @@ input.conv-search-input:focus{
 
 .conv-search-icon{
   position:absolute;
-  left:11px;
+  inset-inline-start:11px;
   top:50%;
   transform:translateY(-50%);
   width:15px;
@@ -237,13 +237,13 @@ input.conv-search-input:focus{
 .chat-top-bar.chat-header-glass{
   position:absolute;
   top:14px;
-  left:16px;
-  right:16px;
+  inset-inline-start:16px;
+  inset-inline-end:16px;
   z-index:30;
   display:flex;
   align-items:center;
   gap:calc(10px * var(--wire-density-scale));
-  padding:calc(6px * var(--wire-density-scale)) calc(14px * var(--wire-density-scale)) calc(6px * var(--wire-density-scale)) calc(6px * var(--wire-density-scale));
+  padding-block: calc(6px * var(--wire-density-scale)) calc(6px * var(--wire-density-scale)); padding-inline: calc(6px * var(--wire-density-scale)) calc(14px * var(--wire-density-scale));
   border-radius:20px;
   border-bottom:none;
   background:
@@ -274,8 +274,8 @@ input.conv-search-input:focus{
 .dm-thread-top{
   position:absolute;
   top:14px;
-  left:16px;
-  right:16px;
+  inset-inline-start:16px;
+  inset-inline-end:16px;
   z-index:30;
   display:flex;
   flex-direction:column;
@@ -290,8 +290,8 @@ input.conv-search-input:focus{
 .dm-thread-top > .chat-top-bar.chat-header-glass{
   position:relative;
   top:auto;
-  left:auto;
-  right:auto;
+  inset-inline-start:auto;
+  inset-inline-end:auto;
 }
 
 .dm-thread-top + .chat-messages-wrap > .chat-messages{
@@ -390,12 +390,12 @@ input.conv-search-input:focus{
 }
 
 .dm-picker-search-input{
-  padding-right:calc(32px * var(--wire-density-scale));
+  padding-inline-end:calc(32px * var(--wire-density-scale));
 }
 
 .dm-picker-clear{
   position:absolute;
-  right:4px;
+  inset-inline-end:4px;
   top:50%;
   transform:translateY(-50%);
   width:26px;
@@ -521,7 +521,7 @@ input.conv-search-input:focus{
 
 .jump-to-latest-btn{
   position:absolute;
-  right:calc(20px * var(--wire-density-scale));
+  inset-inline-end:calc(20px * var(--wire-density-scale));
   bottom:calc(16px * var(--wire-density-scale));
   width:38px;
   height:38px;
@@ -551,7 +551,7 @@ input.conv-search-input:focus{
 .jump-to-latest-btn .unread-dot{
   position:absolute;
   top:-1px;
-  right:-1px;
+  inset-inline-end:-1px;
   width:10px;
   height:10px;
   border-radius:50%;
@@ -642,6 +642,45 @@ input.conv-search-input:focus{
   position:relative;
 }
 
+/* ---------- Saved messages (R6.7) ---------- */
+
+/* The bookmark stand-in for an avatar in the Saved messages row and in the
+   self-conversation header. Same footprint as the avatars it replaces, so
+   the layout never shifts; the glyph is the accent colour, not muted. */
+.conv-avatar--saved{
+  color:rgb(var(--accent));
+}
+
+.chat-msg-save{
+  width:20px;
+  height:20px;
+  border-radius:6px;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  color:var(--muted2);
+  cursor:pointer;
+  background:transparent;
+  border:none;
+  opacity:0;
+  flex-shrink:0;
+  transition:
+    opacity .15s,
+    color .15s,
+    background .15s;
+}
+
+.chat-msg-save svg{
+  width:13px;
+  height:13px;
+  flex-shrink:0;
+}
+
+.chat-msg-save:hover{
+  background:var(--hover);
+  color:var(--text);
+}
+
 .presence-dot{
   position:absolute;
   right:-1px;
@@ -715,7 +754,7 @@ input.conv-search-input:focus{
   --bubble-border:1px solid var(--border);
   --bubble-color:var(--message-accent-contrast, var(--text));
   --bubble-radius:var(--radius-lg) var(--radius-lg) var(--radius-lg) 3px;
-  --bubble-shadow:none;
+  --bubble-shadow:var(--bubble-shadow-token);
   --bubble-padding:calc(6px * var(--wire-density-scale)) calc(12px * var(--wire-density-scale));
 }
 
@@ -801,7 +840,7 @@ input.conv-search-input:focus{
 :root[data-bubble-style="clean"] .chat-bubble::before{
   content:'';
   position:absolute;
-  left:0;
+  inset-inline-start:0;
   top:6px;
   bottom:6px;
   width:2px;
@@ -812,13 +851,13 @@ input.conv-search-input:focus{
 }
 
 :root[data-bubble-style="clean"] .chat-msg.own .chat-bubble{
-  padding-left:calc(8px * var(--wire-density-scale));
-  padding-right:calc(11px * var(--wire-density-scale));
+  padding-inline-start:calc(8px * var(--wire-density-scale));
+  padding-inline-end:calc(11px * var(--wire-density-scale));
 }
 
 :root[data-bubble-style="clean"] .chat-msg.own .chat-bubble::before{
-  left:auto;
-  right:0;
+  inset-inline-start:auto;
+  inset-inline-end:0;
 }
 
 :root[data-bubble-style="clean"] .chat-bubble:hover{
@@ -836,22 +875,20 @@ input.conv-search-input:focus{
    ================================================================ */
 
 .chat-msg.own .chat-bubble{
-  border-radius:
-    var(--radius-lg)
-    var(--radius-lg)
-    3px
-    var(--radius-lg);
+  border-start-start-radius:var(--radius-lg);
+  border-start-end-radius:var(--radius-lg);
+  border-end-end-radius:3px;
+  border-end-start-radius:var(--radius-lg);
 
   align-self:flex-end;
 }
 
 :root[data-bubble-style="filled"] .chat-msg.own .chat-bubble,
 :root[data-bubble-style="outline"] .chat-msg.own .chat-bubble{
-  border-radius:
-    var(--radius-lg)
-    var(--radius-lg)
-    3px
-    var(--radius-lg);
+  border-start-start-radius:var(--radius-lg);
+  border-start-end-radius:var(--radius-lg);
+  border-end-end-radius:3px;
+  border-end-start-radius:var(--radius-lg);
 }
 
 :root[data-bubble-style="clean"] .chat-msg .chat-bubble,
@@ -865,7 +902,7 @@ input.conv-search-input:focus{
    ================================================================ */
 
 .chat-bubble .chat-link{
-  color:#3b82f6;
+  color:var(--link);
   text-decoration:underline;
   text-decoration-color:transparent;
   word-break:break-word;
@@ -876,8 +913,41 @@ input.conv-search-input:focus{
 
 .chat-bubble .chat-link:hover,
 .chat-bubble .chat-link:focus-visible{
-  color:#2563eb;
+  color:var(--link-hover);
   text-decoration-color:currentColor;
+}
+
+/* R6.5: hostname chip shown next to every linkified URL so the
+   destination is readable without hovering. dir=ltr on the element
+   isolates the Latin host inside RTL bubbles (R5.4). Suspicious
+   links additionally get the confirm prompt (chat/link-safety.js);
+   the chip is the always-visible half of that defence. */
+.chat-bubble .chat-link-host,
+.chat-text-card-body .chat-link-host{
+  display:inline-block;
+  margin-inline-start:calc(4px * var(--wire-density-scale));
+  padding:1px 6px;
+  border:1px solid var(--border);
+  border-radius:999px;
+  background:rgba(var(--ink-rgb),.06);
+  color:var(--muted);
+  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  font-size:calc(11px * var(--wire-font-scale));
+  line-height:1.5;
+  vertical-align:middle;
+  max-width:100%;
+  word-break:break-all; /* long hostnames must not force overflow on narrow screens */
+}
+
+/* The confirmation affordance is visual only — no extra icon (the
+   prompt itself says it); just make suspicious links clearly not
+   the plain blue link. */
+.chat-bubble .chat-link-suspicious{
+  color:var(--warn);
+}
+.chat-bubble .chat-link-suspicious:hover,
+.chat-bubble .chat-link-suspicious:focus-visible{
+  color:var(--warn);
 }
 
 
@@ -902,6 +972,10 @@ input.conv-search-input:focus{
 .chat-time{
   font-size:calc(10.5px * var(--wire-font-scale));
   color:var(--muted2);
+  /* Times are the only numerals that change on their own (clock
+     ticks, date dividers); tabular figures stop them jittering as
+     minutes roll over. */
+  font-variant-numeric:tabular-nums;
 }
 
 .chat-edited-flag{
@@ -910,7 +984,97 @@ input.conv-search-input:focus{
   font-style:italic;
 }
 
-/* Why it sits where it does: NOT_ENCRYPTED_MARK_HTML in chat/dm-unencrypted.js. The
+/* ================================================================
+   OPTIMISTIC-SEND PLACEHOLDER ROWS ("sending…")
+   ================================================================ */
+
+/* A send that is still in flight renders as a dimmed row of the
+   sender's own, so the message list feels instant while the request is
+   on the wire. The confirmed message replaces the row in place. */
+.chat-msg.pending-send{
+  opacity:.62;
+}
+
+.chat-msg.pending-send.is-failed{
+  opacity:1;
+}
+
+.chat-pending-state{
+  display:inline-flex;
+  align-items:center;
+  gap:calc(4px * var(--wire-density-scale));
+  font-size:calc(10.5px * var(--wire-font-scale));
+  color:var(--muted2);
+  align-self:center;
+}
+
+.chat-msg.pending-send.is-failed .chat-pending-state{
+  color:var(--error-text);
+}
+
+.pending-spin{
+  flex-shrink:0;
+  width:calc(10px * var(--wire-font-scale));
+  height:calc(10px * var(--wire-font-scale));
+  border-radius:50%;
+  border:calc(1.5px * var(--wire-font-scale)) solid var(--border);
+  border-top-color:rgb(var(--indigo));
+  animation:spin .7s linear infinite;
+}
+
+.pending-retry-btn{
+  display:inline-flex;
+  align-items:center;
+  gap:calc(3px * var(--wire-font-scale));
+  background:none;
+  border:none;
+  padding:0;
+  margin:0;
+  color:var(--error-text);
+  font-size:calc(10.5px * var(--wire-font-scale));
+  font-family:inherit;
+  line-height:1;
+  cursor:pointer;
+}
+
+.pending-retry-btn:hover{
+  text-decoration:underline;
+}
+
+/* Preview content inside the pending row's bubble: clamped so a long
+   draft doesn't blow up the list before it has even been sent. */
+.chat-msg.pending-send .pending-send-preview{
+  display:-webkit-box;
+  -webkit-line-clamp:5;
+  -webkit-box-orient:vertical;
+  overflow:hidden;
+  white-space:pre-wrap;
+}
+
+.chat-msg.pending-send .pending-send-file{
+  display:flex;
+  align-items:center;
+  gap:calc(4px * var(--wire-density-scale));
+  color:var(--muted);
+}
+
+.chat-msg.pending-send .pending-send-file svg{
+  flex-shrink:0;
+  color:var(--muted2);
+}
+
+.chat-msg.pending-send .pending-send-voice{
+  display:flex;
+  align-items:center;
+  gap:calc(4px * var(--wire-density-scale));
+  color:var(--muted);
+}
+
+.chat-msg.pending-send .pending-send-voice svg{
+  flex-shrink:0;
+}
+
+/* Why it sits where it does: notEncryptedMarkHtml() in chat/dm-unencrypted.js. The
    text is --text because --amber alone is too faint on the light theme. */
 .dm-not-encrypted{
   margin-top:calc(3px * var(--wire-density-scale));
@@ -926,7 +1090,7 @@ input.conv-search-input:focus{
 }
 
 .chat-msg.own .dm-not-encrypted{
-  text-align:right;
+  text-align:end;
 }
 
 /* ---------- Read-receipt ticks (own DM messages only) ---------- */
@@ -980,7 +1144,7 @@ input.conv-search-input:focus{
 
 .chat-msg-delete:hover{
   background:rgba(var(--red),.15);
-  color:#D6A3A3;
+  color:var(--error-text);
 }
 
 
@@ -1014,6 +1178,49 @@ input.conv-search-input:focus{
 .chat-msg-reply:hover{
   background:var(--hover);
   color:var(--text);
+}
+
+/* ---------- Forward button + "Forwarded" label (R3.3) ---------- */
+
+.chat-msg-forward{
+  width:20px;
+  height:20px;
+  border-radius:6px;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  color:var(--muted2);
+  cursor:pointer;
+  background:transparent;
+  border:none;
+  opacity:0;
+  flex-shrink:0;
+  transition:
+    opacity .15s,
+    color .15s,
+    background .15s;
+}
+
+.chat-msg-forward svg{
+  width:13px;
+  height:13px;
+  flex-shrink:0;
+}
+
+.chat-msg-forward:hover{
+  background:var(--hover);
+  color:var(--text);
+}
+
+/* The label replaces the content marker on forwarded copies. It sits
+   above the bubble, styled like the reply quote's source line. */
+.chat-msg-forwarded{
+  align-self:flex-start;
+  font-size:calc(11px * var(--wire-font-scale));
+  color:var(--muted);
+  margin:0 0 calc(2px * var(--wire-density-scale));
+  padding:0 calc(2px * var(--wire-density-scale));
+  pointer-events:none;
 }
 
 
@@ -1141,7 +1348,7 @@ input.conv-search-input:focus{
   align-items:stretch;
   max-width:100%;
   margin-bottom:calc(3px * var(--wire-density-scale));
-  padding:calc(4px * var(--wire-density-scale)) calc(10px * var(--wire-density-scale)) calc(4px * var(--wire-density-scale)) 0;
+  padding-block: calc(4px * var(--wire-density-scale)) calc(4px * var(--wire-density-scale)); padding-inline: 0 calc(10px * var(--wire-density-scale));
   border-radius:var(--radius);
   cursor:pointer;
   background:var(--ink2);
@@ -1198,10 +1405,11 @@ input.conv-search-input:focus{
 }
 
 .chat-msg.own .reply-quote{
-  margin-left:auto;
+  margin-inline-start:auto;
 }
 
 .chat-msg.reply-highlight .chat-bubble,
+.chat-msg.reply-highlight .chat-text-card,
 .chat-msg.reply-highlight .chat-attachment,
 .chat-msg.reply-highlight .chat-attachment-image{
   animation:replyHighlightPulse 1.6s ease;
@@ -1297,7 +1505,7 @@ input.conv-search-input:focus{
 
 .reply-preview-close:hover{
   background:rgba(var(--red),.15);
-  color:#D6A3A3;
+  color:var(--error-text);
 }
 
 
@@ -1410,14 +1618,19 @@ input.conv-search-input:focus{
   background:var(--ink2);
   border:1px solid var(--border);
   border-radius:var(--radius-lg);
+  /* The composer is the thread's anchor layer — one hair of lift so
+     it reads as sitting above the message list instead of painted
+     onto it. */
+  box-shadow:var(--shadow-1);
   display:flex;
   flex-direction:column;
   flex-shrink:0;
-  transition:border-color var(--ease-fast);
+  transition:border-color var(--ease-fast),box-shadow var(--ease-fast);
 }
 
 .composer-wrapper:focus-within{
   border-color:var(--accent-border);
+  box-shadow:var(--shadow-2);
 }
 
 /* Editing an existing message — see chat/composer.js's
@@ -1523,7 +1736,7 @@ input.conv-search-input:focus{
   background:var(--ink2);
   border:1px solid var(--border);
   border-radius:var(--radius);
-  padding:calc(6px * var(--wire-density-scale)) calc(8px * var(--wire-density-scale)) calc(6px * var(--wire-density-scale)) calc(10px * var(--wire-density-scale));
+  padding-block: calc(6px * var(--wire-density-scale)) calc(6px * var(--wire-density-scale)); padding-inline: calc(10px * var(--wire-density-scale)) calc(8px * var(--wire-density-scale));
   max-width:220px;
   position:relative;
   overflow:hidden;
@@ -1563,7 +1776,7 @@ input.conv-search-input:focus{
 }
 
 .attach-chip.error .attach-chip-meta{
-  color:#D6A3A3;
+  color:var(--error-text);
 }
 
 .attach-chip-remove{
@@ -1585,11 +1798,44 @@ input.conv-search-input:focus{
 
 .attach-chip-remove:hover{
   background:rgba(var(--red),.15);
-  color:#D6A3A3;
+  color:var(--error-text);
 }
 
 .attach-chip-remove:active{
   background:rgba(var(--red),.24);
+}
+
+/* Retry affordance on a FAILED staging chip: the chip is the failure
+   surface for attachments (no pending chat bubble is created for
+   ordinary uploads), so the retry lives here instead of on a chat row. */
+.attach-chip-retry{
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  flex-shrink:0;
+  width:22px;
+  height:22px;
+  border-radius:6px;
+  background:transparent;
+  border:none;
+  color:var(--error-text);
+  cursor:pointer;
+  transition:
+    background .15s,
+    color .15s;
+}
+
+.attach-chip-retry:hover{
+  background:rgba(var(--red),.15);
+}
+
+.attach-chip-retry:active{
+  background:rgba(var(--red),.24);
+}
+
+.attach-chip-retry svg{
+  width:13px;
+  height:13px;
 }
 
 .attach-chip.uploading{
@@ -1598,8 +1844,8 @@ input.conv-search-input:focus{
 
 .attach-chip-progress{
   position:absolute;
-  left:0;
-  right:0;
+  inset-inline-start:0;
+  inset-inline-end:0;
   bottom:0;
   height:3px;
   background:var(--border);
@@ -1740,6 +1986,17 @@ input.conv-search-input:focus{
   height:13px;
 }
 
+/* A loaded group attachment's wrapper (the lazy placeholder, minus its
+   .chat-attachment card chrome). Players mount into the message column, so
+   their slot is hidden; an image's slot is transparent to layout. */
+.chat-group-attachment-slot{
+  display:none;
+}
+
+.chat-group-attachment-slot.chat-group-attachment-slot--bare{
+  display:contents;
+}
+
 .chat-attachment-image-wrap{
   position:relative;
   display:inline-block;
@@ -1755,6 +2012,270 @@ input.conv-search-input:focus{
 
 
 /* ================================================================
+   TEXT CARDS
+   Long message bodies (> LONG_MESSAGE_THRESHOLD chars, see
+   js/chat/message-body.js) render as a .txt-style card instead of an
+   open-ended bubble, and text-file attachments render as the same
+   card with their content inline (js/media/text-preview.js). Both
+   share this chrome: file icon + name + meta, a "Show all/Show less"
+   toggle, and a clamped body. Collapsed = clamp + fade; expanded =
+   scroll in place under a 40vh cap. The full text is always in the
+   DOM — collapsing only hides it visually, never removes it.
+   ================================================================ */
+
+.chat-text-card{
+  display:flex;
+  flex-direction:column;
+  margin-top:calc(4px * var(--wire-density-scale));
+  max-width:100%;
+  align-self:flex-start;
+  background:var(--ink2);
+  border:1px solid var(--border-soft);
+  border-radius:var(--radius-lg);
+  overflow:hidden;
+}
+
+.chat-text-card-head{
+  display:flex;
+  align-items:center;
+  gap:calc(8px * var(--wire-density-scale));
+  padding-block: calc(8px * var(--wire-density-scale)) calc(8px * var(--wire-density-scale)); padding-inline: calc(10px * var(--wire-density-scale)) calc(8px * var(--wire-density-scale));
+  border-bottom:1px solid var(--border-soft);
+  min-width:0;
+}
+
+.chat-text-card-icon{
+  flex-shrink:0;
+  display:flex;
+  align-items:center;
+  color:var(--muted2);
+}
+
+.chat-text-card-icon svg{
+  width:16px;
+  height:16px;
+}
+
+.chat-text-card-info{
+  flex:1;
+  min-width:0;
+  display:flex;
+  flex-direction:column;
+  gap:1px;
+  line-height:1.25;
+}
+
+.chat-text-card-name{
+  font-size:calc(12.5px * var(--wire-font-scale));
+  font-weight:550;
+  color:var(--text);
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+
+.chat-text-card-meta{
+  font-size:calc(11px * var(--wire-font-scale));
+  color:var(--muted2);
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+
+.chat-text-card-toggle{
+  flex-shrink:0;
+  border:0;
+  background:transparent;
+  padding:calc(4px * var(--wire-density-scale)) calc(7px * var(--wire-density-scale));
+  border-radius:calc(6px * var(--wire-density-scale));
+  color:var(--muted);
+  font-size:calc(11.5px * var(--wire-font-scale));
+  font-weight:550;
+  line-height:1;
+  cursor:pointer;
+  white-space:nowrap;
+  transition:
+    background var(--ease-fast),
+    color var(--ease-fast);
+}
+
+.chat-text-card-toggle:hover{
+  background:var(--hover);
+  color:var(--text);
+}
+
+/* File-card download button: same affordance the plain attachment
+   card carries, moved into the header so selecting text in the body
+   never fights a whole-card click-to-download. Rendered both as a
+   <button> (message card / attachment preview) and as an <a href=...
+   download> (group text preview card, see chat/group-attachments.js) —
+   the anchor reset keeps the two visually identical. */
+.chat-text-card-download{
+  flex-shrink:0;
+  width:24px;
+  height:24px;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  border:0;
+  background:transparent;
+  border-radius:calc(6px * var(--wire-density-scale));
+  color:var(--muted2);
+  cursor:pointer;
+  padding:0;
+  text-decoration:none;
+  transition:
+    background var(--ease-fast),
+    color var(--ease-fast);
+}
+
+.chat-text-card-download:hover{
+  background:var(--hover);
+  color:var(--text);
+}
+
+.chat-text-card-download svg{
+  width:14px;
+  height:14px;
+}
+
+.chat-text-card-body{
+  padding:calc(8px * var(--wire-density-scale)) calc(10px * var(--wire-density-scale));
+  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  font-size:calc(12px * var(--wire-font-scale));
+  line-height:1.5;
+  white-space:pre-wrap;
+  overflow-wrap:break-word;
+  word-break:normal;
+  color:var(--text);
+  /* Expand/collapse animates on the global motion token: 0ms while
+     Animations is off (tokens.css default), so the toggle is instant
+     unless the user has animations enabled. */
+  transition:max-height var(--motion-base) var(--motion-ease);
+}
+
+/* Collapsed: clamp to about six lines with a fade so the card reads
+   as a preview; the rest of the text stays in the DOM (selectable,
+   searchable) and only becomes scrollable once expanded. */
+.chat-text-card:not(.is-expanded) .chat-text-card-body{
+  max-height:9.5em;
+  overflow:hidden;
+  -webkit-mask-image:linear-gradient(to bottom, #000 calc(100% - 24px), transparent);
+  mask-image:linear-gradient(to bottom, #000 calc(100% - 24px), transparent);
+}
+
+/* Expanded: the full text, scrollable in place, capped so a huge
+   file never eats the whole viewport. */
+.chat-text-card.is-expanded .chat-text-card-body{
+  max-height:40vh;
+  overflow-y:auto;
+  overscroll-behavior:contain;
+}
+
+/* Syntax highlighting inside text-card bodies AND message bubbles
+   (R6.1 fenced code blocks go through the same highlighter). The
+   spans are produced by js/media/syntax-highlight.js; the colors are
+   theme tokens from core/tokens.css, and comments/operators reuse
+   the existing muted tokens. */
+.chat-text-card-body .hl-keyword,
+.chat-bubble .hl-keyword{ color:var(--syntax-keyword); }
+.chat-text-card-body .hl-string,
+.chat-bubble .hl-string{ color:var(--syntax-string); }
+.chat-text-card-body .hl-number,
+.chat-bubble .hl-number{ color:var(--syntax-number); }
+.chat-text-card-body .hl-function,
+.chat-bubble .hl-function{ color:var(--syntax-function); }
+.chat-text-card-body .hl-tag,
+.chat-bubble .hl-tag{ color:var(--syntax-tag); }
+.chat-text-card-body .hl-comment,
+.chat-bubble .hl-comment{ color:var(--muted2); font-style:italic; }
+.chat-text-card-body .hl-operator,
+.chat-bubble .hl-operator{ color:var(--muted); }
+
+/* R6.1: inline code and fenced blocks inside message bodies. The
+   mono stack matches the text-card body; the block gets a bordered
+   inset surface that reads on every bubble style (filled/soft/
+   outline) and both themes. Wrapped like the rest of the app — no
+   horizontal scrollbars on phones. */
+.chat-bubble .chat-code,
+.chat-text-card-body .chat-code{
+  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  font-size:calc(12.5px * var(--wire-font-scale));
+  background:rgba(var(--ink-rgb),.08);
+  border:1px solid var(--border);
+  border-radius:6px;
+  padding:1px 5px;
+}
+.chat-bubble .chat-code-block,
+.chat-text-card-body .chat-code-block{
+  display:block;
+  margin:6px 0;
+  padding:calc(8px * var(--wire-density-scale)) calc(10px * var(--wire-density-scale));
+  background:rgba(var(--ink-rgb),.08);
+  border:1px solid var(--border);
+  border-radius:8px;
+  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  font-size:calc(12.5px * var(--wire-font-scale));
+  line-height:1.45;
+  white-space:pre-wrap;
+  overflow-wrap:break-word;
+  overflow-x:auto;
+}
+/* Code inside a text-card body is already the card's mono surface;
+   the block only needs its border/inset, not another mono stack. */
+.chat-text-card-body .chat-code-block{
+  margin:0 0 6px;
+  font-size:inherit;
+  line-height:inherit;
+}
+
+/* The wrapper a group text-preview card renders into. The group row's
+   lazy placeholder (.chat-attachment) carries its own chrome —
+   background, border, 280px cap — which would double-box the card, so
+   the wrapper is neutral: the card brings its own chrome and is
+   shrink-wrapped like a DM message card (align-self:flex-start). */
+.chat-group-text-preview{
+  align-self:flex-start;
+  max-width:100%;
+}
+
+.chat-msg.own .chat-group-text-preview{
+  margin-inline-start:auto;
+}
+
+.chat-text-card-loading,
+.chat-text-card-empty{
+  display:flex;
+  align-items:center;
+  gap:calc(6px * var(--wire-density-scale));
+  color:var(--muted2);
+  font-size:calc(11.5px * var(--wire-font-scale));
+}
+
+.chat-text-card-loading .spin{
+  width:11px;
+  height:11px;
+}
+
+/* Links inside a message card follow the bubble's link styling. */
+.chat-text-card-body .chat-link{
+  color:var(--link);
+  text-decoration:underline;
+  text-decoration-color:transparent;
+  word-break:break-word;
+  transition:
+    color .12s ease,
+    text-decoration-color .12s ease;
+}
+
+.chat-text-card-body .chat-link:hover,
+.chat-text-card-body .chat-link:focus-visible{
+  color:var(--link-hover);
+  text-decoration-color:currentColor;
+}
+
+
+/* ================================================================
    OWN MESSAGE ALIGNMENT
    ================================================================ */
 
@@ -1762,12 +2283,13 @@ input.conv-search-input:focus{
   justify-content:flex-end;
 }
 
-.chat-msg.own .chat-attachment{
-  margin-left:auto;
+.chat-msg.own .chat-attachment,
+.chat-msg.own .chat-text-card{
+  margin-inline-start:auto;
 }
 
 .chat-msg.own .chat-attachment-image-wrap{
-  margin-left:auto;
+  margin-inline-start:auto;
 }
 
 
@@ -1948,11 +2470,11 @@ input.conv-search-input:focus{
 }
 
 :root:not([data-bubble-style="clean"]) .chat-msg.chat-msg--joined-prev:not(.own) .chat-bubble{
-  border-top-left-radius:var(--bubble-join-radius, 3px);
+  border-start-start-radius:var(--bubble-join-radius, 3px);
 }
 
 :root:not([data-bubble-style="clean"]) .chat-msg.chat-msg--joined-prev.own .chat-bubble{
-  border-top-right-radius:var(--bubble-join-radius, 3px);
+  border-start-end-radius:var(--bubble-join-radius, 3px);
 }
 
 :root[data-bubble-style="clean"] .chat-msg--joined-prev .chat-bubble::before{
@@ -2003,7 +2525,7 @@ input.conv-search-input:focus{
     -webkit-user-select:none;
     animation:motion-fade-in var(--motion-fast) var(--motion-ease);
 
-    right:34px;
+    inset-inline-end:34px;
     transform:translateX(100%);
   }
 
@@ -2021,7 +2543,7 @@ input.conv-search-input:focus{
     -webkit-user-select:none;
     animation:motion-fade-in var(--motion-fast) var(--motion-ease);
 
-    left:34px;
+    inset-inline-start:34px;
     transform:translateX(-100%);
   }
 
@@ -2035,7 +2557,7 @@ input.conv-search-input:focus{
     justify-content:flex-end;
     gap:5px;
     white-space:nowrap;
-    right:34px;
+    inset-inline-end:34px;
     transform:translateX(100%);
     pointer-events:none;
     user-select:none;
@@ -2053,7 +2575,7 @@ input.conv-search-input:focus{
     justify-content:flex-end;
     gap:5px;
     white-space:nowrap;
-    left:34px;
+    inset-inline-start:34px;
     transform:translateX(-100%);
     pointer-events:none;
     user-select:none;
@@ -2086,7 +2608,7 @@ input.conv-search-input:focus{
     -webkit-user-select:none;
     animation:motion-fade-in var(--motion-fast) var(--motion-ease);
 
-    right:34px;
+    inset-inline-end:34px;
     transform:translateX(100%);
   }
 
@@ -2104,7 +2626,7 @@ input.conv-search-input:focus{
     -webkit-user-select:none;
     animation:motion-fade-in var(--motion-fast) var(--motion-ease);
 
-    left:34px;
+    inset-inline-start:34px;
     transform:translateX(-100%);
   }
 
@@ -2118,7 +2640,7 @@ input.conv-search-input:focus{
     justify-content:flex-end;
     gap:5px;
     white-space:nowrap;
-    right:34px;
+    inset-inline-end:34px;
     transform:translateX(100%);
     pointer-events:none;
     user-select:none;
@@ -2136,7 +2658,7 @@ input.conv-search-input:focus{
     justify-content:flex-end;
     gap:5px;
     white-space:nowrap;
-    left:34px;
+    inset-inline-start:34px;
     transform:translateX(-100%);
     pointer-events:none;
     user-select:none;
@@ -2208,11 +2730,11 @@ input.conv-search-input:focus{
    the calculated transform. */
 
 .chat-msg:not(.own) .chat-msg-actions-bar{
-  left:10px;
+  inset-inline-start:10px;
 }
 
 .chat-msg.own .chat-msg-actions-bar{
-  right:10px;
+  inset-inline-end:10px;
 }
 
 
@@ -2224,7 +2746,8 @@ input.conv-search-input:focus{
   .chat-msg-edit,
   .chat-msg-copy,
   .chat-msg-download,
-  .chat-msg-delete
+  .chat-msg-delete,
+  .chat-msg-forward
 ){
   opacity:1;
 }
@@ -2287,7 +2810,7 @@ input.conv-search-input:focus{
 
 .new-chat-fab-wrap{
   position:absolute;
-  right:calc(18px * var(--wire-density-scale));
+  inset-inline-end:calc(18px * var(--wire-density-scale));
   bottom:calc(18px * var(--wire-density-scale));
   z-index:5;
   display:flex;
@@ -2327,7 +2850,7 @@ input.conv-search-input:focus{
   display:flex;align-items:center;gap:calc(11px * var(--wire-density-scale));
   padding:calc(9px * var(--wire-density-scale)) calc(10px * var(--wire-density-scale));
   border:none;background:none;border-radius:var(--radius);
-  color:var(--text);cursor:pointer;text-align:left;font-family:inherit;
+  color:var(--text);cursor:pointer;text-align:start;font-family:inherit;
   transition:background var(--ease-fast);
 }
 .new-chat-menu-item:hover,
@@ -2364,7 +2887,7 @@ input.conv-search-input:focus{
   --dm-key-trust-tint:rgba(200,146,42,.10);
   display:flex;flex-wrap:wrap;align-items:center;gap:10px;
   padding:10px 14px;margin:8px 12px 0;
-  border:1px solid var(--warn,#c8922a);border-radius:12px;
+  border:1px solid var(--warn);border-radius:12px;
   background:var(--dm-key-trust-tint);
   font-size:calc(12.5px * var(--wire-font-scale));
 }
@@ -2387,10 +2910,33 @@ input.conv-search-input:focus{
   overflow-y:auto;
   overscroll-behavior:contain;
 }
+/* R0.2: "this peer hasn't signed in on any device yet" — informational,
+   not a warning: nothing is wrong with the app, the peer simply has no
+   identity key on this server yet. Same surface conventions as the
+   key-trust banner it sits under in the thread-top stack. */
+.dm-no-key-banner{
+  --dm-no-key-tint:rgba(var(--indigo),.10);
+  display:flex;flex-wrap:wrap;align-items:center;gap:8px;
+  padding:10px 14px;margin:8px 12px 0;
+  border:1px solid rgba(var(--indigo),.4);border-radius:12px;
+  background:var(--dm-no-key-tint);
+  font-size:calc(12.5px * var(--wire-font-scale));
+  line-height:1.4;
+  color:var(--text);
+}
+.dm-no-key-banner[hidden]{display:none;}
+.dm-thread-top .dm-no-key-banner{
+  margin:calc(8px * var(--wire-density-scale)) 0 0;
+  background:
+    linear-gradient(var(--dm-no-key-tint),var(--dm-no-key-tint)),
+    rgba(var(--ink2-rgb),var(--sf-popover-alpha, .95));
+  backdrop-filter:var(--sf-popover-filter,blur(16px));-webkit-backdrop-filter:var(--sf-popover-filter,blur(16px));
+}
+.dm-no-key-banner bdi{font-weight:600;}
 .dm-key-trust:empty{display:none;}
 .dm-key-trust-text{flex:1 1 220px;min-width:0;}
 .dm-key-trust-accept{
-  border:1px solid var(--warn,#c8922a);background:transparent;color:var(--text);
+  border:1px solid var(--warn);background:transparent;color:var(--text);
   border-radius:999px;padding:4px 12px;cursor:pointer;
   font-size:calc(12px * var(--wire-font-scale));
 }
@@ -2419,3 +2965,334 @@ input.conv-search-input:focus{
 .dm-key-verify-warn[hidden]{display:none;}
 .dm-key-verify-confirm{display:flex;gap:8px;margin-top:8px;}
 .dm-key-verify-confirm[hidden]{display:none;}
+
+/* ---------- Forward picker (R3.3) ---------- */
+
+.forward-picker-content{
+  display:flex;
+  flex-direction:column;
+  gap:calc(12px * var(--wire-density-scale));
+  max-width:520px;
+}
+
+.forward-picker-header{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:calc(10px * var(--wire-density-scale));
+}
+
+.forward-picker-header .card-title{
+  display:flex;
+  align-items:center;
+  gap:calc(8px * var(--wire-density-scale));
+}
+
+.forward-picker-header .card-title svg{
+  width:17px;
+  height:17px;
+  color:var(--muted2);
+}
+
+.forward-picker-search{
+  margin:0;
+}
+
+.forward-picker-list{
+  display:flex;
+  flex-direction:column;
+  gap:calc(4px * var(--wire-density-scale));
+  max-height:46vh;
+  overflow-y:auto;
+  padding-inline-end:calc(4px * var(--wire-density-scale));
+}
+
+.forward-picker-row{
+  display:flex;
+  align-items:center;
+  gap:calc(10px * var(--wire-density-scale));
+  padding:calc(8px * var(--wire-density-scale)) calc(10px * var(--wire-density-scale));
+  border-radius:var(--radius);
+  border:1px solid transparent;
+  background:transparent;
+  color:var(--text);
+  font:inherit;
+  text-align:start;
+  cursor:pointer;
+  min-height:52px;
+  width:100%;
+  transition:background var(--ease-fast),border-color var(--ease-fast);
+}
+
+.forward-picker-row:hover{
+  background:var(--hover);
+}
+
+.forward-picker-row:focus-visible{
+  outline:2px solid var(--accent-ring);
+  outline-offset:-2px;
+}
+
+.forward-picker-row.selected{
+  background:var(--accent-hover-bg);
+  border-color:var(--accent);
+}
+
+.forward-picker-row .chat-avatar{
+  width:38px;
+  height:38px;
+  flex-shrink:0;
+}
+
+.forward-picker-name{
+  flex:1;
+  min-width:0;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}
+
+.forward-picker-kind{
+  font-size:calc(10px * var(--wire-font-scale));
+  color:var(--muted);
+  border:1px solid var(--border);
+  border-radius:999px;
+  padding:1px calc(7px * var(--wire-density-scale));
+  flex-shrink:0;
+}
+
+.forward-picker-check{
+  width:18px;
+  height:18px;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  color:var(--accent);
+  flex-shrink:0;
+}
+
+.forward-picker-check svg{
+  width:15px;
+  height:15px;
+}
+
+.forward-picker-footer{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:calc(10px * var(--wire-density-scale));
+  border-top:1px solid var(--border);
+  padding-top:calc(10px * var(--wire-density-scale));
+}
+
+#forward-selected-count:empty{
+  display:none;
+}
+
+/* ---------- Report user (R4.2) ---------- */
+
+/* Reason list + free text + the D4 note. The global textarea/
+   button styles (forms.css) carry most of the weight here. */
+.report-user-content{
+  display:flex;
+  flex-direction:column;
+  gap:calc(12px * var(--wire-density-scale));
+  max-width:460px;
+}
+
+.report-user-header{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:calc(10px * var(--wire-density-scale));
+}
+
+.report-user-header .card-title{
+  display:flex;
+  align-items:center;
+  gap:calc(8px * var(--wire-density-scale));
+  word-break:break-word;
+}
+
+.report-user-header .card-title svg{
+  width:17px;
+  height:17px;
+  color:var(--muted2);
+  flex-shrink:0;
+}
+
+/* D4 wording: exactly what the admin will receive. */
+.report-user-note{
+  font-size:calc(12px * var(--wire-font-scale));
+  color:var(--muted2);
+  line-height:1.5;
+}
+
+.report-user-reasons{
+  border:none;
+  margin:0;
+  padding:0;
+  display:flex;
+  flex-direction:column;
+  gap:calc(4px * var(--wire-density-scale));
+}
+
+.report-user-reasons legend{
+  font-size:calc(12px * var(--wire-font-scale));
+  font-weight:600;
+  color:var(--text);
+  padding:0 0 calc(4px * var(--wire-density-scale)) 0;
+}
+
+.report-user-reason{
+  display:flex;
+  align-items:center;
+  gap:calc(8px * var(--wire-density-scale));
+  padding:calc(7px * var(--wire-density-scale)) calc(10px * var(--wire-density-scale));
+  border-radius:var(--radius);
+  border:1px solid transparent;
+  cursor:pointer;
+  font-size:calc(13px * var(--wire-font-scale));
+  color:var(--text);
+  transition:background var(--ease-fast),border-color var(--ease-fast);
+}
+
+.report-user-reason:hover{
+  background:var(--hover);
+}
+
+.report-user-reason:has(input:focus-visible){
+  outline:2px solid var(--accent-ring);
+  outline-offset:-2px;
+}
+
+.report-user-reason:has(input:checked){
+  background:var(--accent-hover-bg);
+  border-color:var(--accent);
+}
+
+.report-user-reason input[type="radio"]{
+  accent-color:var(--accent);
+  width:16px;
+  height:16px;
+  flex-shrink:0;
+  cursor:pointer;
+}
+
+.report-user-details-label{
+  font-size:calc(12px * var(--wire-font-scale));
+  font-weight:600;
+  color:var(--text);
+}
+
+.report-user-textarea{
+  min-height:calc(84px * var(--wire-density-scale));
+}
+
+.report-user-footer{
+  display:flex;
+  align-items:center;
+  justify-content:flex-end;
+  gap:calc(10px * var(--wire-density-scale));
+  border-top:1px solid var(--border);
+  padding-top:calc(10px * var(--wire-density-scale));
+}
+
+/* ---------- In-conversation search (R3.4) ---------- */
+
+/* The bar sits directly under the thread header (inserted after
+   .chat-top-bar), spanning the thread width. */
+.thread-search-bar{
+  display:flex;
+  flex-direction:column;
+  gap:calc(6px * var(--wire-density-scale));
+  padding:calc(8px * var(--wire-density-scale)) calc(12px * var(--wire-density-scale));
+  border-bottom:1px solid var(--border);
+  background:var(--ink2);
+}
+
+.thread-search-bar[hidden]{
+  display:none;
+}
+
+.thread-search-row{
+  display:flex;
+  align-items:center;
+  gap:calc(6px * var(--wire-density-scale));
+}
+
+.thread-search-input{
+  flex:1;
+  min-width:0;
+  padding:calc(7px * var(--wire-density-scale)) calc(10px * var(--wire-density-scale));
+  border-radius:var(--radius);
+  border:1px solid var(--border);
+  background:var(--ink);
+  color:var(--text);
+  font-size:calc(13px * var(--wire-font-scale));
+  font-family:inherit;
+  outline:none;
+}
+
+.thread-search-input::placeholder{
+  color:var(--muted2);
+}
+
+.thread-search-input:focus{
+  border-color:var(--accent-border);
+  box-shadow:0 0 0 3px var(--accent-bg);
+}
+
+.thread-search-count{
+  font-size:calc(11px * var(--wire-font-scale));
+  color:var(--muted2);
+  white-space:nowrap;
+  min-width:calc(52px * var(--wire-font-scale));
+  text-align:center;
+}
+
+.thread-search-count:empty{
+  display:none;
+}
+
+.thread-search-older{
+  display:flex;
+  align-items:center;
+  gap:calc(4px * var(--wire-density-scale));
+  white-space:nowrap;
+  font-size:calc(11px * var(--wire-font-scale));
+  padding:calc(5px * var(--wire-density-scale)) calc(8px * var(--wire-density-scale));
+}
+
+.thread-search-older svg{
+  width:13px;
+  height:13px;
+}
+
+.thread-search-older:disabled{
+  opacity:.5;
+  cursor:default;
+}
+
+/* On narrow phones the wordy "Search older" label gives way to just
+   the icon; the title/aria-label keep it discoverable. */
+@media (max-width:480px){
+  .thread-search-older-text{
+    display:none;
+  }
+}
+
+/* A highlighted match. The base tint marks every occurrence; the
+   active one (the one prev/next/Enter is on) gets the solid accent
+   fill so the user can see where they are. */
+mark.search-hit{
+  background:var(--accent-hover-bg);
+  color:inherit;
+  border-radius:3px;
+  padding:0 1px;
+}
+
+mark.search-hit-active{
+  background:rgb(var(--accent));
+  color:var(--accent-contrast);
+}

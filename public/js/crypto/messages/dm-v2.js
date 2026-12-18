@@ -245,7 +245,7 @@ export const DM_V3_AAD_LABEL_META = 'dm-att-v3';
 export const DM_V3_KEY_SCHEME = 'ecdh-v2';
 
 const DM_V3_SCHEME_VERSION = 1;
-const DM_V3_PAYLOAD_PREFIX_LENGTH = DM_V3_MSG_ID_BYTES + 4 + 1;
+export const DM_V3_PAYLOAD_PREFIX_LENGTH = DM_V3_MSG_ID_BYTES + 4 + 1;
 
 /** Typed v3 errors. Codes are internal; the UI renders one placeholder for all. */
 export class DmV3Error extends Error {

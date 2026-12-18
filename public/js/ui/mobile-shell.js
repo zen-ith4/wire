@@ -11,6 +11,7 @@
 // ============================================================
 
 import { ICONS } from '../icons.js';
+import { t } from '../core/i18n.js';
 
 /**
  * Unread-badge markup shared by the sidebar and the bottom bar.
@@ -58,7 +59,7 @@ function renderMoreMenu(adminItems, navigate) {
   moreBtn = document.createElement('button');
   moreBtn.type = 'button';
   moreBtn.className = 'icon-btn topbar-more-btn';
-  moreBtn.setAttribute('aria-label', 'More');
+  moreBtn.setAttribute('aria-label', t('nav.admin.more'));
   moreBtn.setAttribute('aria-haspopup', 'true');
   moreBtn.setAttribute('aria-expanded', 'false');
   moreBtn.innerHTML = ICONS.more;
@@ -66,17 +67,17 @@ function renderMoreMenu(adminItems, navigate) {
     setMoreMenuOpen(!moreMenu.classList.contains('open'));
   });
 
-  // Group logically (item.group), keeping the list's own order.
+  // Group logically (item.groupKey), keeping the list's own order.
   const groups = new Map();
   adminItems.forEach((item) => {
-    const key = item.group || '';
+    const key = item.groupKey || '';
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(item);
   });
 
   const panel = document.createElement('div');
   panel.className = 'more-menu-panel';
-  panel.setAttribute('aria-label', 'Administration');
+  panel.setAttribute('aria-label', t('nav.admin.panel'));
 
   groups.forEach((items, name) => {
     const section = document.createElement('div');
@@ -85,8 +86,8 @@ function renderMoreMenu(adminItems, navigate) {
     if (name) {
       const label = document.createElement('div');
       label.className = 'more-menu-label';
-      label.textContent = name;
-      section.setAttribute('aria-label', name);
+      label.textContent = t(name);
+      section.setAttribute('aria-label', t(name));
       section.appendChild(label);
     }
 
@@ -98,7 +99,7 @@ function renderMoreMenu(adminItems, navigate) {
       btn.innerHTML = item.icon || '';
 
       const text = document.createElement('span');
-      text.textContent = item.label;
+      text.textContent = t(item.labelKey);
       btn.appendChild(text);
 
       btn.addEventListener('click', () => {
@@ -126,9 +127,11 @@ function renderMoreMenu(adminItems, navigate) {
 /**
  * Build the bottom tab bar (+ admin menu). `tabs` is the same list
  * that builds the sidebar, so the two can never drift apart.
- * `groupsTab` is the Groups nav item (the very object the desktop
- * sidebar uses) or null; core/app.js passes it only when the server
- * reports groups_enabled, and it is appended after the primary tabs.
+ * core/app.js already puts Groups (when groups_enabled) between
+ * Messages and Settings, so the bar order is simply the list order.
+ * `groupsTab` is kept for backwards compatibility: if a caller still
+ * passes it, it is inserted before the Settings tab instead of being
+ * appended after it.
  */
 export function renderMobileNav({ tabs, groupsTab = null, adminItems, navigate }) {
   const bar = document.getElementById('bottom-nav');
@@ -136,14 +139,23 @@ export function renderMobileNav({ tabs, groupsTab = null, adminItems, navigate }
   if (bar) {
     bar.innerHTML = '';
 
-    (groupsTab ? [...tabs, groupsTab] : tabs).forEach((item) => {
+    const ordered = !groupsTab || tabs.some((t) => t.view === groupsTab.view)
+      ? tabs
+      : (() => {
+          const i = tabs.findIndex((t) => t.view === 'settings');
+          return i < 0
+            ? [...tabs, groupsTab]
+            : [...tabs.slice(0, i), groupsTab, ...tabs.slice(i)];
+        })();
+
+    ordered.forEach((item) => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'bottom-nav-item';
       btn.dataset.view = item.view;
       btn.innerHTML = `
         <span class="bottom-nav-icon">${item.icon || ''}${navBadgeHtml(item)}</span>
-        <span class="bottom-nav-label">${item.label}</span>
+        <span class="bottom-nav-label">${t(item.labelKey)}</span>
       `;
       btn.addEventListener('click', () => navigate(item.view));
       bar.appendChild(btn);

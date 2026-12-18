@@ -1,3 +1,4 @@
+import { t } from '../core/i18n.js';
 import { api } from '../core/api.js';
 import { ICONS } from '../icons.js';
 import { showToast, emptyState, loadingState, escapeHtml } from '../core/utils.js';
@@ -8,6 +9,14 @@ import { claimRender } from '../core/view-session.js';
 import { deriveCredentials, generateKdfSalt, KDF_ITERATIONS } from '../crypto/credentials.js';
 import { registerActions } from '../ui/actions.js';
 import { MIN_PASSWORD_LENGTH, deriveOwnAuthKey } from '../crypto/account-kdf.js';
+// R4.2: the report reason labels live with the report dialog; the
+// admin list renders the same labels for the same reason values.
+import { REPORT_REASONS, reportReasonLabel } from '../chat/report-user.js';
+
+// Wording mirror of REPORT_RETENTION_DAYS in
+// services/report.service.js — the server enforces the actual sweep,
+// this only tells the admin what to expect on screen.
+const REPORT_RETENTION_DAYS_TEXT = '30 days';
 
 /* ==================== USERS ==================== */
 export async function renderAdminUsers() {
@@ -34,29 +43,29 @@ export async function renderAdminUsers() {
       // Only one admin exists, so the role moves by transfer: the current
       // admin hands it to another user and becomes a normal user.
       const actions = isSelf
-        ? '<span class="text-muted">You (admin)</span>'
+        ? `<span class="text-muted">${t('settings.admin.you_admin')}</span>`
         : `<div class="u-inline-flex-gap8">
-            <button class="btn btn-sm" data-transfer-admin="${Number(u.id)}">Transfer admin role</button>
-            <button class="btn btn-danger btn-sm" data-delete-user="${Number(u.id)}">Delete</button>
+            <button class="btn btn-sm" data-transfer-admin="${Number(u.id)}">${t('settings.admin.transfer_admin_role')}</button>
+            <button class="btn btn-danger btn-sm" data-delete-user="${Number(u.id)}">${t('settings.admin.delete')}</button>
           </div>`;
 
       // F12: where this account is in the credential migration.
       let signIn;
       if (Number(u.auth_scheme) === 2) {
         signIn = u.must_change_password
-          ? '<span class="badge"><span class="badge-dot"></span>Must change password</span>'
-          : '<span class="badge badge-green"><span class="badge-dot"></span>Upgraded</span>';
+          ? `<span class="badge"><span class="badge-dot"></span>${t('settings.admin.must_change_password')}</span>`
+          : `<span class="badge badge-green"><span class="badge-dot"></span>${t('settings.admin.upgraded')}</span>`;
       } else if (u.legacy_login_closed) {
-        signIn = '<span class="badge"><span class="badge-dot"></span>Legacy login closed</span>';
+        signIn = `<span class="badge"><span class="badge-dot"></span>${t('settings.admin.legacy_login_closed')}</span>`;
       } else {
-        signIn = '<span class="badge"><span class="badge-dot"></span>Not upgraded yet</span>';
+        signIn = `<span class="badge"><span class="badge-dot"></span>${t('settings.admin.not_upgraded_yet')}</span>`;
       }
 
       let legacyAction = '';
       if (!isSelf && Number(u.auth_scheme) !== 2) {
         legacyAction = u.legacy_login_closed
-          ? `<button class="btn btn-sm" data-legacy-toggle="${Number(u.id)}" data-legacy-close="0">Reopen legacy login</button>`
-          : `<button class="btn btn-sm" data-legacy-toggle="${Number(u.id)}" data-legacy-close="1">Close legacy login</button>`;
+          ? `<button class="btn btn-sm" data-legacy-toggle="${Number(u.id)}" data-legacy-close="0">${t('settings.admin.reopen_legacy_login')}</button>`
+          : `<button class="btn btn-sm" data-legacy-toggle="${Number(u.id)}" data-legacy-close="1">${t('settings.admin.close_legacy_login')}</button>`;
       }
 
       return `
@@ -68,7 +77,7 @@ export async function renderAdminUsers() {
           </div>
         </td>
         <td>${u.email ? escapeHtml(u.email) : '<span class="text-muted">—</span>'}</td>
-        <td>${u.is_admin ? '<span class="badge badge-green"><span class="badge-dot"></span>Admin</span>' : '<span class="text-muted">User</span>'}</td>
+        <td>${u.is_admin ? `<span class="badge badge-green"><span class="badge-dot"></span>${t('settings.admin.role_admin')}</span>` : `<span class="text-muted">${t('settings.admin.role_user')}</span>`}</td>
         <td>${signIn} ${legacyAction}</td>
         <td class="col-right">${actions}</td>
       </tr>
@@ -77,38 +86,38 @@ export async function renderAdminUsers() {
 
     main.innerHTML = `
       <div class="card" id="admin-clock-card">
-        <div class="card-head"><div class="card-title">${ICONS.key} Server clock</div></div>
+        <div class="card-head"><div class="card-title">${ICONS.key} ${t('settings.admin.server_clock')}</div></div>
         <table class="file-table">
           <tbody>
-            <tr><td class="text-muted">Raw time</td><td id="clock-raw">…</td></tr>
-            <tr><td class="text-muted">Effective time</td><td id="clock-effective">…</td></tr>
-            <tr><td class="text-muted">Persisted last seen</td><td id="clock-last-seen">…</td></tr>
-            <tr><td class="text-muted">Status</td><td id="clock-status">…</td></tr>
+            <tr><td class="text-muted">${t('settings.admin.clock_raw')}</td><td id="clock-raw">…</td></tr>
+            <tr><td class="text-muted">${t('settings.admin.clock_effective')}</td><td id="clock-effective">…</td></tr>
+            <tr><td class="text-muted">${t('settings.admin.clock_last_seen')}</td><td id="clock-last-seen">…</td></tr>
+            <tr><td class="text-muted">${t('settings.admin.clock_status')}</td><td id="clock-status">…</td></tr>
           </tbody>
         </table>
       </div>
       <div class="card">
-      <div class="card-head"><div class="card-title">${ICONS.users} Users</div></div>
+      <div class="card-head"><div class="card-title">${ICONS.users} ${t('settings.admin.users')}</div></div>
 
       <div class="toolbar">
         <input
           type="text"
           id="new-username"
-          placeholder="Username"
+          placeholder="${t('settings.admin.username')}"
           autocomplete="username"
         >
 
         <input
           type="email"
           id="new-email"
-          placeholder="Email"
+          placeholder="${t('settings.admin.email')}"
           autocomplete="email"
         >
 
         <input
           type="password"
           id="new-password"
-          placeholder="Temporary password (user must change it)"
+          placeholder="${t('settings.admin.temp_password_placeholder')}"
           autocomplete="new-password"
         >
 
@@ -116,7 +125,7 @@ export async function renderAdminUsers() {
           class="btn btn-primary btn-sm"
           data-action="admin-add-user"
         >
-          + Add user
+          + ${t('settings.admin.add_user')}
         </button>
       </div>
 
@@ -126,10 +135,10 @@ export async function renderAdminUsers() {
         <table class="file-table">
           <thead>
             <tr>
-              <th>Username</th>
-              <th>Email</th>
-              <th>Role</th>
-              <th>Sign-in</th>
+              <th>${t('settings.admin.username')}</th>
+              <th>${t('settings.admin.email')}</th>
+              <th>${t('settings.admin.table_role')}</th>
+              <th>${t('settings.admin.table_signin')}</th>
               <th></th>
             </tr>
           </thead>
@@ -139,7 +148,7 @@ export async function renderAdminUsers() {
               rows ||
               `<tr>
                 <td colspan="5">
-                  ${emptyState(ICONS.users, 'No users yet')}
+                  ${emptyState(ICONS.users, t('settings.admin.no_users_yet'))}
                 </td>
               </tr>`
             }
@@ -149,7 +158,7 @@ export async function renderAdminUsers() {
 
       <div class="toolbar">
         <button class="btn btn-sm" id="close-inactive-legacy">
-          Close inactive legacy logins…
+          ${t('settings.admin.close_inactive_legacy_btn')}
         </button>
       </div>
     </div>`;
@@ -194,10 +203,10 @@ export async function renderAdminUsers() {
       setText('clock-last-seen', clock.last_seen_iso || '(none)');
       setText('clock-status',
         clock.behind_ms > 0
-          ? `Raw clock behind last seen by ${clock.behind_ms} ms`
+          ? t('settings.admin.clock_behind', { ms: clock.behind_ms })
           : clock.ahead_ms > 0
-            ? `Raw clock ahead of last seen by ${clock.ahead_ms} ms`
-            : 'In sync');
+            ? t('settings.admin.clock_ahead', { ms: clock.ahead_ms })
+            : t('settings.admin.in_sync'));
     } catch {
       // The clock card is informational; never block the users view on it.
     }
@@ -208,7 +217,7 @@ export async function renderAdminUsers() {
     main.innerHTML = `<div class="card">
       ${emptyState(
         ICONS.empty,
-        'Failed to load',
+        t('settings.admin.failed_to_load'),
         e.message
       )}
     </div>`;
@@ -219,8 +228,8 @@ async function setLegacyLogin(id, closed, btn) {
   if (
     closed &&
     !await showConfirm(
-      'This account has not signed in with the upgraded login yet. Closing the legacy login means the user cannot sign in until you reopen it. Continue?',
-      { title: 'Close legacy login', confirmText: 'Close' }
+      t('settings.admin.confirm_close_legacy'),
+      { title: t('settings.admin.close_legacy_login'), confirmText: t('settings.admin.close') }
     )
   ) {
     return;
@@ -237,7 +246,7 @@ async function setLegacyLogin(id, closed, btn) {
 
     await renderAdminUsers();
 
-    showToast(closed ? 'Legacy login closed' : 'Legacy login reopened', 'success');
+    showToast(closed ? t('settings.admin.legacy_closed_toast') : t('settings.admin.legacy_reopened_toast'), 'success');
   } catch (e) {
     if (btn) btn.disabled = false;
     showToast(e.message, 'error');
@@ -253,7 +262,7 @@ async function closeInactiveLegacyLogins() {
     );
 
     if (preview.count === 0) {
-      showToast(`No inactive unupgraded accounts (over ${days} days)`, 'success');
+      showToast(t('settings.admin.no_inactive', { days }), 'success');
       return;
     }
 
@@ -261,8 +270,8 @@ async function closeInactiveLegacyLogins() {
 
     if (
       !await showConfirm(
-        `Close the legacy login for ${preview.count} account(s) not upgraded and inactive for over ${days} days? ${names}`,
-        { title: 'Close inactive legacy logins', confirmText: 'Close them' }
+        t('settings.admin.confirm_close_inactive', { count: preview.count, days, names }),
+        { title: t('settings.admin.close_inactive_legacy'), confirmText: t('settings.admin.close_them') }
       )
     ) {
       return;
@@ -279,7 +288,7 @@ async function closeInactiveLegacyLogins() {
 
     await renderAdminUsers();
 
-    showToast(`Closed ${result.closed} account(s)`, 'success');
+    showToast(t('settings.admin.closed_count', { count: result.closed }), 'success');
   } catch (e) {
     showToast(e.message, 'error');
   }
@@ -345,7 +354,7 @@ async function addUser() {
 
     await renderAdminUsers();
 
-    showToast('User created', 'success');
+    showToast(t('settings.admin.user_created'), 'success');
 
   } catch (e) {
     errEl.textContent = e.message;
@@ -371,7 +380,7 @@ function askPassword({ title, message, confirmText }) {
     const input = document.createElement('input');
     input.type = 'password';
     input.autocomplete = 'current-password';
-    input.placeholder = 'Your admin password';
+    input.placeholder = t('settings.admin.your_admin_password');
     input.className = 'confirm-modal-input';
 
     const actions = document.createElement('div');
@@ -379,7 +388,7 @@ function askPassword({ title, message, confirmText }) {
 
     const cancel = document.createElement('button');
     cancel.className = 'btn btn-ghost btn-sm';
-    cancel.textContent = 'Cancel';
+    cancel.textContent = t('settings.cancel');
 
     const ok = document.createElement('button');
     ok.className = 'btn btn-danger btn-sm';
@@ -418,16 +427,16 @@ function askPassword({ title, message, confirmText }) {
 
 async function transferAdminFlow(id, username) {
   const confirmed = await showConfirm(
-    `Make "${username}" the admin? You will become a normal user and lose admin rights immediately. There is always exactly one admin.`,
-    { title: 'Transfer admin role', confirmText: 'Transfer', danger: true }
+    t('settings.admin.confirm_transfer', { username }),
+    { title: t('settings.admin.transfer_admin_role'), confirmText: t('settings.admin.transfer'), danger: true }
   );
 
   if (!confirmed) return;
 
   const password = await askPassword({
-    title: 'Confirm with your password',
-    message: `Enter your password to transfer the admin role to "${username}".`,
-    confirmText: 'Transfer admin role',
+    title: t('settings.admin.ask_password_title'),
+    message: t('settings.admin.transfer_password_message', { username }),
+    confirmText: t('settings.admin.transfer_admin_role'),
   });
 
   if (password === null) return;
@@ -441,7 +450,7 @@ async function transferAdminFlow(id, username) {
       body: JSON.stringify({ userId: id, current_auth_key }),
     });
 
-    showToast(`Admin role transferred to ${username}`, 'success');
+    showToast(t('settings.admin.role_transferred', { username }), 'success');
 
     // This account is no longer an admin: reload so the admin navigation
     // and every cached admin view go away.
@@ -453,16 +462,16 @@ async function transferAdminFlow(id, username) {
 
 async function deleteUserFlow(id, username) {
   const confirmed = await showConfirm(
-    `Delete "${username}"? This cannot be undone.`,
-    { title: 'Delete user' }
+    t('settings.admin.confirm_delete_user', { username }),
+    { title: t('settings.admin.delete_user') }
   );
 
   if (!confirmed) return;
 
   const password = await askPassword({
-    title: 'Confirm with your password',
-    message: `Enter your password to delete "${username}".`,
-    confirmText: 'Delete user',
+    title: t('settings.admin.ask_password_title'),
+    message: t('settings.admin.delete_password_message', { username }),
+    confirmText: t('settings.admin.delete_user'),
   });
 
   if (password === null) return;
@@ -478,7 +487,7 @@ async function deleteUserFlow(id, username) {
 
     await renderAdminUsers();
 
-    showToast('User deleted', 'success');
+    showToast(t('settings.admin.user_deleted'), 'success');
   } catch (e) {
     showToast(e.message, 'error');
   }
@@ -506,7 +515,7 @@ export async function renderAdminFolders() {
             data-action="admin-delete-folder"
             data-folder-id="${f.id}"
           >
-            Delete
+            ${t('settings.admin.delete')}
           </button>
         </td>
       </tr>
@@ -515,7 +524,7 @@ export async function renderAdminFolders() {
     main.innerHTML = `<div class="card">
       <div class="card-head">
         <div class="card-title">
-          ${ICONS.folders} Shared Folders
+          ${ICONS.folders} ${t('settings.admin.shared_folders')}
         </div>
       </div>
 
@@ -530,14 +539,14 @@ export async function renderAdminFolders() {
         <input
           type="text"
           id="new-folder-name"
-          placeholder="Display name"
+          placeholder="${t('settings.admin.display_name')}"
         >
 
         <button
           class="btn btn-primary btn-sm"
           data-action="admin-add-folder"
         >
-          + Add folder
+          + ${t('settings.admin.add_folder')}
         </button>
       </div>
 
@@ -547,8 +556,8 @@ export async function renderAdminFolders() {
         <table class="file-table">
           <thead>
             <tr>
-              <th>Display name</th>
-              <th>Path</th>
+              <th>${t('settings.admin.display_name')}</th>
+              <th>${t('settings.admin.path')}</th>
               <th></th>
             </tr>
           </thead>
@@ -560,7 +569,7 @@ export async function renderAdminFolders() {
                 <td colspan="3">
                   ${emptyState(
                     ICONS.folders,
-                    'No shared folders yet'
+                    t('settings.admin.no_shared_folders')
                   )}
                 </td>
               </tr>`
@@ -575,7 +584,7 @@ export async function renderAdminFolders() {
     main.innerHTML = `<div class="card">
       ${emptyState(
         ICONS.empty,
-        'Failed to load',
+        t('settings.admin.failed_to_load'),
         e.message
       )}
     </div>`;
@@ -611,7 +620,7 @@ async function addFolder() {
 
     await renderAdminFolders();
 
-    showToast('Folder added', 'success');
+    showToast(t('settings.admin.folder_added'), 'success');
 
   } catch (e) {
     errEl.textContent = e.message;
@@ -621,8 +630,8 @@ async function addFolder() {
 async function deleteFolder(id) {
   if (
     !await showConfirm(
-      'Remove this shared folder? Files on disk are not deleted.',
-      { title: 'Remove folder' }
+      t('settings.admin.confirm_remove_folder'),
+      { title: t('settings.admin.remove_folder') }
     )
   ) {
     return;
@@ -635,7 +644,7 @@ async function deleteFolder(id) {
 
     await renderAdminFolders();
 
-    showToast('Folder removed', 'success');
+    showToast(t('settings.admin.folder_removed'), 'success');
 
   } catch (e) {
     showToast(e.message, 'error');
@@ -664,14 +673,14 @@ export async function renderAdminPermissions() {
       main.innerHTML = `<div class="card">
         <div class="card-head">
           <div class="card-title">
-            ${ICONS.key} Permissions
+            ${ICONS.key} ${t('settings.admin.permissions')}
           </div>
         </div>
 
         ${emptyState(
           ICONS.key,
-          'Create users and folders first',
-          'You can then grant permissions.'
+          t('settings.admin.create_users_folders_first'),
+          t('settings.admin.then_grant')
         )}
       </div>`;
 
@@ -685,8 +694,8 @@ export async function renderAdminPermissions() {
         <td>
           ${
             p.can_write
-              ? '<span class="badge badge-green"><span class="badge-dot"></span>Write</span>'
-              : '<span class="text-muted">Read-only</span>'
+              ? `<span class="badge badge-green"><span class="badge-dot"></span>${t('settings.admin.access_write')}</span>`
+              : `<span class="text-muted">${t('settings.admin.access_read_only')}</span>`
           }
         </td>
         <td class="col-right">
@@ -696,7 +705,7 @@ export async function renderAdminPermissions() {
             data-user-id="${p.user_id}"
             data-folder-id="${p.folder_id}"
           >
-            Remove
+            ${t('settings.remove')}
           </button>
         </td>
       </tr>
@@ -705,7 +714,7 @@ export async function renderAdminPermissions() {
     main.innerHTML = `<div class="card">
       <div class="card-head">
         <div class="card-title">
-          ${ICONS.key} Permissions
+          ${ICONS.key} ${t('settings.admin.permissions')}
         </div>
       </div>
 
@@ -732,14 +741,14 @@ export async function renderAdminPermissions() {
 
         <label class="check">
           <input type="checkbox" id="perm-write">
-          Allow write
+          ${t('settings.admin.allow_write')}
         </label>
 
         <button
           class="btn btn-primary btn-sm"
           data-action="admin-add-permission"
         >
-          + Grant
+          + ${t('settings.admin.grant')}
         </button>
       </div>
 
@@ -752,9 +761,9 @@ export async function renderAdminPermissions() {
         <table class="file-table">
           <thead>
             <tr>
-              <th>User</th>
-              <th>Folder</th>
-              <th>Access</th>
+              <th>${t('settings.admin.table_user')}</th>
+              <th>${t('settings.admin.table_folder')}</th>
+              <th>${t('settings.admin.table_access')}</th>
               <th></th>
             </tr>
           </thead>
@@ -766,7 +775,7 @@ export async function renderAdminPermissions() {
                 <td colspan="4">
                   ${emptyState(
                     ICONS.key,
-                    'No permissions granted yet'
+                    t('settings.admin.no_permissions')
                   )}
                 </td>
               </tr>`
@@ -781,7 +790,7 @@ export async function renderAdminPermissions() {
     main.innerHTML = `<div class="card">
       ${emptyState(
         ICONS.empty,
-        'Failed to load',
+        t('settings.admin.failed_to_load'),
         e.message
       )}
     </div>`;
@@ -818,7 +827,7 @@ async function addPermission() {
 
     await renderAdminPermissions();
 
-    showToast('Permission granted', 'success');
+    showToast(t('settings.admin.permission_granted'), 'success');
 
   } catch (e) {
     errEl.textContent = e.message;
@@ -845,7 +854,7 @@ async function deletePermission(
 
     await renderAdminPermissions();
 
-    showToast('Permission removed', 'success');
+    showToast(t('settings.admin.permission_removed'), 'success');
 
   } catch (e) {
     showToast(e.message, 'error');
@@ -853,14 +862,15 @@ async function deletePermission(
 };
 
 /* ==================== AUDIT LOG (read-only) ==================== */
-const AUDIT_ACTION_LABELS = {
-  create_user: 'Created user',
-  delete_user: 'Deleted user',
-  transfer_admin: 'Transferred admin role',
-  create_folder: 'Added folder',
-  delete_folder: 'Removed folder',
-  grant_permission: 'Granted permission',
-  revoke_permission: 'Revoked permission',
+const AUDIT_ACTION_LABEL_KEYS = {
+  create_user: 'settings.admin.audit_action_create_user',
+  delete_user: 'settings.admin.audit_action_delete_user',
+  transfer_admin: 'settings.admin.audit_action_transfer_admin',
+  create_folder: 'settings.admin.audit_action_create_folder',
+  delete_folder: 'settings.admin.audit_action_delete_folder',
+  grant_permission: 'settings.admin.audit_action_grant_permission',
+  revoke_permission: 'settings.admin.audit_action_revoke_permission',
+  report_dismissed: 'settings.admin.audit_action_report_dismissed',
 };
 
 function auditDetailsText(details) {
@@ -884,8 +894,8 @@ export async function renderAdminAudit() {
     if (!isCurrent()) return;
 
     const rows = entries.map((e) => {
-      const label = AUDIT_ACTION_LABELS[e.action] || e.action;
-      const who = e.admin_username ? escapeHtml(e.admin_username) : '<span class="text-muted">server (CLI)</span>';
+      const label = AUDIT_ACTION_LABEL_KEYS[e.action] ? t(AUDIT_ACTION_LABEL_KEYS[e.action]) : e.action;
+      const who = e.admin_username ? escapeHtml(e.admin_username) : `<span class="text-muted">${t('settings.admin.audit_server_cli')}</span>`;
       const target = e.target_type
         ? `${escapeHtml(e.target_type)} #${Number(e.target_id) || 0}`
         : '<span class="text-muted">—</span>';
@@ -901,21 +911,21 @@ export async function renderAdminAudit() {
     }).join('');
 
     main.innerHTML = `<div class="card">
-      <div class="card-head"><div class="card-title">${ICONS.key} Audit log</div></div>
-      <p class="text-muted">Admin actions, newest first. Message content is never logged.</p>
+      <div class="card-head"><div class="card-title">${ICONS.key} ${t('settings.admin.audit_log')}</div></div>
+      <p class="text-muted">${t('settings.admin.audit_hint')}</p>
       <div class="table-scroll">
         <table class="file-table">
           <thead>
             <tr>
-              <th>When</th>
-              <th>Admin</th>
-              <th>Action</th>
-              <th>Target</th>
-              <th>Details</th>
+              <th>${t('settings.admin.table_when')}</th>
+              <th>${t('settings.admin.table_admin')}</th>
+              <th>${t('settings.admin.table_action')}</th>
+              <th>${t('settings.admin.table_target')}</th>
+              <th>${t('settings.admin.table_details')}</th>
             </tr>
           </thead>
           <tbody>
-            ${rows || `<tr><td colspan="5">${emptyState(ICONS.key, 'No admin actions yet')}</td></tr>`}
+            ${rows || `<tr><td colspan="5">${emptyState(ICONS.key, t('settings.admin.no_audit'))}</td></tr>`}
           </tbody>
         </table>
       </div>
@@ -924,17 +934,30 @@ export async function renderAdminAudit() {
     if (!isCurrent()) return;
 
     main.innerHTML = `<div class="card">
-      ${emptyState(ICONS.empty, 'Failed to load', e.message)}
+      ${emptyState(ICONS.empty, t('settings.admin.failed_to_load'), e.message)}
     </div>`;
   }
 }
 
 /* ==================== REGISTRATION (roadmap 07.3) ==================== */
 
-const REGISTRATION_MODE_HELP = {
-  open: 'Anyone can create an account. Invite codes are ignored, not used up.',
-  invite: 'A valid invite code is required to create an account.',
-  closed: 'No new accounts. Registration is refused; the response does not reveal that invites exist.'
+const REGISTRATION_MODE_HELP_KEYS = {
+  open: 'settings.admin.mode_help_open',
+  invite: 'settings.admin.mode_help_invite',
+  closed: 'settings.admin.mode_help_closed'
+};
+
+const MODE_LABELS = {
+  open: 'settings.admin.mode_open',
+  invite: 'settings.admin.mode_invite',
+  closed: 'settings.admin.mode_closed'
+};
+
+const INVITE_STATE_LABELS = {
+  active: 'settings.admin.state_active',
+  revoked: 'settings.admin.state_revoked',
+  used_up: 'settings.admin.state_used_up',
+  expired: 'settings.admin.state_expired'
 };
 
 function inviteState(invite) {
@@ -962,14 +985,14 @@ function inviteRowHtml(invite) {
     <tr class="file-row">
       <td>#${Number(invite.id)}</td>
       <td>${invite.label ? escapeHtml(invite.label) : '<span class="text-muted">—</span>'}</td>
-      <td>${escapeHtml(state)}</td>
+      <td>${escapeHtml(INVITE_STATE_LABELS[state] ? t(INVITE_STATE_LABELS[state]) : state)}</td>
       <td>${Number(invite.uses)}/${Number(invite.max_uses)}</td>
       <td>${escapeHtml(formatInviteTime(invite.expires_at))}</td>
       <td>${escapeHtml(invite.created_by_username || String(invite.created_by))}</td>
       <td class="col-right">
         ${
           canRevoke
-            ? `<button class="btn btn-danger btn-sm" data-revoke-invite="${Number(invite.id)}">Revoke</button>`
+            ? `<button class="btn btn-danger btn-sm" data-revoke-invite="${Number(invite.id)}">${t('settings.admin.revoke')}</button>`
             : ''
         }
       </td>
@@ -979,7 +1002,7 @@ function inviteRowHtml(invite) {
 
 function inviteRowsHtml(invites) {
   return invites.map(inviteRowHtml).join('') ||
-    `<tr><td colspan="7">${emptyState(ICONS.userPlus, 'No invites yet')}</td></tr>`;
+    `<tr><td colspan="7">${emptyState(ICONS.userPlus, t('settings.admin.no_invites'))}</td></tr>`;
 }
 
 /** Revoke buttons are re-wired after every in-place row refresh. */
@@ -993,16 +1016,16 @@ async function revokeInviteFlow(id) {
   if (!Number.isFinite(id)) return;
 
   const ok = await showConfirm({
-    title: 'Revoke invite',
-    message: `Revoke invite #${id}? Links using it stop working immediately.`,
-    confirmText: 'Revoke'
+    title: t('settings.admin.revoke_invite'),
+    message: t('settings.admin.confirm_revoke_invite', { id }),
+    confirmText: t('settings.admin.revoke')
   });
 
   if (!ok) return;
 
   try {
     await api(`/api/admin/invites/${id}/revoke`, { method: 'POST' });
-    showToast(`Invite #${id} revoked`);
+    showToast(t('settings.admin.invite_revoked', { id }));
 
     const refreshed = await api('/api/admin/invites');
     const tbody = document.querySelector('#invite-rows');
@@ -1018,9 +1041,9 @@ async function revokeInviteFlow(id) {
 async function copyToClipboard(text) {
   try {
     await navigator.clipboard.writeText(text);
-    showToast('Copied');
+    showToast(t('settings.admin.copied'));
   } catch {
-    showToast('Could not copy — select the text and copy it manually', 'error');
+    showToast(t('settings.admin.copy_failed'), 'error');
   }
 }
 
@@ -1038,7 +1061,7 @@ function renderConnectCard(info) {
   if (Array.isArray(info.pin_readable)) {
     const label = document.createElement('div');
     label.className = 'hint';
-    label.textContent = 'Server fingerprint — read it aloud or compare it through a second channel (someone substituting this page could show their own):';
+    label.textContent = t('settings.admin.fingerprint_hint');
     body.appendChild(label);
 
     const fingerprint = document.createElement('div');
@@ -1054,7 +1077,7 @@ function renderConnectCard(info) {
     const note = document.createElement('p');
     note.className = 'hint';
     note.id = 'connect-fingerprint-none';
-    note.textContent = 'This server uses a publicly trusted certificate, so there is no fingerprint to compare.';
+    note.textContent = t('settings.admin.no_fingerprint');
     body.appendChild(note);
   }
 
@@ -1062,7 +1085,7 @@ function renderConnectCard(info) {
     const cert = document.createElement('div');
     cert.className = 'hint';
     cert.id = 'connect-cert-sha256';
-    cert.textContent = `Certificate SHA-256 (shown by browsers; changes on renewal): ${info.cert_sha256}`;
+    cert.textContent = t('settings.admin.cert_sha256', { hash: info.cert_sha256 });
     body.appendChild(cert);
   }
 
@@ -1079,7 +1102,7 @@ function renderConnectCard(info) {
   const copy = document.createElement('button');
   copy.className = 'btn btn-sm';
   copy.id = 'copy-connect-string';
-  copy.textContent = 'Copy connection string';
+  copy.textContent = t('settings.admin.copy_connection_string');
   copy.addEventListener('click', () => copyToClipboard(info.connection_string));
   toolbar.appendChild(copy);
   body.appendChild(toolbar);
@@ -1088,7 +1111,7 @@ function renderConnectCard(info) {
     const qr = document.createElement('img');
     qr.className = 'admin-invite-qr';
     qr.id = 'connect-qr';
-    qr.alt = 'Connection string QR code';
+    qr.alt = t('settings.admin.qr_alt_connection');
     qr.src = info.qr_data_url;
     body.appendChild(qr);
   }
@@ -1098,6 +1121,121 @@ function renderConnectCard(info) {
   source.id = 'connect-source-note';
   source.textContent = info.source_of_truth;
   body.appendChild(source);
+}
+
+/* ==================== REPORTS (R4.2) ==================== */
+
+// Decision D4, restated on the screen the admin actually reads: a
+// report carries the reporter's chosen reason and optional text only
+// — never message content — and is swept away REPORT_RETENTION_DAYS
+// after filing (services/report.service.js).
+export async function renderAdminReports() {
+  const isCurrent = claimRender('admin-reports');
+  if (!isCurrent()) return;
+
+  const main = document.getElementById('content-area');
+  main.innerHTML = `<div class="card">${loadingState()}</div>`;
+
+  try {
+    const reports = await api('/api/admin/reports?limit=100');
+    if (!isCurrent()) return;
+
+    const rows = reports.map((r) => {
+      // Usernames stay out of HTML attributes (same rule as
+      // renderAdminUsers): they are escaped into text nodes here.
+      const reporter = r.reporter_username
+        ? escapeHtml(r.reporter_username)
+        : `<span class="text-muted">${t('settings.admin.deleted_user')}</span>`;
+      const reported = r.reported_username
+        ? escapeHtml(r.reported_username)
+        : `<span class="text-muted">${t('settings.admin.deleted_user')}</span>`;
+      // R5.3 wave 4c: REPORT_REASONS carries labelKey now, so the
+      // label resolves through reportReasonLabel(); unknown reasons
+      // keep the old escaped-fallback path.
+      const reason = REPORT_REASONS.find((x) => x.value === r.reason)
+        ? escapeHtml(reportReasonLabel(r.reason))
+        : escapeHtml(String(r.reason ?? ''));
+      const details = r.details
+        ? escapeHtml(r.details)
+        : '<span class="text-muted">—</span>';
+
+      return `
+        <tr class="file-row">
+          <td class="text-muted">${escapeHtml(r.created_at)}</td>
+          <td>${reporter}</td>
+          <td>${reported}</td>
+          <td>${reason}</td>
+          <td class="text-muted">${details}</td>
+          <td class="col-right">
+            <button class="btn btn-danger btn-sm" data-dismiss-report="${Number(r.id)}">${t('settings.admin.dismiss')}</button>
+          </td>
+        </tr>`;
+    }).join('');
+
+    main.innerHTML = `<div class="card">
+      <div class="card-head"><div class="card-title">${ICONS.alert} ${t('settings.admin.reports')}</div></div>
+      <p class="text-muted">${t('settings.admin.reports_retention_hint', { days: REPORT_RETENTION_DAYS_TEXT })}</p>
+      <div class="table-scroll">
+        <table class="file-table">
+          <thead>
+            <tr>
+              <th>${t('settings.admin.table_when')}</th>
+              <th>${t('settings.admin.table_reporter')}</th>
+              <th>${t('settings.admin.table_reported')}</th>
+              <th>${t('settings.admin.table_reason')}</th>
+              <th>${t('settings.admin.table_details')}</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rows || `<tr><td colspan="6">${emptyState(ICONS.empty, t('settings.admin.no_reports'))}</td></tr>`}
+          </tbody>
+        </table>
+      </div>
+    </div>`;
+
+    // Same per-render binding pattern as renderAdminUsers: the row
+    // buttons carry their id in the attribute, the listener reads it.
+    main.querySelectorAll('[data-dismiss-report]').forEach((btn) =>
+      btn.addEventListener('click', () => dismissReport(Number(btn.dataset.dismissReport)))
+    );
+  } catch (e) {
+    if (!isCurrent()) return;
+
+    main.innerHTML = `<div class="card">
+      ${emptyState(ICONS.empty, t('settings.admin.failed_to_load'), e.message)}
+    </div>`;
+  }
+}
+
+async function dismissReport(id) {
+  if (!Number.isInteger(id) || id <= 0) return;
+
+  const confirmed = await showConfirm(
+    t('settings.admin.confirm_dismiss'),
+    {
+      title: t('settings.admin.dismiss_report'),
+      confirmText: t('settings.admin.dismiss'),
+      cancelText: t('settings.admin.keep'),
+      danger: true,
+    }
+  );
+
+  if (!confirmed) return;
+
+  try {
+    await api(`/api/admin/reports/${id}`, {
+      method: 'DELETE',
+    });
+
+    showToast(t('settings.admin.report_dismissed'), 'success');
+
+    // Refresh in place — a full navigation re-render would bounce the
+    // admin out of the list they are working through.
+    await renderAdminReports();
+  } catch (e) {
+    showToast(e.message || t('settings.admin.dismiss_failed'), 'error');
+  }
 }
 
 export async function renderAdminRegistration() {
@@ -1124,7 +1262,7 @@ export async function renderAdminRegistration() {
   } catch (e) {
     if (!isCurrent()) return;
     main.innerHTML = `<div class="card">
-      ${emptyState(ICONS.empty, 'Failed to load', e.message)}
+      ${emptyState(ICONS.empty, t('settings.admin.failed_to_load'), e.message)}
     </div>`;
     return;
   }
@@ -1133,65 +1271,59 @@ export async function renderAdminRegistration() {
   const modes = status.registration_modes || ['open', 'invite', 'closed'];
 
   const modeOptions = modes
-    .map((m) => `<option value="${escapeHtml(m)}"${m === mode ? ' selected' : ''}>${escapeHtml(m)}</option>`)
+    .map((m) => `<option value="${escapeHtml(m)}"${m === mode ? ' selected' : ''}>${escapeHtml(MODE_LABELS[m] ? t(MODE_LABELS[m]) : m)}</option>`)
     .join('');
 
   const inviteRows = inviteRowsHtml(invites);
 
   main.innerHTML = `
     <div class="card">
-      <div class="card-head"><div class="card-title">${ICONS.shield} Registration mode</div></div>
+      <div class="card-head"><div class="card-title">${ICONS.shield} ${t('settings.admin.registration_mode')}</div></div>
 
       <p class="hint">
-        Controls who may create an account. The first-run admin account never
-        needs an invite and works in every mode.
+        ${t('settings.admin.registration_mode_help')}
       </p>
 
       <div class="toolbar">
         <select id="registration-mode">${modeOptions}</select>
-        <button class="btn btn-primary btn-sm" id="save-registration-mode">Save</button>
+        <button class="btn btn-primary btn-sm" id="save-registration-mode">${t('settings.admin.save')}</button>
       </div>
 
-      <p class="hint" id="registration-mode-help">${escapeHtml(REGISTRATION_MODE_HELP[mode] || '')}</p>
+      <p class="hint" id="registration-mode-help">${escapeHtml(REGISTRATION_MODE_HELP_KEYS[mode] ? t(REGISTRATION_MODE_HELP_KEYS[mode]) : '')}</p>
       <div id="registration-mode-error" class="field-error"></div>
     </div>
 
     <div class="card" id="admin-connect-card">
-      <div class="card-head"><div class="card-title">${ICONS.link} Connect a desktop client</div></div>
+      <div class="card-head"><div class="card-title">${ICONS.link} ${t('settings.admin.connect_desktop')}</div></div>
 
       <p class="hint">
-        Paste this into the Electron client's address field (or scan the QR
-        code). On a self-signed server it already contains the server
-        fingerprint, so the first connection shows no certificate warning.
-        Invite codes are separate: create one below and its link will carry
-        both the fingerprint and the invite.
+        ${t('settings.admin.connect_hint')}
       </p>
 
       <div id="connect-card-body">${connectError
-        ? emptyState(ICONS.alert, 'Connection string unavailable', connectError)
+        ? emptyState(ICONS.alert, t('settings.admin.connect_unavailable'), connectError)
         : loadingState()}</div>
     </div>
 
     <div class="card">
-      <div class="card-head"><div class="card-title">${ICONS.userPlus} Invites</div></div>
+      <div class="card-head"><div class="card-title">${ICONS.userPlus} ${t('settings.admin.invites')}</div></div>
 
       <p class="hint">
-        An invite code is shown once, when you create it, and only its hash is
-        stored — it can never be looked up again. Share the link or QR code.
+        ${t('settings.admin.invites_hint')}
       </p>
 
       <div class="toolbar">
         <input
           type="text"
           id="invite-label"
-          placeholder="Label (optional, for your own reference)"
+          placeholder="${t('settings.admin.invite_label_placeholder')}"
           maxlength="100"
         >
 
         <input
           type="number"
           id="invite-max-uses"
-          placeholder="Max uses"
+          placeholder="${t('settings.admin.invite_max_uses_placeholder')}"
           min="1"
           max="10000"
           value="1"
@@ -1200,10 +1332,10 @@ export async function renderAdminRegistration() {
         <input
           type="date"
           id="invite-expires"
-          title="Expiry date (optional)"
+          title="${t('settings.admin.invite_expiry_title')}"
         >
 
-        <button class="btn btn-primary btn-sm" id="create-invite">+ Create invite</button>
+        <button class="btn btn-primary btn-sm" id="create-invite">+ ${t('settings.admin.create_invite')}</button>
       </div>
 
       <div id="invite-create-error" class="field-error"></div>
@@ -1213,12 +1345,12 @@ export async function renderAdminRegistration() {
         <table class="file-table">
           <thead>
             <tr>
-              <th>Invite</th>
-              <th>Label</th>
-              <th>State</th>
-              <th>Uses</th>
-              <th>Expires</th>
-              <th>Created by</th>
+              <th>${t('settings.admin.table_invite')}</th>
+              <th>${t('settings.admin.table_label')}</th>
+              <th>${t('settings.admin.table_state')}</th>
+              <th>${t('settings.admin.table_uses')}</th>
+              <th>${t('settings.admin.table_expires')}</th>
+              <th>${t('settings.admin.table_created_by')}</th>
               <th></th>
             </tr>
           </thead>
@@ -1237,7 +1369,7 @@ export async function renderAdminRegistration() {
 
   modeSelect?.addEventListener('change', () => {
     if (modeHelp) {
-      modeHelp.textContent = REGISTRATION_MODE_HELP[modeSelect.value] || '';
+      modeHelp.textContent = REGISTRATION_MODE_HELP_KEYS[modeSelect.value] ? t(REGISTRATION_MODE_HELP_KEYS[modeSelect.value]) : '';
     }
   });
 
@@ -1256,7 +1388,10 @@ export async function renderAdminRegistration() {
 
       if (!isCurrent()) return;
 
-      showToast(`Registration mode: ${saved.registration_mode}`);
+      const modeLabel = MODE_LABELS[saved.registration_mode]
+        ? t(MODE_LABELS[saved.registration_mode])
+        : saved.registration_mode;
+      showToast(t('settings.admin.registration_mode_saved', { mode: modeLabel }));
       renderAdminRegistration();
     } catch (e) {
       if (modeError) modeError.textContent = e.message;
@@ -1306,7 +1441,7 @@ export async function renderAdminRegistration() {
 
         const title = document.createElement('div');
         title.className = 'card-title';
-        title.textContent = `Invite #${invite.id} — copy it now`;
+        title.textContent = t('settings.admin.invite_created_title', { id: invite.id });
         box.appendChild(title);
 
         const codeLine = document.createElement('div');
@@ -1322,7 +1457,7 @@ export async function renderAdminRegistration() {
         if (Array.isArray(invite.pin_readable)) {
           const pinLabel = document.createElement('div');
           pinLabel.className = 'hint';
-          pinLabel.textContent = 'This invite link carries the server fingerprint:';
+          pinLabel.textContent = t('settings.admin.invite_fingerprint');
           box.appendChild(pinLabel);
           for (const line of invite.pin_readable) {
             const row = document.createElement('code');
@@ -1338,14 +1473,14 @@ export async function renderAdminRegistration() {
         const copyCode = document.createElement('button');
         copyCode.className = 'btn btn-sm';
         copyCode.id = 'copy-invite-code';
-        copyCode.textContent = 'Copy code';
+        copyCode.textContent = t('settings.admin.copy_code');
         copyCode.addEventListener('click', () => copyToClipboard(invite.code));
         actions.appendChild(copyCode);
 
         const copyLink = document.createElement('button');
         copyLink.className = 'btn btn-sm';
         copyLink.id = 'copy-invite-link';
-        copyLink.textContent = 'Copy link';
+        copyLink.textContent = t('settings.admin.copy_link');
         copyLink.addEventListener('click', () => copyToClipboard(invite.invite_link));
         actions.appendChild(copyLink);
 
@@ -1354,7 +1489,7 @@ export async function renderAdminRegistration() {
         if (invite.qr_data_url) {
           const qr = document.createElement('img');
           qr.className = 'admin-invite-qr';
-          qr.alt = 'Invite link QR code';
+          qr.alt = t('settings.admin.qr_alt_invite');
           qr.id = 'invite-qr';
           qr.src = invite.qr_data_url;
           box.appendChild(qr);
@@ -1379,7 +1514,7 @@ export async function renderAdminRegistration() {
         // The invite exists either way; the list refreshes on the next visit.
       }
 
-      showToast('Invite created — the code is shown only once');
+      showToast(t('settings.admin.invite_created_toast'));
     } catch (e) {
       if (!isCurrent()) return;
       if (errorEl) errorEl.textContent = e.message;

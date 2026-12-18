@@ -32,7 +32,7 @@
   border: 1px solid var(--border-soft);
   border-radius: 999px;
 
-  padding: calc(5px * var(--wire-density-scale)) calc(10px * var(--wire-density-scale)) calc(5px * var(--wire-density-scale)) calc(5px * var(--wire-density-scale));
+  padding-block: calc(5px * var(--wire-density-scale)) calc(5px * var(--wire-density-scale)); padding-inline: calc(5px * var(--wire-density-scale)) calc(10px * var(--wire-density-scale));
   margin-top: calc(6px * var(--wire-density-scale));
 
   overflow: visible;
@@ -153,6 +153,17 @@
   border-radius: var(--radius);
 
   isolation: isolate;
+
+  /*
+   * Pointer-events based seeking (voice-message.js) needs the touch
+   * drag to stay with the player: without this the browser treats a
+   * finger drag across the waveform as a scroll of the chat list
+   * instead. user-select keeps a stray double-tap from selecting
+   * text.
+   */
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
 
   /*
    * This is the inactive/unplayed waveform color.
@@ -372,7 +383,7 @@
 
 .voice-message-volume-slider-wrap {
   position: absolute;
-  right: 100%;
+  inset-inline-end: 100%;
   top: 50%;
 
   width: 0;
@@ -380,7 +391,7 @@
   max-width: 0;
   height: 32px;
 
-  margin-right: calc(8px * var(--wire-density-scale));
+  margin-inline-end: calc(8px * var(--wire-density-scale));
   padding: 0;
 
   display: flex;
@@ -625,7 +636,7 @@
     max-width: 100%;
 
     gap: calc(6px * var(--wire-density-scale));
-    padding: calc(5px * var(--wire-density-scale)) calc(8px * var(--wire-density-scale)) calc(5px * var(--wire-density-scale)) calc(5px * var(--wire-density-scale));
+    padding-block: calc(5px * var(--wire-density-scale)) calc(5px * var(--wire-density-scale)); padding-inline: calc(5px * var(--wire-density-scale)) calc(8px * var(--wire-density-scale));
   }
 
   .voice-message-play {
@@ -813,6 +824,22 @@
   50% {
     opacity: 0.35;
   }
+}
+
+/*
+ * Live waveform while recording: a canvas driven by the mic's actual
+ * input level (see composer.js startWaveform). It STRETCHES to fill
+ * the recording bar up to the send button — flex:1 with min-width:0 —
+ * while the bar count adapts to the width so the bars stay thin. The
+ * drawing is scaled for the display's pixel ratio.
+ */
+.composer-recording-wave{
+  flex: 1 1 auto;
+  min-width: 0;
+
+  display: block;
+
+  height: 30px;
 }
 
 .composer-recording-stop {

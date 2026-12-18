@@ -26,6 +26,9 @@ import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { seedEnglish } from '../_i18n-seed.mjs';
+
+seedEnglish();
 
 const js = (rel) => pathToFileURL(
     path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'public', 'js', rel)

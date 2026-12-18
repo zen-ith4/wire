@@ -162,18 +162,25 @@ throw err;
 
 if (!response.ok) {
 
+// R0.2: consumers that branch on the HTTP status (peer-has-no-key vs
+// transient failure) need it on the thrown error. Attachitive: nothing
+// that ignored it before sees a difference.
 if (!data) {
-  throw new Error(
+  const err = new Error(
     `Server error (${response.status}): ${
       text.substring(0, 100)
     }`
   );
+  err.status = response.status;
+  throw err;
 }
 
-throw new Error(
+const err = new Error(
   data.error ||
   `Request failed (${response.status})`
 );
+err.status = response.status;
+throw err;
 
 }
 

@@ -41,6 +41,16 @@ CREATE TABLE IF NOT EXISTS direct_messages (
   -- is added to pre-existing databases.
   edited_at TEXT DEFAULT NULL,
 
+  -- Roadmap R6.3 (docs/DISAPPEARING_MESSAGES_DESIGN.md): epoch
+  -- milliseconds on the EFFECTIVE clock (utils/clock.js) when this
+  -- message expires, stamped by the server at insert when the
+  -- conversation has an active timer (conversation_timers). NULL =
+  -- never expires, which is every pre-existing row and every
+  -- conversation without a timer. The envelope is NOT involved: DM v3
+  -- flags are validated-zero and its AAD is fixed-field-only, so
+  -- expiry had to live in a server column to stay back-compatible.
+  expires_at INTEGER,
+
   FOREIGN KEY (sender_id)
     REFERENCES users(id)
     ON DELETE CASCADE,

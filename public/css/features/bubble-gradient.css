@@ -485,7 +485,7 @@
 .own-gradient-status {
   font-size:calc(12px * var(--wire-font-scale));
   color:var(--muted2);
-  margin-left:auto;
+  margin-inline-start:auto;
 }
 
 .own-gradient-status:empty {

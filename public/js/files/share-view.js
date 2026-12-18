@@ -11,6 +11,7 @@
 // "where do the bytes come from" part differs.
 // ============================================================
 
+import { t } from '../core/i18n.js';
 import { api } from '../core/api.js';
 import { claimRender } from '../core/view-session.js';
 import { resolveServerUrl } from '../core/server.js';
@@ -35,13 +36,12 @@ function unavailableHtml() {
     <div class="sv-wrap">
       <div class="sv-card sv-card--error" role="alert">
         <div class="sv-icon sv-icon--error" aria-hidden="true">${ICONS.alert}</div>
-        <h1 class="sv-title">This link isn’t available</h1>
+        <h1 class="sv-title">${t('files.share_link_unavailable')}</h1>
         <p class="sv-text">
-          It may have expired, been revoked, or the file was removed.
-          Ask the person who sent it for a new link.
+          ${t('files.share_link_unavailable_hint')}
         </p>
         <div class="sv-actions">
-          <button type="button" class="btn btn-primary" data-act="files">Go to My Files</button>
+          <button type="button" class="btn btn-primary" data-act="files">${t('files.go_to_my_files')}</button>
         </div>
       </div>
     </div>
@@ -101,12 +101,12 @@ export async function renderSharedFile(params = {}) {
   const meta = [
     describeType(name, kind),
     formatBytes(info.size),
-    info.modified ? `Modified ${formatDate(info.modified)}` : null,
+    info.modified ? t('files.modified_date', { date: formatDate(info.modified) }) : null,
   ].filter(Boolean).join(' · ');
 
   const expires = info.expires_at
-    ? `Expires ${new Date(info.expires_at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}`
-    : 'This link doesn’t expire';
+    ? t('files.expires', { date: new Date(info.expires_at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) })
+    : t('files.link_no_expiry');
 
   main.innerHTML = `
     <div class="sv-wrap">
@@ -116,12 +116,12 @@ export async function renderSharedFile(params = {}) {
         </div>
         <h1 class="sv-title" title="${escapeHtml(name)}">${escapeHtml(name)}</h1>
         <p class="sv-meta">${escapeHtml(meta)}</p>
-        <p class="sv-from">Shared by <strong>${escapeHtml(info.shared_by)}</strong> · ${escapeHtml(expires)}</p>
+        <p class="sv-from">${t('files.shared_by', { name: `<strong><bdi>${escapeHtml(info.shared_by)}</bdi></strong>` })} · ${escapeHtml(expires)}</p>
         <div class="sv-actions">
-          ${kind ? `<button type="button" class="btn btn-primary sv-btn" data-act="preview">${ICONS.eye}<span>${kind === 'image' ? 'View' : 'Play'}</span></button>` : ''}
-          <button type="button" class="btn ${kind ? '' : 'btn-primary'} sv-btn" data-act="download">${ICONS.download}<span>Download</span></button>
+          ${kind ? `<button type="button" class="btn btn-primary sv-btn" data-act="preview">${ICONS.eye}<span>${kind === 'image' ? t('files.view') : t('files.play')}</span></button>` : ''}
+          <button type="button" class="btn ${kind ? '' : 'btn-primary'} sv-btn" data-act="download">${ICONS.download}<span>${t('files.download')}</span></button>
         </div>
-        <button type="button" class="sv-link" data-act="files">Go to My Files</button>
+        <button type="button" class="sv-link" data-act="files">${t('files.go_to_my_files')}</button>
       </div>
     </div>
   `;

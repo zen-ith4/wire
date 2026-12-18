@@ -10,6 +10,7 @@
 // this module only builds the UI and tears it down via `signal`.
 // ============================================================
 
+import { t } from '../core/i18n.js';
 import { ICONS } from '../icons.js';
 import { formatDuration } from './kinds.js';
 
@@ -30,7 +31,7 @@ export function buildAudioPlayer({ signal }) {
         max="${SEEK_STEPS}"
         step="1"
         value="0"
-        aria-label="Seek"
+        aria-label="${t('files.seek')}"
         disabled
       >
       <div class="fa-times">
@@ -40,21 +41,21 @@ export function buildAudioPlayer({ signal }) {
     </div>
 
     <div class="fa-controls">
-      <button type="button" class="fa-skip" data-act="back" aria-label="Back 10 seconds">
+      <button type="button" class="fa-skip" data-act="back" aria-label="${t('files.back_10_seconds')}">
         <span aria-hidden="true">−10</span>
       </button>
-      <button type="button" class="fa-play" aria-label="Play" disabled>
+      <button type="button" class="fa-play" aria-label="${t('files.play')}" disabled>
         <span class="fa-play-icon">${ICONS.play}</span>
         <span class="fa-play-icon fa-pause-icon">${ICONS.pause}</span>
         <span class="fa-spinner spin" aria-hidden="true"></span>
       </button>
-      <button type="button" class="fa-skip" data-act="fwd" aria-label="Forward 10 seconds">
+      <button type="button" class="fa-skip" data-act="fwd" aria-label="${t('files.forward_10_seconds')}">
         <span aria-hidden="true">+10</span>
       </button>
     </div>
 
     <div class="fa-vol">
-      <button type="button" class="fa-mute" aria-label="Mute">
+      <button type="button" class="fa-mute" aria-label="${t('files.mute')}">
         <span class="fa-vol-on">${ICONS.volume}</span>
         <span class="fa-vol-off">${ICONS.volumeMute || ICONS.volume}</span>
       </button>
@@ -65,7 +66,7 @@ export function buildAudioPlayer({ signal }) {
         max="100"
         step="1"
         value="100"
-        aria-label="Volume"
+        aria-label="${t('files.volume')}"
       >
     </div>
   `;
@@ -107,7 +108,7 @@ export function buildAudioPlayer({ signal }) {
     const playing = !audio.paused && !audio.ended;
 
     root.classList.toggle('is-playing', playing);
-    play.setAttribute('aria-label', playing ? 'Pause' : 'Play');
+    play.setAttribute('aria-label', playing ? t('files.pause') : t('files.play'));
   }
 
   function syncVolume() {
@@ -116,7 +117,7 @@ export function buildAudioPlayer({ signal }) {
     vol.value = String(Math.round(level * 100));
     setFill(vol, level * 100);
     root.classList.toggle('is-muted', audio.muted || audio.volume === 0);
-    mute.setAttribute('aria-label', audio.muted ? 'Unmute' : 'Mute');
+    mute.setAttribute('aria-label', audio.muted ? t('files.unmute') : t('files.mute'));
   }
 
   const on = (target, type, handler) =>

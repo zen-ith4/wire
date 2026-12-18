@@ -11,14 +11,18 @@ Used for every AAD, every HMAC input and every signed byte string. Each field is
 |---|---|---|
 | Account login | `master = PBKDF2-SHA256(password, 16-byte salt, 600000)`; `authKey = HKDF(master, salt=32 zero bytes, info)` | `Wire-Auth-v1` |
 | Identity wrap | `wrapKey = HKDF(master, same salt, info)` wraps the X25519 private key (stored server-side) | `Wire-Identity-Wrap-v1` |
-| DM v2 directional | X25519 ECDH -> HKDF-SHA256 (32 zero-byte salt) -> AES-256-GCM, non-extractable, one key per direction (lower id -> higher id = a2b) | `Wire-E2EE-DM-v2-a2b` / `-b2a` |
+| DM directional (shared schedule) | X25519 ECDH -> HKDF-SHA256 (32 zero-byte salt) -> AES-256-GCM, non-extractable, one key per direction (lower id -> higher id = a2b); frozen since the v2 era, now carrying only v3 | `Wire-E2EE-DM-v2-a2b` / `-b2a` |
+| DM v3 envelope | same directional key; AES-GCM with AAD = the v2 AAD fields plus canonical `keyMaterial` bytes; ciphertext payload starts `msgId(16) || revision(u32be) || flags(u8=0) || body` | `dm-msg-v3` / `dm-att-v3` |
 | Group KDM wrap | same ECDH, own key | `Wire-E2EE-Group-KDM-v2` |
 | Local at-rest wrap | ECDH(myPriv, myPub) -> HKDF | `Wire-E2EE-Group-SenderKeyWrap-v1` |
 | Sender Key enc | `HKDF(root, salt=32 zeros, info)` -> AES-256-GCM, non-extractable | `Wire-GroupKey-enc-v2` |
 | Sender Key id | `HKDF(root, salt=32 zeros, info)` -> HMAC-SHA256 key | `Wire-GroupKey-id-v2` |
 | Message signature | ECDSA P-256 / SHA-256, raw r\|\|s (64 B), public key raw uncompressed (65 B, `0x04\|\|X\|\|Y`) | `wire-group-msg-sig/v1` |
+| Recovery wrap (11.2) | `HKDF-SHA256(RecoveryKey32, 32-zero salt, info)` -> AES-256-GCM over the WRC1 container (identity PKCS#8 entry); client-only derive | `Wire-Recovery-Wrap-v1` |
+| Recovery auth (11.2) | same HKDF, other info -> 32 B sent to server; stored only as SHA-256 hex | `Wire-Recovery-Auth-v1` |
+| Recovery AAD (11.2) | `encodeFields("Wire-Recovery-Key-v1", version=1, userId, identityPublicKeyBytes)` | `Wire-Recovery-Key-v1` |
 
-All four HKDF infos for DM/group must stay pairwise distinct and none a prefix of another (`tests/dm-v2.test.mjs` — test `the four HKDF infos are distinct and none is a prefix of another`). The server never sees the password: only `authKey` is sent (bcrypt-hashed server-side). The client pins "this account uses scheme 2" per server+username so a hostile server cannot downgrade it to a raw-password login. Client policy: minimum password length 12.
+Since roadmap 12.2 every outgoing DM text, reply, edit, attachment metadata and caption is v3; since 12.3 v3 is the only DM envelope — v1/v2 are refused by client and server (old v2 rows render placeholders). All four HKDF infos for DM/group must stay pairwise distinct and none a prefix of another (`tests/dm-v3.test.mjs` — test `the four HKDF infos are distinct and none is a prefix of another`). The server never sees the password: only `authKey` is sent (bcrypt-hashed server-side). The client pins "this account uses scheme 2" per server+username so a hostile server cannot downgrade it to a raw-password login. Client policy: minimum password length 12.
 
 Peer public keys come from the server but pass through the TOFU gate (see Trust). For the sender's own user id the local identity public key is used and the server is never asked.
 
@@ -56,6 +60,8 @@ IndexedDB `wire-group-crypto` (version 3): `sender-keys` (key `senderKeyId`; fie
 - `group_kdm_receipts(kdm_id, device_id, delivered_at, PK(kdm_id, device_id))`, FK cascade.
 - `group_devices(user_id, device_id, created_at, last_seen_at, PK(user_id, device_id))` registry (cap default 20 ids/user, grace 5, 20 new/hour past grace, 90-day TTL; env `GROUP_DEVICE_CAP`, `_NEW_PER_HOUR`, `_GRACE`, `_TTL_DAYS`).
 - `group_messages(id, group_id, sender_id, content, created_at, attachment_*, attachment_iv, is_voice_message, reply_to_id)`; `reply_to_id` has no FK so "original deleted" can render.
+- `recovery_attempts(user_id PK, challenge_hash, challenge_method, challenge_expires_at_ms, email_challenge_id, ticket_hash, ticket_expires_at_ms, ticket_used_at_ms, recovery_auth_hash, created_at)` (11.3, in `database/credentialSchema.js`); one row per account mid-flow, stores SHA-256 hex of the challenge and of the ticket only, deleted on completion/account delete.
+- `recovery_keys(user_id PK, version CHECK=1, iv, ciphertext, public_key, recovery_auth_hash, created_at)` (11.2, in `database/credentialSchema.js`); FK cascade; **atomically replaced** in the same transaction as recovery `/complete` and identity rotation (11.4; `public_key` moves to the new identity key on rotation under the adjusted `trg_recovery_keys_public_key_write_once` trigger); one row per user; stores only SHA-256(recoveryAuthKey) + the wrapped record — never the Recovery Key or wrap key.
 
 ## REST (`routes/groups.routes.js`)
 Gated by `requireGroupProtocol` (`X-Wire-Group-Proto >= 2`, else `426 {code:"update_required", min_group_protocol}`): message list/send, `GET /limits`, group attachment upload/download, and all three KDM endpoints. Group management (create, members, rename, roles) is not gated.
@@ -64,6 +70,8 @@ Gated by `requireGroupProtocol` (`X-Wire-Group-Proto >= 2`, else `426 {code:"upd
 - `POST /api/groups/kdms/ack {ids, device_id}` scoped to `to_user_id = caller`.
 - Add member: owner/admin only; add at the group's current max epoch; if anyone was added -> `key_epoch + 1` for all; emit `group:membership-changed {type:'added', ...}`.
 - Remove/leave: owner can't be removed by an admin; last owner can't leave while others remain (succession exists); delete member, purge their KDMs (`purgeKdmsForUser`), evict their sockets from `group:<id>` (`socketsLeave`); if none remain delete group; else bump epoch and emit to remaining + removed user.
+
+Recovery enrolment (`routes/me.routes.js`, 11.2): `GET|PUT|DELETE /api/me/recovery-key` behind `authenticate` + `recoveryKeySettingsRateLimiter` (own namespace, 10/10min/user). PUT/DELETE re-prove the password and, when TOTP is enabled, a code via the shared `verifyTotpOrRecovery` guard (same lockout as disable-2FA). Enrolment is `(scheme 2, identity v2, no forced change)` only; the server stores SHA-256(recoveryAuthKey) + the wrapped record and never receives the key or wrap key. Recovery login (11.3/11.4) is the three unauthenticated endpoints `POST /api/auth/recovery/start|verify-2fa|complete` (own limiters, generic 401 for unknown user/no record/wrong key, TOTP preferred over email 2FA, one-use 30-minute ticket, completion CAS-replaces the recovery record with the required `new_recovery_key` in the same transaction and issues a normal session); identity is re-wrapped under the new password client-side, and the new Recovery Key is shown and re-typed before `/complete` (no post-recovery forced step). Identity rotation installs a `new_recovery_key` bound to the new public key in the same transaction when the account has a recovery record.
 
 ## Sockets (content events go to `user:<id>` rooms)
 `group:new-message`, `group:message-deleted`, `group:reaction-update`, `group:membership-changed`, `group:kdm-delivered`, `group:updated`, plus ephemeral typing events in room `group:<id>`.

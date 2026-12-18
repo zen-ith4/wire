@@ -23,11 +23,15 @@ build) can make that stronger claim.
 ## DM text and attachments: relabelling and reply re-pointing
 
 The server cannot relabel `senderId` / `recipientId` or re-point `reply_to_id`
-without detection: both are bound into the v2 AAD.
+without detection: both are bound into the v3 AAD (v2 envelopes are refused
+outright, next-but-one section).
 
-- `public/js/crypto/messages/dm-v2.js` — symbol `dmMessageAad`
-- `public/js/crypto/messages/dm-v2.js` — symbol `dmAttachmentAad`
-- `tests/dm-v2.test.mjs` — test `bound field: replyToId is bound, so a server cannot re-point a reply`
+- `public/js/crypto/messages/dm-v2.js` — symbol `dmV3MessageAad`
+- `public/js/crypto/messages/dm-v2.js` — symbol `dmV3AttachmentAad`
+- `public/js/crypto/messages/dm-v2.js` — symbol `dmV3Aad`
+- `tests/dm-v3-wire.test.mjs` — test `v3 receive: relabelled sender/recipient ids do not open`
+- `tests/dm-v3-wire.test.mjs` — test `v3 receive: the stored replyToId is AAD-bound`
+- `tests/dm-v3.test.mjs` — test `v3 AAD tamper matrix: changing any committed field fails the open`
 - `tests/dm-v2-wire-browser-paths.test.mjs` — test `e3. a stored row with recipientId rewritten is not readable`
 - `tests/dm-v2-wire-browser-paths.test.mjs` — test `e4. changing the row reply_to_id breaks the AAD binding, so the row is not readable`
 - `tests/dm-v2-attachments-browser.test.mjs` — test `e3. tamper: meta recipientId rewritten -> "Attachment unavailable" only`
@@ -35,7 +39,7 @@ without detection: both are bound into the v2 AAD.
 
 ## DM text and attachments: a quoted reply opens the same live and after a reload
 
-A v2 quoted row is opened with the QUOTED row's own `reply_to_id`. The REST reads
+A quoted row is opened with the QUOTED row's own `reply_to_id`. The REST reads
 and the live socket row must carry that value identically, or a nested reply is
 readable after a reload but shows "Unable to decrypt" when it arrives live.
 
@@ -45,13 +49,13 @@ readable after a reload but shows "Unable to decrypt" when it arrives live.
 
 ## DM text and attachments: one ciphertext spelling
 
-`validateDmV2Envelope` re-encodes the base64 fields it returns. `atob()` accepts
+`validateDmV3Envelope` re-encodes the base64 fields it returns. `atob()` accepts
 missing padding and embedded whitespace, so echoing the wire spelling would let
 one ciphertext produce several different normalised envelopes. Unpadded or
 whitespace-split input is accepted and normalised to canonical base64.
 
-- `public/js/crypto/messages/dm-v2.js` — symbol `validateDmV2Envelope`
-- `tests/dm-v2.test.mjs` — test `normalised: ciphertext is re-encoded to canonical base64`
+- `public/js/crypto/messages/dm-v2.js` — symbol `validateDmV3Envelope`
+- `tests/dm-v3.test.mjs` — test `normalised: v3 ciphertext is re-encoded to canonical base64`
 
 ## Deleted rows in the main database file
 
@@ -68,17 +72,63 @@ recorded in `docs/PROD_CHECKS.md` §8.
 - `tests/database/backup-permissions.test.mjs` — test `backup file is never wider than 0600, even with the chmod fallback disabled`
 - `tests/database/backup-permissions.test.mjs` — test `F12 pre-migration backup is created with mode 0600`
 
-## Legacy DM envelope v1: refused end to end
+## DM v3: revision rollback and caption/metadata binding
+
+A v3 payload carries `msgId(16) || revision(u32be)`. A device that has already
+opened a revision of one msgId refuses a lower revision, and an equal revision
+is accepted only for the same-row re-open. An attachment message's caption and
+metadata must carry the same authenticated msgId or the receiver renders
+`Attachment unavailable`; a v3 metadata envelope with a v2 or missing caption is
+refused the same way. The server only enforces the envelope-version pair on
+upload (it cannot see either msgId inside the ciphertext).
+
+- `tests/dm-v3-wire.test.mjs` — test `v3 text: same row re-read is accepted; an edit (higher revision, new iv) is accepted; a rollback is not`
+- `tests/dm-v3-wire.test.mjs` — test `revision store: lower revision is stale, equal revision is stale unless same-row re-open, higher is accepted`
+- `tests/dm-v3-wire.test.mjs` — test `v3 attachment: caption and meta with the same msgId render; a swapped meta is refused as a binding mismatch`
+- `tests/dm-v3-wire.test.mjs` — test `12.3 receiver: v3 meta + v2 caption, v2 meta + v3 caption and v3 meta with no caption are all "Attachment unavailable"`
+- `tests/dm-v3-server.test.mjs` — test `upload: a v3 meta requires a v3 caption; missing caption refused, any v2 field refused with DM_V2_REJECTED`
+- `tests/dm-v3-sender-live.test.mjs` — test `E1. pre-edit v3 ciphertext restored offline is REFUSED by a device that already opened the newer revision`
+- `tests/dm-v3-sender-live.test.mjs` — test `E2. offline caption/meta swaps between REAL v3 attachments are REFUSED by a device that opened the originals`
+
+Limits, in the same terms as `docs/DM_ENVELOPE_V3.md`: a **fresh device**
+has no revision history and accepts whatever the server presents first;
+rollback protection ends at the device-local FIFO window (2000 entries per
+conversation, 50 conversations); the binding check does not stop a fresh
+device from accepting a consistently forged first pair, and it does not make
+attachment metadata private from a party who can decrypt it. The server
+cannot compare msgIds because they are inside the ciphertext.
+
+## DM v3: the "Edited" marker is authenticated for v3 rows
+
+The marker is shown only from the payload `revision > 0` of a row this client
+opened as v3; the server-supplied `edited_at` is never read for display. A
+refused v2 row shows no marker even if it carries an `edited_at`.
+
+- `tests/dm-v2-wire-browser-paths.test.mjs` — test `d. editing a v3 REPLY through the real UI keeps the SAME msgId at revision+1, fresh ciphertext/reply_to_id, and shows an authenticated Edited marker`
+- `tests/dm-v2-wire-browser-paths.test.mjs` — test `d2. a legacy v2 row renders the fixed placeholder and no Edited marker (12.3 refusal)`
+- `tests/dm-v2-wire-browser-paths.test.mjs` — test `d3. an edit made on ANOTHER device refreshes this device through the dm-message-edited push, and the next edit continues the SAME msgId at revision+1`
+
+Limit: this says nothing about the authenticity of delete or reaction events;
+`edited_at` is server metadata and is never used for the marker.
+
+## Legacy DM envelopes v1 and v2: refused end to end
 
 The v1 DM envelope had no AAD, so a server could reflect or relabel a row and it
-still decrypted. It is deleted: the server refuses a v1-shaped text envelope on
-send and edit with 400 `DM_V1_REJECTED`, refuses v1 attachment metadata and
-captions, and the browser renders a stored v1 row only as the fixed
-`Unable to decrypt` placeholder.
+still decrypted; the v2 envelope's header `msgId` was unauthenticated and its
+rows carry no revision. Both are deleted: the server refuses v1 envelopes with
+400 `DM_V1_REJECTED` and v2 envelopes with 400 `DM_V2_REJECTED` on send and
+edit and refuses both in attachment metadata and captions (checked by version,
+before shape validation, with no enforcement switch left to relax), and the
+browser renders a stored v1 or v2 row only as the fixed placeholders — refused
+before any key derivation or sender-key selection.
 
 - `controllers/dm.controller.js` — symbol `dmV1Rejected`
-- `controllers/dm.controller.js` — symbol `isDmV2EnvelopeShape`
-- `public/js/crypto/messages/message-crypto.js` — symbol `decryptDmTextV2`
+- `controllers/dm.controller.js` — symbol `dmV2Rejected`
+- `controllers/dm.controller.js` — symbol `isDmV3EnvelopeShape`
+- `public/js/crypto/messages/message-crypto.js` — symbol `decryptDmText`
+- `tests/dm-v2-refusal.test.mjs` — test `12.3 refusal: v2 text is refused with DM_ENVELOPE_UNSUPPORTED and zero derivations`
+- `tests/dm-v2-refusal-server.test.mjs` — test `send: v2 is refused with the frozen DM_V2_REJECTED body even with DM_E2EE_TEXT_ENFORCED=false set`
+- `tests/dm-v1-refusal.test.mjs` — test `send: a v2-shaped envelope is refused with 400 DM_V2_REJECTED and nothing is stored (12.3)`
 - `tests/dm-v1-refusal.test.mjs` — test `send: a v1-shaped envelope is refused with 400 DM_V1_REJECTED and nothing is stored`
 - `tests/dm-v1-refusal.test.mjs` — test `edit: a v1-shaped envelope is refused with 400 DM_V1_REJECTED and the row is unchanged`
 - `tests/dm-v1-row-browser.test.mjs` — test `a v1 row inserted straight into the database renders only the fixed placeholder`
@@ -736,7 +786,9 @@ states the consequence instead of hiding it: there is no email-based password
 recovery and no admin password reset at all — admins can create accounts
 (temporary password + forced change) and reset 2FA, but a lost password
 cannot be recovered by an admin, and encrypted keys/message history stay
-tied to the password until the Recovery Key stage (roadmap 11, not built). Email 2FA on such an account
+tied to the password. Recovery Key enrolment (roadmap 11.2) and Recovery
+Key login (roadmap 11.3) are the only way back without the password: they
+exist and are documented in the next two sections. Email 2FA on such an account
 is refused with a documented message rather than silently skipped. With
 `EMAIL_ENABLED=true`, email stays required everywhere it was.
 
@@ -746,6 +798,228 @@ is refused with a documented message rather than silently skipped. With
 - `tests/credentials/invites.test.mjs` — test `email-optional: TOTP can be enrolled by an account with no email`
 - `tests/credentials/invites.test.mjs` — test `email-optional: Email 2FA is refused for an email-less account with the documented message`
 - `tests/credentials/invites.test.mjs` — test `email ON: email stays required for registration and admin-created accounts`
+
+## Recovery Key (11.2 enrolment)
+
+Enrolment stores, per account, only the SHA-256 of the 32-byte
+`recoveryAuthKey` plus the wrapped identity record (version/iv/ciphertext)
+bound to the identity public key. The server never receives the Recovery
+Key itself or the HKDF wrap key derived from it; only `recoveryAuthKey`
+(base64) and the wrapped record travel in the enrolment request.
+Replacing the record atomically replaces the stored auth hash, so the
+previous Recovery Key's auth output no longer matches. Rotating the
+identity key **atomically replaces** the recovery record in the same
+transaction: the replacement is bound to the new identity public key and
+carries a new auth hash (a rotation with an existing record requires
+`new_recovery_key`; old public key, malformed record or a reused auth key
+are refused and roll back), while a record-less rotation still works and may
+install an optional record. The enrolment upsert re-reads the identity public
+key inside its own transaction (timing-safe against the caller's value) and
+writes that in-transaction value, so a rotation committing while the awaited
+password/second-factor proof is still running can never leave a record
+bound to the old identity key. The existing
+`trg_recovery_keys_public_key_write_once` trigger was adjusted for this: it
+allows the row's public key to move only to a key already present in
+`identity_keys` for that user, still refusing arbitrary direct changes (no
+new trigger, table or column). By design, anyone holding the Recovery Key plus a copy of the
+server data can read whatever the identity key can read, and losing both
+the password and the key loses the encrypted history — the server cannot
+recover either. This section covers enrolment only; how the key turns into
+a new password is the next section (roadmap 11.3).
+
+- `services/recoveryKey.service.js` — symbol `hashRecoveryAuthKey`
+- `tests/recovery-key-ui-browser.test.mjs` — test `recovery network capture: full set-up sends neither key nor wrap key in any form`
+- `tests/recovery-key-server.test.mjs` — test `recovery server: logs contain no recovery secret material`
+- `tests/recovery-key-server.test.mjs` — test `recovery server: replace changes the stored auth hash (old key invalidated)`
+- `tests/recovery-key-server.test.mjs` — test `recovery server: identity rotation atomically replaces the recovery record with one bound to the new key`
+- `tests/recovery-key-server.test.mjs` — test `recovery server: a record-less rotation needs no new key, and an optional one is installed`
+- `tests/recovery-key-server.test.mjs` — test `recovery server: rotation requires a valid, different new_recovery_key when a record exists`
+- `tests/recovery-key-server.test.mjs` — test `recovery server: a rotation during the password proof cannot leave a record bound to the old key`
+- `tests/recovery-key-server.test.mjs` — test `recovery server: rotation rollback leaves identity and recovery record untouched`
+- `tests/recovery-key-server.test.mjs` — test `recovery server: a failed replacement write during rotation rolls back the identity too`
+
+## Recovery Key login (11.3/11.4)
+
+The Recovery Key is the only credential that can replace a forgotten
+password. The flow is three unauthenticated calls; no step issues a session
+until the last one, and the Recovery Key never leaves the browser as such —
+it sends only the derived `recoveryAuthKey` (base64, 32 bytes), whose
+SHA-256 the server compares with `recovery_keys.recovery_auth_hash`.
+
+- **`POST /api/auth/recovery/start`** looks the account up by username and
+  compares the supplied hash in constant time. A username that does not
+  exist, an account with no recovery record, and a wrong key are ONE
+  response: status 401 and the byte-identical body
+  `{"error":"Recovery failed. Check the username and the Recovery Key.","code":"recovery_failed"}`,
+  produced after the same number of database reads (one joined account
+  query) and the same one hash comparison (dummy hash when there is
+  nothing to compare). The measured median of the three shapes stays
+  within a 0.6 ms spread locally and the test allows 15 ms. If the account
+  has TOTP, or Email 2FA and email delivery is enabled, the step returns a
+  one-time second-factor challenge instead of a ticket; with email delivery
+  disabled an Email-2FA account is refused (fail closed) with a documented
+  message that names the admin `totp reset` escape hatch. Accounts without
+  a second factor get a ticket immediately: holding the Recovery Key is the
+  whole proof.
+- **`POST /api/auth/recovery/verify-2fa`** verifies TOTP codes, TOTP
+  recovery codes and Email 2FA codes with the same rules as login —
+  single-use TOTP steps (`totp_secrets.last_accepted_step`), single-use
+  recovery codes, the 10-minute email challenge — but its failures are
+  counted in a **separate guard namespace** stored in `recovery_attempts`
+  (five failures, then a 15-minute lockout, exactly the login numbers). A
+  recovery brute force therefore cannot lock normal login, and a login
+  lockout cannot block recovery; both directions are pinned by tests.
+  Each failure on a real challenge — which can only exist after a correct
+  Recovery Key — writes a `recovery_2fa_failed` security event.
+- **`POST /api/auth/recovery/complete`** takes a single-use ticket plus the
+  new password (as `new_auth_key` + a fresh `new_kdf_salt` + iterations)
+  and the identity private key re-wrapped under the new password, plus the
+  replacement Recovery Key record as
+  `new_recovery_key:{recovery_auth_key, record:{version, iv, ciphertext},
+  identity_public_key}`. ONE transaction: CAS-consume the ticket (unused and
+  unexpired), refuse a reused salt, CAS the credentials on the old password
+  hash, re-wrap the SAME identity (the wrapper cannot carry a public key, and
+  a request that names one is refused), CAS-replace the recovery record the
+  flow was verified against with the new record (`/complete` always requires
+  `new_recovery_key` because a ticket exists only when a record does; its
+  `identity_public_key` must equal the
+  current identity key, its `recovery_auth_key` must hash differently from
+  the old one, and a Replace mid-flow keeps the newer record and rolls the
+  completion back), clear `must_change_password`, bump `token_version`
+  (every old session is revoked), delete the flow row and any other
+  in-flight recovery/login state, and write the `recovered` security event
+  (no new event kind is added). Nothing commits on failure; in particular a
+  failed replacement write rolls back the password, wrapper, ticket
+  consumption and old record. The response is a normal session token, so the
+  user lands signed in with the recovered identity. The ticket lives 30
+  minutes (`RECOVERY_TICKET_TTL_MINUTES`), pinned by test `recovery login: a
+  ticket lasts 30 minutes on the effective clock (valid at 29, expired at
+  31)`.
+
+On the client (`public/js/crypto/recovery-service.js`,
+`public/js/core/auth.js`) the Recovery Key text never appears in a request,
+in storage or in the console: `beginRecoveryLogin` sends exactly
+`{username, recovery_auth_key}`. `prepareRecoveryLogin` parses the key,
+unwraps the server's record locally, checks the unwrapped identity private
+key against the account's public key, re-wraps the SAME PKCS#8 under the new
+password with a fresh salt, decrypts its own wrapper once to prove it
+round-trips, generates a fresh Recovery Key, wraps the identity into the new
+record bound to the same public key and round-trip self-checks it, and
+derives both new auth keys — all locally, with **no network request**. Only
+then does the UI show the new key and require retyping 3 chosen groups;
+`submitRecoveryLogin` is the only call that sends `{ticket, new_auth_key,
+new_kdf_salt, new_kdf_iterations, identity, new_recovery_key}`, and its
+`new_recovery_key` contains only `{recovery_auth_key, record,
+identity_public_key}` (no key text, raw key, wrap key or PKCS#8; the auth key
+is the derived value). Every buffer the service owns is zeroed on success and
+on failure. A wrong key, a tampered record or a wrapper that fails the
+self-check refuses locally with one generic message and posts nothing; a
+wrong retype posts nothing either. The login card offers "Forgot password?
+Use your Recovery Key". A definitive 4xx refusal re-enables the new-key card
+and keeps the pending key for retry; a network/5xx/`invalid_ticket` failure
+may have committed, so the UI tells the user the new password/key may already
+be active and sends them to sign in. After a completed recovery the app
+adopts the returned session, suppresses the "was this you?" notice for the
+user's own recovery, and goes straight to the app — the 11.3 forced
+new-key dialog/acknowledgement was removed (there is nothing to force: the
+record was replaced atomically by the same commit). The rotation client
+helpers (`prepareRotationRecoveryKey`, `submitIdentityRotation`) follow the
+same local-prepare pattern, with the new record bound to the NEW identity
+public key (the old public key cannot open it) and `new_recovery_key`
+attached to the rotation request; identity rotation has no product UI here.
+
+Stored material: challenges and tickets are 256-bit opaque tokens whose
+SHA-256 is all `recovery_attempts` keeps (plus method, effective-clock
+expiry, the verified `recovery_auth_hash` for the CAS, and the recovery
+namespace guard counters); the Recovery Key, the new auth key, the wrapped
+identity and the unused second-factor codes never enter the log. The flow
+row is deleted on completion and the recovery record is atomically replaced;
+deleting the account cascades both. Rate limiting: 20 starts per IP per 10 minutes, a
+per-username budget of 100 starts per hour (load bound only — there is
+deliberately NO hard per-account start lock, because the key has 256 bits
+and a hard lock would let an attacker deny recovery to an account it does
+not own), 20 verifications and 20 completions per IP per 10 minutes; the
+second-factor lockout above is the only account-level lock.
+
+Limits: whoever holds both the Recovery Key and a copy of the server
+database can decrypt what the identity key can decrypt, so a database leak
+plus a key leak is fatal to confidentiality by design. Recovery does not
+recover history if the identity private key was never wrapped for that
+account (no identity means no recovery record). An attacker who has the
+key but not the second factor gets only the lockout and the
+`recovery_2fa_failed` event; an attacker who has neither gets the generic
+401. The timing claim covers the start step's three failure shapes only,
+with the method above — microsecond-level differences are not excluded.
+
+- `services/recoveryLogin.service.js` — symbol `startRecovery`
+- `services/recoveryLogin.service.js` — symbol `verifySecondFactor`
+- `services/recoveryLogin.service.js` — symbol `completeRecovery`
+- `services/recoveryKey.service.js` — symbol `validateNewRecoveryKeyPayload`
+- `services/totp.service.js` — symbol `verifyTotpOrRecovery`
+- `middleware/rateLimiter.js` — symbol `recoveryStartRateLimiter`
+- `tests/recovery-login-server.test.mjs` — test `recovery login: unknown user, no record and a wrong key are one identical generic 401`
+- `tests/recovery-login-timing.test.mjs` — test `recovery start: unknown user, no record and wrong key are indistinguishable by timing`
+- `tests/recovery-login-server.test.mjs` — test `recovery login: no second factor completes in one transaction and spends the key`
+- `tests/recovery-login-server.test.mjs` — test `recovery login: a ticket is single-use`
+- `tests/recovery-login-server.test.mjs` — test `recovery login: a ticket past its expiry is refused`
+- `tests/recovery-login-server.test.mjs` — test `recovery login: a ticket lasts 30 minutes on the effective clock (valid at 29, expired at 31)`
+- `tests/recovery-login-server.test.mjs` — test `recovery login: reusing the current salt is refused without consuming the ticket`
+- `tests/recovery-login-server.test.mjs` — test `recovery login: replacing the Recovery Key mid-flow keeps the newer record and refuses the stale ticket`
+- `tests/recovery-login-server.test.mjs` — test `recovery login: the identity public key cannot be changed by recovery`
+- `tests/recovery-login-server.test.mjs` — test `recovery login: new_recovery_key is required and malformed/reused/mismatched values are refused without consuming the ticket`
+- `tests/recovery-login-server.test.mjs` — test `recovery login: a failed replacement write rolls back password, wrapper, ticket and old record`
+- `tests/recovery-login-server.test.mjs` — test `recovery login: TOTP failures use the recovery guard, not the login guard`
+- `tests/recovery-login-server.test.mjs` — test `recovery login: a valid recovery code is accepted as the second factor`
+- `tests/recovery-login-server.test.mjs` — test `recovery login: a valid TOTP code completes the recovery`
+- `tests/recovery-login-server.test.mjs` — test `recovery login: a second start replaces the older ticket`
+- `tests/recovery-login-server.test.mjs` — test `recovery login: Email 2FA with email delivery off fails closed and sends nothing`
+- `tests/recovery-login-server.test.mjs` — test `recovery login: Email 2FA delivers a real code, binds it to this recovery and reuses the email guard`
+- `tests/recovery-login-server.test.mjs` — test `recovery login: the start step has its own rate limiter`
+- `tests/recovery-login-server.test.mjs` — test `recovery login: flow rows cascade away with the account`
+- `public/js/crypto/recovery-service.js` — symbol `beginRecoveryLogin`
+- `public/js/crypto/recovery-service.js` — symbol `prepareRecoveryLogin`
+- `public/js/crypto/recovery-service.js` — symbol `submitRecoveryLogin`
+- `public/js/crypto/recovery-service.js` — symbol `prepareRotationRecoveryKey`
+- `public/js/crypto/recovery-service.js` — symbol `submitIdentityRotation`
+- `public/js/core/auth.js` — symbol `renderRecoveryNewKey`
+- `tests/recovery-login-client.test.mjs` — test `client recovery login: start sends only the derived recovery auth key`
+- `tests/recovery-login-client.test.mjs` — test `client recovery login: prepare builds the new key record locally and sends NOTHING`
+- `tests/recovery-login-client.test.mjs` — test `client recovery login: submit sends the exact /complete shape with new_recovery_key and no key material`
+- `tests/recovery-login-client.test.mjs` — test `client recovery login: a wrong key or tampered record refuses locally and sends nothing`
+- `tests/recovery-login-client.test.mjs` — test `client recovery login: rotation helper binds the new record AAD to the NEW public key`
+- `tests/recovery-login-ui-browser.test.mjs` — test `recovery login UI: fresh profile recovers with the key, shows the new key before /complete, keeps history`
+- `tests/recovery-login-ui-browser.test.mjs` — test `recovery login UI: leaving before confirming the new key keeps the old password and old key valid`
+- `tests/recovery-login-ui-browser.test.mjs` — test `recovery login UI: TOTP second factor cannot be skipped, wrong code keeps the flow, new key confirms before commit`
+
+## Security events (11.3)
+
+Each account has its own small security-event log, readable by that
+account only (`GET /api/me/security-events`). A row carries an allowlisted
+event kind and a server-effective-clock timestamp and nothing else: no IP
+address, user agent, request path or free text is stored, so the log cannot
+become a tracking store. Clients cannot write events. An event is written
+inside the same transaction as the action it describes (recovery-key
+set/replace/remove, password change, identity rotation, recovery
+completion, a recovery second-factor failure after a valid Recovery Key),
+so the event exists exactly when the action committed: a failed action
+leaves no event, and if the event write itself fails the action rolls back.
+A rolled-back recovery-key or identity-rotation transaction therefore
+leaves the log untouched as well. The log is bounded per account: the
+newest 20 rows per kind, pruned in the same transaction as the insert (one
+kind cannot evict another), and reads are capped. Only authenticated
+requests are recorded — a failed, unauthenticated attempt records nothing.
+This is not an administrator audit trail (that is `admin_audit`, with a
+different actor model) and it does not record message or file content.
+Rows are deleted with the account (foreign-key cascade).
+
+- `services/securityEvents.service.js` — symbol `recordSecurityEvent`
+- `tests/security-events-server.test.mjs` — test `security events: the read endpoint requires auth, returns own rows and nothing else`
+- `tests/security-events-server.test.mjs` — test `security events: the service allowlist rejects unknown and malformed kinds`
+- `tests/security-events-server.test.mjs` — test `security events: a rolled-back rotation leaves no identity_rotated event`
+- `tests/security-events-server.test.mjs` — test `security events: if the event write fails the action itself rolls back`
+- `tests/security-events-server.test.mjs` — test `security events: the per-kind cap keeps the newest 20 and cannot evict another kind`
+- `tests/security-events-server.test.mjs` — test `security events: rows cascade away with the user`
+
 
 ## What is not protected
 

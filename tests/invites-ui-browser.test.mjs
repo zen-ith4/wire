@@ -187,7 +187,7 @@ test('invite link: opens the register card prefilled, creates a working email-le
     assert.equal(emailRequired, false, 'email is not required while the email feature is off');
     const post = (await page.$eval('.auth-email-hint', (el) => el.textContent)).replace(/\s+/g, ' ');
     assert.match(post, /no email-based password recovery/i);
-    assert.match(post, /admin password reset cannot restore your encrypted keys or message history/i);
+    assert.match(post, /administrator cannot reset your password or restore your encrypted keys and message history/i);
 
     await page.type('#auth-username', `invitee-${Date.now().toString(36)}`);
     await page.type('#auth-password', REGISTER_PASSWORD);

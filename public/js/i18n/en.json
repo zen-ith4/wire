@@ -9,7 +9,7 @@
   "auth.username.placeholder": "Username",
   "auth.email.placeholder": "Email",
   "auth.email_optional.placeholder": "Email (optional)",
-  "auth.email_optional_hint": "This server has email turned off, so an address is optional. Without one there is no email-based password recovery, and an admin password reset cannot restore your encrypted keys or message history.",
+  "auth.email_optional_hint": "This server has email turned off, so an address is optional. Without one there is no email-based password recovery. An administrator cannot reset your password or restore your encrypted keys and message history. After you sign up, set up a Recovery Key in Settings (Security) — it is shown once, and without it there is no way back in if you forget your password.",
   "auth.password.placeholder": "Password",
   "auth.confirm_password.placeholder": "Confirm password",
   "auth.remember": "Remember me on this device",

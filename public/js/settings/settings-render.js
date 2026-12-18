@@ -1400,6 +1400,217 @@ function renderSecurity(security, privacy, blocks) {
         class="settings-row settings-stack"
        >
 
+        <!-- Recovery Key (roadmap 11.2). Status/reason text is set by
+             settings-security.js via textContent; nothing dynamic is
+             interpolated into this markup. -->
+
+        <div class="settings-row-between-wide">
+
+          <div>
+
+            <div class="settings-row-label">
+              Recovery Key
+            </div>
+
+            <div
+              class="settings-row-sublabel"
+              id="recovery-key-status">
+
+              Recovery Key: checking...
+
+            </div>
+
+            <div
+              class="settings-row-sublabel"
+              id="recovery-key-reason">
+
+            </div>
+
+          </div>
+
+        </div>
+
+        <div class="settings-row-between-wide">
+
+          <button
+            type="button"
+            class="btn btn-primary btn-sm"
+            id="recovery-key-setup-btn">
+
+            Set up Recovery Key
+
+          </button>
+
+          <button
+            type="button"
+            class="btn btn-sm"
+            id="recovery-key-remove-btn">
+
+            Remove Recovery Key
+
+          </button>
+
+        </div>
+
+        <div class="settings-2fa-panel"
+          id="recovery-key-panel">
+
+          <div class="settings-row-sublabel">
+            A Recovery Key is shown only once. Anyone who has this key plus a
+            copy of the server data can read everything your identity key can
+            read. If you lose both your password and this key, your encrypted
+            history is lost and the server cannot recover it for you. It does
+            not restore history encrypted to identity keys you have rotated
+            away. Keep it offline somewhere safe.
+          </div>
+
+          <input
+            type="text"
+            id="recovery-key-code"
+            inputmode="numeric"
+            autocomplete="one-time-code"
+            placeholder="Authenticator or recovery code"
+          />
+
+          <div class="settings-2fa-panel-flush" id="recovery-key-auth-panel">
+
+            <input
+              type="password"
+              id="recovery-key-password"
+              placeholder="Current password"
+              autocomplete="current-password"
+            />
+
+            <button
+              type="button"
+              class="btn btn-primary btn-sm settings-self-start"
+              id="recovery-key-begin">
+
+              Continue
+
+            </button>
+
+            <button
+              type="button"
+              class="btn btn-sm btn-danger settings-self-start"
+              id="recovery-key-remove-confirm">
+
+              Remove Recovery Key
+
+            </button>
+
+          </div>
+
+          <div class="settings-2fa-panel-flush" id="recovery-key-show-panel">
+
+            <div class="settings-row-sublabel">
+              Save this Recovery Key now. It will not be shown again. Keep it
+              offline somewhere safe: anyone who has it plus a copy of the
+              server data can read everything your identity key can read.
+            </div>
+
+            <textarea
+              id="recovery-key-text"
+              rows="3"
+              readonly></textarea>
+
+            <div class="settings-row-between-wide">
+
+              <button
+                type="button"
+                class="btn btn-sm"
+                id="recovery-key-copy">
+
+                Copy
+
+              </button>
+
+              <button
+                type="button"
+                class="btn btn-sm"
+                id="recovery-key-download">
+
+                Download
+
+              </button>
+
+            </div>
+
+            <div id="recovery-key-checks"></div>
+
+            <div class="settings-row-between-wide">
+
+              <button
+                type="button"
+                class="btn btn-primary btn-sm"
+                id="recovery-key-confirm">
+
+                Save Recovery Key
+
+              </button>
+
+              <button
+                type="button"
+                class="btn btn-sm"
+                id="recovery-key-cancel">
+
+                Cancel
+
+              </button>
+
+            </div>
+
+          </div>
+
+          <div
+            id="recovery-key-error"
+            class="field-error">
+          </div>
+
+        </div>
+
+
+      </div>
+
+      <div
+        class="settings-row settings-stack"
+       >
+
+        <!-- Recent security events (roadmap 11.3). Every dynamic value is
+             inserted by settings-security.js through textContent; nothing
+             is interpolated into this markup. -->
+
+        <div class="settings-row-between-wide">
+
+          <div>
+
+            <div class="settings-row-label">
+              Recent security events
+            </div>
+
+            <div
+              class="settings-row-sublabel"
+              id="security-events-summary">
+
+              Loading...
+
+            </div>
+
+          </div>
+
+        </div>
+
+        <div
+          id="security-events-list"
+          class="security-events-list">
+        </div>
+
+      </div>
+
+      <div
+        class="settings-row settings-stack"
+       >
+
         <div class="settings-row-between-wide">
 
           <div>

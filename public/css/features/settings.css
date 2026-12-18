@@ -1559,3 +1559,19 @@
 .settings-self-start{align-self:flex-start;}
 .settings-2fa-panel{display:none;flex-direction:column;gap:10px;margin-top:4px;}
 .settings-2fa-panel-flush{display:none;flex-direction:column;gap:10px;}
+/* First-identity Recovery Key offer (roadmap 11.2): in-flow banner at the
+   top of the main column — pushes content down, never overlays it. */
+.recovery-key-offer{margin:0 12px;border:1px solid var(--border);border-radius:var(--radius-lg);padding:20px;background:rgba(var(--ink2-rgb),.92);}
+
+/* ---- Recent security events (roadmap 11.3): own-account event log list.
+   Text is inserted by js/settings/settings-security.js via textContent. */
+.security-events-list{display:flex;flex-direction:column;gap:6px;}
+.security-events-list:empty{display:none;}
+.security-event-item{display:flex;justify-content:space-between;gap:12px;font-size:12px;}
+.security-event-item span:last-child{opacity:.72;white-space:nowrap;}
+.security-events-empty{font-size:12px;opacity:.72;}
+
+/* One-time "was this you?" notice after a recovery (roadmap 11.3): in-flow
+   banner at the top of the main column, same non-blocking shape as the
+   Recovery Key offer. */
+.security-notice{margin:0 12px;border:1px solid var(--border);border-radius:var(--radius-lg);padding:20px;background:rgba(var(--ink2-rgb),.92);}

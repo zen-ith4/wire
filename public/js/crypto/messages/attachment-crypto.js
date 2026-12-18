@@ -3,7 +3,7 @@
 // Group attachments are encrypted with the group Sender Key under their own
 // fresh nonce. (The old DM helpers that used the v1 per-peer session key were
 // deleted with DM envelope v1 in roadmap step 05; DM attachments now travel as
-// v2 envelopes and their bytes as an encrypted stream, see attachment-e2ee.js.)
+// v3 envelopes and their bytes as an encrypted stream, see attachment-e2ee.js.)
 //
 // Deliberately does NOT reuse groups/aead.js's encryptBytes/
 // decryptBytes here: those base64-encode the ciphertext, which is

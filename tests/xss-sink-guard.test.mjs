@@ -8,6 +8,11 @@
 // fails. To approve a new sink deliberately: classify it in
 // docs/XSS_SINK_INVENTORY.md, add/adjust the entry here with its reason.
 //
+// Attribution is the last named function declared before the sink. For a sink
+// that lives inside an anonymous callback (or another site the heuristic
+// cannot name), put `// xss-sink-owner: <function>` on the line immediately
+// before the sink; the marker takes precedence over the heuristic.
+//
 // Scope: public/js (excluding vendor/), public/sw.js,
 // public/sw-media-bundle.js, electron-client/ (excluding node_modules).
 // Vendor bundles are summarised in the inventory and excluded here.
@@ -23,6 +28,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SINK_RE = /(\.innerHTML\s*(?:\+=|=)|\.outerHTML\s*=|insertAdjacentHTML\s*\(|document\.write(?:ln)?\s*\(|DOMParser\s*\(|createContextualFragment\s*\(|\beval\s*\(|new\s+Function\s*\(|setTimeout\s*\(\s*['"]|setInterval\s*\(\s*['"]|\.href\s*=|\.src\s*=|setAttribute\s*\(\s*['"](?:on\w+|href|src|srcdoc)['"])/g;
 const FUNC_RE = /(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(|(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:function|\()|^\s*(?:async\s+)?([A-Za-z_$][\w$]*)\s*\([^)]*\)\s*\{/gm;
 const KEYWORDS = new Set(['if', 'for', 'while', 'switch', 'catch', 'return', 'else', 'do']);
+const SINK_OWNER_RE = /^\s*(?:\/\/|\/\*)\s*xss-sink-owner:\s*([A-Za-z_$][\w$]*)\s*(?:\*\/)?\s*$/;
 
 function kindOf(raw) {
     if (raw.includes('innerHTML')) return 'innerHTML';
@@ -45,6 +51,14 @@ function enclosingFunction(source, pos) {
     return best;
 }
 
+function explicitSinkOwner(source, pos) {
+    const lineStart = source.lastIndexOf('\n', pos - 1) + 1;
+    const beforeLine = source.slice(0, lineStart).replace(/\r?\n$/, '');
+    const prevLine = beforeLine.slice(beforeLine.lastIndexOf('\n') + 1);
+    const m = SINK_OWNER_RE.exec(prevLine);
+    return m ? m[1] : null;
+}
+
 function scanRoots() {
     const out = [];
     const walk = (abs) => {
@@ -64,19 +78,34 @@ function scanRoots() {
     return out.sort();
 }
 
-function scanSinks() {
+function scanSinks(overrides = {}) {
     const groups = new Map();
     for (const abs of scanRoots()) {
         const rel = path.relative(ROOT, abs).split(path.sep).join('/');
-        const source = fs.readFileSync(abs, 'utf8');
+        const source = overrides[rel] ?? fs.readFileSync(abs, 'utf8');
         SINK_RE.lastIndex = 0;
         let m;
         while ((m = SINK_RE.exec(source)) !== null) {
-            const key = `${rel}|${enclosingFunction(source, m.index)}|${kindOf(m[1])}`;
+            const owner = explicitSinkOwner(source, m.index) ?? enclosingFunction(source, m.index);
+            const key = `${rel}|${owner}|${kindOf(m[1])}`;
             groups.set(key, (groups.get(key) || 0) + 1);
         }
     }
     return groups;
+}
+
+function allowlistProblems(found) {
+    const approved = new Map(ALLOWLIST.map((e) => [`${e.file}|${e.fn}|${e.kind}`, e.count]));
+    const unapproved = [];
+    for (const [key, count] of found) {
+        if (!approved.has(key)) unapproved.push(`NEW SINK ${key} x${count}`);
+        else if (approved.get(key) !== count) unapproved.push(`COUNT CHANGED ${key}: allowlisted ${approved.get(key)}, found ${count}`);
+    }
+    const stale = [];
+    for (const key of approved.keys()) {
+        if (!found.has(key)) stale.push(`STALE ALLOWLIST ENTRY (sink gone?) ${key}`);
+    }
+    return [...unapproved, ...stale];
 }
 
 // Approved sinks. Regenerate deliberately when a sink is added on purpose:
@@ -431,6 +460,41 @@ const ALLOWLIST = [
     "kind": "innerHTML",
     "count": 1,
     "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence)"
+  },
+  {
+    "file": "public/js/core/auth.js",
+    "fn": "renderRecoveryStart",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: literal markup only; all dynamic text goes through textContent/value"
+  },
+  {
+    "file": "public/js/core/auth.js",
+    "fn": "renderRecoveryTwoFactor",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: ternary picks one of two literal hint sentences; no interpolation"
+  },
+  {
+    "file": "public/js/core/auth.js",
+    "fn": "renderRecoveryNewPassword",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: literal markup only; all dynamic text goes through textContent/value"
+  },
+  {
+    "file": "public/js/core/auth.js",
+    "fn": "renderRecoveryNewKey",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: literal markup only; all dynamic text goes through textContent/value"
+  },
+  {
+    "file": "public/js/core/auth.js",
+    "fn": "renderRecoveryNewKey",
+    "kind": "href",
+    "count": 1,
+    "reason": "blob/media URL: new-key download anchor href is a locally created object URL for the one-time key text file (download handler inside renderRecoveryNewKey, attributed by xss-sink-owner marker)"
   },
   {
     "file": "public/js/core/auth.js",
@@ -807,15 +871,8 @@ const ALLOWLIST = [
     "file": "public/js/settings/admin.js",
     "fn": "renderAdminUsers",
     "kind": "innerHTML",
-    "count": 2,
-    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence)"
-  },
-  {
-    "file": "public/js/settings/admin.js",
-    "fn": "setText",
-    "kind": "innerHTML",
-    "count": 1,
-    "reason": "escaped (via emptyState): heuristic attribution — this is renderAdminUsers catch-block error card after the clock setText helper; e.message goes through emptyState subtitle escaping"
+    "count": 3,
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output; the catch-block error card (attributed by xss-sink-owner marker) passes e.message through emptyState subtitle escaping"
   },
   {
     "file": "public/js/settings/custom-background.js",
@@ -980,34 +1037,66 @@ const ALLOWLIST = [
   },
   {
     "file": "public/js/settings/settings-security.js",
-    "fn": "showRecoveryCodes",
+    "fn": "createTotpController",
     "kind": "src",
     "count": 1,
-    "reason": "blob/media URL: QR <img> src is the server-generated SVG data URL from the totp enrollment response (heuristically attributed to showRecoveryCodes, the preceding function)"
+    "reason": "blob/media URL: QR <img> src is the server-generated SVG data URL from the totp enrollment response (enrollment handler inside createTotpController, attributed by xss-sink-owner marker)"
   },
   {
     "file": "public/js/settings/settings-security.js",
-    "fn": "manageAction",
+    "fn": "createTotpController",
     "kind": "href",
     "count": 1,
-    "reason": "blob/media URL: recovery-codes download anchor href is a locally created object URL (heuristically attributed to manageAction, the preceding function)"
+    "reason": "blob/media URL: recovery-codes download anchor href is a locally created object URL (download handler inside createTotpController, attributed by xss-sink-owner marker)"
+  },
+  {
+    "file": "public/js/settings/settings-security.js",
+    "fn": "createRecoveryEnrolmentFlow",
+    "kind": "href",
+    "count": 1,
+    "reason": "blob/media URL: Recovery Key download anchor href is a locally created object URL for the one-time key text file (download handler inside createRecoveryEnrolmentFlow, attributed by xss-sink-owner marker)"
   }
 ];
 
 test('xss sink guard: every HTML sink is allowlisted by file + function + kind + count', () => {
-    const found = scanSinks();
-    const approved = new Map(ALLOWLIST.map((e) => [`${e.file}|${e.fn}|${e.kind}`, e.count]));
+    assert.deepEqual(allowlistProblems(scanSinks()), [], 'unapproved or stale HTML sinks (see docs/XSS_SINK_INVENTORY.md)');
+});
 
-    const unapproved = [];
-    for (const [key, count] of found) {
-        if (!approved.has(key)) unapproved.push(`NEW SINK ${key} x${count}`);
-        else if (approved.get(key) !== count) unapproved.push(`COUNT CHANGED ${key}: allowlisted ${approved.get(key)}, found ${count}`);
-    }
-    const stale = [];
-    for (const key of approved.keys()) {
-        if (!found.has(key)) stale.push(`STALE ALLOWLIST ENTRY (sink gone?) ${key}`);
-    }
-    assert.deepEqual([...unapproved, ...stale], [], 'unapproved or stale HTML sinks (see docs/XSS_SINK_INVENTORY.md)');
+test('xss sink guard: a new unlisted href or innerHTML sink is rejected (negative control)', () => {
+    const authRel = 'public/js/core/auth.js';
+    const authSource = fs.readFileSync(path.join(ROOT, authRel), 'utf8');
+
+    // The marker attributes the real new-key download sink to the enclosing
+    // named function instead of the preceding helper.
+    const base = scanSinks();
+    assert.ok(base.has(`${authRel}|renderRecoveryNewKey|href`), 'existing blob href is attributed by its explicit marker');
+    assert.ok(!base.has(`${authRel}|clearKeyDisplay|href`), 'the old heuristic misattribution is gone');
+    assert.deepEqual(allowlistProblems(base), []);
+
+    // Negative control 1: a new unlisted href sink in an anonymous callback
+    // inside the same function (no marker) is rejected.
+    const hrefMarker = "    a.href = url;\n    a.download = 'wire-recovery-key.txt';";
+    assert.ok(authSource.includes(hrefMarker), 'anchor for the href negative control exists');
+    const withHref = authSource.replace(
+        hrefMarker,
+        "    a.href = url;\n    const extra = document.createElement('a');\n    extra.href = '/unlisted';\n    a.download = 'wire-recovery-key.txt';"
+    );
+    assert.notEqual(withHref, authSource, 'href negative control changed the source');
+    const hrefProblems = allowlistProblems(scanSinks({ [authRel]: withHref }));
+    assert.equal(hrefProblems.length, 1, `one new href sink should be reported: ${JSON.stringify(hrefProblems)}`);
+    assert.ok(hrefProblems[0].startsWith(`NEW SINK ${authRel}|`) && hrefProblems[0].endsWith('|href x1'), `unexpected href problem: ${hrefProblems[0]}`);
+
+    // Negative control 2: a new unlisted innerHTML sink in a nested helper
+    // (no marker, no allowlist entry) is rejected as a brand-new key.
+    const innerMarker = '  function clearKeyDisplay() {';
+    assert.ok(authSource.includes(innerMarker), 'anchor for the innerHTML negative control exists');
+    const withInner = authSource.replace(
+        innerMarker,
+        "  function clearKeyDisplay() {\n    document.getElementById('recovery-new-key-error').innerHTML = '';"
+    );
+    assert.notEqual(withInner, authSource, 'innerHTML negative control changed the source');
+    const innerProblems = allowlistProblems(scanSinks({ [authRel]: withInner }));
+    assert.deepEqual(innerProblems, [`NEW SINK ${authRel}|clearKeyDisplay|innerHTML x1`]);
 });
 
 // emptyState(icon, title, sub) inserts `icon` RAW (it is trusted inline SVG

@@ -43,16 +43,16 @@ let folderId;
 
 const countIn = (dir) => walkFiles(dir).length;
 
-/** The v2 E2EE envelope shape the DM route accepts (isDmV2EnvelopeShape in controllers/dm.controller.js). */
-function v2Meta(from, to) {
+/** The v3 E2EE envelope shape the DM route accepts (isDmV3EnvelopeShape in controllers/dm.controller.js). */
+function v3Meta(from, to) {
     return JSON.stringify({
         encryption: {
-            version: 2,
+            version: 3,
             algorithm: 'AES-GCM',
             iv: Buffer.alloc(12, 3).toString('base64'),
             ciphertext: Buffer.from('wire-cap-test', 'utf8').toString('base64'),
             senderFp: Buffer.alloc(32, 3).toString('base64'),
-            msgId: '0123456789abcdef',
+            keyMaterial: { scheme: 'ecdh-v2' },
         },
         senderId: from,
         recipientId: to,
@@ -234,7 +234,8 @@ test('DM attachment: exactly DM_UPLOAD_MAX_MB of plaintext + STREAM overhead is 
         extraFields: {
             recipient_id: String(bob.id),
             attachment_iv: Buffer.alloc(12, 9).toString('base64'),
-            attachment_meta: v2Meta(alice.id, bob.id),
+            attachment_meta: v3Meta(alice.id, bob.id),
+            content: v3Meta(alice.id, bob.id),
         },
     });
 });

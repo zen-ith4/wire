@@ -104,6 +104,41 @@ export async function prepareAsClient(sender, peer, { bytes, name = 'file.bin', 
     });
 }
 
+/**
+ * Roadmap 12.2: decrypt a row's caption envelope as `recipient` and return the
+ * authenticated {version, msgIdHex, revision} dm.js records for the row.
+ * Returns null when there is no caption or it cannot be opened.
+ */
+export async function captionEnvelopeInfoForRow(recipient, peerId, row) {
+    if (!row || typeof row.content !== 'string' || !row.content) return null;
+    recipient.actor.use();
+    const crypto = await recipient.actor.importModule('crypto/messages/message-crypto.js');
+    let info = null;
+    try {
+        await crypto.decryptDmText(JSON.parse(row.content), Number(peerId), {
+            replyToId: row.reply_to_id == null ? 0 : Number(row.reply_to_id),
+            rowId: row.id,
+            onEnvelopeInfo: (v) => { info = v; },
+        });
+    } catch {
+        return null;
+    }
+    return info;
+}
+
+/**
+ * The binding object the receiver passes to applyAttachmentMeta, derived from
+ * the row's own caption exactly as dm.js does. A v3 meta then legitimately
+ * renders as "Attachment unavailable" when the caption is absent/unreadable;
+ * legacy v2 meta still opens.
+ */
+export async function captionBindingForRow(recipient, peerId, row) {
+    const info = await captionEnvelopeInfoForRow(recipient, peerId, row);
+    return info
+        ? { captionVersion: info.version, expectedMsgIdHex: info.msgIdHex }
+        : null;
+}
+
 /** Posts a prepared upload exactly like the browser's xhrUpload would. */
 export async function postUpload(server, user, peerId, prepared, extra = {}) {
     const form = new FormData();

@@ -61,15 +61,12 @@ import {
     revokeAttachmentImage,
 } from '../media/attachments.js';
 
-// Group attachments are not wired in the client in this port (see
-// see tag docs-archive-2026-12: docs/archive/PORT_NOTES.md): the composer has no file input here and
-// media/attachments.js -- left untouched, it serves chat/DM -- has no 'group'
-// branch. Its shared card (renderAttachment) carries an inline onclick=""
-// download handler, which a strict CSP drops, and would try to fetch an
-// encrypted group body as a plain file. So a group message that somehow
-// carries an attachment (server rows are always ciphertext; a modified client
-// could still post one) is shown as an inert, non-interactive note, and the
-// filename -- uploader-controlled -- is escaped as text.
+// Group attachments render through chat/group-attachments.js (which sets
+// __groupAttachmentHtml below) when the feature flag is on. This fallback
+// covers rows reaching the thread without it (flag off, or a modified
+// client that posted an attachment the encrypted path cannot render): an
+// inert, non-interactive note, filename escaped as text. It never tries
+// to fetch an encrypted group body as a plain file.
 function unsupportedAttachmentHtml(msg) {
     const name = msg.attachment_name ? escapeHtml(String(msg.attachment_name)) : 'attachment';
     return `<div class="chat-attachment chat-attachment-unsupported">
@@ -81,8 +78,7 @@ function unsupportedAttachmentHtml(msg) {
 // Local copy of Y's media/attachments.js helper. This X tree's
 // attachments.js has no such export and is intentionally left untouched
 // (DM attachment path stays exactly as X ships it). Same behaviour: revoke
-// the blob: URL recorded on any <audio>/<video> under `root`. Group
-// attachments are not wired in the UI yet, so today this finds nothing.
+// the blob: URL recorded on any <audio>/<video> under `root`.
 function revokeMediaPlayerBlobUrls(root) {
     if (!root) {
         return;

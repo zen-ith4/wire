@@ -42,6 +42,21 @@ function v1Envelope(from, to) {
     });
 }
 
+function v3Envelope(from, to) {
+    return JSON.stringify({
+        encryption: {
+            version: 3,
+            algorithm: 'AES-GCM',
+            iv: Buffer.alloc(12, 4).toString('base64'),
+            ciphertext: Buffer.from('aabbccddee', 'hex').toString('base64'),
+            senderFp: Buffer.alloc(32, 5).toString('base64'),
+            keyMaterial: { scheme: 'ecdh-v2' },
+        },
+        senderId: from,
+        recipientId: to,
+    });
+}
+
 function v2Envelope(from, to) {
     return JSON.stringify({
         encryption: {
@@ -126,17 +141,22 @@ test('send: a v1-shaped envelope is refused with 400 DM_V1_REJECTED and nothing 
     assert.equal(rowCount(), before, 'a refused envelope must not be stored');
 });
 
-test('send: a v2-shaped envelope is still accepted and stored verbatim', async () => {
+test('send: a v2-shaped envelope is refused with 400 DM_V2_REJECTED and nothing is stored (12.3)', async () => {
+    const before = rowCount();
     const env = v2Envelope(alice.id, bob.id);
 
     const res = await send(alice, bob, env);
 
-    assert.equal(res.status, 200, JSON.stringify(res.body));
-    assert.equal(readRow(res.body.id).content, env, 'the server must not rewrite a v2 envelope');
+    assert.equal(res.status, 400, JSON.stringify(res.body));
+    assert.deepEqual(res.body, {
+        error: 'This message uses the legacy DM encryption format (v2), which is no longer accepted',
+        code: 'DM_V2_REJECTED',
+    });
+    assert.equal(rowCount(), before, 'a refused envelope must not be stored');
 });
 
 test('edit: a v1-shaped envelope is refused with 400 DM_V1_REJECTED and the row is unchanged', async () => {
-    const original = v2Envelope(alice.id, bob.id);
+    const original = v3Envelope(alice.id, bob.id);
     const sent = await send(alice, bob, original);
     assert.equal(sent.status, 200, JSON.stringify(sent.body));
 

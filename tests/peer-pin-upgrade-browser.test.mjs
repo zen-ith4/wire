@@ -151,12 +151,14 @@ const encryptUnderPlantedKey = (page, fromId, toId, plaintext) => page.evaluate(
     const recipient = await crypto.subtle.importKey(
         'raw', base64ToBytes(getCurrentIdentity().publicKey), { name: 'X25519' }, true, []
     );
-    const { envelope } = await v2.encryptDmV2({
+    const { envelope } = await v2.encryptDm({
         plaintext: text,
         fromUserId: from,
         toUserId: to,
         senderKeyFp: await v2.senderKeyFingerprint(window.__planted.raw),
         key: await v2.deriveDmV2Key(from, to, window.__planted.privateKey, recipient),
+        msgIdBytes: crypto.getRandomValues(new Uint8Array(16)),
+        revision: 0,
     });
     return JSON.stringify(envelope);
 }, fromId, toId, plaintext);

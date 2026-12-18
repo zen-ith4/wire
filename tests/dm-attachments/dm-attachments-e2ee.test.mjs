@@ -6,7 +6,7 @@ import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { startDmServer, createUser, prepareAsClient, postUpload, authGet, capturedLogs, disposeActors } from './_harness.mjs';
+import { startDmServer, createUser, prepareAsClient, postUpload, authGet, capturedLogs, disposeActors, captionBindingForRow } from './_harness.mjs';
 
 const DM_DIR = process.env.DM_UPLOAD_DIR;
 let server;
@@ -63,7 +63,8 @@ async function receive(recipient, sender, row, { download = true } = {}) {
   recipient.actor.use();
   const e2ee = await recipient.actor.importModule('media/attachment-e2ee.js');
   const stream = await recipient.actor.importModule('crypto/messages/attachment-stream.js');
-  const msg = await e2ee.applyAttachmentMeta(row, sender.id, 'dm');
+  const binding = await captionBindingForRow(recipient, sender.id, row);
+  const msg = await e2ee.applyAttachmentMeta(row, sender.id, 'dm', binding);
   let blob = null;
   let error = null;
   if (download && !msg.attachment_unreadable) {
@@ -197,7 +198,8 @@ test('keys never appear in the server database or logs', async () => {
   const e2ee = await alice.actor.importModule('media/attachment-e2ee.js');
   const stream = await alice.actor.importModule('crypto/messages/attachment-stream.js');
   const row = (await history(alice, bob)).find((m) => m.id === res.body.id);
-  await e2ee.applyAttachmentMeta(row, bob.id, 'dm');
+  const binding = await captionBindingForRow(alice, bob.id, row);
+  await e2ee.applyAttachmentMeta(row, bob.id, 'dm', binding);
   const secret = e2ee.getAttachmentSecret('dm', res.body.id);
   const keyB64 = stream.streamBytesToBase64(secret.rawKey);
   assert.deepEqual(grepAll(keyB64, ['', '-wal', '-shm'].map((s) => process.env.DB_PATH + s)), []);
@@ -413,7 +415,8 @@ test('UI: reply preview of an encrypted attachment is decrypted for display', as
   assert.ok(row.attachment_meta, 'history rows expose the opaque envelope');
   alice.actor.use();
   const e2ee = await alice.actor.importModule('media/attachment-e2ee.js');
-  const preview = await e2ee.applyReplyAttachmentMeta({ id: row.id, attachment_name: 'encrypted-attachment', attachment_mime: 'application/octet-stream', attachment_meta: row.attachment_meta }, bob.id);
+  const binding = await captionBindingForRow(alice, bob.id, row);
+  const preview = await e2ee.applyReplyAttachmentMeta({ id: row.id, attachment_name: 'encrypted-attachment', attachment_mime: 'application/octet-stream', attachment_meta: row.attachment_meta, content: row.content, reply_to_id: row.reply_to_id }, bob.id, binding);
   assert.equal(preview.attachment_name, 'reply-me.pdf');
   assert.equal(preview.attachment_mime, 'application/pdf');
   assert.equal('attachment_meta' in preview, false);
@@ -449,7 +452,7 @@ test('regression: DM text, reply (incl. reply to an attachment), reactions, conv
   const enc = async (sender, peer, text, replyToId = 0) => {
     sender.actor.use();
     const mod = await sender.actor.importModule('crypto/messages/message-crypto.js');
-    return (await mod.encryptDmTextV2(text, sender.id, peer.id, replyToId)).content;
+    return (await mod.encryptDmText(text, sender.id, peer.id, replyToId)).content;
   };
   const post = async (user, body) => {
     const res = await globalThis.__nodeFetch(`${server.origin}/api/dm/messages`, {
@@ -462,7 +465,7 @@ test('regression: DM text, reply (incl. reply to an attachment), reactions, conv
   const dec = async (user, peer, row) => {
     user.actor.use();
     const mod = await user.actor.importModule('crypto/messages/message-crypto.js');
-    return mod.decryptDmTextV2(JSON.parse(row.content), peer.id, { replyToId: row.reply_to_id || 0, rowId: row.id });
+    return mod.decryptDmText(JSON.parse(row.content), peer.id, { replyToId: row.reply_to_id || 0, rowId: row.id });
   };
 
   // plain text DM, both directions
@@ -516,7 +519,7 @@ test('regression: DM text, reply (incl. reply to an attachment), reactions, conv
 test('regression: text-only DM edits and deletes still work', async () => {
   alice.actor.use();
   const mod = await alice.actor.importModule('crypto/messages/message-crypto.js');
-  const enc = async (text) => (await mod.encryptDmTextV2(text, alice.id, bob.id, 0)).content;
+  const enc = async (text) => (await mod.encryptDmText(text, alice.id, bob.id, 0)).content;
   const sent = await globalThis.__nodeFetch(`${server.origin}/api/dm/messages`, {
     method: 'POST', headers: { Authorization: `Bearer ${alice.token}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ recipient_id: bob.id, content: await enc('first') }),

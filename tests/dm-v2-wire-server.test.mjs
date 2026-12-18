@@ -39,6 +39,20 @@ function v2Envelope(from, to, msgId = '0123456789abcdef') {
     });
 }
 
+
+function v3Envelope(from, to, overrides = {}) {
+    const enc = {
+        version: 3,
+        algorithm: 'AES-GCM',
+        iv: Buffer.alloc(12).toString('base64'),
+        ciphertext: Buffer.from('aabbcc', 'hex').toString('base64'),
+        senderFp: Buffer.alloc(32).toString('base64'),
+        keyMaterial: { scheme: 'ecdh-v2' }
+    };
+    Object.assign(enc, overrides);
+    return JSON.stringify({ encryption: enc, senderId: from, recipientId: to });
+}
+
 function v1Envelope(from, to) {
     return JSON.stringify({
         encryption: {
@@ -106,7 +120,7 @@ test('identity-key response carries publicKey and no dmE2eeMinVersion', async ()
     assert.equal(r.body.dmE2eeMinVersion, undefined, 'the DM version floor field is gone');
 });
 
-test('server rule: v2 is accepted and stored verbatim', async () => {
+test('server rule: v2 is refused with DM_V2_REJECTED and nothing is stored (12.3)', async () => {
     const login = await srv.call('POST', '/api/auth/login', { body: { username: 'sender1', password: 'Passw0rd!x' } });
     let token = login.body?.token;
     if (!token) {
@@ -116,11 +130,11 @@ test('server rule: v2 is accepted and stored verbatim', async () => {
     }
     const env = v2Envelope(2, ALICE);
     const r = await srv.call('POST', '/api/dm/messages', { token, body: { recipient_id: ALICE, content: env } });
-    assert.equal(r.status, 200, JSON.stringify(r.body));
-    assert.equal(r.body.content, env, 'the floor is pinned at v2: a stored 1 no longer changes what is accepted');
+    assert.equal(r.status, 400, JSON.stringify(r.body));
+    assert.equal(r.body.code, 'DM_V2_REJECTED');
 });
 
-test('server rule: a v2 edit is accepted', async () => {
+test('server rule: a v3 edit is accepted and stored verbatim', async () => {
     const login = await srv.call('POST', '/api/auth/login', { body: { username: 'sender1', password: 'Passw0rd!x' } });
     let token = login.body?.token;
     if (!token) {
@@ -128,10 +142,10 @@ test('server rule: a v2 edit is accepted', async () => {
         const l2 = await srv.call('POST', '/api/auth/login', { body: { username: 'sender1', password: 'Passw0rd!x' } });
         token = l2.body.token;
     }
-    const sent = await srv.call('POST', '/api/dm/messages', { token, body: { recipient_id: ALICE, content: v2Envelope(2, ALICE) } });
+    const sent = await srv.call('POST', '/api/dm/messages', { token, body: { recipient_id: ALICE, content: v3Envelope(2, ALICE) } });
     assert.equal(sent.status, 200, JSON.stringify(sent.body));
     const id = sent.body.id;
-    const next = v2Envelope(2, ALICE, 'fedcba9876543210');
+    const next = v3Envelope(2, ALICE);
     const r = await srv.call('PATCH', `/api/dm/messages/${id}`, { token, body: { content: next } });
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.equal(r.body.content, next);
@@ -159,7 +173,7 @@ test('v1 is refused for every recipient', async () => {
     }
 });
 
-test('v2 is stored verbatim (second recipient)', async () => {
+test('v2 is refused for a second recipient too (12.3)', async () => {
     const env = v2Envelope(2, BOB);
     const login = await srv.call('POST', '/api/auth/login', { body: { username: 'sender1', password: 'Passw0rd!x' } });
     let token = login.body?.token;
@@ -169,6 +183,6 @@ test('v2 is stored verbatim (second recipient)', async () => {
         token = l2.body.token;
     }
     const sent = await srv.call('POST', '/api/dm/messages', { token, body: { recipient_id: BOB, content: env } });
-    assert.equal(sent.status, 200, JSON.stringify(sent.body));
-    assert.equal(sent.body.content, env, 'server must not alter a stored v2 content byte');
+    assert.equal(sent.status, 400, JSON.stringify(sent.body));
+    assert.equal(sent.body.code, 'DM_V2_REJECTED');
 });

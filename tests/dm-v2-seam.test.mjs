@@ -1,17 +1,18 @@
 // tests/dm-v2-seam.test.mjs
 //
 // STEP 1E regression tests for the two real bugs the protocol/browser tests
-// found. NO mocks, NO identity, NO server - these are pure shape contracts
-// between dm-v2.js and dm-v2-wire.js.
+// found, retargeted to the v3 seam in roadmap 12.3 (the v2 seam died with
+// the v2 receive path). NO mocks, NO identity, NO server - these are pure
+// shape contracts between dm-v2.js and dm-v2-wire.js.
 //
-// BUG 1 (found in 1D): buildDmV2Content() returned {envelope, msgId, contentChars}
-// but NOT `content`, while encryptDmTextV2() destructures `content`. Every real
-// v2 send therefore posted an empty body.
+// BUG 1 (found in 1D): buildDmContent() must return `content`, because
+// encryptDmText() destructures it. Every real v3 send would otherwise
+// post an empty body.
 //
-// BUG 2 (found in 1E): openDmV2Envelope() passed validateDmV2Envelope()'s
-// NORMALISED result into decryptDmV2(), which validates again. The normalised
-// shape is FLAT and carries no `encryption` key, so the second validation threw
-// "Missing encryption payload" and EVERY real v2 decrypt failed.
+// BUG 2 (found in 1E): openDmV3Payload() must pass the ORIGINAL payload to
+// decryptDm(), which validates again. The normalised shape is FLAT and
+// carries no `encryption` key, so re-validating it throws "Missing
+// encryption payload" and every real decrypt fails.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -21,12 +22,12 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 import {
-    encryptDmV2,
-    decryptDmV2,
-    validateDmV2Envelope,
+    encryptDm,
+    decryptDm,
+    validateDmV3Envelope,
     deriveDmV2Key,
     senderKeyFingerprint,
-    buildDmV2Envelope,
+    buildDmV3Envelope,
 } from '../public/js/crypto/messages/dm-v2.js';
 
 const ALICE = 12;
@@ -61,50 +62,50 @@ async function makeEnvelope() {
         crypto.createPublicKey({ key: Buffer.from(FIXED.ALICE.spki, 'hex'), format: 'der', type: 'spki' }).export({ format: 'der', type: 'spki' }).subarray(-32)
     ));
     const key = await deriveDmV2Key(ALICE, BOB, Akeys.privateKey, Bkeys.publicKey);
-    const { envelope, msgId } = await encryptDmV2({ plaintext: 'seam', fromUserId: ALICE, toUserId: BOB, senderKeyFp: fp, key });
+    const { envelope } = await encryptDm({ plaintext: 'seam', fromUserId: ALICE, toUserId: BOB, senderKeyFp: fp, key, msgIdBytes: new Uint8Array(16).fill(7), revision: 0 });
     return { envelope, fp, key };
 }
 
-test('BUG 2 seam: decryptDmV2 ACCEPTS the wire envelope', async () => {
+test('BUG 2 seam: decryptDm ACCEPTS the wire envelope', async () => {
     const { envelope, fp, key } = await makeEnvelope();
-    const out = await decryptDmV2({ envelope, senderKeyFp: fp, key, replyToId: 0 });
-    assert.equal(out, 'seam');
+    const out = await decryptDm({ envelope, senderKeyFp: fp, key, replyToId: 0 });
+    assert.equal(out.plaintext, 'seam');
 });
 
-test('BUG 2 seam: decryptDmV2 REJECTS the normalised (flat) shape - this is why openDmV2Envelope must pass the original', async () => {
+test('BUG 2 seam: decryptDm REJECTS the normalised (flat) shape - this is why openDmV3Payload must pass the original', async () => {
     const { envelope, fp, key } = await makeEnvelope();
-    const normalised = validateDmV2Envelope(envelope);
+    const normalised = validateDmV3Envelope(envelope);
     // The normalised shape is FLAT: it has no `encryption` key.
     assert.equal(normalised.encryption, undefined, 'normalised shape is flat by design');
-    assert.equal(normalised.version, 2);
+    assert.equal(normalised.version, 3);
     // Re-validating it is exactly the bug: it throws "Missing encryption payload".
     await assert.rejects(
-        () => decryptDmV2({ envelope: normalised, senderKeyFp: fp, key, replyToId: 0 }),
+        () => decryptDm({ envelope: normalised, senderKeyFp: fp, key, replyToId: 0 }),
         /Missing encryption payload/
     );
 });
 
-test('BUG 2 seam: dm-v2-wire.js passes the ORIGINAL envelope to decryptDmV2 (regression guard)', () => {
+test('BUG 2 seam: dm-v2-wire.js passes the ORIGINAL envelope to decryptDm (regression guard)', () => {
     const src = fs.readFileSync(
         path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../public/js/crypto/messages/dm-v2-wire.js'),
         'utf8'
     );
-    // The decryptDmV2 call must use `envelope: payload`, never `envelope: validated`.
-    const call = src.slice(src.indexOf('const plaintext = await decryptDmV2'));
+    // The decryptDm call must use `envelope: payload`, never `envelope: validated`.
+    const call = src.slice(src.indexOf('await decryptDm({'));
     assert.match(call, /envelope: payload\b/, 'must pass the original envelope');
     assert.doesNotMatch(call, /envelope: validated\b/, 'must NOT pass the flat normalised shape');
 });
 
-test('BUG 1 seam: buildDmV2Content returns a non-empty content string (regression guard, static)', () => {
+test('BUG 1 seam: buildDmContent returns a non-empty content string (regression guard, static)', () => {
     const src = fs.readFileSync(
         path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../public/js/crypto/messages/dm-v2-wire.js'),
         'utf8'
     );
-    // The return must include `content`, because encryptDmTextV2 destructures it.
-    assert.match(src, /return \{ envelope, msgId, content, contentChars: content\.length \};/);
-    // buildDmV2Envelope must still produce a wire envelope the server accepts.
-    const env = buildDmV2Envelope({ ciphertext: Buffer.from('aabb', 'hex').toString('base64'), iv: Buffer.alloc(12), senderFp: Buffer.alloc(32), msgId: '0123456789abcdef', senderId: ALICE, recipientId: BOB });
-    assert.equal(env.encryption.version, 2);
+    // The return must include `content`, because encryptDmText destructures it.
+    assert.match(src, /return \{ envelope, msgIdBytes: mintedMsgId, revision: usedRevision, content, contentChars: content\.length \};/);
+    // buildDmV3Envelope must still produce a wire envelope the server accepts.
+    const env = buildDmV3Envelope({ ciphertext: Buffer.from('aabb', 'hex').toString('base64'), iv: Buffer.alloc(12), senderFp: Buffer.alloc(32), senderId: ALICE, recipientId: BOB });
+    assert.equal(env.encryption.version, 3);
     assert.equal(typeof env.encryption.ciphertext, 'string');
     assert.ok(env.encryption.ciphertext.length > 0);
 });

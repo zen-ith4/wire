@@ -73,17 +73,13 @@ function normalizeDmReplyToId(value, userId, peerId) {
   return belongsToConversation ? id : null;
 }
 
-// DM_E2EE_TEXT_ENFORCED (default ON; set to "false" to roll back): DM text and edits
-// must have the encrypted-envelope shape, the rule uploads already follow. Current
-// clients always encrypt, so what this stops is an old or broken client storing
-// plaintext, with an error it can show instead of a message that looks sent. It is
-// also what lets a client hide a new unencrypted row (public/js/chat/dm-unencrypted.js):
-// with this ON, no honest server stored one. Rows from before it are left alone.
-function e2eeTextEnforced() {
-  return String(process.env.DM_E2EE_TEXT_ENFORCED ?? 'true')
-    .trim()
-    .toLowerCase() !== 'false';
-}
+// Roadmap 12.3: DM text and edits must have the v3 encrypted-envelope
+// shape, unconditionally (the DM_E2EE_TEXT_ENFORCED rollback switch was
+// removed with the v2 envelope). Current clients always encrypt, so what
+// this stops is an old or broken client storing plaintext, with an error
+// it can show instead of a message that looks sent. It is also what lets
+// a client hide a new unencrypted row (public/js/chat/dm-unencrypted.js):
+// no honest server stored one. Rows from before it are left alone.
 
 function dmTextNotEncrypted(res) {
   return res.status(400).json({
@@ -108,6 +104,21 @@ const DM_V1_REJECTED_BODY = Object.freeze({
 
 function dmV1Rejected(res) {
   return res.status(400).json({ ...DM_V1_REJECTED_BODY });
+}
+
+// Roadmap 12.3: a v2 envelope is refused the same way, unconditionally and
+// before any enforcement switch (there is none any more). v2 senders were
+// retired in 12.2 and the v2 receive path in 12.3 commit 1, so a stored v2
+// row could never be read by a current client; accepting one would only
+// let a hostile or broken peer plant unreadable rows. Same frozen-body
+// contract as v1 (pinned by tests/dm-v2-refusal-server.test.mjs).
+const DM_V2_REJECTED_BODY = Object.freeze({
+  error: 'This message uses the legacy DM encryption format (v2), which is no longer accepted',
+  code: 'DM_V2_REJECTED',
+});
+
+function dmV2Rejected(res) {
+  return res.status(400).json({ ...DM_V2_REJECTED_BODY });
 }
 
 // The envelope version of a JSON string, or null when it is not an envelope.
@@ -190,9 +201,10 @@ function isVoiceMessageFlag(rawValue, mime) {
 // The client encrypts the file (STREAM AES-256-GCM, see
 // public/js/crypto/messages/attachment-stream.js) BEFORE upload. The
 // per-file key, name, real mime, size, dimensions and voice flag travel
-// only inside `attachment_meta`, an opaque v2 envelope encrypted under the
-// DM directional key. The server therefore never inspects, sniffs, labels
-// or renders the file: it stores bytes and serves bytes.
+// only inside `attachment_meta`, an opaque v2 or v3 envelope encrypted under
+// the DM directional key (12.2 senders emit v3; the server accepts both).
+// The server therefore never inspects, sniffs, labels or renders the file:
+// it stores bytes and serves bytes.
 //
 // What the server DOES check is the *shape* of the upload, so an honest
 // client bug or a downgrade attempt (plaintext upload) is rejected
@@ -233,7 +245,10 @@ function base64ByteLength(value) {
 // Still shape-only: the server holds no key material and never could, so it
 // cannot verify a tag. What it can refuse is an envelope shape the client could
 // never have produced - storing one would create a row nobody can ever open.
-function isDmV2EnvelopeShape(text) {
+// Roadmap 12.1/12.2: the v3 envelope shape (docs/DM_ENVELOPE_V3.md) —
+// no header msgId and a known keyMaterial scheme. Since 12.3 this is the
+// only accepted DM envelope shape (v1/v2 are refused by version first).
+function isDmV3EnvelopeShape(text) {
   let parsed;
   try {
     parsed = JSON.parse(text);
@@ -242,17 +257,19 @@ function isDmV2EnvelopeShape(text) {
   }
   const enc = parsed && typeof parsed === 'object' ? parsed.encryption : null;
   if (!enc || typeof enc !== 'object') return false;
-
-  if (enc.version !== 2) {
-    return false;
-  }
-  return enc.algorithm === 'AES-GCM' &&
-    base64ByteLength(enc.iv) === 12 &&
-    base64ByteLength(enc.ciphertext) > 0 &&
-    base64ByteLength(enc.senderFp) === 32 &&
-    typeof enc.msgId === 'string' &&
-    /^[0-9a-f]{16}$/.test(enc.msgId);
+  if (enc.version !== 3) return false;
+  if (enc.algorithm !== 'AES-GCM') return false;
+  if (base64ByteLength(enc.iv) !== 12) return false;
+  if (!(base64ByteLength(enc.ciphertext) > 0)) return false;
+  if (base64ByteLength(enc.senderFp) !== 32) return false;
+  if ('msgId' in enc) return false;
+  const km = enc.keyMaterial;
+  if (!km || typeof km !== 'object' || Array.isArray(km)) return false;
+  if (km.scheme !== 'ecdh-v2') return false;
+  if ('ephemeralPublicKey' in km) return false;
+  return Object.keys(km).every((k) => k === 'scheme');
 }
+
 
 // Ciphertext layout: 8-byte header, then chunks of (64 KiB + 16-byte
 // tag), the last one shorter but never shorter than a bare tag.
@@ -290,14 +307,22 @@ async function validateEncryptedUpload(req) {
   if (typeof meta !== 'string' || !meta) {
     return 'Attachments must be end-to-end encrypted (attachment_meta required)';
   }
-  if (meta.length > DM_ATTACHMENT_META_MAX || !isDmV2EnvelopeShape(meta)) {
+  if (meta.length > DM_ATTACHMENT_META_MAX || !isDmV3EnvelopeShape(meta)) {
     return 'Invalid attachment_meta';
   }
   if (base64ByteLength(iv) !== 12) {
     return 'Invalid attachment_iv';
   }
   const caption = typeof body.content === 'string' ? body.content.trim() : '';
-  if (caption && (caption.length > dmStream.DM_MAX_CONTENT_CHARS || !isDmV2EnvelopeShape(caption))) {
+  if (caption && (caption.length > dmStream.DM_MAX_CONTENT_CHARS || !isDmV3EnvelopeShape(caption))) {
+    return 'Caption must be end-to-end encrypted';
+  }
+  // Roadmap 12.2/12.3: a v3 meta requires its v3 caption envelope (empty
+  // plaintext is allowed, absence is not). The msgIds live inside the
+  // ciphertext, so the server cannot check that caption and meta belong
+  // to the same message - the receiver does.
+  const captionVersion = caption ? envelopeVersionOf(caption) : null;
+  if (captionVersion !== 3) {
     return 'Caption must be end-to-end encrypted';
   }
   if (!isValidStreamLength(req.file.size)) {
@@ -317,6 +342,13 @@ async function sendEncryptedAttachment(req, res, recipientId, cleanup) {
   if (v1Meta || v1Caption) {
     cleanup();
     return dmV1Rejected(res);
+  }
+
+  const v2Meta = envelopeVersionOf(req.body?.attachment_meta) === 2;
+  const v2Caption = envelopeVersionOf(req.body?.content) === 2;
+  if (v2Meta || v2Caption) {
+    cleanup();
+    return dmV2Rejected(res);
   }
 
   const problem = await validateEncryptedUpload(req);
@@ -492,12 +524,16 @@ function sendMessage(req, res) {
   if (trimmed.length > dmStream.DM_MAX_CONTENT_CHARS) {
     return dmContentTooLong(res);
   }
-  // Unconditional, including when DM_E2EE_TEXT_ENFORCED=false: that switch is a
-  // plaintext rollback, never a v1 rollback.
+  // Unconditional legacy refusals, checked before any shape enforcement.
   if (envelopeVersionOf(trimmed) === 1) {
     return dmV1Rejected(res);
   }
-  if (e2eeTextEnforced() && !isDmV2EnvelopeShape(trimmed)) {
+  if (envelopeVersionOf(trimmed) === 2) {
+    return dmV2Rejected(res);
+  }
+  // Roadmap 12.3: only a strict v3-shaped envelope is stored. Plaintext,
+  // non-envelopes, malformed v3 and every other version are refused.
+  if (!isDmV3EnvelopeShape(trimmed)) {
     return dmTextNotEncrypted(res);
   }
   const replyToId = normalizeDmReplyToId(req.body?.reply_to_id, req.user.id, Number(recipient_id));
@@ -942,9 +978,10 @@ function getAttachment(req, res) {
 // sender/owner field accepted here at all.
 //
 // `content` is expected to already be the same opaque, client-side
-// encrypted DM v2 envelope (JSON-stringified { encryption: { version: 2,
-// ... } } — see public/js/crypto/messages/dm-v2.js) that sendMessage()
-// above stores. Legacy v1 envelopes are refused with DM_V1_REJECTED.
+// encrypted DM envelope (v3 since 12.2; v2 still accepted until 12.3 —
+// JSON-stringified { encryption: { version: 3|2, ... } } — see
+// public/js/crypto/messages/dm-v2.js) that sendMessage() above stores.
+// Legacy v1 envelopes are refused with DM_V1_REJECTED.
 // This handler never decrypts it, never generates its own encryption, and
 // never accepts/produces plaintext
 // — it only ever swaps one encrypted blob for another, exactly like
@@ -989,12 +1026,14 @@ function editMessage(req, res) {
   if (trimmed.length > dmStream.DM_MAX_CONTENT_CHARS) {
     return dmContentTooLong(res);
   }
-  // Unconditional, including when DM_E2EE_TEXT_ENFORCED=false: that switch is a
-  // plaintext rollback, never a v1 rollback.
+  // Unconditional legacy refusals, checked before any shape enforcement.
   if (envelopeVersionOf(trimmed) === 1) {
     return dmV1Rejected(res);
   }
-  if (e2eeTextEnforced() && !isDmV2EnvelopeShape(trimmed)) {
+  if (envelopeVersionOf(trimmed) === 2) {
+    return dmV2Rejected(res);
+  }
+  if (!isDmV3EnvelopeShape(trimmed)) {
     return dmTextNotEncrypted(res);
   }
   const editedAt = effectiveIso();

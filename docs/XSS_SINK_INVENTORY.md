@@ -4,6 +4,12 @@ Every HTML sink in the web client, service workers, Electron client and
 Capacitor-bundled sources, classified as `constant`, `escaped`, or
 `needs fix`. Keyed by file + enclosing function (no line numbers).
 
+Where a sink lives inside an anonymous callback (or another site the guard's
+last-named-function heuristic cannot name), the source carries
+`// xss-sink-owner: <function>` on the line immediately before the sink;
+`tests/xss-sink-guard.test.mjs` uses that explicit marker and the rows below
+use the same enclosing-function name.
+
 Method: mechanical extraction of every `.innerHTML` / `.outerHTML` assignment,
 `insertAdjacentHTML`, direct `.href`/`.src` assignment, and the rarer sinks
 (`document.write`, `DOMParser`, `createContextualFragment`, `eval`,
@@ -27,7 +33,7 @@ Classification vocabulary:
 - `blob/media URL` — `.href`/`.src` assigned only a `URL.createObjectURL`
   blob URL or a same-origin media-token URL, never user text.
 
-Summary counts (post-fix): blob/media URL: 28, constant: 44, constant (at callers): 1, constant (bundled data): 3, constant (test-only): 4, escaped: 67, escaped (at producers): 1, escaped (blob URL): 7, escaped (via builder): 25.
+Summary counts (post-fix, recounted from the merged tables): blob/media URL: 31, constant: 51, constant (at callers): 1, constant (bundled data): 3, constant (test-only): 4, escaped: 70, escaped (at producers): 1, escaped (blob URL): 8, escaped (via builder): 25, escaped + constant: 1, escaped (post-fix): 1, escaped (via emptyState): 1.
 
 Trusted-parameter re-audit (follow-up, 2026-12-12): the first classification
 pass missed sinks where a *data* value flows into a parameter a builder
@@ -180,6 +186,11 @@ a byte-identical copy (classic script, no module loader), pinned by
 | renderVerification | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
 | renderForcedPasswordChange | .innerHTML = | constant | MIN_PASSWORD_LENGTH is an imported numeric constant; username escaped |
 | renderTwoFactor | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
+| renderRecoveryStart | .innerHTML = | constant | literal markup only; all dynamic text goes through textContent/value |
+| renderRecoveryTwoFactor | .innerHTML = | constant | ternary picks one of two literal hint sentences; no interpolation |
+| renderRecoveryNewPassword | .innerHTML = | constant | literal markup only; all dynamic text goes through textContent/value |
+| renderRecoveryNewKey | .innerHTML = | constant | literal markup only; all dynamic text goes through textContent/value |
+| renderRecoveryNewKey (marker; sink is the new-key download handler inside it) | .href = | blob/media URL | href is a locally created object URL for the one-time new Recovery Key text download; never user/server text |
 | renderAuthCard | .innerHTML = | constant | ternary branches are literal markup (the 07.3 closed-registration card is a literal too); dynamic fields escaped |
 | renderAuthCard | .innerHTML = | constant | ternary branches are literal markup; dynamic fields escaped |
 | renderUnlock | .innerHTML = | constant | ternary branches are literal markup; username escaped |
@@ -321,7 +332,7 @@ a byte-identical copy (classic script, no module loader), pinned by
 |---|---|---|---|
 | renderAdminUsers | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
 | renderAdminUsers | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
-| renderAdminUsers | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
+| renderAdminUsers (marker; catch-block error card) | .innerHTML = | escaped (via emptyState) | e.message goes through emptyState subtitle escaping |
 | renderAdminFolders | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
 | renderAdminFolders | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
 | renderAdminFolders | .innerHTML = | escaped | all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) |
@@ -380,8 +391,9 @@ a byte-identical copy (classic script, no module loader), pinned by
 
 | Enclosing function | Sink | Class | Evidence |
 |---|---|---|---|
-| showRecoveryCodes (heuristic attribution; true site is the TOTP enrollment QR assignment in createTotpController) | .src = | escaped (blob URL) | qrDataUrl is a server-generated SVG data URL (qrcode lib); assigned via property, not markup |
-| manageAction (heuristic attribution; true site is the recovery-codes download handler in createTotpController) | .href = | blob/media URL | href is a locally created object URL for the recovery-codes text download |
+| createTotpController (marker; TOTP enrollment QR assignment inside it) | .src = | escaped (blob URL) | qrDataUrl is a server-generated SVG data URL (qrcode lib); assigned via property, not markup |
+| createTotpController (marker; recovery-codes download handler inside it) | .href = | blob/media URL | href is a locally created object URL for the recovery-codes text download |
+| createRecoveryEnrolmentFlow (marker; Recovery Key download handler inside it) | .href = | blob/media URL | href is a locally created object URL for the one-time Recovery Key text download; never user/server text |
 
 ## public/js/settings/settings.js
 

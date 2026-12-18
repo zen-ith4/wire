@@ -7,21 +7,14 @@
       "regex": "KDF_ITERATIONS = (\\d+);",
       "docs": [
         "docs/CRYPTO_CONSTANTS.md",
-        ".claude/skills/group-e2ee-sender-keys/references/protocol.md"
+        ".claude/skills/group-e2ee-sender-keys/references/protocol.md",
+        "docs/SECRET_KEY_DESIGN.md"
       ]
     },
     {
       "fact": "GROUP_PROTOCOL_MIN",
       "code": "middleware/groupProtocol.js",
       "regex": "GROUP_PROTOCOL_MIN = (\\d+);",
-      "docs": [
-        "docs/CRYPTO_CONSTANTS.md"
-      ]
-    },
-    {
-      "fact": "DM_V2_VERSION",
-      "code": "public/js/crypto/messages/dm-v2.js",
-      "regex": "DM_V2_VERSION = (\\d+);",
       "docs": [
         "docs/CRYPTO_CONSTANTS.md"
       ]
@@ -48,7 +41,9 @@
       "regex": "DM_V2_INFO_A2B = '([^']+)';",
       "docs": [
         "docs/CRYPTO_CONSTANTS.md",
-        ".claude/skills/group-e2ee-sender-keys/SKILL.md"
+        ".claude/skills/group-e2ee-sender-keys/SKILL.md",
+        "docs/FORWARD_SECRECY_AND_SECRET_KEY_DECISION.md",
+        "docs/DM_ENVELOPE_V3.md"
       ]
     },
     {
@@ -56,7 +51,8 @@
       "code": "utils/credentials.js",
       "regex": "FAKE_KDF_SALT_LABEL = '([^']+)';",
       "docs": [
-        "docs/FAKE_SALT_SECRET_DESIGN.md"
+        "docs/FAKE_SALT_SECRET_DESIGN.md",
+        "docs/SECRET_KEY_DESIGN.md"
       ]
     },
     {
@@ -287,7 +283,8 @@
       "code": "public/js/crypto/recovery-key.js",
       "regex": "RECOVERY_KEY_BYTES = (\\d+);",
       "docs": [
-        "docs/RECOVERY_KEY_DESIGN.md"
+        "docs/RECOVERY_KEY_DESIGN.md",
+        "docs/SECRET_KEY_DESIGN.md"
       ]
     },
     {
@@ -295,7 +292,8 @@
       "code": "public/js/crypto/recovery-key.js",
       "regex": "RECOVERY_KEY_TEXT_LENGTH = (\\d+);",
       "docs": [
-        "docs/RECOVERY_KEY_DESIGN.md"
+        "docs/RECOVERY_KEY_DESIGN.md",
+        "docs/SECRET_KEY_DESIGN.md"
       ]
     },
     {
@@ -303,7 +301,8 @@
       "code": "public/js/crypto/recovery-key.js",
       "regex": "RECOVERY_FORMAT_VERSION = (\\d+);",
       "docs": [
-        "docs/RECOVERY_KEY_DESIGN.md"
+        "docs/RECOVERY_KEY_DESIGN.md",
+        "docs/SECRET_KEY_DESIGN.md"
       ]
     },
     {
@@ -311,7 +310,8 @@
       "code": "public/js/crypto/recovery-key.js",
       "regex": "RECOVERY_WRAP_INFO_LABEL = '([^']+)';",
       "docs": [
-        "docs/RECOVERY_KEY_DESIGN.md"
+        "docs/RECOVERY_KEY_DESIGN.md",
+        "docs/SECRET_KEY_DESIGN.md"
       ]
     },
     {
@@ -319,7 +319,8 @@
       "code": "public/js/crypto/recovery-key.js",
       "regex": "RECOVERY_AUTH_INFO_LABEL = '([^']+)';",
       "docs": [
-        "docs/RECOVERY_KEY_DESIGN.md"
+        "docs/RECOVERY_KEY_DESIGN.md",
+        "docs/SECRET_KEY_DESIGN.md"
       ]
     },
     {
@@ -327,13 +328,81 @@
       "code": "public/js/crypto/recovery-key.js",
       "regex": "RECOVERY_AAD_PURPOSE = '([^']+)';",
       "docs": [
-        "docs/RECOVERY_KEY_DESIGN.md"
+        "docs/RECOVERY_KEY_DESIGN.md",
+        "docs/SECRET_KEY_DESIGN.md"
       ]
     },
     {
       "fact": "RECOVERY_CONTAINER_MAGIC",
       "code": "public/js/crypto/recovery-key.js",
       "regex": "RECOVERY_CONTAINER_MAGIC = '([^']+)';",
+      "docs": [
+        "docs/RECOVERY_KEY_DESIGN.md",
+        "docs/FORWARD_SECRECY_AND_SECRET_KEY_DECISION.md",
+        "docs/SECRET_KEY_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "DM_V3_VERSION",
+      "code": "public/js/crypto/messages/dm-v2.js",
+      "regex": "DM_V3_VERSION = (\\d+);",
+      "docs": [
+        "docs/DM_ENVELOPE_V3.md"
+      ]
+    },
+    {
+      "fact": "DM_V3_MSG_ID_BYTES",
+      "code": "public/js/crypto/messages/dm-v2.js",
+      "regex": "DM_V3_MSG_ID_BYTES = (\\d+);",
+      "docs": [
+        "docs/DM_ENVELOPE_V3.md"
+      ]
+    },
+    {
+      "fact": "DM_V3_KEY_SCHEME",
+      "code": "public/js/crypto/messages/dm-v2.js",
+      "regex": "DM_V3_KEY_SCHEME = '([^']+)';",
+      "docs": [
+        "docs/DM_ENVELOPE_V3.md",
+        "docs/FORWARD_SECRECY_AND_SECRET_KEY_DECISION.md"
+      ]
+    },
+    {
+      "fact": "DM_V3_AAD_LABEL_TEXT",
+      "code": "public/js/crypto/messages/dm-v2.js",
+      "regex": "DM_V3_AAD_LABEL_TEXT = '([^']+)';",
+      "docs": [
+        "docs/DM_ENVELOPE_V3.md"
+      ]
+    },
+    {
+      "fact": "DM_V3_AAD_LABEL_META",
+      "code": "public/js/crypto/messages/dm-v2.js",
+      "regex": "DM_V3_AAD_LABEL_META = '([^']+)';",
+      "docs": [
+        "docs/DM_ENVELOPE_V3.md"
+      ]
+    },
+    {
+      "fact": "DM_V3_REVISION_PER_CONV_MAX",
+      "code": "public/js/crypto/messages/dm-v2-wire.js",
+      "regex": "DM_V3_REVISION_PER_CONV_MAX = (\\d+);",
+      "docs": [
+        "docs/DM_ENVELOPE_V3.md"
+      ]
+    },
+    {
+      "fact": "DM_V3_REVISION_MAX_CONVERSATIONS",
+      "code": "public/js/crypto/messages/dm-v2-wire.js",
+      "regex": "DM_V3_REVISION_MAX_CONVERSATIONS = (\\d+);",
+      "docs": [
+        "docs/DM_ENVELOPE_V3.md"
+      ]
+    },
+    {
+      "fact": "RECOVERY_CIPHERTEXT_MAX_BYTES",
+      "code": "services/recoveryKey.service.js",
+      "regex": "RECOVERY_CIPHERTEXT_MAX_BYTES = (\\d+);",
       "docs": [
         "docs/RECOVERY_KEY_DESIGN.md"
       ]
@@ -352,6 +421,164 @@
       "regex": "REPORT_RETENTION_DAYS = (\\d+);",
       "docs": [
         "docs/SECURITY_CLAIMS.md"
+      ]
+    },
+    {
+      "fact": "RECOVERY_RECORD_VERSION",
+      "code": "services/recoveryKey.service.js",
+      "regex": "RECOVERY_RECORD_VERSION = (\\d+);",
+      "docs": [
+        "docs/RECOVERY_KEY_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "RECOVERY_TOKEN_BYTES",
+      "code": "services/recoveryLogin.service.js",
+      "regex": "RECOVERY_TOKEN_BYTES = (\\d+);",
+      "docs": [
+        "docs/RECOVERY_KEY_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "RECOVERY_TOTP_CHALLENGE_TTL_MINUTES",
+      "code": "services/recoveryLogin.service.js",
+      "regex": "RECOVERY_TOTP_CHALLENGE_TTL_MINUTES = (\\d+);",
+      "docs": [
+        "docs/RECOVERY_KEY_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "RECOVERY_TICKET_TTL_MINUTES",
+      "code": "services/recoveryLogin.service.js",
+      "regex": "RECOVERY_TICKET_TTL_MINUTES = (\\d+);",
+      "docs": [
+        "docs/RECOVERY_KEY_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "SECRET_KEY_BYTES",
+      "code": "public/js/crypto/secret-key.js",
+      "regex": "SECRET_KEY_BYTES = (\\d+);",
+      "docs": [
+        "docs/CRYPTO_CONSTANTS.md",
+        "docs/SECRET_KEY_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "SECRET_KEY_CHARS",
+      "code": "public/js/crypto/secret-key.js",
+      "regex": "SECRET_KEY_CHARS = (\\d+);",
+      "docs": [
+        "docs/CRYPTO_CONSTANTS.md",
+        "docs/SECRET_KEY_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "SECRET_KEY_CRC_CHARS",
+      "code": "public/js/crypto/secret-key.js",
+      "regex": "SECRET_KEY_CRC_CHARS = (\\d+);",
+      "docs": [
+        "docs/CRYPTO_CONSTANTS.md",
+        "docs/SECRET_KEY_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "SECRET_KEY_DATA_CHARS",
+      "code": "public/js/crypto/secret-key.js",
+      "regex": "SECRET_KEY_DATA_CHARS = (\\d+);",
+      "docs": [
+        "docs/CRYPTO_CONSTANTS.md",
+        "docs/SECRET_KEY_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "SECRET_KEY_PREFIX",
+      "code": "public/js/crypto/secret-key.js",
+      "regex": "SECRET_KEY_PREFIX = '([^']+)';",
+      "docs": [
+        "docs/CRYPTO_CONSTANTS.md",
+        "docs/SECRET_KEY_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "SECRET_KEY_GROUP_SIZE",
+      "code": "public/js/crypto/secret-key.js",
+      "regex": "SECRET_KEY_GROUP_SIZE = (\\d+);",
+      "docs": [
+        "docs/CRYPTO_CONSTANTS.md",
+        "docs/SECRET_KEY_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "SECRET_KEY_DISPLAY_LENGTH",
+      "code": "public/js/crypto/secret-key.js",
+      "regex": "SECRET_KEY_DISPLAY_LENGTH = (\\d+);",
+      "docs": [
+        "docs/CRYPTO_CONSTANTS.md",
+        "docs/SECRET_KEY_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "SECRET_KEY_SLOT_BYTES",
+      "code": "public/js/crypto/secret-key.js",
+      "regex": "SECRET_KEY_SLOT_BYTES = (\\d+);",
+      "docs": [
+        "docs/CRYPTO_CONSTANTS.md",
+        "docs/SECRET_KEY_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "SCHEME3_KDF_NAME",
+      "code": "public/js/crypto/credentials.js",
+      "regex": "SCHEME3_KDF_NAME = '([^']+)';",
+      "docs": [
+        "docs/CRYPTO_CONSTANTS.md",
+        "docs/SECRET_KEY_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "SCHEME3_IDENTITY_VERSION",
+      "code": "public/js/crypto/credentials.js",
+      "regex": "SCHEME3_IDENTITY_VERSION = (\\d+);",
+      "docs": [
+        "docs/CRYPTO_CONSTANTS.md",
+        "docs/SECRET_KEY_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "SCHEME3_KDF_MIX_INFO",
+      "code": "public/js/crypto/credentials.js",
+      "regex": "SCHEME3_KDF_MIX_INFO = '([^']+)';",
+      "docs": [
+        "docs/CRYPTO_CONSTANTS.md",
+        "docs/SECRET_KEY_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "SCHEME3_AUTH_INFO",
+      "code": "public/js/crypto/credentials.js",
+      "regex": "SCHEME3_AUTH_INFO = '([^']+)';",
+      "docs": [
+        "docs/CRYPTO_CONSTANTS.md",
+        "docs/SECRET_KEY_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "SCHEME3_WRAP_INFO",
+      "code": "public/js/crypto/credentials.js",
+      "regex": "SCHEME3_WRAP_INFO = '([^']+)';",
+      "docs": [
+        "docs/CRYPTO_CONSTANTS.md",
+        "docs/SECRET_KEY_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "SCHEME3_SECRET_KEY_SLOT_BYTES",
+      "code": "public/js/crypto/credentials.js",
+      "regex": "SCHEME3_SECRET_KEY_SLOT_BYTES = (\\d+);",
+      "docs": [
+        "docs/CRYPTO_CONSTANTS.md",
+        "docs/SECRET_KEY_DESIGN.md"
       ]
     }
   ]

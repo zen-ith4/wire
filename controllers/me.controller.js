@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 
@@ -44,6 +45,17 @@ const {
   upsertPushToken,
   deletePushToken,
 } = require('../services/pushToken.service');
+const {
+  getRecoveryKeyStatus,
+  upsertRecoveryKey,
+  deleteRecoveryKey,
+  validateRecoveryRecord,
+  validateNewRecoveryKeyPayload,
+  hashRecoveryAuthKey,
+  strictBase64ToBuffer,
+} = require('../services/recoveryKey.service');
+const totpService = require('../services/totp.service');
+const { recordSecurityEvent, listSecurityEvents } = require('../services/securityEvents.service');
 
 
 // GET /me
@@ -820,6 +832,23 @@ async function rotateIdentityKey(req, res) {
     });
   }
 
+  // Roadmap 11.4: when a recovery record exists it must be atomically
+  // replaced with a new one bound to the NEW identity public key. The
+  // payload mirrors PUT /api/me/recovery-key (same field names/validation).
+  let newRecoveryKey = null;
+  if (
+    Object.prototype.hasOwnProperty.call(req.body, 'new_recovery_key') &&
+    req.body.new_recovery_key !== undefined
+  ) {
+    newRecoveryKey = validateNewRecoveryKeyPayload(req.body.new_recovery_key);
+    if (!newRecoveryKey) {
+      return res.status(400).json({
+        error: 'Invalid recovery record',
+        code: 'invalid_request'
+      });
+    }
+  }
+
   const user =
     findUserWithPassword(req.user.id);
 
@@ -873,6 +902,47 @@ async function rotateIdentityKey(req, res) {
   const db = getDb();
 
   const run = db.transaction(() => {
+    const recoveryRow = db.prepare(`
+      SELECT recovery_auth_hash, public_key
+      FROM recovery_keys WHERE user_id = ?
+    `).get(req.user.id);
+
+    if (recoveryRow && !newRecoveryKey) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'recovery_key_record_required',
+        error: 'A new Recovery Key is required when the account has one'
+      };
+    }
+
+    if (newRecoveryKey) {
+      const suppliedPublicKey = strictBase64ToBuffer(newRecoveryKey.identityPublicKey, 32);
+      const newPublicKeyBytes = strictBase64ToBuffer(newPublicKey, 32);
+      if (
+        !suppliedPublicKey ||
+        !newPublicKeyBytes ||
+        suppliedPublicKey.length !== newPublicKeyBytes.length ||
+        !crypto.timingSafeEqual(suppliedPublicKey, newPublicKeyBytes)
+      ) {
+        return {
+          ok: false,
+          status: 409,
+          code: 'public_key_mismatch',
+          error: 'Identity public key does not match the new identity key'
+        };
+      }
+
+      if (recoveryRow && newRecoveryKey.recoveryAuthHash === recoveryRow.recovery_auth_hash) {
+        return {
+          ok: false,
+          status: 400,
+          code: 'recovery_key_reuse',
+          error: 'The new Recovery Key must be different from the one it replaces'
+        };
+      }
+    }
+
     const r = db.prepare(`
       UPDATE identity_keys
       SET
@@ -902,7 +972,7 @@ async function rotateIdentityKey(req, res) {
     );
 
     if (r.changes !== 1) {
-      return false;
+      return { ok: false, conflict: true };
     }
 
     db.prepare(`
@@ -916,20 +986,77 @@ async function rotateIdentityKey(req, res) {
       newPublicKey
     );
 
-    return true;
+    // Roadmap 11.4: the recovery record is bound (by AAD and by the stored
+    // public_key) to the OLD identity key. If one exists it is replaced in
+    // place by a record bound to the NEW key, in this SAME transaction:
+    // either the rotation and the replacement commit together, or neither
+    // does. A record is never deleted first, so there is no committed state
+    // where the account has a recovery-enabled setup without a record.
+    if (recoveryRow) {
+      const replaced = db.prepare(`
+        UPDATE recovery_keys
+        SET version = ?, iv = ?, ciphertext = ?, public_key = ?,
+            recovery_auth_hash = ?, created_at = ?
+        WHERE user_id = ? AND recovery_auth_hash = ? AND public_key = ?
+      `).run(
+        newRecoveryKey.record.version,
+        newRecoveryKey.record.iv,
+        newRecoveryKey.record.ciphertext,
+        newPublicKey,
+        newRecoveryKey.recoveryAuthHash,
+        effectiveSqlTimestamp(),
+        req.user.id,
+        recoveryRow.recovery_auth_hash,
+        recoveryRow.public_key
+      );
+
+      if (replaced.changes !== 1) {
+        throw new Error('Failed to replace the recovery record');
+      }
+    } else if (newRecoveryKey) {
+      // Roadmap 11.4: an account with no record may still install one as
+      // part of the rotation; it is stored atomically with the new identity.
+      db.prepare(`
+        INSERT INTO recovery_keys (
+          user_id, version, iv, ciphertext, public_key, recovery_auth_hash, created_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        req.user.id,
+        newRecoveryKey.record.version,
+        newRecoveryKey.record.iv,
+        newRecoveryKey.record.ciphertext,
+        newPublicKey,
+        newRecoveryKey.recoveryAuthHash,
+        effectiveSqlTimestamp()
+      );
+    }
+
+    // Roadmap 11.3: the account holder's own event log, same transaction.
+    recordSecurityEvent(db, req.user.id, 'identity_rotated');
+
+    return { ok: true };
   });
 
-  if (!run()) {
-    const exists =
-      db.prepare(
-        'SELECT 1 AS x FROM identity_keys WHERE user_id = ?'
-      ).get(req.user.id);
+  const result = run();
+  if (!result.ok) {
+    if (result.conflict) {
+      const exists =
+        db.prepare(
+          'SELECT 1 AS x FROM identity_keys WHERE user_id = ?'
+        ).get(req.user.id);
 
-    return res.status(exists ? 409 : 404).json({
-      error: exists
-        ? 'Identity key changed, reload and retry'
-        : 'Identity key does not exist',
-      code: exists ? 'conflict' : 'no_identity'
+      return res.status(exists ? 409 : 404).json({
+        error: exists
+          ? 'Identity key changed, reload and retry'
+          : 'Identity key does not exist',
+        code: exists ? 'conflict' : 'no_identity'
+      });
+    }
+
+    return res.status(result.status).json({
+      error: result.error,
+      code: result.code
     });
   }
 
@@ -1130,6 +1257,269 @@ function updateConversationMutes(req, res) {
 }
 
 
+// ============================================================
+// Recovery Key enrolment (roadmap 11.2)
+//
+// GET    /me/recovery-key  -> {enabled, createdAt, version} only
+// PUT    /me/recovery-key  -> set up / replace the record
+// DELETE /me/recovery-key  -> remove the record
+//
+// PUT/DELETE are sensitive actions and follow the disable-2FA
+// convention (services/settings.service.js:disableTotp): the caller
+// re-proves the password via current_auth_key (verified exactly like
+// changePassword), and when TOTP is enabled also presents `code`
+// (TOTP or recovery code) verified through the SHARED account guard
+// (services/totp.service.js:verifyTotpOrRecovery) — wrong/missing
+// codes count on totp_login_guard and lock at TOTP_MAX_ATTEMPTS with
+// 429 LOCKED, a success clears the guard. A wrong password is 401 and,
+// exactly like disable-2FA, does not count on the guard; the
+// recoveryKeySettingsRateLimiter bounds password guessing instead.
+// Email-2FA-only accounts have no single-request code convention to
+// reuse (disable-E-mail-2FA is password-only), so they follow the
+// password-only branch; only totp_enabled accounts present a code.
+//
+// Enrolment is only defined for the fully migrated shape
+// (auth_scheme 2, identity version 2, no forced password change):
+//   (1, none) / (1, v1) -> 409 migrate_first (log in again)
+//   (2, none)           -> 409 no_identity
+//   (2, v1) unreachable by construction, refused as identity_v1 if seen
+//   must_change_password -> 403 password_change_required
+// A restricted password-change token never reaches these handlers at
+// all: `authenticate` rejects every non-session token typ.
+//
+// The server stores only SHA-256(recoveryAuthKey) plus the wrapped
+// record (services/recoveryKey.service.js); it never receives the
+// Recovery Key or the wrap key, and nothing here logs request material.
+//
+// Audit: there is no user-level audit log. recordAdminAction
+// (services/adminAudit.service.js) writes the ADMIN audit trail; using
+// it for a user's own enrolment would misrecord the actor (the caller
+// is not an admin, and admin_id=null rows present as server/CLI
+// actions). 11.2 therefore writes no audit row; options for 11.3 are
+// listed in docs/RECOVERY_KEY_DESIGN.md.
+
+// Reads and shape-checks the account for a recovery-key write. Sends
+// the error response and returns null on failure.
+function readRecoveryKeyAccount(req, res) {
+  const body = req.body || {};
+
+  if ('current_password' in body) {
+    res.status(400).json({
+      error: 'Raw passwords are not accepted. Update the app.',
+      code: 'raw_password_rejected'
+    });
+    return null;
+  }
+
+  if (!isValidAuthKey(body.current_auth_key)) {
+    res.status(400).json({
+      error: 'Current password is required'
+    });
+    return null;
+  }
+
+  const user = getDb()
+    .prepare(`
+      SELECT id, password_hash, auth_scheme, totp_enabled, must_change_password
+      FROM users
+      WHERE id = ?
+    `)
+    .get(req.user.id);
+
+  if (!user) {
+    res.status(404).json({ error: 'User not found' });
+    return null;
+  }
+
+  if (user.auth_scheme !== 2) {
+    res.status(409).json({
+      error: 'Log in again to upgrade this account first',
+      code: 'migrate_first'
+    });
+    return null;
+  }
+
+  if (user.must_change_password) {
+    res.status(403).json({
+      error: 'Change your password first',
+      code: 'password_change_required'
+    });
+    return null;
+  }
+
+  return { user, body };
+}
+
+// Re-proves password (+ TOTP code when enabled) for a recovery-key
+// write. Sends the error response and returns false on failure.
+async function verifyRecoveryKeyActionAuth(req, res, user, body) {
+  const valid = await comparePassword(body.current_auth_key, user.password_hash);
+
+  if (!valid) {
+    res.status(401).json({ error: 'Current password is incorrect' });
+    return false;
+  }
+
+  if (user.totp_enabled) {
+    const code = typeof body.code === 'string' ? body.code.trim() : '';
+    const verified = totpService.verifyTotpOrRecovery(req.user.id, code);
+    if (!verified.success) {
+      if (verified.reason === 'LOCKED') {
+        res.status(429).json({ error: 'Too many verification attempts' });
+      } else if (verified.reason === 'SECRET_UNREADABLE') {
+        res.status(503).json({
+          error: 'Two-factor authentication is unavailable. Ask an administrator to reset it (admin CLI: totp reset).'
+        });
+      } else {
+        res.status(400).json({ error: 'Invalid verification code' });
+      }
+      return false;
+    }
+  }
+
+  return true;
+}
+
+// GET /me/recovery-key
+function getRecoveryKey(req, res) {
+  return res.json(getRecoveryKeyStatus(req.user.id));
+}
+
+// PUT /me/recovery-key
+// Body: {current_auth_key, code?, recovery_auth_key,
+//        record: {version, iv, ciphertext}, identity_public_key}
+async function setRecoveryKey(req, res) {
+  const account = readRecoveryKeyAccount(req, res);
+  if (!account) return;
+  const { user, body } = account;
+
+  const identity = getDb()
+    .prepare('SELECT public_key, version FROM identity_keys WHERE user_id = ?')
+    .get(req.user.id);
+
+  if (!identity) {
+    return res.status(409).json({
+      error: 'Identity key does not exist',
+      code: 'no_identity'
+    });
+  }
+
+  if (identity.version !== 2) {
+    return res.status(409).json({
+      error: 'Log in again to upgrade this account first',
+      code: 'identity_v1'
+    });
+  }
+
+  const recoveryAuthHash = hashRecoveryAuthKey(body.recovery_auth_key);
+  if (!recoveryAuthHash) {
+    return res.status(400).json({
+      error: 'Invalid recovery auth key',
+      code: 'invalid_request'
+    });
+  }
+
+  const record = validateRecoveryRecord(body.record);
+  if (!record) {
+    return res.status(400).json({
+      error: 'Invalid recovery record',
+      code: 'invalid_request'
+    });
+  }
+
+  const suppliedPublicKey = strictBase64ToBuffer(body.identity_public_key, 32);
+  if (!suppliedPublicKey) {
+    return res.status(400).json({
+      error: 'Invalid identity public key',
+      code: 'invalid_request'
+    });
+  }
+
+  const storedPublicKey = strictBase64ToBuffer(identity.public_key, 32);
+  if (
+    !storedPublicKey ||
+    suppliedPublicKey.length !== storedPublicKey.length ||
+    !crypto.timingSafeEqual(suppliedPublicKey, storedPublicKey)
+  ) {
+    return res.status(409).json({
+      error: 'Identity public key does not match the account identity key',
+      code: 'public_key_mismatch'
+    });
+  }
+
+  if (!(await verifyRecoveryKeyActionAuth(req, res, user, body))) {
+    return;
+  }
+
+  // The authoritative identity read + public-key comparison happens INSIDE
+  // the upsert transaction (services/recoveryKey.service.js), so a rotation
+  // that commits while the password/2FA proof above is awaited cannot be
+  // missed: the record is never written against a stale key.
+  const result = upsertRecoveryKey(req.user.id, {
+    record,
+    identityPublicKey: body.identity_public_key,
+    recoveryAuthHash,
+    createdAt: effectiveSqlTimestamp()
+  });
+
+  if (!result.ok) {
+    if (result.reason === 'public_key_mismatch') {
+      return res.status(409).json({
+        error: 'Identity public key does not match the account identity key',
+        code: 'public_key_mismatch'
+      });
+    }
+    if (result.reason === 'identity_v1') {
+      return res.status(409).json({
+        error: 'Log in again to upgrade this account first',
+        code: 'identity_v1'
+      });
+    }
+    return res.status(409).json({
+      error: 'Identity key does not exist',
+      code: 'no_identity'
+    });
+  }
+
+  return res.json({ success: true, ...result.status });
+}
+
+// DELETE /me/recovery-key  (idempotent: removing a missing record is a
+// successful no-op, after the same password/2FA proof as PUT)
+async function removeRecoveryKey(req, res) {
+  const account = readRecoveryKeyAccount(req, res);
+  if (!account) return;
+  const { user, body } = account;
+
+  if (!(await verifyRecoveryKeyActionAuth(req, res, user, body))) {
+    return;
+  }
+
+  deleteRecoveryKey(req.user.id);
+
+  return res.json({ success: true, enabled: false });
+}
+
+
+// ============================================================
+// Security events (roadmap 11.3)
+//
+// GET /me/security-events -> { events: [{kind, createdAt}] } newest
+// first, the CALLER's own rows only (the query is scoped by req.user.id;
+// there is no parameter that could select another user). Nothing else is
+// returned: the table has no IP/free-text columns to leak.
+//
+// Read-only by design: clients cannot write events. Events are written
+// only inside the transactions that perform the action (password change,
+// identity rotation, recovery-key set/replace/remove, recovery completion
+// and a recovery 2FA failure after a valid key), see
+// services/securityEvents.service.js.
+function getSecurityEvents(req, res) {
+  return res.json({
+    events: listSecurityEvents(req.user.id)
+  });
+}
+
 module.exports = {
   getMe,
   updateBio,
@@ -1151,5 +1541,9 @@ module.exports = {
   registerPushToken,
   deregisterPushToken,
   getConversationMutes,
-  updateConversationMutes
+  updateConversationMutes,
+  getRecoveryKey,
+  setRecoveryKey,
+  removeRecoveryKey,
+  getSecurityEvents
 };

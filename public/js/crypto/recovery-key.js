@@ -10,9 +10,13 @@
 // identity private key as PKCS#8) under AAD binding purpose, format
 // version, user id and the identity public key.
 //
-// NOT WIRED IN: nothing in the app imports this module yet (a static test
-// pins that). No server table/endpoint/UI exists; 11.2+ owns those. This
-// module makes no user-facing claim until then.
+// WIRED IN (roadmaps 11.2 and 11.3): the ONLY app importer of this module is
+// public/js/crypto/recovery-service.js (a static test pins that the test
+// suite is the only other importer, and pins that no app code imports the
+// deterministic-IV test export below). Enrolment/replace/remove live in that
+// service, as do the three unauthenticated recovery-login steps: the server
+// never sees this key text, only the HKDF-derived recoveryAuthKey, and the
+// identity is unwrapped and re-wrapped locally under the new password.
 //
 // Pure crypto module in the style of credentials.js/identity.js: no DOM,
 // no storage, no network. Secrets are never logged.
@@ -141,7 +145,17 @@ export function formatRecoveryKeyText(keyBytes) {
  * Distinct typed errors, raised before any server call could happen:
  * ERR_RECOVERY_KEY_LENGTH (wrong normalised length),
  * ERR_RECOVERY_KEY_CHARACTER (outside the Crockford alphabet),
- * ERR_RECOVERY_KEY_CHECKSUM (CRC mismatch or non-canonical final char).
+ * ERR_RECOVERY_KEY_CHECKSUM (CRC mismatch or non-canonical final char),
+ * ERR_RECOVERY_KEY_WRONG_KIND (text starts with the Secret Key prefix WSK1).
+ *
+ * Normalisation is ASCII-only (roadmap 11.2 follow-up): only the ASCII
+ * hyphen-minus and ASCII whitespace are stripped, and upper-casing is
+ * ASCII-only. Any non-ASCII character — including ones whose Unicode
+ * uppercase mapping lands in the alphabet, such as U+017F LATIN SMALL
+ * LETTER LONG S (uppercases to 'S') — is rejected with
+ * ERR_RECOVERY_KEY_CHARACTER rather than being normalised into a valid
+ * character. A non-ASCII character therefore fails distinctly even when
+ * the stripped length happens to be wrong too.
  */
 export function parseRecoveryKey(keyOrText) {
     if (keyOrText instanceof Uint8Array) {
@@ -151,7 +165,14 @@ export function parseRecoveryKey(keyOrText) {
     if (typeof keyOrText !== 'string') {
         fail('ERR_RECOVERY_KEY_LENGTH', 'Recovery Key must be text or 32 bytes.');
     }
-    const normalised = keyOrText.replace(/[-\s]/g, '').toUpperCase();
+    const stripped = keyOrText.replace(/[- \t\n\r\f\v]/g, '');
+    if (/[^\x00-\x7F]/.test(stripped)) {
+        fail('ERR_RECOVERY_KEY_CHARACTER', 'Recovery Key contains a character that is not in the recovery alphabet.');
+    }
+    const normalised = stripped.replace(/[a-z]/g, (c) => c.toUpperCase());
+    if (normalised.startsWith('WSK1')) {
+        fail('ERR_RECOVERY_KEY_WRONG_KIND', 'This looks like a Secret Key, not a Recovery Key.');
+    }
     if (normalised.length !== RECOVERY_KEY_TEXT_LENGTH) {
         fail('ERR_RECOVERY_KEY_LENGTH', `Recovery Key text must be ${RECOVERY_KEY_TEXT_LENGTH} characters.`);
     }
@@ -340,13 +361,11 @@ async function importWrapKey(wrapKeyBytes, usages) {
 }
 
 /**
- * Wrap the identity private key (PKCS#8) under a Recovery Key.
- * Refuses if the private key does not correspond to the supplied public
- * key, so an unusable record is never created.
- *
- * @returns {Promise<{version: number, iv: string, ciphertext: string}>} base64 fields
+ * Shared wrap implementation. `ivOverride` is undefined on the production
+ * path (fresh random IV from encryptBytes) and is only ever supplied by
+ * the test-only export below.
  */
-export async function wrapRecoveryContainer({ recoveryKeyBytes, userId, identityPublicKey, identityPrivateKeyPkcs8, iv, extraEntries = [] }) {
+async function wrapRecoveryContainerInternal({ recoveryKeyBytes, userId, identityPublicKey, identityPrivateKeyPkcs8, extraEntries = [] }, ivOverride) {
     validateKeyBytes(recoveryKeyBytes);
     const publicBytes = identityPublicKeyBytesFrom(identityPublicKey);
     if (!(identityPrivateKeyPkcs8 instanceof Uint8Array) || identityPrivateKeyPkcs8.length === 0) {
@@ -372,7 +391,7 @@ export async function wrapRecoveryContainer({ recoveryKeyBytes, userId, identity
         const { iv: ivB64, ciphertext } = await encryptBytes(
             key,
             container,
-            iv,
+            ivOverride,
             recoveryAad(userId, publicBytes),
         );
         return { version: RECOVERY_FORMAT_VERSION, iv: ivB64, ciphertext };
@@ -383,9 +402,45 @@ export async function wrapRecoveryContainer({ recoveryKeyBytes, userId, identity
 }
 
 /**
+ * Wrap the identity private key (PKCS#8) under a Recovery Key, with a
+ * fresh random IV. Production entry point (roadmap 11.2): it does NOT
+ * accept an `iv` from callers — an `iv` property passed in the argument
+ * object is ignored — so nonce reuse cannot be introduced by app code.
+ * Refuses if the private key does not correspond to the supplied public
+ * key, so an unusable record is never created.
+ *
+ * @returns {Promise<{version: number, iv: string, ciphertext: string}>} base64 fields
+ */
+export async function wrapRecoveryContainer(args) {
+    return wrapRecoveryContainerInternal(args || {}, undefined);
+}
+
+/**
+ * TEST-ONLY deterministic-IV wrap, for known-answer vectors. The name is
+ * deliberately unusable in production code: a static test fails if any
+ * file under public/js other than this module references it. Never import
+ * this from app code.
+ */
+export async function wrapRecoveryContainerWithDeterministicIvForTests(args) {
+    const iv = args?.iv;
+    if (!(iv instanceof Uint8Array) || iv.length !== IV_LENGTH) {
+        fail('ERR_RECOVERY_INPUT', 'Deterministic test wrap requires a 12-byte iv.');
+    }
+    return wrapRecoveryContainerInternal(args, iv);
+}
+
+/**
  * Open a recovery record. Returns secret material only after parse, GCM
  * verification under the exact AAD, container parse, and the identity
  * correspondence check all pass. No partial material on any failure.
+ *
+ * WARNING — two buffers, same secret (roadmap 11.2): the returned
+ * `entries[]` list contains the identity entry's `data` AND the result
+ * separately carries `identityPrivateKeyPkcs8`, which is a distinct copy
+ * of the exact same PKCS#8 bytes. Callers MUST zero both buffers (and any
+ * other entry `data`) when finished; zeroing only one leaves the secret
+ * alive in the other. The enrolment service
+ * (public/js/crypto/recovery-service.js) does so on every path.
  *
  * @returns {Promise<{containerVersion: number,
  *   entries: Array<{type: number, mustUnderstand: boolean, data: Uint8Array}>,

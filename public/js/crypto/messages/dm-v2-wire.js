@@ -1,15 +1,17 @@
 // public/js/crypto/messages/dm-v2-wire.js
 //
-// STEP 1B glue for DM text envelope v2. Everything CRYPTOGRAPHIC lives in
-// dm-v2.js (1A) and is called from here unmodified. What is here is POLICY and
-// STORAGE, which the design doc deliberately keeps out of the crypto module:
+// STEP 1B glue for DM text envelopes, now v3-only (roadmap 12.3: the v2
+// envelope, its builders and its receive branch were deleted; this file
+// keeps its name and its frozen storage keys). Everything CRYPTOGRAPHIC
+// lives in dm-v2.js and is called from here unmodified. What is here is
+// POLICY and STORAGE, which the design doc deliberately keeps out of the
+// crypto module:
 //
-//   - the iv replay store               doc 4.3  (bounded, per conversation)
+//   - the iv replay store               (bounded, per conversation; shared by v3)
+//   - the v3 revision store             (per conversation, FIFO-bounded)
 //
-// DM envelope v1 and the layer-2 "version pin" that existed to refuse a v1
-// downgrade were deleted in roadmap step 05. There is no version to choose:
-// this client only reads and writes v2, and the server refuses v1 outright.
-// The v1 row-replay/replay-store reasoning below is unchanged. See tag
+// There is no version to choose: this client only reads and writes v3,
+// and the server refuses v1 and v2 outright. See tag
 // docs-archive-2026-12: docs/archive/DM_V2_WIRE.md for the history.
 
 import { getServerEndpoint } from '../../core/server.js';
@@ -17,19 +19,21 @@ import { getCurrentUser } from '../../core/auth.js';
 import { getCurrentIdentity } from '../identity-service.js';
 import { bytesToBase64, base64ToBytes } from '../keys/peer-trust.js';
 import {
-    DM_V2_VERSION,
+    DM_V3_VERSION,
     DM_V2_IV_LENGTH,
     DM_V2_TAG_LENGTH,
     DM_V2_FINGERPRINT_LENGTH,
-    DM_V2_MSG_ID_LENGTH,
-    buildDmV2Envelope,
+    DM_V3_PAYLOAD_PREFIX_LENGTH,
+    buildDmV3Envelope,
     deriveDmV2Key,
     senderKeyFingerprint,
-    encryptDmV2,
-    decryptDmV2,
-    encryptDmAttachmentV2,
-    decryptDmAttachmentV2,
-    validateDmV2Envelope
+    encryptDm,
+    encryptDmAttachment,
+    decryptDm,
+    decryptDmAttachment,
+    validateDmV3Envelope,
+    isDmV3KnownScheme,
+    DmV3Error
 } from './dm-v2.js';
 
 /* =========================================================
@@ -56,19 +60,30 @@ export const DM_V2_REPLAY_PER_CONV_MAX = 2000;
 export const DM_V2_REPLAY_MAX_CONVERSATIONS = 50;
 
 /**
+ * Roadmap 12.1: revision store bounds, mirroring the replay store. One entry
+ * is `{"text|<senderFpB64>|<msgIdHex>":revision}` — a few dozen bytes of
+ * JSON; 2000 per conversation is ~100-200 KB against the ~5 MB origin
+ * budget, and FIFO eviction keeps an attacker-controlled message count
+ * from growing the store without bound (a rolled-back row older than the
+ * window is accepted again — see docs/DM_ENVELOPE_V3.md).
+ */
+export const DM_V3_REVISION_PER_CONV_MAX = 2000;
+export const DM_V3_REVISION_MAX_CONVERSATIONS = 50;
+
+/**
  * The server rejects DM `content` above this many characters
  * (config/dm-stream.js DM_MAX_CONTENT_CHARS, shared with the v2 client guard by
  * tests/dm-attachments/dm-stream-constants.test.mjs).
  *
  * Sending an envelope that the server will reject produces a failed send, and
  * the old truncation produced a row that cannot be decrypted by anyone, ever.
- * buildDmV2Content() measures the REAL serialised envelope and refuses before
+ * buildDmContent() measures the REAL serialised envelope and refuses before
  * the request.
  */
 export const DM_V2_MAX_CONTENT_CHARS = 2000;
 
 /**
- * Pure guard used by buildDmV2Content. Throws DmV2TooLargeError when the
+ * Pure guard used by buildDmContent. Throws DmV2TooLargeError when the
  * serialised envelope would exceed the server's content cap.
  */
 export function assertDmV2ContentFits(contentChars) {
@@ -83,18 +98,23 @@ export function assertDmV2ContentFits(contentChars) {
 
 /**
  * The largest plaintext, in UTF-8 BYTES, that still fits under the server's
- * DM_MAX_CONTENT_CHARS cap once encrypted as a v2 envelope between these two
- * ids. This is assertDmV2ContentFits inverted: it lets the client decide
- * "this message can never travel as text" BEFORE encrypting, so a send can be
- * rerouted (DM turns it into an attachment) instead of dying at the guard with
- * an error the user cannot act on.
+ * DM_MAX_CONTENT_CHARS cap once encrypted as the v3 envelope the DM sender
+ * actually emits, between these two ids. This is assertDmV2ContentFits
+ * inverted: it lets the client decide "this message can never travel as
+ * text" BEFORE encrypting, so a send can be rerouted (DM turns it into an
+ * attachment) instead of dying at the guard with an error the user cannot
+ * act on.
  *
  * The overhead is measured against the REAL envelope builder rather than a
  * hand-counted JSON shape, so a change in the envelope shape moves the budget
  * with it - the unit test asserts the boundary against a real envelope. The
- * v2 envelope is the larger of the two versions for the same plaintext (v1
- * carries no senderFp/msgId fields), so a budget derived from v2 never lets
- * a v1 peer send an envelope the server would refuse.
+ * text sender never adds an ephemeral key (message-crypto.js v3SenderOptions
+ * validates only the revision), so the probed default keyMaterial is the one
+ * always sent and the envelope size is deterministic for a pair of ids.
+ *
+ * The v3 ciphertext carries a fixed DM_V3_PAYLOAD_PREFIX_LENGTH-byte prefix
+ * (16-byte msgId, u32be revision, flags byte) around the plaintext body, so
+ * the budget subtracts that prefix on top of the GCM tag.
  *
  * Bytes, not characters: one non-BMP character consumes four bytes.
  */
@@ -105,32 +125,35 @@ export function maxDmTextPlaintextBytes(senderId, recipientId) {
     const tagBytes = DM_V2_TAG_LENGTH / 8;
     const tagChars = 4 * Math.ceil(tagBytes / 3);
     const overhead = JSON.stringify(
-        buildDmV2Envelope({
+        buildDmV3Envelope({
             ciphertext: 'A'.repeat(tagChars),
             iv: new Uint8Array(DM_V2_IV_LENGTH),
             senderFp: new Uint8Array(DM_V2_FINGERPRINT_LENGTH),
-            msgId: '0'.repeat(DM_V2_MSG_ID_LENGTH),
             senderId: Number(senderId),
             recipientId: Number(recipientId),
         })
     ).length;
 
-    // The room for the REAL ciphertext (tag + plaintext) is the overhead
-    // minus the probe ciphertext's own base64, subtracted from the cap.
+    // The room for the REAL ciphertext (payload prefix + tag + plaintext)
+    // is the overhead minus the probe ciphertext's own base64, subtracted
+    // from the cap.
     const room = DM_V2_MAX_CONTENT_CHARS - (overhead - tagChars);
     if (room <= 0) {
         return 0;
     }
 
-    // Ciphertext base64 for b plaintext bytes is 4 * ceil((b + tag) / 3)
-    // characters; invert that at the cap: 4 * ceil((b + tag)/3) <= room
-    // holds exactly while b + tag <= 3 * floor(room / 4).
-    return Math.max(0, Math.floor(room / 4) * 3 - tagBytes);
+    // Ciphertext base64 for b plaintext bytes is
+    // 4 * ceil((b + prefix + tag) / 3) characters; invert that at the cap:
+    // 4 * ceil((b + prefix + tag)/3) <= room holds exactly while
+    // b + prefix + tag <= 3 * floor(room / 4).
+    return Math.max(0, Math.floor(room / 4) * 3 - tagBytes - DM_V3_PAYLOAD_PREFIX_LENGTH);
 }
 
 // v2 = keyed by the AAD-bound iv. The old `wire.dm.v2.replay` key holds
 // msgId -> row entries and must never be misread as iv -> row entries.
 const REPLAY_STORAGE_KEY = 'wire.dm.v2.replay.v2';
+// v3 revisions: kind|senderFp|msgIdHex -> highest accepted revision.
+const REVISION_STORAGE_KEY = 'wire.dm.v3.revisions.v1';
 
 /* =========================================================
  * Errors
@@ -313,6 +336,95 @@ export function classifyDmV2Iv(peerId, iv, rowId) {
 }
 
 /* =========================================================
+ * v3 revision store (roadmap 12.1)
+ *
+ * Device-local high-water marks per (conversation, kind, senderFp, msgId),
+ * same keying/bounds/tolerance as the IV replay store above. Kind is part
+ * of the key: a caption and its metadata share one msgId, so without it
+ * the second envelope of the same message would look like an
+ * equal-revision fork. Corrupt storage reads as empty and never throws.
+ * ========================================================= */
+
+function msgIdHex(msgIdBytes) {
+    let hex = '';
+    for (const byte of msgIdBytes) hex += byte.toString(16).padStart(2, '0');
+    return hex;
+}
+
+function revisionEntryKey(kind, senderFpB64, msgIdBytes) {
+    return `${kind}|${senderFpB64}|${msgIdHex(msgIdBytes)}`;
+}
+
+function readRevisionStore() {
+    try {
+        const raw = localStorage.getItem(REVISION_STORAGE_KEY);
+        const obj = raw ? JSON.parse(raw) : {};
+        return obj && typeof obj === 'object' && !Array.isArray(obj) ? obj : {};
+    } catch {
+        return {};
+    }
+}
+
+function revisionScopeEntries(store, scope) {
+    const entries = store[scope];
+    return entries && typeof entries === 'object' && !Array.isArray(entries) ? entries : null;
+}
+
+/**
+ * Accept-or-throw for one opened v3 payload. `sameRowReopen` is the replay
+ * verdict for this open ('same-row' when the IV was already recorded for
+ * this very row): an equal revision is accepted only then, so a page
+ * reload re-reading the same row never flags itself, while an equal
+ * revision under a fresh IV (a fork) or any lower revision is stale.
+ * Records nothing; call recordDmV3Revision after every check has passed.
+ */
+export function checkDmV3Revision(peerId, kind, senderFpB64, msgIdBytes, revision, sameRowReopen) {
+    const store = readRevisionStore();
+    const entries = revisionScopeEntries(store, scopeKey(peerId));
+    const raw = entries ? entries[revisionEntryKey(kind, senderFpB64, msgIdBytes)] : undefined;
+    const stored = Number.isInteger(raw) && raw >= 0 ? raw : undefined;
+    if (stored === undefined) return;
+    if (revision > stored) return;
+    if (revision === stored && sameRowReopen) return;
+    const err = new Error('Stale v3 revision: this device has already seen a newer revision of this message.');
+    err.code = 'DM_V3_STALE_REVISION';
+    throw err;
+}
+
+/** Record a successfully opened revision. FIFO eviction mirrors the replay store. */
+export function recordDmV3Revision(peerId, kind, senderFpB64, msgIdBytes, revision) {
+    const store = readRevisionStore();
+    const k = scopeKey(peerId);
+    let entries = revisionScopeEntries(store, k);
+    if (!entries) {
+        entries = {};
+        store[k] = entries;
+    }
+    const key = revisionEntryKey(kind, senderFpB64, msgIdBytes);
+    delete entries[key];
+    entries[key] = revision;
+
+    const names = Object.keys(entries);
+    while (names.length > DM_V3_REVISION_PER_CONV_MAX) {
+        delete entries[names.shift()];
+    }
+    const scopes = Object.keys(store);
+    while (scopes.length > DM_V3_REVISION_MAX_CONVERSATIONS) {
+        const oldest = scopes.shift();
+        if (oldest !== k) delete store[oldest];
+        else break;
+    }
+    writeJsonStore(REVISION_STORAGE_KEY, store);
+}
+
+function v3MsgIdEqual(a, b) {
+    if (!a || !b || a.length !== b.length) return false;
+    let diff = 0;
+    for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
+    return diff === 0;
+}
+
+/* =========================================================
  * Peer keys, through the gate
  *
  * Every key below comes from keys/peer-key-gate.js and none is fetched here. It is
@@ -409,16 +521,13 @@ async function selectSenderKey(payload, peerId, ownUserId) {
  * ========================================================= */
 
 /**
- * Encrypt one DM text message as a v2 envelope, ready for `content`.
+ * Encrypt one DM text message as a v3 envelope (roadmap 12.2 sender).
+ * Mirrors the retired v2 text builder through the peer gate. `allowEmpty` exists only
+ * for the mandatory v3 attachment caption envelope, whose body may be empty.
  *
- * @param {object} o
- * @param {string} o.plaintext
- * @param {number} o.senderId
- * @param {number} o.recipientId
- * @param {number} [o.replyToId] 0 when absent; MUST be the value the server will keep
- * @returns {Promise<{envelope: object, msgId: string, contentChars: number}>}
+ * @returns {Promise<{envelope: object, msgIdBytes: Uint8Array, revision: number, content: string, contentChars: number}>}
  */
-export async function buildDmV2Content({ plaintext, senderId, recipientId, replyToId = 0 } = {}) {
+export async function buildDmContent({ plaintext, senderId, recipientId, replyToId = 0, msgIdBytes = null, revision = 0, allowEmpty = false } = {}) {
     const identity = getCurrentIdentity();
     if (!identity || !identity.privateKey) {
         throw new Error('Identity is not unlocked');
@@ -428,40 +537,29 @@ export async function buildDmV2Content({ plaintext, senderId, recipientId, reply
     const peerPublicKey = await peerKeyToEncryptTo(recipientId);
     const key = await deriveDmV2Key(senderId, recipientId, identity.privateKey, peerPublicKey);
 
-    const { envelope, msgId } = await encryptDmV2({
+    const { envelope, msgIdBytes: mintedMsgId, revision: usedRevision } = await encryptDm({
         plaintext,
         fromUserId: senderId,
         toUserId: recipientId,
         senderKeyFp: senderFp,
         key,
-        replyToId
+        replyToId,
+        msgIdBytes,
+        revision,
+        allowEmpty
     });
 
     const content = JSON.stringify(envelope);
-    // Refuse rather than send something the server will truncate: a truncated
-    // envelope is undecryptable by anyone, forever.
     assertDmV2ContentFits(content.length);
 
-    return { envelope, msgId, content, contentChars: content.length };
+    return { envelope, msgIdBytes: mintedMsgId, revision: usedRevision, content, contentChars: content.length };
 }
 
 /**
- * Encrypt one attachment-meta JSON string as a v2 envelope, ready for
- * `attachment_meta`.
- *
- * Same directional key and same envelope shape as buildDmV2Content; the AAD is
- * built under the attachment label ('dm-att-v2'). No size guard here: the meta
- * cap (8 KB) is a REJECTION server-side, not a silent truncation, so unlike
- * `content` there is no undecryptable-by-anyone row to prevent.
- *
- * @param {object} o
- * @param {string} o.plaintext the meta JSON
- * @param {number} o.senderId
- * @param {number} o.recipientId
- * @param {number} [o.replyToId] 0 when absent; MUST be the value the server keeps
- * @returns {Promise<{envelope: object, msgId: string, content: string, contentChars: number}>}
+ * Encrypt one attachment-meta JSON string as a v3 envelope (roadmap 12.2
+ * sender). Same gate and derivation as the retired v2 meta builder.
  */
-export async function buildDmV2AttachmentMetaContent({ plaintext, senderId, recipientId, replyToId = 0 } = {}) {
+export async function buildDmAttachmentMetaContent({ plaintext, senderId, recipientId, replyToId = 0, msgIdBytes = null, revision = 0 } = {}) {
     const identity = getCurrentIdentity();
     if (!identity || !identity.privateKey) {
         throw new Error('Identity is not unlocked');
@@ -471,17 +569,19 @@ export async function buildDmV2AttachmentMetaContent({ plaintext, senderId, reci
     const peerPublicKey = await peerKeyToEncryptTo(recipientId);
     const key = await deriveDmV2Key(senderId, recipientId, identity.privateKey, peerPublicKey);
 
-    const { envelope, msgId } = await encryptDmAttachmentV2({
+    const { envelope, msgIdBytes: mintedMsgId, revision: usedRevision } = await encryptDmAttachment({
         plaintext,
         fromUserId: senderId,
         toUserId: recipientId,
         senderKeyFp: senderFp,
         key,
-        replyToId
+        replyToId,
+        msgIdBytes,
+        revision
     });
 
     const content = JSON.stringify(envelope);
-    return { envelope, msgId, content, contentChars: content.length };
+    return { envelope, msgIdBytes: mintedMsgId, revision: usedRevision, content, contentChars: content.length };
 }
 
 /* =========================================================
@@ -489,25 +589,19 @@ export async function buildDmV2AttachmentMetaContent({ plaintext, senderId, reci
  * ========================================================= */
 
 /**
- * Open a received v2 envelope.
- *
- * Order matters and follows doc 4.3: the msgId replay check happens BEFORE any
- * key is derived. Everything after that is the ordinary try-the-key path.
- *
- * @param {object} o
- * @param {object} o.payload the envelope as received
- * @param {number} o.peerId
- * @param {number} o.ownUserId
- * @param {number} [o.replyToId] the STORED row's reply_to_id, 0 when absent
- * @param {number} [o.rowId] the stored row's id, for replay accounting
- * @returns {Promise<{plaintext: string, msgId: string, replay: string}>}
+ * Open a received v3 envelope. Receiver rules in docs/DM_ENVELOPE_V3.md,
+ * in order: shape, known scheme (pre-derivation), IV replay, sender-key
+ * selection, GCM open, payload parse (inside decrypt), revision rule,
+ * caption/meta msgId binding. The revision store is updated only after
+ * every check has passed.
  */
-async function openDmV2Payload({ payload, peerId, ownUserId, replyToId = 0, rowId = null, attachment = false } = {}) {
-    const validated = validateDmV2Envelope(payload);
+async function openDmV3Payload({ payload, peerId, ownUserId, replyToId = 0, rowId = null, attachment = false, expectedMsgIdBytes = null } = {}) {
+    const validated = validateDmV3Envelope(payload);
 
-    // 1. replay check, before any key derivation. The key is the AAD-bound iv,
-    //    not the msgId: the server controls msgId (it is not in the AAD) and can
-    //    swap it freely, while changing the iv breaks decryption outright.
+    if (!isDmV3KnownScheme(validated.keyMaterial)) {
+        throw new DmV3Error('DM_V3_UNSUPPORTED', 'Unsupported v3 key scheme');
+    }
+
     const verdict = classifyDmV2Iv(peerId, validated.iv, rowId);
     if (verdict === DM_V2_IV_REPLAY) {
         const err = new Error(
@@ -518,18 +612,13 @@ async function openDmV2Payload({ payload, peerId, ownUserId, replyToId = 0, rowI
         throw err;
     }
 
-    // 2. pick the sender key whose fingerprint the envelope names.
     const sender = await selectSenderKey(validated, peerId, ownUserId);
 
-    // 3. derive the directional key for THIS direction and open it. A peer's row
-    //    names its key, so there is one candidate. Our OWN row was sealed to the
-    //    peer's key at the time and the envelope does not say which that was, so
-    //    every key in the pin is tried. Never the server's answer: it could then
-    //    forge a row that opens as something we sent.
     const peerPublicKeys = Number(validated.senderId) === Number(ownUserId)
         ? await Promise.all((await peerKeysToDecryptWith(peerId)).map((k) => importX25519(k.publicKey)))
         : [sender.imported];
 
+    const kind = attachment ? 'meta' : 'text';
     let failure = null;
 
     for (const peerPublicKey of peerPublicKeys) {
@@ -540,39 +629,43 @@ async function openDmV2Payload({ payload, peerId, ownUserId, replyToId = 0, rowI
             peerPublicKey
         );
 
-        // decryptDmV2() re-validates and expects the WIRE shape
-        // ({encryption:{...}, senderId, recipientId}). `validated` is the
-        // NORMALISED shape validateDmV2Envelope RETURNS, which is FLAT
-        // ({version, iv, ciphertext, senderFp, msgId, senderId, recipientId}) and has
-        // no `encryption` key - so passing it back in made the second validation
-        // throw "Missing encryption payload" and EVERY real v2 decrypt failed.
-        // Hand decryptDmV2 the ORIGINAL envelope and let it do its own check.
-        // STEP 2A.2: same key, same replay check, same sender-key selection - the
-        // ONLY difference is the AAD label, so a meta envelope cannot be opened as
-        // text and a text envelope cannot be opened as a meta. Two branches rather
-        // than a picked function reference on purpose: the text call below stays
-        // byte-identical, which is what tests/dm-v2-seam.test.mjs pins (it greps
-        // this call to prove the ORIGINAL envelope is passed, not the flat one).
         try {
-            if (attachment) {
-                const plaintext = await decryptDmAttachmentV2({
+            const opened = attachment
+                ? await decryptDmAttachment({
+                    envelope: payload,
+                    senderKeyFp: base64ToBytes(sender.fingerprint),
+                    key,
+                    replyToId
+                })
+                : await decryptDm({
                     envelope: payload,
                     senderKeyFp: base64ToBytes(sender.fingerprint),
                     key,
                     replyToId
                 });
-                return { plaintext, msgId: validated.msgId, replay: verdict };
+
+            checkDmV3Revision(
+                peerId, kind, validated.senderFp, opened.msgIdBytes, opened.revision, verdict === DM_V2_IV_SAME_ROW,
+            );
+
+            if (attachment && expectedMsgIdBytes && !v3MsgIdEqual(opened.msgIdBytes, expectedMsgIdBytes)) {
+                const err = new Error('Caption and attachment metadata belong to different messages.');
+                err.code = 'DM_V3_BINDING_MISMATCH';
+                throw err;
             }
 
-            const plaintext = await decryptDmV2({
-                envelope: payload,
-                senderKeyFp: base64ToBytes(sender.fingerprint),
-                key,
-                replyToId
-            });
+            recordDmV3Revision(peerId, kind, validated.senderFp, opened.msgIdBytes, opened.revision);
 
-            return { plaintext, msgId: validated.msgId, replay: verdict };
+            return {
+                plaintext: opened.plaintext,
+                msgId: null,
+                msgIdBytes: opened.msgIdBytes,
+                revision: opened.revision,
+                replay: verdict,
+                version: DM_V3_VERSION,
+            };
         } catch (e) {
+            if (e?.code === 'DM_V3_STALE_REVISION' || e?.code === 'DM_V3_BINDING_MISMATCH') throw e;
             failure = e;
         }
     }
@@ -580,18 +673,47 @@ async function openDmV2Payload({ payload, peerId, ownUserId, replyToId = 0, rowI
     throw failure ?? new Error('No usable peer key for this message');
 }
 
+/**
+ * Open a received DM envelope. Roadmap 12.3: v3 is the only version this
+ * client reads — any other version (v2 included) is refused here, before
+ * any key derivation or sender-key selection, as defence in depth behind
+ * the admission check in message-crypto.js. The v2 receive branch that
+ * used to live here is deleted; old v2 rows render the fixed placeholder.
+ *
+ * @param {object} o
+ * @param {object} o.payload the envelope as received
+ * @param {number} o.peerId
+ * @param {number} o.ownUserId
+ * @param {number} [o.replyToId] the STORED row's reply_to_id, 0 when absent
+ * @param {number} [o.rowId] the stored row's id, for replay accounting
+ * @returns {Promise<{plaintext: string, msgIdBytes: Uint8Array, revision: number, replay: string, version: number}>}
+ */
+async function openDmV2Payload({ payload, peerId, ownUserId, replyToId = 0, rowId = null, attachment = false, expectedMsgIdBytes = null } = {}) {
+    if (envelopeVersion(payload) === DM_V3_VERSION) {
+        return openDmV3Payload({ payload, peerId, ownUserId, replyToId, rowId, attachment, expectedMsgIdBytes });
+    }
+
+    const version = envelopeVersion(payload);
+    const err = new Error(
+        `Unsupported DM envelope version: ${JSON.stringify(version)}. This client only reads DM envelope v3.`
+    );
+    err.code = 'DM_ENVELOPE_UNSUPPORTED';
+    err.version = version;
+    throw err;
+}
+
 /** Open a received v2 TEXT envelope (docs 4.3). Unchanged entry point. */
-export async function openDmV2Envelope(options = {}) {
+export async function openDmEnvelope(options = {}) {
     return openDmV2Payload(options);
 }
 
 /**
  * Open a received v2 ATTACHMENT META envelope (STEP 2A).
  *
- * Identical to openDmV2Envelope except the AAD is built under 'dm-att-v2', so a
+ * Identical to openDmEnvelope except the AAD is built under 'dm-att-v2', so a
  * file's metadata can never be replayed as a message.
  */
-export async function openDmV2AttachmentEnvelope(options = {}) {
+export async function openDmAttachmentEnvelope(options = {}) {
     return openDmV2Payload({ ...options, attachment: true });
 }
 
@@ -604,6 +726,6 @@ export function envelopeVersion(payload) {
     return Number.isInteger(v) ? v : null;
 }
 
-export function isDmV2Envelope(payload) {
-    return envelopeVersion(payload) === DM_V2_VERSION;
+export function isDmV3Envelope(payload) {
+    return envelopeVersion(payload) === DM_V3_VERSION;
 }

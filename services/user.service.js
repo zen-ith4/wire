@@ -4,6 +4,7 @@ const path = require('path');
 const { getDb } = require('../config/database');
 const { hashPassword } = require('../utils/password');
 const { effectiveIso, effectiveSqlTimestamp } = require('../utils/clock');
+const { recordSecurityEvent } = require('./securityEvents.service');
 const {
   isValidPassword,
 } = require('../utils/validator');
@@ -732,6 +733,11 @@ async function changeCredentialsV2(
       // hand the current device a fresh token.
       const { token_version: tokenVersion } =
         db.prepare('SELECT token_version FROM users WHERE id = ?').get(userId);
+
+      // Roadmap 11.3: recorded in the same transaction as the change, so
+      // the event exists exactly when the new credentials committed (a
+      // later failure rolls back the event together with the change).
+      recordSecurityEvent(db, userId, 'password_changed');
 
       if (!identity) {
         return { ok: true, tokenVersion };

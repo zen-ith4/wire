@@ -64,9 +64,19 @@ function emitNewDirectMessage(message) {
     // sender should also get a push on their own other devices isn't
     // needed here — sendDmPush only ever looks up tokens for
     // message.recipient_id.
-    sendDmPush(message).catch((e) => {
-      console.error('[Push] sendDmPush threw:', e.message);
-    });
+    //
+    // Roadmap R6.7 (docs/SAVED_MESSAGES_DESIGN.md): a saved message is
+    // sent to yourself, so recipient_id === sender_id — a lock-screen
+    // notification about your own message is noise, and your other
+    // devices pick the message up from the conversations list on the
+    // next load. Suppress the push for self-conversations.
+    if (
+      Number(message.recipient_id) !== Number(message.sender_id)
+    ) {
+      sendDmPush(message).catch((e) => {
+        console.error('[Push] sendDmPush threw:', e.message);
+      });
+    }
   }
 }
 

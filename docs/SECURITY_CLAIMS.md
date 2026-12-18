@@ -115,6 +115,38 @@ message content.
 - `tests/expiry-sweeper.test.mjs` — test `each sweep is bounded by MAX_BATCH — a backlog drains across ticks`
 - `tests/database/expiry-columns.test.mjs` — test `(a) fresh database: expires_at on both message tables, timers table, partial indexes`
 
+## Saved messages: an encrypted self-conversation (R6.7)
+
+Saved messages (decision D5) are ordinary DM rows where sender and recipient
+are the same user, gated by one server-side flag, `saved_messages_enabled`
+(`server_settings` singleton, default ON). The flag is the only new gate: when
+OFF, both DM send paths refuse self-sends with the historical wording, so the
+capability can be withdrawn without a deploy. Nothing about the envelope
+changes for self-sends — the v1/v2 refusals, the strict v3 shape requirement,
+the 2000-char cap and the generic block/404 behaviour all apply unchanged, so
+a server that stores a self-conversation row has only ever stored ciphertext
+the sender encrypted with their own identity key. Conversation timers refuse
+self-conversations (`cannot_time_self`): saved messages persist on purpose, and
+the refusal is the gate, not a gap. The FCM push is suppressed for
+self-conversations — a lock-screen notification about your own message is noise,
+and other devices pick the message up from the conversations list on load.
+
+- `database/tables/serverSettings.tabels.js` — symbol `saved_messages_enabled`
+- `services/serverSettings.service.js` — symbol `getSavedMessagesEnabled`
+- `services/serverSettings.service.js` — symbol `setSavedMessagesEnabled`
+- `services/serverSettings.service.js` — symbol `DEFAULT_SAVED_MESSAGES_ENABLED`
+- `controllers/dm.controller.js` — symbol `selfMessageAllowed`
+- `controllers/dm.controller.js` — symbol `SELF_MESSAGE_REFUSED_BODY`
+- `services/socket.service.js` — symbol `emitNewDirectMessage`
+- `tests/saved-messages-server.test.mjs` — test `with the flag OFF, messaging yourself is refused with the historical wording`
+- `tests/saved-messages-server.test.mjs` — test `with the flag ON (the default), a self-send is accepted`
+- `tests/saved-messages-server.test.mjs` — test `a v1 envelope to yourself is still refused`
+- `tests/saved-messages-server.test.mjs` — test `plaintext to yourself is still refused (v3 envelope shape required)`
+- `tests/saved-messages-server.test.mjs` — test `the self-conversation shows up in the conversations summary`
+- `tests/saved-messages-server.test.mjs` — test `conversation timers still refuse self-conversations`
+- `tests/saved-messages-server.test.mjs` — test `a self-conversation emits no FCM push`
+- `tests/saved-messages-server.test.mjs` — test `an ordinary DM still emits an FCM push (the guard is self-only)`
+
 ## DM v3: revision rollback and caption/metadata binding
 
 A v3 payload carries `msgId(16) || revision(u32be)`. A device that has already

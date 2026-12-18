@@ -117,6 +117,14 @@ const VALID_COLUMNS = {
     // stamped expiry from the conversation timer; NULL = never expires
     // for every pre-existing row.
     expires_at: "expires_at INTEGER"
+  },
+
+  // Roadmap R6.7 (docs/SAVED_MESSAGES_DESIGN.md): gates messaging
+  // yourself (Saved messages as an encrypted self-conversation).
+  // Default ON, matching a fresh database; flipping it off restores
+  // the permanent self-send refusal without a code deploy.
+  server_settings: {
+    saved_messages_enabled: "saved_messages_enabled INTEGER NOT NULL DEFAULT 1"
   }
 };
 

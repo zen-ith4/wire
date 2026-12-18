@@ -50,6 +50,8 @@ import { initSurfaces } from '../settings/appearance-surfaces.js';
 
 import { initCustomBackground } from '../settings/custom-background.js';
 
+import { initLinkSafety } from '../chat/link-safety.js';
+
 import { initSidebarResize } from '../ui/sidebar-resize.js';
 
 import {
@@ -694,6 +696,10 @@ async function bootstrap() {
   initSurfaces();
 
   initCustomBackground();
+
+  // R6.5: delegated confirmation for suspicious message links
+  // (hostname chips are rendered by formatting.js at paint time).
+  initLinkSafety();
 
 
   /*

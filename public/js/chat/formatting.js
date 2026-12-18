@@ -39,6 +39,16 @@
 
 import { escapeHtml, linkifyHtml } from '../core/utils.js';
 import { highlightSource, fenceLanguage, MAX_HIGHLIGHT_CHARS } from '../media/syntax-highlight.js';
+import { classifyHostname } from './link-safety.js';
+
+// R6.5: every link this module renders gets a hostname chip, and
+// suspicious hosts (punycode / near-misses of known domains) get a
+// delegated confirmation instead of click-to-navigate. linkifyHtml
+// itself stays generic — the policy lives here.
+const LINK_OPTS = {
+  hostChip: true,
+  suspiciousHosts: (hostname) => classifyHostname(hostname) !== null,
+};
 
 // Nesting cap: emphasis recursion stops here instead of walking an
 // adversarial pile of markers to the bottom of the call stack.
@@ -135,7 +145,7 @@ function renderFence(text, fenceStart) {
  */
 function formatProse(text, depth) {
   if (!text) return '';
-  if (depth >= MAX_EMPHASIS_DEPTH) return linkifyHtml(text);
+  if (depth >= MAX_EMPHASIS_DEPTH) return linkifyHtml(text, LINK_OPTS);
 
   let out = '';
   let cursor = 0;
@@ -143,7 +153,7 @@ function formatProse(text, depth) {
 
   MASTER_RE.lastIndex = 0;
   while ((match = MASTER_RE.exec(text)) !== null) {
-    if (match.index > cursor) out += linkifyHtml(text.slice(cursor, match.index));
+    if (match.index > cursor) out += linkifyHtml(text.slice(cursor, match.index), LINK_OPTS);
 
     const groups = match.groups;
     if (groups.code !== undefined) {
@@ -154,7 +164,7 @@ function formatProse(text, depth) {
     } else if (groups.bold !== undefined) {
       out += `<strong>${formatProse(groups.boldText, depth + 1)}</strong>`;
     } else if (groups.url !== undefined) {
-      out += linkifyHtml(match[0]);
+      out += linkifyHtml(match[0], LINK_OPTS);
     } else {
       // Italic: the match carries one context character on each side
       // (captured, not lookbehind). Re-emit both around the emphasis.
@@ -176,7 +186,7 @@ function formatProse(text, depth) {
     cursor = MASTER_RE.lastIndex;
   }
 
-  out += linkifyHtml(text.slice(cursor));
+  out += linkifyHtml(text.slice(cursor), LINK_OPTS);
   return out;
 }
 
@@ -193,7 +203,7 @@ export function formatMessageHtml(raw) {
 
   // Pathological input: escaping and linkifying only. Matches the
   // highlighter's own stall guard rather than inventing a second cap.
-  if (text.length > MAX_HIGHLIGHT_CHARS) return linkifyHtml(text);
+  if (text.length > MAX_HIGHLIGHT_CHARS) return linkifyHtml(text, LINK_OPTS);
 
   let out = '';
   let cursor = 0;

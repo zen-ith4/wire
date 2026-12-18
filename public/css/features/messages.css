@@ -878,6 +878,39 @@ input.conv-search-input:focus{
   text-decoration-color:currentColor;
 }
 
+/* R6.5: hostname chip shown next to every linkified URL so the
+   destination is readable without hovering. dir=ltr on the element
+   isolates the Latin host inside RTL bubbles (R5.4). Suspicious
+   links additionally get the confirm prompt (chat/link-safety.js);
+   the chip is the always-visible half of that defence. */
+.chat-bubble .chat-link-host,
+.chat-text-card-body .chat-link-host{
+  display:inline-block;
+  margin-inline-start:calc(4px * var(--wire-density-scale));
+  padding:1px 6px;
+  border:1px solid var(--border);
+  border-radius:999px;
+  background:rgba(var(--ink-rgb),.06);
+  color:var(--muted);
+  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  font-size:calc(11px * var(--wire-font-scale));
+  line-height:1.5;
+  vertical-align:middle;
+  max-width:100%;
+  word-break:break-all; /* long hostnames must not force overflow on narrow screens */
+}
+
+/* The confirmation affordance is visual only — no extra icon (the
+   prompt itself says it); just make suspicious links clearly not
+   the plain blue link. */
+.chat-bubble .chat-link-suspicious{
+  color:var(--warn);
+}
+.chat-bubble .chat-link-suspicious:hover,
+.chat-bubble .chat-link-suspicious:focus-visible{
+  color:var(--warn);
+}
+
 
 /* ================================================================
    CHAT METADATA

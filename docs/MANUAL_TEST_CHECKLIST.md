@@ -773,6 +773,26 @@ Receive-side only — no composer change needed. Send plain text with markers an
 
 ---
 
+## 33. Link handling — hostname chips + suspicious-link confirmation (R6.5, F-020)
+
+| Step | Expected |
+|------|----------|
+| Receive a message with `https://example.com/deep/path` | A hostname chip (`example.com`) appears next to the link; destination is visible without hovering |
+| Receive `www.example.com` | The chip shows the RESOLVED host (`www.example.com`), not what was typed |
+| Receive `https://paypa1.com/login` (lookalike) | The link is amber-tinted; clicking it opens an "Open external link?" confirmation naming the lookalike relation; nothing opens until confirmed |
+| Cancel that confirmation | Nothing opens |
+| Confirm it | Opens in a new tab; the original app never navigates away |
+| Receive `https://xn--80ak6aa92e.com` (punycode) | Same confirmation flow, punycode wording |
+| Receive `https://google.com` (a real listed domain) | NO confirmation — real domains and their subdomains (`mail.google.com`) are never flagged |
+| Keyboard: Tab to a suspicious link, press Enter | Confirmation appears; Escape cancels |
+| Screen reader on a suspicious link | Reads as a link; the confirmation dialog announces properly |
+| A 600+ char message with links | Text card renders chips the same way |
+| Run `node --test tests/link-safety.test.mjs` | All tests pass (12 tests) |
+
+☐ Chrome ☐ Firefox ☐ Safari ☐ APK ☐ Electron
+
+---
+
 ## Sign-off
 
 | Platform | Tester | Date | All checks passed? |

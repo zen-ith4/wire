@@ -642,6 +642,45 @@ input.conv-search-input:focus{
   position:relative;
 }
 
+/* ---------- Saved messages (R6.7) ---------- */
+
+/* The bookmark stand-in for an avatar in the Saved messages row and in the
+   self-conversation header. Same footprint as the avatars it replaces, so
+   the layout never shifts; the glyph is the accent colour, not muted. */
+.conv-avatar--saved{
+  color:rgb(var(--accent));
+}
+
+.chat-msg-save{
+  width:20px;
+  height:20px;
+  border-radius:6px;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  color:var(--muted2);
+  cursor:pointer;
+  background:transparent;
+  border:none;
+  opacity:0;
+  flex-shrink:0;
+  transition:
+    opacity .15s,
+    color .15s,
+    background .15s;
+}
+
+.chat-msg-save svg{
+  width:13px;
+  height:13px;
+  flex-shrink:0;
+}
+
+.chat-msg-save:hover{
+  background:var(--hover);
+  color:var(--text);
+}
+
 .presence-dot{
   position:absolute;
   right:-1px;

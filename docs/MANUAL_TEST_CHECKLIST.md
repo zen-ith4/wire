@@ -829,6 +829,36 @@ Receive-side only — no composer change needed. Send plain text with markers an
 
 ---
 
+## 35. Saved messages (R6.7)
+
+### Pinned row + save action
+
+| Step | Expected |
+|------|----------|
+| Open the DM list, before any save | A pinned "Saved messages" row sits at the top with the bookmark glyph |
+| Hover/keyboard-focus a message in any DM, open the action bar | A bookmark button appears next to forward (text messages only; attachments and undecryptable rows have none) |
+| Click it on a text message | "Saved" toast; the Saved messages row's preview updates to that text |
+| Open the Saved messages row | Header shows the bookmark glyph + "Saved messages" (no peer name); no Block / Report / Verify buttons; no presence line; no timer or mute controls; composer placeholder says "Saved messages" |
+| Save from a saved message itself | Works like any other save (a copy is stored) |
+| Open a second device while saving on the first | The message appears in both conversations lists; unread badge on Saved messages counts until opened |
+| Search conversations for "Saved" | The pinned row is findable before the first save |
+| Keyboard: Tab to the row, Enter | Opens the conversation; Escape returns to the list |
+| Screen reader on the save button and the row | Announced with their labels ("Save to Saved messages", "Saved messages") |
+
+### Flag + server behaviour
+
+| Step | Expected |
+|------|----------|
+| Admin CLI: flip `saved_messages_enabled` off, save a message | Refused ("You can't message yourself"); no row stored |
+| Flip it back on | Saving works again without a deploy |
+| Try setting a disappearing timer on Saved messages | Refused — saved messages persist (server refusal is intentional) |
+| Save on Android with the app backgrounded | NO lock-screen notification (push suppressed for self-conversations) |
+| Run `node --test tests/saved-messages-server.test.mjs tests/chat-saved-messages.test.mjs` | All tests pass (11 + 3) |
+
+☐ Chrome ☐ Firefox ☐ Safari ☐ APK ☐ Electron
+
+---
+
 ## Sign-off
 
 | Platform | Tester | Date | All checks passed? |

@@ -547,6 +547,51 @@ function currentUserId() {
   return Number(getCurrentUser()?.id);
 }
 
+// ------------------------------------------------------------
+// Saved messages (roadmap R6.7, decision D5)
+// ------------------------------------------------------------
+//
+// A saved message is a message sent to yourself: an ordinary DM row
+// where sender == recipient, encrypted with your own identity key
+// through the existing v3 pipeline. The self-conversation is keyed by
+// your own user id, so every existing read path works unchanged.
+//
+// These helpers give that conversation its identity in the UI: the
+// label (list row, header, composer placeholder) and the pinned list
+// row, so the feature is discoverable before the first save creates a
+// real server row.
+
+function savedMessagesLabel() {
+  return t('chat.saved.label');
+}
+
+function isSelfConversation(peerId) {
+  return Number(peerId) === currentUserId();
+}
+
+// The pinned row when the server has no self-conversation yet. Prepending
+// it to the list (and to dmConvMap via loadDmConversations) keeps Saved
+// messages clickable and searchable from day one; the first save replaces
+// the synthetic row with a real one on the next list load.
+function withSavedRow(convs) {
+  const me = currentUserId();
+  if (!me || !Number.isInteger(me) || me <= 0) return convs;
+  if (convs.some((c) => Number(c.peer_id) === me)) return convs;
+  return [
+    {
+      peer_id: me,
+      username: savedMessagesLabel(),
+      last_message: null,
+      last_message_id: null,
+      last_message_reply_to_id: null,
+      unread_count: 0,
+      last_timestamp: null,
+      saved_synthetic: true,
+    },
+    ...convs,
+  ];
+}
+
 // Message data behind a rendered row (null for rows without any, e.g.
 // the "Unable to decrypt" placeholder) — what dm-layout.js needs to
 // re-derive grouping for rows below a changed seam.
@@ -1360,18 +1405,25 @@ function paintConvRows(preparedConvs, filter = '') {
         const isActive = !!(
           dmActivePeer && dmActivePeer.id == c.peer_id
         );
+        // R6.7: the self-conversation is Saved messages — bookmark
+        // glyph instead of an avatar, fixed label instead of a peer
+        // name, and no mute/timer markers (both are meaningless on a
+        // conversation with yourself).
+        const isSelf = isSelfConversation(c.peer_id);
         return `
-        <div class="dm-conv ${isActive ? 'active' : ''}${rowMutedClass('dm', c.peer_id)}" data-peer="${c.peer_id}" role="option" tabindex="0" aria-selected="${isActive}">
-          ${avatarHtml(c.peer_id, c.username, 'conv-avatar', true, true)}
+        <div class="dm-conv ${isActive ? 'active' : ''}${isSelf ? '' : rowMutedClass('dm', c.peer_id)}" data-peer="${c.peer_id}" role="option" tabindex="0" aria-selected="${isActive}"${isSelf ? ' data-saved="1"' : ''}>
+          ${isSelf
+            ? `<div class="conv-avatar conv-avatar--saved" aria-hidden="true">${ICONS.bookmark}</div>`
+            : avatarHtml(c.peer_id, c.username, 'conv-avatar', true, true)}
           <div class="conv-info">
-            <div class="dm-conv-name">${escapeHtml(c.username)}</div>
+            <div class="dm-conv-name">${isSelf ? escapeHtml(savedMessagesLabel()) : escapeHtml(c.username)}</div>
             <div class="dm-conv-preview" dir="auto">${escapeHtml(
               c.decrypted_last_message || t('chat.messages.no_messages')
             )}</div>
           </div>
           <div class="conv-meta">
-            ${muteRowIconHtml('dm', c.peer_id)}
-            ${timerRowIconHtml('dm', c.peer_id)}
+            ${isSelf ? '' : muteRowIconHtml('dm', c.peer_id)}
+            ${isSelf ? '' : timerRowIconHtml('dm', c.peer_id)}
             ${
               c.last_timestamp
                 ? `<span class="conv-time">${formatDate(c.last_timestamp)}</span>`
@@ -1401,7 +1453,9 @@ function paintConvRows(preparedConvs, filter = '') {
 export async function loadDmConversations() {
   const list = document.getElementById('dm-conv-list');
   try {
-    const convs = await api('/api/dm/conversations');
+    // R6.7: the pinned "Saved messages" row is part of every list load —
+    // synthetic until the first save creates a real self-conversation.
+    const convs = withSavedRow(await api('/api/dm/conversations'));
 
     dmConvMap.clear();
     for (const c of convs) {
@@ -2049,6 +2103,14 @@ window.openDmConversation = async function (peerId, username, opts = {}) {
   dmActivePeer = { id: peerId, username };
   dmEntry = getOrCreateDmCacheEntry(peerId, username);
 
+  // R6.7: Saved messages are conversations with yourself. Block/Report/
+  // Verify are meaningless there (the server refuses all three anyway,
+  // so offering them would only offer failures), presence is meaningless
+  // ("your own last seen" is not a thing), and the header says what the
+  // conversation IS instead of naming a peer that is you.
+  const isSelfConv = isSelfConversation(peerId);
+  const displayName = isSelfConv ? savedMessagesLabel() : username;
+
   // Record this conversation in navigation history so Android Back
   // steps through DM Alice -> DM Bob -> ... one conversation at a
   // time, same as any other navigation context. Skipped when this
@@ -2097,9 +2159,10 @@ window.openDmConversation = async function (peerId, username, opts = {}) {
   // R4.1: Block/Unblock for this peer. The label is computed at paint
   // time from core/blocks.js (loaded at app start); the
   // wire:blocks-changed listener above keeps it in step afterwards.
+  // (Self-conversations get no Block button at all — see isSelfConv.)
   const peerBlockLabel = isBlocked(peerId)
-    ? t('chat.dm.unblock_aria', { name: username })
-    : t('chat.dm.block_aria', { name: username });
+    ? t('chat.dm.unblock_aria', { name: displayName })
+    : t('chat.dm.block_aria', { name: displayName });
 
 playDmThreadEnter();
 
@@ -2107,47 +2170,64 @@ thread.innerHTML = `
     <div class="dm-thread-top" id="dm-thread-top">
       <div class="chat-top-bar chat-header-glass">
         <button class="icon-btn dm-back-btn" title="${t('chat.dm.back')}" data-action="dm-back-from-thread">${ICONS.arrowLeft}</button>
-        <div class="dm-peer-profile" title="${t('chat.dm.view_profile', { name: escapeHtml(username) })}" data-action="dm-open-profile-card" data-peer-id="${peerId}">
-          ${avatarHtml(peerId, username, 'chat-top-avatar', false, true)}
-          <div class="dm-peer-meta">
-            <div class="chat-top-name">${escapeHtml(username)}</div>
-            <div class="chat-top-status${
-              isUserOnline(peerId) ? ' online' : ''
-            }" id="dm-thread-status">${
-              getPresenceStatusText(peerId)
-            }</div>
-          </div>
-        </div>
+        ${
+          isSelfConv
+            ? `<div class="dm-peer-profile saved-peer">
+              <div class="chat-top-avatar conv-avatar--saved" aria-hidden="true">${ICONS.bookmark}</div>
+              <div class="dm-peer-meta">
+                <div class="chat-top-name">${escapeHtml(displayName)}</div>
+              </div>
+            </div>`
+            : `<div class="dm-peer-profile" title="${t('chat.dm.view_profile', { name: escapeHtml(displayName) })}" data-action="dm-open-profile-card" data-peer-id="${peerId}">
+              ${avatarHtml(peerId, displayName, 'chat-top-avatar', false, true)}
+              <div class="dm-peer-meta">
+                <div class="chat-top-name">${escapeHtml(displayName)}</div>
+                <div class="chat-top-status${
+                  isUserOnline(peerId) ? ' online' : ''
+                }" id="dm-thread-status">${
+                  getPresenceStatusText(peerId)
+                }</div>
+              </div>
+            </div>`
+        }
         <button type="button" class="icon-btn dm-search-btn" id="dm-search-open" title="${t('chat.dm.search_messages')}" aria-label="${t('chat.dm.search_messages')}" data-action="dm-search">${ICONS.search}</button>
-        <button type="button" class="icon-btn dm-block-btn" id="dm-block-btn" title="${escapeHtml(peerBlockLabel)}" aria-label="${escapeHtml(peerBlockLabel)}" data-action="dm-toggle-block">${ICONS.shield}</button>
-        <button type="button" class="icon-btn dm-report-btn" id="dm-report-btn" title="${t('chat.dm.report', { name: escapeHtml(username) })}" aria-label="${t('chat.dm.report', { name: escapeHtml(username) })}" data-action="dm-report">${ICONS.alert}</button>
-        <button type="button" class="dm-verify-btn" id="dm-key-verify-open" data-peer-id="${peerId}" data-verified="false" aria-controls="dm-key-verify" aria-expanded="false" title="${t('chat.dm_key_trust.title_verify')}">${t('chat.dm_key_trust.btn_verify')}</button>
-        ${muteControlHtml('dm', peerId)}
-        ${timerControlHtml('dm', peerId)}
-      </div>
-      <div class="dm-key-trust-host" id="dm-key-trust-banner-host">
-        <div class="dm-key-trust" id="dm-key-trust-banner" role="alert"></div>
+        ${
+          isSelfConv
+            ? ''
+            : `<button type="button" class="icon-btn dm-block-btn" id="dm-block-btn" title="${escapeHtml(peerBlockLabel)}" aria-label="${escapeHtml(peerBlockLabel)}" data-action="dm-toggle-block">${ICONS.shield}</button>
+        <button type="button" class="icon-btn dm-report-btn" id="dm-report-btn" title="${t('chat.dm.report', { name: escapeHtml(displayName) })}" aria-label="${t('chat.dm.report', { name: escapeHtml(displayName) })}" data-action="dm-report">${ICONS.alert}</button>
+        <button type="button" class="dm-verify-btn" id="dm-key-verify-open" data-peer-id="${peerId}" data-verified="false" aria-controls="dm-key-verify" aria-expanded="false" title="${t('chat.dm_key_trust.title_verify')}">${t('chat.dm_key_trust.btn_verify')}</button>`
+        }
+        ${isSelfConv ? '' : muteControlHtml('dm', peerId)}
+        ${isSelfConv ? '' : timerControlHtml('dm', peerId)}
       </div>
       ${
-        // R0.2: "this peer hasn't signed in yet" explanation, shown
-        // when the identity-key lookup says the peer has no key.
-        // Hidden by default; painted by the lookup below.
-        `<div class="dm-no-key-banner" id="dm-no-key-banner" role="alert" hidden></div>`
-      }
-      <section class="dm-key-verify" id="dm-key-verify" aria-label="${t('chat.dm.safety_number')}" hidden>
-        <div class="dm-key-verify-head">${t('chat.dm.safety_number')}</div>
-        <p class="dm-key-verify-help">
-          ${t('chat.dm.safety_help', { who: '<span id="dm-key-verify-who" dir="auto"></span>' })}
-        </p>
-        <div class="dm-key-verify-number" id="dm-key-verify-number"></div>
-        <div class="dm-key-verify-state" id="dm-key-verify-marked"></div>
-        <div class="dm-key-verify-warn" id="dm-key-verify-firstcontact-warn" role="alert" hidden></div>
-        <div class="dm-key-verify-confirm" id="dm-key-verify-firstcontact-confirm" hidden>
-          <button type="button" class="btn btn-warn" data-action="mark-verified-anyway">${t('chat.verify.verify_anyway')}</button>
-          <button type="button" class="btn btn-ghost" data-action="mark-verified-cancel">${t('chat.verify.not_yet')}</button>
+        isSelfConv
+          ? ''
+          : `<div class="dm-key-trust-host" id="dm-key-trust-banner-host">
+          <div class="dm-key-trust" id="dm-key-trust-banner" role="alert"></div>
         </div>
-        <button type="button" class="btn btn-ghost" data-action="mark-verified">${t('chat.verify.mark_verified')}</button>
-      </section>
+        ${
+          // R0.2: "this peer hasn't signed in yet" explanation, shown
+          // when the identity-key lookup says the peer has no key.
+          // Hidden by default; painted by the lookup below.
+          `<div class="dm-no-key-banner" id="dm-no-key-banner" role="alert" hidden></div>`
+        }
+        <section class="dm-key-verify" id="dm-key-verify" aria-label="${t('chat.dm.safety_number')}" hidden>
+          <div class="dm-key-verify-head">${t('chat.dm.safety_number')}</div>
+          <p class="dm-key-verify-help">
+            ${t('chat.dm.safety_help', { who: '<span id="dm-key-verify-who" dir="auto"></span>' })}
+          </p>
+          <div class="dm-key-verify-number" id="dm-key-verify-number"></div>
+          <div class="dm-key-verify-state" id="dm-key-verify-marked"></div>
+          <div class="dm-key-verify-warn" id="dm-key-verify-firstcontact-warn" role="alert" hidden></div>
+          <div class="dm-key-verify-confirm" id="dm-key-verify-firstcontact-confirm" hidden>
+            <button type="button" class="btn btn-warn" data-action="mark-verified-anyway">${t('chat.verify.verify_anyway')}</button>
+            <button type="button" class="btn btn-ghost" data-action="mark-verified-cancel">${t('chat.verify.not_yet')}</button>
+          </div>
+          <button type="button" class="btn btn-ghost" data-action="mark-verified">${t('chat.verify.mark_verified')}</button>
+        </section>`
+      }
     </div>
     <div class="chat-messages-wrap">
       <div class="chat-messages" id="dm-messages">${loadingState()}</div>
@@ -2173,7 +2253,7 @@ thread.innerHTML = `
         <input type="file" id="dm-file-input" class="hidden" multiple>
         <button class="btn btn-ghost btn-icon" title="${t('chat.composer.attach')}" data-action="dm-attach">${ICONS.paperclip}</button>
         <button class="btn btn-ghost btn-icon emoji-trigger" title="${t('chat.composer.emoji')}" data-action="dm-open-emoji-picker">${ICONS.emoji}</button>
-        <textarea id="dm-input" rows="1" placeholder="${t('chat.composer.message_placeholder', { target: escapeHtml(username) })}"></textarea>
+        <textarea id="dm-input" rows="1" placeholder="${t('chat.composer.message_placeholder', { target: escapeHtml(isSelfConv ? savedMessagesLabel() : username) })}"></textarea>
         <button class="composer-mic-btn" id="dm-mic-btn" aria-label="${t('chat.composer.record_voice_aria')}">${ICONS.mic}</button>
         <button data-action="dm-send" class="btn-send" title="${t('chat.composer.send_title')}">${ICONS.send}</button>
       </div>
@@ -2421,24 +2501,29 @@ thread.innerHTML = `
   // if the key is unrecognised. resolveTrust() also paints the Verify button
   // from the stored verification state ("Verified" for a contact verified on
   // this device, earlier or in another visit).
-  (async () => {
-    try {
-      await resolveTrust(peerId);
-      renderKeyTrustBanner(peerId, username);
-    } catch (e) {
-      console.error('DM key trust init failed:', e);
-    }
-  })();
+  //
+  // R6.7: skipped for the self-conversation — verifying yourself against
+  // yourself is noise, and the panel is not rendered there anyway.
+  if (!isSelfConv) {
+    (async () => {
+      try {
+        await resolveTrust(peerId);
+        renderKeyTrustBanner(peerId, displayName);
+      } catch (e) {
+        console.error('DM key trust init failed:', e);
+      }
+    })();
 
-  // Releasing held messages once the user accepts the new key. Re-runs the
-  // normal decrypt+render path over rows that were deliberately kept RAW, so
-  // accepting a key can never lose a message. The conversation list still says
-  // this peer's row is held until it is prepared again.
-  bindKeyTrustRelease(
-    peerId,
-    (msg) => addDmMessage(msg),
-    () => void loadDmConversations()
-  );
+    // Releasing held messages once the user accepts the new key. Re-runs the
+    // normal decrypt+render path over rows that were deliberately kept RAW, so
+    // accepting a key can never lose a message. The conversation list still says
+    // this peer's row is held until it is prepared again.
+    bindKeyTrustRelease(
+      peerId,
+      (msg) => addDmMessage(msg),
+      () => void loadDmConversations()
+    );
+  }
 
   const container = document.getElementById('dm-messages');
 
@@ -3067,6 +3152,16 @@ function buildDmMessageEl(msg, currentUser) {
         ${
           messageText && !undecryptable && !msg.has_attachment
             ? `<button type="button" class="chat-msg-forward" title="${t('chat.messages.forward')}" aria-label="${t('chat.messages.forward')}" data-action="dm-forward" data-msg-id="${msg.id}">${ICONS.share}</button>`
+            : ''
+        }
+        ${
+          // R6.7: save this message to Saved messages. Text only, and
+          // attachment-less, matching forwarding's restriction
+          // (docs/SAVED_MESSAGES_DESIGN.md: saving attachments would
+          // need the attachment pipeline re-run against yourself —
+          // out of scope).
+          messageText && !undecryptable && !msg.has_attachment
+            ? `<button type="button" class="chat-msg-save" title="${t('chat.dm.save_to_saved')}" aria-label="${t('chat.dm.save_to_saved')}" data-action="dm-save-message" data-msg-id="${msg.id}">${ICONS.bookmark}</button>`
             : ''
         }
         ${
@@ -4005,6 +4100,46 @@ export function uploadDmFiles(fileList) {
   dmComposer.addFiles(fileList);
 }
 
+// ---------- Saved messages (R6.7) ----------
+
+// Save an already-decrypted message to Saved messages (decision D5):
+// re-encrypt its plaintext with the sender's own identity key and POST
+// the normal v3 envelope to yourself. Text messages only — the button
+// in the action bar carries the same attachment restriction forwarding
+// has, and this function refuses anything without text as a backstop.
+// Throws nothing: failures surface as the error toast, matching every
+// other send path in this module.
+export async function saveDmMessage(msg) {
+  const text = String(msg?.content ?? '').trim();
+  if (!text) return;
+
+  const me = currentUserId();
+  if (!me || me <= 0) return;
+
+  try {
+    // encryptDmText takes positional (senderId, recipientId) — sending to
+    // yourself means both are your own id, which is exactly what the v3
+    // pipeline expects for a self-conversation.
+    const result = await encryptDmText(text, me, me);
+    await api('/api/dm/messages', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        recipient_id: me,
+        content: result.content,
+      }),
+    });
+
+    // The echo lands in this very conversation through the sender-room
+    // emit (emitNewDirectMessage), which re-runs loadDmConversations;
+    // confirm it landed so the action feels immediate even if the
+    // socket is down.
+    showToast(t('chat.dm.saved_confirmation'), 'success');
+  } catch (e) {
+    showToast(t('chat.messages.failed_to_send'), 'error');
+  }
+}
+
 // ---------- Paste image ----------
 function wirePasteImage(inputId, addFn) {
   const input = document.getElementById(inputId);
@@ -4057,6 +4192,19 @@ registerActions({
     const msg = dmEntry?.byId.get(id);
     if (!msg) return;
     void openForwardPicker(msg, 'dm');
+  },
+  // R6.7: save to Saved messages. The message body is already decrypted
+  // in this client's cache (it was just rendered), so saving re-encrypts
+  // the plaintext with the sender's own identity key and POSTs the normal
+  // v3 envelope to yourself — the same wire call as any DM send. No
+  // FORWARD_MARKER: a saved message is a real message from you, and the
+  // forward-marker convention is for actual forwards.
+  'dm-save-message': async (el) => {
+    const id = Number(el.dataset.msgId);
+    if (!Number.isFinite(id)) return;
+    const msg = dmEntry?.byId.get(id);
+    if (!msg) return;
+    await saveDmMessage(msg);
   },
   'dm-edit': (el) => {
     const id = Number(el.dataset.msgId);

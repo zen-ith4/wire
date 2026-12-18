@@ -793,6 +793,42 @@ Receive-side only — no composer change needed. Send plain text with markers an
 
 ---
 
+## 34. Disappearing messages (R6.3)
+
+### Setting
+
+| Step | Expected |
+|------|----------|
+| Open a DM, header clock button | Menu opens with Off / 1 hour / 24 hours / 7 days / Custom… |
+| Choose 1 hour | Menu closes; button lights up; tooltip says "Messages disappear after 1 hour" |
+| Reopen the conversation after closing the app | Setting persists (server is authoritative) |
+| Change it on device B, device A has the conversation open | System notice appears in A's thread: "Messages in this conversation disappear after 1 hour" |
+| Turn it OFF | Notice retires; button dims; messages no longer disappear |
+| Group header, as a plain member | Menu opens READ-ONLY: current value + "Only owners and admins can change this setting" |
+| Group header, as owner/admin | Full menu available; changes apply for every member |
+| Custom duration | Hours input validated inline (1–8760); out-of-range shows an inline error and keeps the menu open |
+| Conversation list rows | A clock glyph with the duration appears next to the mute marker on conversations with a timer |
+| Keyboard: open menu, Tab, Enter / Escape | Items reachable, choice applies, Escape closes and refocuses the trigger |
+| Screen reader on the trigger and menu items | Announced as a menu with the current state |
+| Android push, timed conversation | Title-only notification (no message preview body) |
+
+### Expiry
+
+| Step | Expected |
+|------|----------|
+| Send a message into a 1-hour conversation | Row shows a countdown label (e.g. `59m`) beside the timestamp |
+| Wait past expiry (or set a short custom TTL) | Row disappears from the thread within ~a minute of expiry, without reloading |
+| Same, with the conversation closed | Reopening shows no expired rows |
+| Search within a timed conversation | Expired rows never appear in results |
+| Unread badge, timed conversation with expired incoming messages | Expired rows never count unread |
+| Attachment message expiring | Decrypted bytes and blob URLs are gone (no re-download possible before the server delete event) |
+| Edit a message, then let it expire | Edit never re-stamps or extends expiry |
+| Run `node --test tests/chat-expiry.test.mjs tests/chat-timers.test.mjs` | All tests pass (5 + 11) |
+
+☐ Chrome ☐ Firefox ☐ Safari ☐ APK ☐ Electron
+
+---
+
 ## Sign-off
 
 | Platform | Tester | Date | All checks passed? |

@@ -129,6 +129,10 @@ export async function setTimer(kind, id, ttlMs) {
   try {
     const res = await api('/api/settings/disappearing', {
       method: 'PUT',
+      // api() does not set Content-Type itself (compare chat/mute.js's
+      // mirror sync): without it the server parses an empty body and
+      // refuses the change.
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ kind, conversationId: Number(id), ttlMs }),
     });
     // Trust the server's answer over the optimistic value (it clamps

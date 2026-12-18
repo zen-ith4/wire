@@ -42,7 +42,7 @@ let putFails = false;
 mock.module(js('core/api.js'), {
     namedExports: {
         api: async (url, options = {}) => {
-            apiCalls.push({ url, method: options.method || 'GET', body: options.body });
+            apiCalls.push({ url, method: options.method || 'GET', body: options.body, headers: options.headers });
             if (url === '/api/settings/disappearing' && options.method === 'PUT') {
                 if (putFails) throw new Error('server refused');
                 const body = JSON.parse(options.body);
@@ -124,6 +124,11 @@ test('setTimer persists optimistically, confirms from the server answer, and rev
     assert.ok(put, 'the change was PUT to the server');
     assert.equal(JSON.parse(put.body).ttlMs, 7 * 24 * 60 * 60 * 1000);
     assert.equal(JSON.parse(put.body).conversationId, 42);
+    assert.equal(
+        put.headers?.['Content-Type'],
+        'application/json',
+        'the PUT carries an explicit JSON content type (api() does not set one)'
+    );
 
     // The server answer wins over the optimistic value.
     serverTimers.find((t) => t.kind === 'dm' && t.conversationId === 42).ttlMs = 2 * 3600_000;

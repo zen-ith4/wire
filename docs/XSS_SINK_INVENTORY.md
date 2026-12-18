@@ -144,6 +144,13 @@ a byte-identical copy (classic script, no module loader), pinned by
 |---|---|---|---|
 | refreshControl | .innerHTML = | constant | RHS is `ICONS.bellOff \|\| ICONS.bell` — internal constant icons, no interpolation |
 
+## public/js/chat/pending-send.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| buildPendingSendRow | .innerHTML = | escaped | username via escapeHtml/avatarHtml; preview text through the shared linkifyHtml (the confirmed bubble's pipeline); reply quote through buildReplyQuoteHtml; times/icons are constants |
+| setPendingSendState | .innerHTML = | constant | Failure labels resolve through the seeded catalog (`t()`) — no user-data interpolation; retry glyph is `ICONS.reset`; the R0.2 peer-no-key explanation is static catalog text with no Retry button |
+
 ## public/js/chat/reactions.js
 
 | Enclosing function | Sink | Class | Evidence |

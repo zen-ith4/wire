@@ -723,6 +723,21 @@ letter stay demo data), and `ui/new-chat-fab.js` (new `t` import).
 
 ---
 
+## 30. Recipient has no identity key (R0.2, F-001)
+
+| Step | Expected |
+|------|----------|
+| Open a DM with a user who has never signed in on any device | After a moment, an informational banner under the thread header: "<name> hasn't signed in on any device yet, so messages can't reach them until they do." |
+| Type a message and hit Send in that conversation | The optimistic row flips to an EXPLANATION ("This contact hasn't signed in on any device yet — they can't receive messages until they do.") with NO Retry button — words stay recoverable from the draft |
+| A peer who HAS signed in | No banner; sends behave exactly as before |
+| Network drops while opening a DM with a signed-in peer | No false "hasn't signed in" banner (only a definitive 404 counts); the next open retries |
+| Persian locale | Banner renders in Persian, name isolated (no bidi bleed into surrounding text) |
+| Run `node --test tests/peer-key-status.test.mjs tests/pending-send.test.mjs` | 17 tests pass (cache semantics incl. "a 500 is NOT evidence of a missing key", banner rendering, reason surfaces) |
+
+☐ Chrome ☐ Firefox ☐ Safari ☐ APK ☐ Electron
+
+---
+
 ## Sign-off
 
 | Platform | Tester | Date | All checks passed? |

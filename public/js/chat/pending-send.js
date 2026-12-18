@@ -20,10 +20,51 @@
 // out and reopens in the conversation from the server's copy.
 
 import { escapeHtml, formatBytes, linkifyHtml } from '../core/utils.js';
+import { t } from '../core/i18n.js';
 import { formatTime, formatFullDateTime } from './dm-layout.js';
 import { ICONS } from '../icons.js';
 import { avatarHtml } from '../ui/avatar.js';
 import { buildReplyQuoteHtml } from './reply.js';
+
+/**
+ * Roadmap R0.2: map a failed send to the row's reason vocabulary.
+ *
+ *   'peer-no-key'  the recipient has no identity key yet (the server
+ *                  answered 404 for their key) — retrying cannot help
+ *                  until they sign in, so the row EXPLAINS instead of
+ *                  offering Retry
+ *   'network'      the request never left (fetch failure) — retry is
+ *                  meaningful
+ *   'unknown'      anything else — the historical generic failure
+ *
+ * The peer-key check arrives wrapped in PeerKeyUnavailableError
+ * (crypto/keys/peer-key-gate.js) with the underlying api error as
+ * `cause`; core/api.js attaches the HTTP status, and 404 from the
+ * identity-key endpoint is the only definitive "no key" answer.
+ *
+ * @param {Error|null} error
+ * @returns {'peer-no-key'|'network'|'unknown'}
+ */
+export function classifySendFailure(error) {
+  if (
+    error?.code === 'PEER_KEY_UNAVAILABLE' &&
+    error?.cause?.status === 404
+  ) {
+    return 'peer-no-key';
+  }
+
+  const message = String(error?.message || '');
+  if (
+    error?.name === 'TypeError' &&
+    /Failed to fetch|NetworkError|Network request failed|load failed/i.test(
+      message
+    )
+  ) {
+    return 'network';
+  }
+
+  return 'unknown';
+}
 
 /**
  * Build the optimistic "sending…" row for one pending send.
@@ -111,24 +152,46 @@ function pendingReplyQuoteHtml(preview, scope) {
  *
  * @param {HTMLElement} row a row from buildPendingSendRow()
  * @param {'sending'|'failed'} state
- * @param {() => void} [onRetry] retry handler, wired when state is
- *   'failed' (the row is replaced on success, so no cleanup is needed)
+ * @param {object} [opts]
+ * @param {() => void} [opts.onRetry] retry handler, wired when the row
+ *   renders a Retry button (the row is replaced on success, so no
+ *   cleanup is needed)
+ * @param {'unknown'|'network'|'peer-no-key'} [opts.reason]
+ *   classifySendFailure() result; only meaningful when state is
+ *   'failed'. 'peer-no-key' renders an explanation with NO retry
+ *   button — retrying cannot help until the peer signs in (R0.2).
  */
-export function setPendingSendState(row, state, onRetry = null) {
+export function setPendingSendState(row, state, opts = {}) {
   if (!row || !row.isConnected) return;
+
+  const { onRetry = null, reason = 'unknown' } = opts ?? {};
 
   const stateEl = row.querySelector('.chat-pending-state');
   if (!stateEl) return;
 
   if (state === 'failed') {
     row.classList.add('is-failed');
-    stateEl.innerHTML = `
-      <span class="pending-fail-label">Send failed</span>
-      <button type="button" class="pending-retry-btn" aria-label="Retry sending">${ICONS.reset}<span>Retry</span></button>
-    `;
-    stateEl
-      .querySelector('.pending-retry-btn')
-      ?.addEventListener('click', onRetry);
+
+    if (reason === 'peer-no-key') {
+      // Explanation instead of a failure surface: the words are not
+      // lost (the composer's draft capture keeps them), but Retry would
+      // only fail again until the peer signs in.
+      stateEl.innerHTML = `
+        <span class="pending-fail-label">${escapeHtml(t('chat.pending.peer_no_key'))}</span>
+      `;
+    } else {
+      const label =
+        reason === 'network'
+          ? t('chat.pending.network_failed')
+          : t('chat.pending.send_failed');
+      stateEl.innerHTML = `
+        <span class="pending-fail-label">${escapeHtml(label)}</span>
+        <button type="button" class="pending-retry-btn" aria-label="Retry sending">${ICONS.reset}<span>Retry</span></button>
+      `;
+      stateEl
+        .querySelector('.pending-retry-btn')
+        ?.addEventListener('click', onRetry);
+    }
   } else {
     row.classList.remove('is-failed');
     stateEl.innerHTML = `

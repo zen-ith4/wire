@@ -80,7 +80,13 @@ import { openEmojiPicker } from '../ui/emoji-picker.js';
 import {
   buildPendingSendRow,
   setPendingSendState,
+  classifySendFailure,
 } from './pending-send.js';
+import {
+  ensurePeerKeyKnown,
+  renderNoKeyBanner,
+  clearNoKeyBanner,
+} from './peer-key-status.js';
 import { renderReactionsRow, reactButtonHtml, onReactionsUpdated } from './reactions.js';
 import { isEmojiPickerOpen } from '../ui/emoji-picker.js';
 import {
@@ -326,20 +332,29 @@ function dropPendingDmRow(key) {
   if (row) row.remove();
 }
 
-function markDmPendingSendFailed(key) {
+function markDmPendingSendFailed(key, error = null) {
   const row = findPendingDmRow(key);
   if (!row) return;
 
-  setPendingSendState(row, 'failed', () => {
-    if (!row.isConnected) return;
-    setPendingSendState(row, 'sending');
-    Promise.resolve(
-      dmComposer?.retryPendingSend?.(String(key))
-    ).then((started) => {
-      if (!started && dmPendingSends.get(String(key)) === row) {
-        markDmPendingSendFailed(key);
-      }
-    });
+  // R0.2: a recipient without an identity key gets an explanation, not
+  // a retry affordance that can only fail again. The error is carried
+  // through so a retry that fails the SAME way keeps its explanation
+  // instead of downgrading to the generic row.
+  const reason = classifySendFailure(error);
+
+  setPendingSendState(row, 'failed', {
+    reason,
+    onRetry: () => {
+      if (!row.isConnected) return;
+      setPendingSendState(row, 'sending');
+      Promise.resolve(
+        dmComposer?.retryPendingSend?.(String(key))
+      ).then((started) => {
+        if (!started && dmPendingSends.get(String(key)) === row) {
+          markDmPendingSendFailed(key, error);
+        }
+      });
+    },
   });
 }
 
@@ -2064,6 +2079,12 @@ thread.innerHTML = `
       <div class="dm-key-trust-host" id="dm-key-trust-banner-host">
         <div class="dm-key-trust" id="dm-key-trust-banner" role="alert"></div>
       </div>
+      ${
+        // R0.2: "this peer hasn't signed in yet" explanation, shown
+        // when the identity-key lookup says the peer has no key.
+        // Hidden by default; painted by the lookup below.
+        `<div class="dm-no-key-banner" id="dm-no-key-banner" role="alert" hidden></div>`
+      }
       <section class="dm-key-verify" id="dm-key-verify" aria-label="${t('chat.dm.safety_number')}" hidden>
         <div class="dm-key-verify-head">${t('chat.dm.safety_number')}</div>
         <p class="dm-key-verify-help">
@@ -2115,6 +2136,21 @@ thread.innerHTML = `
   // live has told us their last-seen time yet). Header/dot already
   // rendered correctly from local state above either way.
   refreshPeerPresence(peerId);
+
+  // R0.2: explain up front when this peer has never signed in on any
+  // device — their key lookup 404s, so any send would fail. Session-
+  // scoped cache in peer-key-status.js; a transient failure leaves the
+  // lookup unresolved and the next open retries. Fire-and-forget, and
+  // the banner only paints while THIS conversation is still open.
+  ensurePeerKeyKnown(peerId).then((status) => {
+    if (dmActivePeer && dmActivePeer.id !== peerId) return;
+    const banner = document.getElementById('dm-no-key-banner');
+    if (status === 'no-key') {
+      renderNoKeyBanner(banner, username);
+    } else {
+      clearNoKeyBanner(banner);
+    }
+  });
 
   // R2.2: the mute control lives in the thread header, next to Verify.
   bindMuteControl('dm', peerId, document.getElementById('dm-thread-top'));
@@ -2225,8 +2261,8 @@ thread.innerHTML = `
       captureSentDraft(draftKey('dm', composerPeerId), preview);
       return renderPendingDmSend(preview);
     },
-    onSendFailed: (key) => {
-      markDmPendingSendFailed(key);
+    onSendFailed: (key, error) => {
+      markDmPendingSendFailed(key, error);
     },
     onMessage: (message, pendingKey) => {
       // R3.1: the send landed — the snapshot above is no longer a draft.

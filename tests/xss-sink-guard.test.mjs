@@ -420,6 +420,20 @@ const ALLOWLIST = [
     "reason": "constant: literal/empty/icon-only RHS, no interpolation"
   },
   {
+    "file": "public/js/chat/pending-send.js",
+    "fn": "buildPendingSendRow",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: username via escapeHtml/avatarHtml, preview text via the shared linkifyHtml, reply quote via buildReplyQuoteHtml; times/icons are constants"
+  },
+  {
+    "file": "public/js/chat/pending-send.js",
+    "fn": "setPendingSendState",
+    "kind": "innerHTML",
+    "count": 3,
+    "reason": "constant: failure labels come from the seeded catalog via t(), retry glyph is an ICONS constant; no user-data interpolation (R0.2)"
+  },
+  {
     "file": "public/js/core/app.js",
     "fn": "buildNav",
     "kind": "innerHTML",

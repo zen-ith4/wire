@@ -780,16 +780,21 @@ export function createMessageThread(config) {
         const row = pendingSends.get(key);
         if (!row) return;
 
-        setPendingSendState(row, 'failed', () => {
-            if (!row.isConnected) return;
-            setPendingSendState(row, 'sending');
-            Promise.resolve(
-                getComposer()?.retryPendingSend?.(key)
-            ).then((started) => {
-                if (!started && pendingSends.get(key) === row) {
-                    markPendingSendFailed(key);
-                }
-            });
+        // Group sends keep the generic failure surface: the
+        // peer-no-key explanation is a DM concept (R0.2), group
+        // recipients receive their sender keys through the KDM path.
+        setPendingSendState(row, 'failed', {
+            onRetry: () => {
+                if (!row.isConnected) return;
+                setPendingSendState(row, 'sending');
+                Promise.resolve(
+                    getComposer()?.retryPendingSend?.(key)
+                ).then((started) => {
+                    if (!started && pendingSends.get(key) === row) {
+                        markPendingSendFailed(key);
+                    }
+                });
+            },
         });
     }
 

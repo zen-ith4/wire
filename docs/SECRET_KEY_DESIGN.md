@@ -1,24 +1,30 @@
 # Secret Key design (ROADMAP 08b; owner follow-ups 2026-12-17 applied in 08c)
 
-**Status: ROADMAP 13.1 primitives BUILT; the rest is DESIGN ONLY.** The Secret
-Key text format (`public/js/crypto/secret-key.js`), the additive scheme-3
-derivation primitives (`public/js/crypto/credentials.js`,
-`utils/credentials.js`), the `WSK1` wrong-kind rejection
-(`public/js/crypto/recovery-key.js`, `public/js/crypto/recovery-service.js`)
-and the frozen known-answer vectors
-(`tests/fixtures/secret-key-vectors.json`, pinned by
+**Status: ROADMAP 13.2a BUILT (scheme 3 is the one live account scheme, clean
+break); the Secret Key feature itself (13.2b/13.3) is DESIGN ONLY.** The Secret
+Key text format (`public/js/crypto/secret-key.js`), the scheme-3 derivation
+(now the canonical `deriveCredentials` / `deriveCredentialsNode` in
+`public/js/crypto/credentials.js` and `utils/credentials.js`), the `WSK1`
+wrong-kind rejection (`public/js/crypto/recovery-key.js`,
+`public/js/crypto/recovery-service.js`) and the frozen known-answer vectors
+(`tests/fixtures/secret-key-vectors.json`, unchanged, pinned by
 `tests/secret-key-format.test.mjs`, `tests/secret-key-vectors.test.mjs` and
-`tests/secret-key-unused-guard.test.mjs`) are shipped. The running app is
-still on scheme 2 and no account, login, recovery or UI path calls the new
-module or derivation; §13.2/§13.3 remain proposals. The 2026-12-16 owner
-decision and the 2026-12-17 follow-up decisions are recorded verbatim in
-`docs/FORWARD_SECRECY_AND_SECRET_KEY_DECISION.md` (§ "Decision (2026-12-16)"
-and § "Follow-up decisions (2026-12-17)"); the follow-ups are applied
-throughout this document (§1.1 maps them). Everything below outside the
-built 13.1 primitives is a **proposal** unless it is explicitly cited to
-existing code or an existing named test. No SECURITY_CLAIMS entry is added
-for the Secret Key until a user-visible guarantee exists and a named test
-pins it (ROADMAP 13.2/13.3, in the same commit, per CLAUDE.md).
+`tests/secret-key-unused-guard.test.mjs`) are shipped. 13.2a switched every
+account, login, registration, password change, identity wrapper (version 3),
+recovery, kdf-params, seed and admin creation path to scheme 3 with the
+all-zero slot; the schema has the `secret_key_enabled` column and the startup
+guard refuses pre-scheme-3 databases. There is **no Secret Key UI, endpoint,
+event kind or `new_secret_key_created` field**: nothing sets, reads or returns
+`secret_key_enabled` yet (`tests/secret-key-absence.test.mjs`), and the Secret
+Key slot is always zero. §13.2b/§13.3 remain proposals, as does everything
+below outside the built 13.1 primitives and 13.2a scheme-3 switch. The
+2026-12-16 owner decision and the 2026-12-17 follow-up decisions are recorded
+verbatim in `docs/FORWARD_SECRECY_AND_SECRET_KEY_DECISION.md` (§ "Decision
+(2026-12-16)" and § "Follow-up decisions (2026-12-17)"); the follow-ups are
+applied throughout this document (§1.1 maps them). No Secret Key
+SECURITY_CLAIMS entry is added until the Secret Key feature itself ships with
+a user-visible guarantee and a named test in the same commit (per CLAUDE.md);
+the scheme-3 clean-break guarantees are recorded in `docs/SECURITY_CLAIMS.md`.
 
 The proposal keeps the existing design of `docs/RECOVERY_KEY_DESIGN.md`
 unchanged: the Recovery Key container (`WRC1`), its labels
@@ -80,8 +86,8 @@ derivation before the `authKey` / `wrapKey` split (§5). Consequently:
   password **and** the Secret Key, because `wrapKey` also depends on the Secret
   Key. The wrapped identity key is what decrypts the user's E2EE data.
 - A password-only dump attacker can still run `PBKDF2` guesses against the
-  account's salt when the account has **no** Secret Key (same work factor as
-  scheme 2, 600000 iterations). Enabling a Secret Key is what makes a dump
+  account's salt when the account has **no** Secret Key (600000 iterations,
+  unchanged work factor). Enabling a Secret Key is what makes a dump
   attack infeasible even when the password is guessable: with a 128-bit random
   Secret Key, the attacker must also guess 128 bits, not just a password.
 
@@ -223,16 +229,18 @@ has **no** Secret Key entry: recovery never needs the old Secret Key (§8).
 
 ## 4. Account scheme 3 and the one code path
 
-All new accounts use `auth_scheme = 3`. Scheme 3 has exactly one derivation
-path, with the Secret Key slot being either the real 16 bytes or 16 zero bytes:
+All accounts use `auth_scheme = 3` (ROADMAP 13.2a). Scheme 3 has exactly one
+derivation path, with the Secret Key slot being either the real 16 bytes or 16
+zero bytes:
 
 ```
 slot = account has a Secret Key ? 16 Secret Key bytes : 16 zero bytes
 ```
 
 There is no branch in the derivation and no scheme-3 "without Secret Key"
-variant that differs beyond the slot. The client obtains the slot from one of
-three places:
+variant that differs beyond the slot. In 13.2a every account uses 16 zero
+bytes; once the Secret Key feature ships (13.2b/13.3), the client obtains the
+slot from one of three places:
 
 1. a Secret Key the user typed (login field, upgrade prompt);
 2. the bundled app's per-username `safeStorage` record (protected backend
@@ -240,34 +248,40 @@ three places:
 3. 16 zero bytes when there is no Secret Key / none was entered.
 
 Everything after the slot is identical. Scheme 2 (password → `PBKDF2` →
-direct HKDF split, no slot) is retired by the clean break (§6). Scheme 1 (raw
-password login) is retired with it.
+direct HKDF split, no slot) and scheme 1 (raw password login) are retired by
+the clean break (§6).
 
-The server keeps one internal bit, `users.secret_key_enabled` (0/1, default
-0), added in ROADMAP 13.2. It is **never** returned by any endpoint (§9); it
-exists so recovery `/complete` can enforce the forced-new-Secret-Key contract
-and so the upgrade endpoints can CAS the expected state. A database dump still
-reveals "this account opted in" through that column; it is not inferable from
-the KDF fields (all accounts are scheme 3) and is recorded as a residual in §9
-and §14.
+The server schema has one internal bit, `users.secret_key_enabled` (`INTEGER
+NOT NULL DEFAULT 0 CHECK (secret_key_enabled IN (0, 1))`), added in ROADMAP
+13.2a together with the schema slot for the later feature. In 13.2a **nothing
+sets, reads or returns it**: every new account has 0, and every inspected API
+response omits it (`tests/secret-key-absence.test.mjs`); that test also pins
+that no Secret Key endpoint, event kind or production read/write of the flag
+exists. When the Secret Key feature ships it is **never** returned by any
+endpoint (§9); it exists so recovery `/complete` can enforce the
+forced-new-Secret-Key contract and so the upgrade endpoints can CAS the
+expected state. A database dump would then reveal "this account opted in"
+through that column; it is not inferable from the KDF fields (all accounts are
+scheme 3) and is recorded as a residual in §9 and §14.
 
-`auth_scheme = 3` is a new value in the existing `users.auth_scheme` column;
-the monotonic trigger `trg_users_auth_scheme_monotonic` keeps its meaning. The
-scheme-2 parameter trigger `trg_users_scheme2_params_insert/update` is replaced
-by a scheme-3 equivalent (any row with `auth_scheme = 3` must have
-`kdf_salt`, `kdf_iterations`), plus a boolean trigger for
-`secret_key_enabled`. Because `ensureCredentialSchema` uses
-`CREATE TRIGGER IF NOT EXISTS`, 13.2 must either use new trigger names
-(`trg_users_scheme3_params_insert/update`, `trg_users_secret_key_enabled_boolean`)
-or explicitly `DROP TRIGGER` the old scheme-2 triggers before recreating;
-renaming alone would leave the old triggers in existing databases. Existing scheme-1/2 rows remain in old databases as
-inert rows (clean break: they cannot log in and get no migration path); a
-fresh database only creates scheme-3 rows. No schema column is dropped in
-13.2; unused legacy tables/columns are left in place for a later cleanup.
+`auth_scheme` stays in `users`, now `INTEGER NOT NULL DEFAULT 3 CHECK
+(auth_scheme = 3)`; the same column definition is in the fresh schema
+(`database/tables/users.tabels.js`) and in `VALID_COLUMNS` (`database/migrations.js`).
+There is no migration from scheme 1/2: on startup `assertScheme3Database`
+(`database/schemeGuard.js`, called by `initDatabase` immediately after opening
+the database and before pragmas, backups, migrations or seed) refuses a
+database that has a `users` table but lacks either column, lacks either CHECK,
+or holds any row with `auth_scheme <> 3`. The error carries the exact message
+`this database predates scheme 3; copy it, then reset it` and leaves the file
+untouched; there is no automatic repair. A fresh database (no `users` table)
+and the current scheme-3 schema boot normally. The old scheme-2 parameter and
+monotonic triggers in `database/credentialSchema.js` are dead once the CHECK is
+the database constraint and are removed by the cleanup commit of this PR;
+existing pre-scheme-3 databases are refused rather than opened.
 
 ---
 
-## 5. Derivation for scheme 3 (13.1 primitives built; not active)
+## 5. Derivation for scheme 3 (live; zero slot in 13.2a)
 
 ### 5.1 Exact construction
 
@@ -297,20 +311,17 @@ Parameter meanings:
   600000 (existing `KDF_ITERATIONS`, `isValidIterations`).
 - `slot`: exactly 16 bytes; the zero slot is a valid, fixed value.
 - `Wire-KDF-Mix-v1`: new mixing-stage info string.
-- `Wire-Auth-v3`, `Wire-Identity-Wrap-v3`: new per-output info strings; the
+- `Wire-Auth-v3`, `Wire-Identity-Wrap-v3`: per-output info strings; the
   scheme-2 labels `Wire-Auth-v1` and `Wire-Identity-Wrap-v1` must **never** be
-  used with scheme 3 (and are retired from the code in 13.2).
+  used with scheme 3 and are retired from the tree in 13.2's cleanup commit.
 - The zero salt of 32 bytes for the final HKDF steps is the codebase's
   existing zero-salt convention (`deriveCredentialsNode`,
   `deriveRecoveryKeys`); it is not a secret.
 
-Constants for scheme 3 (13.1 built them under `SCHEME3_`-prefixed names while
-scheme 2 still exists: `SCHEME3_KDF_NAME`, `SCHEME3_IDENTITY_VERSION`,
-`SCHEME3_KDF_MIX_INFO`, `SCHEME3_AUTH_INFO`, `SCHEME3_WRAP_INFO`,
-`SCHEME3_SECRET_KEY_SLOT_BYTES`; 13.2 renames them to the final names in the
-table when the old path is removed):
+Constants for scheme 3 (13.1 introduced them under temporary `SCHEME3_*`
+names; 13.2a renamed them to the final names in the table):
 
-| Name | Proposed value | Notes |
+| Name | Value | Notes |
 |---|---|---|
 | `KDF_NAME` / `IDENTITY_KDF_NAME` | `PBKDF2-SHA-256+HKDF-SHA-256+SK-v1` | stored in `identity_keys.kdf` and validated by `validateIdentityV3`; `+SK` is part of the name even for the zero slot because the construction is the same |
 | `IDENTITY_VERSION` | `3` | stored in `identity_keys.version`; v1/v2 wrappers refused by `assertKnownIdentityFormat` and `validateIdentityV3` |
@@ -390,93 +401,93 @@ values; the independent oracle in the tests reproduces them (§15).
 | `wrapKey` (hex) | `3fd75c66b016b8605552f44affc7492bfab8764026b51a9f9dad8119f3d80079` | `581e503ee5ba19364d2fc85f24c23ca50a5b2c3d59e62c7d00ae68aa8a3c0933` |
 
 PBKDF2 takes 32 bytes; the HKDF outputs are 32 bytes each; the three labels
-are encoded as ASCII strings. The zero-slot row is what every account
-currently (scheme 2) would become after switching construction; its `authKey`
-differs from any scheme-2 value because the labels and mixing step differ.
+are encoded as ASCII strings. Every 13.2a account uses the zero-slot row; its
+`authKey` differs from any scheme-2 value because the labels and mixing step
+differ. The non-zero slot row is exercised by the same live derivation and
+kept for 13.2b verification.
 
-### 5.4 Functions that change (and how)
+### 5.4 Functions changed by 13.2a
 
-ROADMAP 13.1 added the v3 derivation alongside the current one; 13.2 replaces
-the callers in place and removes the old path, as follows:
+The 13.2a switch replaced callers in place; the cleanup commit of this PR
+removed the dead scheme-1/2 helpers and services.
 
-- `public/js/crypto/credentials.js`: 13.1 added `deriveCredentialsV3(password,
-  saltB64, iterations = KDF_ITERATIONS, secretKeyBytes = null)` (built); 13.2
-  moves its body into `deriveCredentials(password, saltB64, iterations =
-  KDF_ITERATIONS, secretKeyBytes = null)` and deletes the scheme-2 body. It
-  returns `{ authKey, wrapKeyBytes, ... }` as today. The new body performs the
-  five lines above and zeroes `master` and `kdfOutput` after use. In 13.2
-  `KDF_NAME`, `IDENTITY_VERSION`, `AUTH_INFO`, `WRAP_INFO` become the v3
-  values; `KDF_MIX_INFO` and `SECRET_KEY_SLOT_BYTES` are added.
-- `utils/credentials.js`: 13.1 added `deriveCredentialsNodeV3(password,
-  saltB64, iterations, secretKeyBytes)` (built, using `crypto.pbkdf2Sync` and
-  `crypto.hkdfSync`); 13.2 makes it the only `deriveCredentialsNode` and
-  removes the old body. `KDF_NAME`/`IDENTITY_KDF_NAME`/`IDENTITY_VERSION`/
-  `AUTH_INFO`/`WRAP_INFO` become the v3 values in 13.2. New
-  `validateIdentityV3` replaces `validateIdentityV2` (checks version 3,
-  `IDENTITY_KDF_NAME`, iterations, salt/iterations equal to the account,
-  non-empty `encryptedPrivateKey`/`iv`, hash `SHA-256`). `isValidAuthKey`,
+- `public/js/crypto/credentials.js`: `deriveCredentials(password, saltB64,
+  iterations = KDF_ITERATIONS, secretKeyBytes = null)` performs the five lines
+  above and returns `{ authKey, wrapKeyBytes }`; `KDF_NAME`,
+  `IDENTITY_VERSION`, `KDF_MIX_INFO`, `AUTH_INFO`, `WRAP_INFO` and
+  `SECRET_KEY_SLOT_BYTES` are the final constants.
+- `utils/credentials.js`: `deriveCredentialsNode(password, saltB64,
+  iterations = KDF_ITERATIONS, secretKeyBytes = null)` returns `{ authKey,
+  wrapKey }` using `crypto.pbkdf2Sync` and `crypto.hkdfSync`, and exports the
+  same final constants plus `IDENTITY_KDF_NAME = KDF_NAME`.
+  `validateIdentityV3` is the active validator (version 3, `IDENTITY_KDF_NAME`,
+  iterations, salt/iterations equal to the account, non-empty
+  `encryptedPrivateKey`/`iv`, hash `SHA-256`); `validateIdentityV2` is dead
+  after 13.2a and was removed in the cleanup commit. `isValidAuthKey`,
   `isValidKdfSalt`, `isValidIterations`, `fakeKdfSalt` and `newKdfSalt` keep
   their signatures; `fakeKdfSalt` (HMAC with `KDF_FAKE_SALT_SECRET` over
   `wire-fake-kdf-salt-v1|` + lowercase username) is unchanged.
-- `public/js/crypto/identity.js`: 13.2 makes `deriveIdentityUnlockKey`
-  `(password, salt, kdfParams, version = IDENTITY_VERSION, secretKeyBytes =
-  null)` (or an options object; the 13.2 PR picks one and updates the two
-  callers in `identity-service.js` and the test) and it returns the base64
-  `wrapKey` for v3 (so the unlock key depends on the Secret Key);
-  `encryptIdentityPkcs8` / `decryptIdentityPkcs8` pass the slot through to
-  `deriveCredentials`; `assertKnownIdentityFormat` accepts only v3;
-  `decryptIdentityPrivateKeyWithDerivedKey` is unchanged (it uses the cached
-  `wrapKey`, no Secret Key needed — that is the point of "remember me").
-- `public/js/crypto/account-kdf.js`: `fetchPublicKdfParams` expects scheme 3;
-  `fetchOwnKdfParams` expects scheme 3; `check()` accepts only scheme 3 and
-  refuses a missing/weak iteration floor as today; `deriveOwnAuthKey(password,
-  secretKeyBytes)` passes the slot; the scheme-2 pin helpers
-  (`isScheme2Pinned`, `pinScheme2`, `DowngradeRefusedError`) and the
-  `migrate_first` branch are removed in 13.2 (clean break, §6).
+- `public/js/crypto/identity.js`: `deriveIdentityUnlockKey(password, salt,
+  kdfParams, version = IDENTITY_VERSION, secretKeyBytes = null)` returns the
+  base64 `wrapKey` for v3; `encryptIdentityPkcs8` / `decryptIdentityPkcs8`,
+  `encryptIdentityPrivateKey` / `decryptIdentityPrivateKey`,
+  `createEncryptedIdentity` and `restoreIdentityFromServer` pass the optional
+  slot through to `deriveCredentials`; `assertKnownIdentityFormat` accepts only
+  v3; `decryptIdentityPrivateKeyWithDerivedKey` is unchanged (it uses the
+  cached `wrapKey`, no Secret Key needed — that is the point of "remember me").
+- `public/js/crypto/account-kdf.js`: `fetchPublicKdfParams` and
+  `fetchOwnKdfParams` expect scheme 3; `check()` accepts only scheme 3 and
+  refuses a missing/weak iteration floor; `deriveOwnAuthKey(password,
+  secretKeyBytes = null)` passes the slot; the stale scheme-2 pin helpers are
+  dead after 13.2a and were removed by the cleanup commit.
 - `public/js/crypto/identity-service.js`: `createIdentity`, `restoreIdentity`,
-  `prepareCredentialChange`, `initializeIdentity`, `migrateLegacyAccount`
-  (removed) thread the optional `secretKeyBytes`; `restoreIdentityWithUnlockKey`
-  does not need it. `initializeIdentity` accepts the slot once for both the
-  authKey and the wrapper; it must zero its copy after use.
-- `services/user.service.js`, `services/auth.service.js`,
-  `services/recoveryLogin.service.js`, `controllers/auth.controller.js`,
-  `controllers/me.controller.js`, `controllers/recovery.controller.js`,
-  `controllers/settings.controller.js`, `database/migrations.js`,
-  `database/credentialSchema.js`, `database/seed.js`,
-  `scripts/admin-cli.mjs`: the scheme-3 switch and the new endpoints, detailed
-  in §6–§9 and §13.
+  `prepareCredentialChange`, `initializeIdentity` thread the optional
+  `secretKeyBytes`; `restoreIdentityWithUnlockKey` does not need it. Dead
+  `migrateLegacyAccount` was removed by the cleanup commit.
+- `services/user.service.js` (`registerUser`/`changeCredentialsV3`),
+  `services/auth.service.js`, `services/recoveryLogin.service.js`,
+  `controllers/auth.controller.js`, `controllers/me.controller.js`,
+  `controllers/recovery.controller.js`, `controllers/settings.controller.js`,
+  `controllers/admin.controller.js`, `database/migrations.js`,
+  `database/tables/users.tabels.js`, `database/schemeGuard.js`,
+  `database/seed.js`, `scripts/admin-cli.mjs` and the `smoke` script: the
+  scheme-3 switch, detailed in §6–§9 and §13.
 
 ---
 
 ## 6. Clean break (scheme 1/2 removal) and what it deletes
 
-ROADMAP 13.2 removes the old schemes rather than migrating them. There are no
+ROADMAP 13.2a removes the old schemes rather than migrating them. There are no
 deployed users (recorded in the decision doc); dev databases are recreated.
-The concrete removals:
+One scheme (3) is active from the first commit; the second commit removes the
+dead scheme-1/2 services, routes, triggers and tests. The concrete results:
 
 - Server login: `authenticateUser` accepts only `auth_scheme = 3` with an
   `auth_key`; the scheme-1 raw-password branch, `isLegacy`,
   `legacy_last_login_at` updates and the legacy login response are removed.
-  Unknown, inactive, malformed, scheme-1 and scheme-2 accounts all go through
-  the same dummy-bcrypt path before the generic 401 (§9).
-- Registration: `registerUser` accepts only the v2-style object
+  Unknown, inactive, malformed, non-scheme-3 rows and raw-password posts all go
+  through the same dummy-bcrypt path before the generic 401 (§9).
+- Registration: `registerUser` accepts only the scheme-3 object
   (`auth_key`, `kdf_salt`, `kdf_iterations`) and writes
   `auth_scheme = 3`; the raw-password registration path is removed. The
   `POST /api/auth/register` wire shape is unchanged (the client already sends
   `auth_key`, `kdf_salt`, `kdf_iterations` for scheme 2). Registration never
   creates a Secret Key; the client always registers with the zero slot and
   `secret_key_enabled = 0`.
-- Admin creation and seed: `createUser` and the default admin seed write
+- Admin creation and seed: the admin create handler and the default admin seed write
   `auth_scheme = 3`; `scripts/admin-cli.mjs create-user` derives zero-slot
   credentials and still sets `must_change_password = 1`. The admin
   `create-user` command still accepts a temporary password only to derive the
   initial zero-slot `authKey`; it is not stored in plaintext and is still
   forced to change at first login.
-- Deleted/retired: `POST /api/auth/migrate-credentials`,
+- Removed by the cleanup commit of this PR: `POST /api/auth/migrate-credentials`,
   `services/credentialMigration.service.js`, `services/credentialAdmin.service.js`
   and its `/admin/credentials/*` routes and `controllers/admin.controller.js`
-  legacy handlers, the `auth_migration_tickets` table (left in old DBs,
-  unused), `public/js/crypto/credential-migration.js`, the scheme-2 pin
+  legacy handlers, the `auth_migration_tickets` table and scheme-2 triggers
+  (no longer created; pre-scheme-3 databases are refused at startup), the
+  legacy login columns (`legacy_last_login_at`, `legacy_login_closed`,
+  `legacy_login_closed_at`, `scheme_migrated_at`),
+  `public/js/crypto/credential-migration.js`, the scheme-2 pin
   helpers, `migrateLegacyAccount`, and every `migrate_first` branch
   (`controllers/me.controller.js`, `controllers/settings.controller.js`,
   `controllers/admin.controller.js`, `identity-service.js`, `account-kdf.js`).
@@ -484,12 +495,10 @@ The concrete removals:
   PR keeps one live account scheme.
 - `/api/auth/kdf-params`: active scheme-3 account → `{scheme: 3, salt,
   iterations}`; **every other case** (unknown username, inactive account,
-  scheme-1 or scheme-2 row) → `{scheme: 3, salt: fakeKdfSalt(username),
-  iterations: KDF_ITERATIONS}`. The scheme-1 `{scheme: 1}` response and the
-  scheme-2 real-salt response for legacy rows are removed, so every response
+  non-scheme-3 row) → `{scheme: 3, salt: fakeKdfSalt(username),
+  iterations: KDF_ITERATIONS}`. Every response
   has the same shape and `scheme: 3`. `docs/FAKE_SALT_SECRET_DESIGN.md`'s
-  fake-salt rule is unchanged; in 13.2 its description is extended to say
-  "including accounts on retired schemes 1 and 2".
+  fake-salt rule is unchanged; its description now covers retired schemes.
 - `/api/me/kdf-params` (own, authenticated): scheme-3 → `{scheme: 3, salt,
   iterations}`. A legacy row that somehow still holds a token → 409
   `{error: "This account uses an older login scheme that is no longer
@@ -505,20 +514,21 @@ The concrete removals:
   rather than being silently accepted.
 - Client: `login`, `register`, `initializeIdentity`, recovery and password
   change no longer have a scheme-2/raw-password split; `pinScheme2` and
-  `pendingMigration` are removed. In 13.2 the client derives with the zero
-  slot only (no Secret Key UI yet); 13.3 adds the Secret Key surface. That
-  keeps every merged commit runnable: zero-slot accounts work end to end in
-  13.2, and 13.3 adds the opt-in key without another scheme change.
+  `pendingMigration` are removed. In 13.2a the client derives with the zero
+  slot only (no Secret Key UI yet); 13.2b/13.3 add the Secret Key surface.
+  Zero-slot accounts work end to end now, and the opt-in key later needs no
+  another scheme change.
 - `token_version` and `must_change_password` semantics are unchanged.
   `changePassword` still bumps `token_version`, returns a fresh token and
   disconnects sockets; for a Secret Key account it keeps
   `secret_key_enabled` unchanged and uses the current Secret Key for both the
   old and new derivation (fresh salt).
 
-Clean-break consequences for dev data: old scheme-1/2 accounts in `data/`
-cannot log in and are not migrated; delete/recreate the dev database or
-re-register. This is intentional per the decision and is stated in the 13.2
-PR description.
+Clean-break consequences for dev data: a pre-scheme-3 database is refused at
+startup with `this database predates scheme 3; copy it, then reset it`; there
+is no in-place migration or repair. Copy it aside, reset it (delete and let
+the server recreate a fresh scheme-3 database), then re-register. This is
+intentional per the decision and is stated in the 13.2 PR description.
 
 ---
 
@@ -1100,7 +1110,7 @@ message do:
   existing list is `changePassword`, `rotateIdentityKey`, recovery-key
   PUT/DELETE and their helpers; the upgrade/reauth endpoints are new.
 
-`migrate_first` is removed with the clean break; none of these endpoints has a
+`migrate_first` was removed with the clean break; none of these endpoints has a
 scheme check left beyond "the session is scheme 3" (and in practice only
 scheme-3 accounts can hold a session).
 
@@ -1873,100 +1883,100 @@ Must not break:
   `docs/DM_ENVELOPE_V3.md` kept-names rule.
 - `docs/claims` and `docs/facts` checks.
 
-### 13.2 — Scheme 3 live + clean break + upgrade/recovery server changes (client uses zero slot only)
+### 13.2a — Scheme 3 live + clean break (BUILT; client uses zero slot only)
 
-Scope:
+Delivered in this PR as two commits on the branch, each green on its targeted
+tests: (1) everything on scheme 3 (active switch; old code may remain but is
+unused), then (2) removal of the dead scheme-1/2 code and migrations (no
+behaviour change versus commit 1). The active switch:
 
-- Server: scheme 3 everywhere (§4–§9): `utils/credentials.js` (`KDF_NAME`,
-  `IDENTITY_VERSION=3`, labels, `deriveCredentialsNode`, `validateIdentityV3`),
-  `services/auth.service.js` (`authenticateUser`, `registerUser`),
-  `controllers/auth.controller.js` (`getKdfParams`, `login`, `register`),
-  `controllers/me.controller.js` (`getOwnKdfParams`, `changePassword`,
-  `saveIdentityKey`, `rotateIdentityKey`, generic current-credential message,
-  `verifyRecoveryKeyActionAuth`), `controllers/settings.controller.js` and
-  `controllers/admin.controller.js` legacy branches,
-  `services/recoveryLogin.service.js` + `controllers/recovery.controller.js`
-  (409 contract, `new_secret_key_created`, `secret_key_recovery_reset`;
-  **atomic Recovery Key replacement is already shipped in 11.4**; 13.2 keeps
-  that shape and adds only the Secret Key fields/events, no
-  `recovery_key_replaced` event),
-  `controllers/me.controller.js` (`rotateIdentityKey`: while
-  `secret_key_enabled`, keep the shipped `new_recovery_key` requirement and
-  atomic replacement; no new recovery event kind),
-  `services/user.service.js` (`changeCredentialsV3`, `createUser`,
-  `changeSecretKey`), new `services/secretKey.service.js`,
-  `database/migrations.js` (`secret_key_enabled`), `database/credentialSchema.js`
-  (scheme-3 triggers, boolean trigger; `user_security_events.kind` CHECK is
-  shape-only today — keep it or tighten it to the explicit allowlist in this
-  additive migration, see §7.3), `database/seed.js`,
-  `scripts/admin-cli.mjs`,
-  `services/securityEvents.service.js` (add `secret_key_enabled`,
-  `secret_key_rotated`, `secret_key_disabled` and `secret_key_recovery_reset`
-  to the `SECURITY_EVENT_KINDS` allowlist; `SECURITY_EVENT_CAP_PER_KIND` = 20
-  unchanged; the read limit stays 50),
-  `routes/me.routes.js` (new endpoints), `middleware/rateLimiter.js`
-  (`secretKeySettingsRateLimiter`).
-- Clean break: delete scheme-1/2 login, migration tickets,
-  `/api/auth/migrate-credentials`, credential admin endpoints, scheme pin
-  helpers, `migrateLegacyAccount`, `migrate_first` branches (§6).
-- Client: `public/js/crypto/credentials.js` switches to the scheme-3
-  derivation (renaming the 13.1 additive function to the canonical
-  `deriveCredentials`; the zero slot when no key is passed),
-  `identity.js`, `identity-service.js`, `account-kdf.js`, `core/auth.js`
-  login/register/change-password/recovery derivation; `pendingMigration` and
-  scheme branches removed; recovery `/complete` sends
-  `new_secret_key_created: false` and surfaces the 409 code; initial identity
-  upload sends v3 wrapper; `core/api.js` comment/`isSessionError` reference to
-  the old `Invalid credentials` text updated (the new generic login 401 carries
-  no `Unauthorized` message and must not be treated as a dead session). No
-  Secret Key fields/UI/storage yet: all client derivations use the zero slot.
-  **Recovery client (follow-up 4b; shipped in 11.4 for all accounts):**
-  `public/js/crypto/recovery-service.js` now has `prepareRecoveryLogin` /
-  `submitRecoveryLogin` (it no longer has `completeRecoveryLogin`), which send
-  the new Recovery Key record; the recovery card in `public/js/core/auth.js`
-  (`renderRecoveryNewKey`) generates the new Recovery Key, wraps the identity,
-  runs the self-check, and shows + re-type-confirms it **before** `/complete`;
-  the post-recovery forced dialog and its acknowledgement were removed in 11.4
-  because `/complete` installs the new record in the same transaction. 13.2
-  adds only the Secret Key screen/field on top.
-- Tests: `tests/secret-key-server.test.mjs` (scheme 3, endpoints, atomic
-  transaction/CAS/rollback, events, limiter, non-enumeration, recovery 409
-  before ticket consumption, no flag served); update/retire `tests/credentials/
-  f12-*` tests and all scheme-1/2 tests in the same commit; update
-  `docs/SECURITY_CLAIMS.md` and the skill in `.claude/skills/
-  group-e2ee-sender-keys/` for the scheme-3 account guarantee (named tests);
-  update `docs/CRYPTO_CONSTANTS.md`, `docs/FAKE_SALT_SECRET_DESIGN.md`,
-  `docs/RECOVERY_KEY_DESIGN.md`, `docs/SECRET_KEY_DESIGN.md` status, and
-  `docs/facts.json`; rebuild `public/sw-manifest.js`.
-  **Atomic Recovery Key record tests:** the Recovery Key half already landed
-  in 11.4 (`tests/recovery-login-server.test.mjs`, `tests/recovery-login-client.test.mjs`,
-  `tests/recovery-login-ui-browser.test.mjs`, `tests/recovery-key-server.test.mjs`);
-  13.2 adds the Secret Key rotation tests and event/allowlist tests to
-  `tests/secret-key-server.test.mjs` and `tests/security-events-server.test.mjs`.
-  Required test titles (proposed, no line numbers):
-  - `recovery login: complete for a Secret Key account requires a new Secret Key before consuming the ticket and keeps the ticket usable`
-  - `recovery login: complete for a Secret Key account installs the new Secret Key and new Recovery Key record in one transaction`
-  - the existing `recovery login: replacing the Recovery Key mid-flow keeps the newer record and refuses the stale ticket` stays green (now the newer record wins the CAS replace, and the stale ticket changes nothing)
-  - `secret key: identity rotation while a Secret Key is on requires new_recovery_key`
-  - `secret key: identity rotation while a Secret Key is on replaces the Recovery Key record in the same transaction`
-  - `secret key: a failed rotation leaves the old identity and old Recovery Key record untouched`
-  - `security events: the service allowlist accepts the Secret Key event kinds and rejects unknown kinds`
+- Derivation: final scheme-3 constants and functions in
+  `utils/credentials.js` and `public/js/crypto/credentials.js` (§5.4), with the
+  frozen 13.1 vectors passing unchanged for both zero and non-zero slots
+  (`tests/secret-key-vectors.test.mjs`). No fixture edits.
+- Server: `services/auth.service.js` (`authenticateUser`, `registerUser`),
+  `controllers/auth.controller.js` (`getKdfParams`, `login`, `register`,
+  `verifyTwoFactor`), `controllers/me.controller.js` (`getOwnKdfParams`,
+  `changePassword`, `saveIdentityKey`, `rotateIdentityKey`, non-scheme-3
+  refusal), `controllers/settings.controller.js`,
+  `controllers/admin.controller.js`, `controllers/recovery.controller.js`,
+  `services/recoveryLogin.service.js`, `services/recoveryKey.service.js`,
+  `services/user.service.js` (`changeCredentialsV3`), `controllers/me.controller.js`
+  (`readRecoveryKeyAccount`, `verifyRecoveryKeyActionAuth`), and
+  `utils/setupWizard.js`, `database/seed.js`, `scripts/admin-cli.mjs`,
+  `scripts/smoke.mjs`: every account path uses `auth_scheme = 3`, v3 identity
+  wrappers, `validateIdentityV3`, scheme-3 kdf-params and zero-slot
+  derivations. Login accepts `auth_key` only; raw password registration is 400
+  `raw_password_rejected`; raw-password login goes through the dummy-bcrypt
+  generic 401.
+- Schema and startup guard: `database/tables/users.tabels.js` and
+  `database/migrations.js` (`VALID_COLUMNS`) define `auth_scheme INTEGER NOT
+  NULL DEFAULT 3 CHECK (auth_scheme = 3)` and `secret_key_enabled INTEGER NOT
+  NULL DEFAULT 0 CHECK (secret_key_enabled IN (0, 1))`. `database/schemeGuard.js`
+  (`assertScheme3Database`, called by `config/database.js` `initDatabase`
+  before any pragma, backup or migration) refuses a pre-scheme-3 database with
+  the exact message `this database predates scheme 3; copy it, then reset it`
+  and leaves it untouched; there is no auto-repair. A fresh database (no
+  `users` table) and the current schema boot normally.
+  `tests/database/scheme3-startup-guard.test.mjs` pins the refusals (legacy
+  copy, missing columns, missing CHECKs, non-3 row) and both boot cases.
+- Absent Secret Key feature: 13.2a has **no Secret Key UI, endpoint, event
+  kind or `new_secret_key_created` field**. `secret_key_enabled` is 0 for
+  every new account (register, admin create, seed), never read/set/returned by
+  application code, and absent from the inspected API responses
+  (`tests/secret-key-absence.test.mjs`); `public/js/crypto/secret-key.js`
+  remains unimported (`tests/secret-key-unused-guard.test.mjs`).
+- Stale local unlock state: a scheme-2 unlock key stored in the web
+  IndexedDB/remember-me store or in Electron `safeStorage` fails the v3
+  unwrap; the failure is ignored/purged and the user signs in again
+  (`tests/stale-unlock-key-web.test.mjs`,
+  `electron-client/tests/unlock-key-stale-state.test.mjs`).
+- Clean break: the cleanup commit deleted `services/credentialMigration.service.js`,
+  `services/credentialAdmin.service.js` and its `/admin/credentials/*` routes,
+  `POST /api/auth/migrate-credentials`, the scheme-2 pin helpers,
+  `migrateLegacyAccount`, every `migrate_first` branch, dead v1/v2 identity
+  helpers, `database/backup.js` upgrade/F12 backups, the scheme-2 triggers,
+  the `auth_migration_tickets` table and the legacy-login columns, plus
+  obsolete scheme-1/2 tests. Recovery Key, TOTP, DM/group crypto, 2FA email,
+  sessions, the startup guard,
+  `auth_scheme` and `secret_key_enabled` stay.
+- Docs updated in the same commits: `docs/CRYPTO_CONSTANTS.md`,
+  `docs/facts.json`, `docs/SECURITY_CLAIMS.md`, `docs/FAKE_SALT_SECRET_DESIGN.md`,
+  `docs/RECOVERY_KEY_DESIGN.md`, `docs/SECRET_KEY_DESIGN.md`,
+  `docs/PROD_CHECKS.md`, `docs/RELEASE_RUNBOOK.md`,
+  `docs/ELECTRON_BUNDLED_CLIENT_DESIGN.md` and the sender-keys skill.
+- Tests migrated to the shared scheme-3 helper
+  `tests/helpers/scheme3.mjs`; obsolete files deleted with reasons listed in
+  the PR report. The recovery Key/TOTP/DM/group guarantees in
+  `docs/SECURITY_CLAIMS.md` remain pinned by their surviving tests.
 
-Must not break:
+Must not break (verified at both commits): zero-slot registration, login,
+email/TOTP 2FA, forced password change, password change, recovery (including
+the 11.4 atomic Recovery Key record replacement), Recovery Key
+set/replace/remove, identity creation/restore/unlock/rotation, token
+revocation, admin create/seed, rate limits, must-change-password restrictions,
+non-enumeration and fake-salt behaviour, one generic credential error, no
+raw-password acceptance, recovery container/format (`WRC1`), DM/group
+envelopes and the existing recovery-key/settings limiter budgets.
 
-- Zero-slot registration, login, email verification, email/TOTP 2FA, forced
-  password change, password change, recovery (for no-SK accounts, including
-  the old single-use ticket and the identity staying unchanged — now with the
-  new Recovery Key record installed atomically and no post-recovery forced
-  dialog), Recovery Key set/replace/remove, identity
-  creation/restore/unlock, identity rotation (the 11.4 atomic record
-  replacement applies to no-SK accounts too), token revocation, admin
-  create/seed, rate limits, must-change-password restrictions.
-- Non-enumeration, fake-salt behaviour for unknown/inactive/retired accounts,
-  one generic credential error, no raw-password acceptance.
-- Recovery container/format compatibility (`WRC1`, 32-byte, 55 chars),
-  DM/group envelopes, the Recovery Key guarantees in `docs/SECURITY_CLAIMS.md`.
-- Existing recovery-key/settings limiter budgets and tests.
+### 13.2b — Secret Key opt-in: server + client surface (NOT BUILT)
+
+Still design only; 13.2a deliberately ships none of it:
+
+- Server: `services/secretKey.service.js` and `changeSecretKey` in
+  `services/user.service.js`; enable/rotate/disable endpoints in
+  `routes/me.routes.js` behind `secretKeySettingsRateLimiter`; enforcement of
+  `secret_key_enabled` in recovery `/complete` (409 `secret_key_required` /
+  `secret_key_not_enabled`), `new_secret_key_created` and
+  `secret_key_recovery_reset` fields/events, rotation gating
+  (`recovery_key_record_required` / `recovery_key_reuse`), and the Secret Key
+  kinds added to `SECURITY_EVENT_KINDS` (`tests/security-events-server.test.mjs`
+  and new `tests/secret-key-server.test.mjs`).
+- Client: `public/js/crypto/secret-key-service.js` and the Secret Key field in
+  login (bundled + web), saved-SK storage (bundled protected `safeStorage`
+  only), pass-the-slot threading through all flows, forced new Secret Key
+  recovery, Settings Secret Key section and copy, identity-rotation gating, and
+  the Secret Key UI tests. §7–§12 remain the detailed proposal for this part.
 
 ### 13.3 — Secret Key product surface (client, storage, recovery forced key, web typed entry)
 
@@ -2060,18 +2070,22 @@ Everything in this section is a design choice or a limitation, not an existing
 behaviour. The decisions of 2026-12-17 that settle earlier open points are in
 §14.1. The 08b/08c docs must not be read as claiming these are built:
 
-- **No scheme-3, Secret Key, upgrade, flag, atomic recovery-record or
-  forced-recovery code exists.** All constants, labels, KDF names, endpoint
-  paths, error codes, copy, test names, table/column names and the `WSK1`
-  layout are proposals. The only existing anchors are scheme-2 derivation, the
-  Recovery Key format/container, `safeStorage` handling for the unlock key,
-  the generic non-enumeration patterns of `/api/auth/kdf-params`/
-  `/api/auth/login`/recovery, the recovery transaction and identity rotation
-  cited by symbol, and the account/identity/recovery-key endpoints cited in
-  this doc.
-- **Proposed vector values** (§5.3) and the example Secret Key (§3) are draft
-  arithmetic computed with Node and Python; they are not frozen fixtures until
-  13.1 adds them and its tests pin them.
+- **Scheme 3 and the clean break are built (13.2a); the Secret Key feature,
+  upgrade endpoints, flag behaviour and forced-recovery contract are not.**
+  Constants, labels, KDF names and the clean-break shape are live code
+  (§5.4, §6, §13.2a). The Secret Key endpoint paths, error codes, copy, event
+  kinds, `new_secret_key_created`, `secret_key_recovery_reset`, test names
+  and table/column *use* beyond the empty `secret_key_enabled` column are
+  proposals until 13.2b/13.3. Existing anchors include the scheme-3
+  derivation, the Recovery Key format/container, `safeStorage` handling for
+  the unlock key, the generic non-enumeration patterns of
+  `/api/auth/kdf-params`/`/api/auth/login`/recovery, the recovery transaction
+  and identity rotation cited by symbol, and the account/identity/recovery-key
+  endpoints cited in this doc.
+- **Frozen vector values** (§5.3) and the example Secret Key (§3): the vectors
+  were frozen in 13.1 (`tests/fixtures/secret-key-vectors.json`) and pass
+  unchanged in 13.2a; the example Secret Key is still illustrative, not a
+  fixture.
 - **Server cannot verify the Secret Key, the slot, or the new Recovery Key
   record.** The upgrade's `secret_key_enabled` flag is client-attested; a
   modified client can enable or rotate without using a key, and recovery's
@@ -2127,7 +2141,8 @@ behaviour. The decisions of 2026-12-17 that settle earlier open points are in
 
 Decided by the owner's five follow-ups, recorded verbatim in
 `docs/FORWARD_SECRECY_AND_SECRET_KEY_DECISION.md` ("Follow-up decisions
-(2026-12-17)"). These are design decisions only; nothing is built.
+(2026-12-17)"). These are design decisions for the Secret Key part; 13.2a
+builds only scheme 3 with the zero slot.
 
 - **Email-2FA baseline for enable/rotate (accepted debt).** TOTP only; an
   email-2FA-only account relies on its password and authenticated session,
@@ -2260,11 +2275,12 @@ Before the first real user (not required for dev use), and in parallel with
 Cited by file and symbol (or existing test title); no line numbers, per
 CLAUDE.md (c).
 
-- **Scheme-2 derivation and constants:** `public/js/crypto/credentials.js`
+- **Scheme-3 derivation and constants (13.2a):** `public/js/crypto/credentials.js`
   (`KDF_ITERATIONS`, `KDF_SALT_BYTES`, `KDF_NAME`, `IDENTITY_VERSION`,
-  `AUTH_INFO`, `WRAP_INFO`, `deriveCredentials`); `utils/credentials.js`
+  `KDF_MIX_INFO`, `AUTH_INFO`, `WRAP_INFO`, `SECRET_KEY_SLOT_BYTES`,
+  `deriveCredentials`); `utils/credentials.js`
   (`deriveCredentialsNode`, `IDENTITY_KDF_NAME`, `isValidAuthKey`,
-  `isValidKdfSalt`, `isValidIterations`, `fakeKdfSalt`, `validateIdentityV2`,
+  `isValidKdfSalt`, `isValidIterations`, `fakeKdfSalt`, `validateIdentityV3`,
   `newKdfSalt`).
 - **Account login/registration/kdf:** `controllers/auth.controller.js`
   (`getKdfParams`, `login`, `register`); `services/auth.service.js`
@@ -2277,14 +2293,14 @@ CLAUDE.md (c).
   `deriveIdentityUnlockKey`, `decryptIdentityPrivateKeyWithDerivedKey`);
   `public/js/crypto/identity-service.js` (`createIdentity`,
   `restoreIdentity`, `restoreIdentityWithUnlockKey`, `prepareCredentialChange`,
-  `initializeIdentity`, `migrateLegacyAccount`);
+  `initializeIdentity`);
   `public/js/crypto/account-kdf.js` (`MIN_PASSWORD_LENGTH`,
   `fetchPublicKdfParams`, `fetchOwnKdfParams`, `deriveOwnAuthKey`,
-  `isScheme2Pinned`, `pinScheme2`, `DowngradeRefusedError`);
+  `check`);
   `controllers/me.controller.js` (`getIdentityKey`, `saveIdentityKey`,
   `rotateIdentityKey`, `changePassword`, `getOwnKdfParams`).
 - **Account changes and events:** `services/user.service.js`
-  (`createUser`, `changeCredentialsV2`); `services/securityEvents.service.js`
+  (`createUser`, `changeCredentialsV3`); `services/securityEvents.service.js`
   (`SECURITY_EVENT_KINDS` allowlist currently `recovery_key_set`,
   `recovery_key_replaced`, `recovery_key_removed`, `recovered`,
   `recovery_2fa_failed`, `password_changed`, `identity_rotated`;
@@ -2347,14 +2363,15 @@ CLAUDE.md (c).
   login UI: TOTP second factor cannot be skipped, wrong code keeps the flow,
   new key confirms before commit`). History and the remaining proposals are in
   §8.5 and §13.
-- **Schema:** `database/migrations.js` (`VALID_COLUMNS.users`),
-  `database/credentialSchema.js` (`MIN_KDF_ITERATIONS`, scheme triggers,
-  `trg_users_auth_scheme_monotonic`, `trg_users_scheme2_params_insert/update`,
-  `trg_identity_keys_version_monotonic`,
+- **Schema:** `database/migrations.js` (`VALID_COLUMNS.users`,
+  `auth_scheme`, `secret_key_enabled`), `database/schemeGuard.js`
+  (`assertScheme3Database`, `SCHEME_GUARD_MESSAGE`),
+  `database/tables/users.tabels.js`, `database/credentialSchema.js`
+  (`trg_identity_keys_version_monotonic`,
   `trg_recovery_keys_public_key_write_once` (11.4: public_key may move only to
   a key present in `identity_keys` for the same user), tables `identity_keys`,
   `recovery_keys`, `recovery_attempts`, `user_security_events`,
-  `identity_key_rotations`, `auth_migration_tickets`); `database/seed.js`;
+  `identity_key_rotations`); `database/seed.js`;
   `scripts/admin-cli.mjs`.
 - **Client auth and storage:** `public/js/core/auth.js` (`login`, `register`,
   `initializeIdentity` call sites, `renderLogin`, `persistUnlockKey`,

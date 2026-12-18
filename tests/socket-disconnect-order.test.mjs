@@ -51,7 +51,7 @@ before(async () => {
   initDatabase();
   parentDb = getDb();
   const hash = await hashPassword(AUTH_KEY);
-  userId = Number(parentDb.prepare("INSERT INTO users (username, password_hash, auth_scheme, kdf_salt, kdf_iterations, is_admin, is_active) VALUES ('alice', ?, 2, ?, 600000, 0, 1)").run(hash, Buffer.alloc(16, 1).toString('base64')).lastInsertRowid);
+  userId = Number(parentDb.prepare("INSERT INTO users (username, password_hash, auth_scheme, kdf_salt, kdf_iterations, is_admin, is_active) VALUES ('alice', ?, 3, ?, 600000, 0, 1)").run(hash, Buffer.alloc(16, 1).toString('base64')).lastInsertRowid);
   parentDb.pragma('wal_checkpoint = TRUNCATE');
 });
 

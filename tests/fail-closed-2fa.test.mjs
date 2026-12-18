@@ -8,9 +8,11 @@
 
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import path from 'node:path';
 
-import { copyLegacyFixture, assertFixtureUntouched, cleanupTmp, Database, META } from './credentials/_fixture.mjs';
-import { bootServer, migrateLegacyUser } from './credentials/_server.mjs';
+import { assertFixtureUntouched, cleanupTmp, Database, tmpDir } from './credentials/_fixture.mjs';
+import { bootServer } from './credentials/_server.mjs';
+import { scheme3Credentials } from './helpers/scheme3.mjs';
 
 let srv = null;
 let dir = null;
@@ -18,15 +20,23 @@ let dbPath = null;
 let aliceAuthKey = null;
 
 before(async () => {
-    const copied = copyLegacyFixture();
-    dir = copied.dir;
-    dbPath = copied.dbPath;
-    srv = await bootServer(dbPath, dir, { EMAIL_ENABLED: 'false' });
-    const sess = await migrateLegacyUser(srv, META, 'alice');
-    aliceAuthKey = sess.authKey;
+    dir = tmpDir();
+    dbPath = path.join(dir, 'failclosed.db');
     const db = new Database(dbPath, { readonly: false });
-    db.prepare('UPDATE users SET email_2fa_enabled = 1, email_verified = 1 WHERE username = ?').run('alice');
+    const { ensureSchema } = await import('../database/schema.js');
+    ensureSchema(db);
     db.close();
+    srv = await bootServer(dbPath, dir, { EMAIL_ENABLED: 'false' });
+    const c = scheme3Credentials('alice-password-1');
+    await srv.call('POST', '/api/auth/register', {
+        body: { username: 'alice', email: 'alice@x.invalid', auth_key: c.authKey, kdf_salt: c.salt, kdf_iterations: c.iterations },
+    });
+    const login = await srv.call('POST', '/api/auth/login', { body: { username: 'alice', auth_key: c.authKey } });
+    assert.equal(login.status, 200);
+    aliceAuthKey = c.authKey;
+    const dbw = new Database(dbPath, { readonly: false });
+    dbw.prepare('UPDATE users SET email_2fa_enabled = 1, email_verified = 1 WHERE username = ?').run('alice');
+    dbw.close();
 });
 
 after(async () => {

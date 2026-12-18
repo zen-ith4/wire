@@ -96,31 +96,6 @@ function findUserWithPassword(id) {
 }
 
 
-// ساخت ادمین
-// فقط از admin controller استفاده شود
-async function createAdmin(username, password) {
-
-  username = normalizeUsername(username);
-
-  const hash = await hashPassword(password);
-
-  return getDb()
-    .prepare(`
-      INSERT INTO users
-      (
-        username,
-        password_hash,
-        is_admin
-      )
-      VALUES (?, ?, 1)
-    `)
-    .run(
-      username,
-      hash
-    );
-}
-
-
 // Errors thrown by createUser() carry the same `code`s that
 // registerUser() (auth.service.js) uses, so callers can map them to
 // HTTP statuses the same way auth.controller.js does.
@@ -198,11 +173,12 @@ function findDuplicateUserError(db, username, email) {
 // Accounts are always created as normal users. The admin role changes
 // hands only through transferAdmin() or the CLI. The `isAdmin` argument is
 // accepted for call-site compatibility and deliberately ignored.
-// F12: the admin's browser derives the NEW account's credentials from the
-// temporary password it was given (fresh salt, PBKDF2+HKDF) and sends only
+// Scheme 3 (13.2a): the admin's browser derives the NEW account's credentials
+// from the temporary password it was given (fresh salt, zero Secret Key slot)
+// and sends only
 //   creds = { authKey, kdfSalt, kdfIterations }
 // so the server never sees the temporary password. The account is created on
-// scheme 2 with must_change_password = 1: the first login yields only the
+// scheme 3 with must_change_password = 1: the first login yields only the
 // restricted password-change token until the user picks their own password.
 async function createUser(username, email, creds, isAdmin) {
 
@@ -322,7 +298,7 @@ async function createUser(username, email, creds, isAdmin) {
         kdf_iterations,
         must_change_password
       )
-      VALUES (?, ?, ?, ?, ?, 2, ?, ?, 1)
+      VALUES (?, ?, ?, ?, ?, 3, ?, ?, 1)
     `).run(
       username,
       emailValue,
@@ -677,13 +653,13 @@ function getStorageUsage(userId) {
  * Password changes must never create or replace an
  * E2EE identity.
  */
-// F12: change of the account credentials (scheme 2 only). The new authKey is
+// Scheme 3 (13.2a): change of the account credentials. The new authKey is
 // bcrypt'd, the account salt is replaced by a FRESH one, and the identity is
 // re-wrapped in the browser under the new wrap key. Password and identity are
 // committed in one transaction; the public key is never part of the update.
 // Compare-and-set on the old hash makes two concurrent changes mutually
 // exclusive instead of last-writer-wins.
-async function changeCredentialsV2(
+async function changeCredentialsV3(
   userId,
   {
     currentHash,
@@ -714,7 +690,7 @@ async function changeCredentialsV2(
             must_change_password = 0,
             token_version = token_version + 1
           WHERE id = ?
-            AND auth_scheme = 2
+            AND auth_scheme = 3
             AND password_hash = ?
         `).run(
           hash,
@@ -936,7 +912,7 @@ function deleteUser(userId) {
   // account goes: hand each one to its successor (oldest admin, else
   // oldest member) and rotate keys for whoever stays, or delete it if they
   // were the only member. Same transaction as the DELETE below so a failure
-  // can't leave a half-migrated state.
+  // can't leave a half-finished state.
   let groupChanges = [];
 
   const result =
@@ -1032,9 +1008,7 @@ function listUsers() {
         email,
         is_admin,
         auth_scheme,
-        must_change_password,
-        legacy_login_closed,
-        legacy_last_login_at
+        must_change_password
       FROM users
       ORDER BY username
     `)
@@ -1063,7 +1037,6 @@ module.exports = {
   findActiveUserById,
   findUserWithPassword,
 
-  createAdmin,
   createUser,
 
   transferAdmin,
@@ -1080,7 +1053,7 @@ module.exports = {
 
   updateAvatar,
   updateBanner,
-  changeCredentialsV2,
+  changeCredentialsV3,
 
   getStorageUsage,
 

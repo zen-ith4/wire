@@ -51,7 +51,7 @@ async function makeUser(name, isAdmin = false) {
   const r = db
     .prepare(`
       INSERT INTO users (username, password_hash, is_admin, auth_scheme, kdf_salt, kdf_iterations, is_active)
-      VALUES (?, ?, ?, 2, ?, ?, 1)
+      VALUES (?, ?, ?, 3, ?, ?, 1)
     `)
     .run(name, hash, isAdmin ? 1 : 0, salt, KDF_ITERATIONS);
 

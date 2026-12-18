@@ -1,20 +1,17 @@
-// ROADMAP 13.1 guard: the new Secret Key primitives are unused until
-// 13.2/13.3 wire them into the app.
+// ROADMAP 13.1/13.2a guard: the Secret Key primitives are unused until
+// 13.2b/13.3 wire them into the app. Scheme 3 itself is now live for
+// every account (with the all-zero slot), so only the Secret Key format
+// module remains unwired.
 //
 // This test scans production code under public/, controllers/, services/,
 // routes/, electron-client/ and utils/ and fails if anything:
-//   1. imports (or script-src loads) public/js/crypto/secret-key.js, or
-//   2. references deriveCredentialsV3 or deriveCredentialsNodeV3.
+//   1. imports (or script-src loads) public/js/crypto/secret-key.js.
 //
-// The two files that DEFINE the additive V3 derivations are exempt only
-// from the name scan for their own function:
-//   - public/js/crypto/credentials.js defines deriveCredentialsV3
-//   - utils/credentials.js defines deriveCredentialsNodeV3
-// Both are still scanned for imports of secret-key.js, so the browser
-// derivation module can never start importing it silently. tests/ is not
+// The two derivation modules are still scanned, so the browser derivation
+// module can never start importing secret-key.js silently. tests/ is not
 // scanned. The positive control copies the scan input to a temp directory,
-// plants an import plus both references in one copied production file, and
-// asserts the scanner catches all three.
+// plants an import in one copied production file, and asserts the
+// scanner catches it.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -37,18 +34,6 @@ const SECRET_KEY_IMPORT_PATTERNS = [
     /\bexport\s+[^'"]*?\s+from\s+['"][^'"]*secret-key\.js['"]/s,
     /\b(?:require|import)\s*\(\s*['"][^'"]*secret-key\.js['"]\s*\)/s,
     /\bsrc\s*=\s*['"][^'"]*secret-key\.js['"]/s,
-];
-
-// Each additive derivation may appear only in the file that defines it.
-const REFERENCE_RULES = [
-    {
-        name: 'deriveCredentialsV3',
-        definer: 'public/js/crypto/credentials.js',
-    },
-    {
-        name: 'deriveCredentialsNodeV3',
-        definer: 'utils/credentials.js',
-    },
 ];
 
 function walk(root, relativeDir, out) {
@@ -76,7 +61,7 @@ function collectProductionFiles(root) {
 
 /**
  * Scan a production tree. Returns a list of {file, kind, detail} violations;
- * an empty list means the unused-until-13.2/13.3 guard holds.
+ * an empty list means the unused-until-13.2b/13.3 guard holds.
  */
 function scanProductionCode(root) {
     const violations = [];
@@ -87,25 +72,14 @@ function scanProductionCode(root) {
             violations.push({
                 file,
                 kind: 'import',
-                detail: 'imports or loads secret-key.js before ROADMAP 13.2/13.3',
+                detail: 'imports or loads secret-key.js before ROADMAP 13.2b/13.3',
             });
-        }
-
-        for (const rule of REFERENCE_RULES) {
-            if (file === rule.definer) continue;
-            if (new RegExp(`\\b${rule.name}\\b`).test(source)) {
-                violations.push({
-                    file,
-                    kind: 'reference',
-                    detail: `${rule.name} is defined only in ${rule.definer} until ROADMAP 13.2/13.3`,
-                });
-            }
         }
     }
     return violations;
 }
 
-test('unused guard: production code does not import secret-key.js or call the scheme-3 derivations yet', () => {
+test('unused guard: production code does not import secret-key.js yet', () => {
     const files = collectProductionFiles(ROOT);
     assert.ok(files.length > 100, `expected to scan the production tree, got ${files.length} files`);
     assert.ok(files.includes('public/js/crypto/secret-key.js'));
@@ -114,17 +88,12 @@ test('unused guard: production code does not import secret-key.js or call the sc
     assert.deepEqual(scanProductionCode(ROOT), []);
 });
 
-test('unused guard: the new primitives are documented as unused until 13.2/13.3', () => {
+test('unused guard: the Secret Key primitive module is documented as unused until 13.2b/13.3', () => {
     const secretKeySource = fs.readFileSync(path.join(ROOT, 'public/js/crypto/secret-key.js'), 'utf8');
-    const browserCredentialsSource = fs.readFileSync(path.join(ROOT, 'public/js/crypto/credentials.js'), 'utf8');
-    const nodeCredentialsSource = fs.readFileSync(path.join(ROOT, 'utils/credentials.js'), 'utf8');
-
-    assert.match(secretKeySource, /NOT WIRED INTO THE APP[\s\S]*13\.2\/13\.3/);
-    assert.match(browserCredentialsSource, /NOT called by production code[\s\S]*13\.2/);
-    assert.match(nodeCredentialsSource, /NOT[\s\S]*called by production code yet/);
+    assert.match(secretKeySource, /NOT WIRED INTO THE APP[\s\S]*13\.2/);
 });
 
-test('unused guard positive control: a planted import and both references in a temp copy are all detected', () => {
+test('unused guard positive control: a planted import in a temp copy is detected', () => {
     const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'wire-secret-key-guard-'));
     try {
         // Copy the exact scan input, verify the copy is clean, then plant a
@@ -140,24 +109,14 @@ test('unused guard positive control: a planted import and both references in a t
         fs.appendFileSync(
             path.join(tempRoot, ...plantedFile.split('/')),
             '\n// planted by the guard test\n' +
-            "import { parseSecretKey } from './secret-key.js';\n" +
-            'export const planted = { deriveCredentialsV3, deriveCredentialsNodeV3 };\n'
+            "import { parseSecretKey } from './secret-key.js';\n"
         );
 
         const violations = scanProductionCode(tempRoot);
-        const found = new Set(violations.map((v) => `${v.file}|${v.kind}|${v.detail}`));
-        assert.equal(violations.length, 3, JSON.stringify(violations));
+        assert.equal(violations.length, 1, JSON.stringify(violations));
         assert.ok(
-            [...found].some((entry) => entry.startsWith(`${plantedFile}|import|`)),
+            violations.some((v) => v.file === plantedFile && v.kind === 'import'),
             'planted import of secret-key.js must be detected'
-        );
-        assert.ok(
-            [...found].some((entry) => entry.includes('deriveCredentialsV3 is defined only')),
-            'planted deriveCredentialsV3 reference must be detected'
-        );
-        assert.ok(
-            [...found].some((entry) => entry.includes('deriveCredentialsNodeV3 is defined only')),
-            'planted deriveCredentialsNodeV3 reference must be detected'
         );
     } finally {
         fs.rmSync(tempRoot, { recursive: true, force: true });

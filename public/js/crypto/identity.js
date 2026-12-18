@@ -8,18 +8,14 @@ const PRIVATE_KEY_ALGORITHM = {
 
 import {
     deriveCredentials,
-    KDF_ITERATIONS as V2_KDF_ITERATIONS,
-    KDF_NAME as V2_KDF_NAME,
-    IDENTITY_VERSION as V2_IDENTITY_VERSION
+    KDF_ITERATIONS,
+    KDF_NAME,
+    IDENTITY_VERSION
 } from "./credentials.js";
 
-const KDF_NAME = "PBKDF2-SHA-256";
 const KDF_HASH = "SHA-256";
-const KDF_ITERATIONS = 600000;
 const AES_KEY_LENGTH = 256;
 const AES_IV_LENGTH = 12;
-const SALT_LENGTH = 16;
-const IDENTITY_VERSION = 1;
 
 
 function ensureWebCrypto() {
@@ -151,66 +147,6 @@ export async function importPrivateKey(pkcs8) {
 }
 
 
-/*
- * Runs the PBKDF2 step and returns the raw derived bits.
- *
- * This is the one piece of the KDF pipeline that needs to be
- * reachable on its own: `deriveIdentityUnlockKey` (below) exposes
- * these same raw bytes so the Electron shell can cache them for
- * auto-unlock. `deriveEncryptionKey` (also below) wraps this and
- * immediately imports the result as a non-extractable AES-GCM key
- * for normal encrypt/decrypt use - identical to what `deriveKey`
- * produced directly before this change. No parameter, iteration
- * count, hash, or output length differs from before.
- */
-async function derivePasswordKeyMaterial(
-    password,
-    salt,
-    iterations
-) {
-    ensureWebCrypto();
-    validatePassword(password);
-
-    if (!(salt instanceof Uint8Array)) {
-        throw new Error("Invalid salt");
-    }
-
-    if (
-        !Number.isInteger(iterations) ||
-        iterations < 100000
-    ) {
-        throw new Error(
-            "Invalid PBKDF2 iterations"
-        );
-    }
-
-    const encoder =
-        new TextEncoder();
-
-    const passwordKey =
-        await crypto.subtle.importKey(
-            "raw",
-            encoder.encode(password),
-            {
-                name: "PBKDF2"
-            },
-            false,
-            ["deriveBits"]
-        );
-
-    return crypto.subtle.deriveBits(
-        {
-            name: "PBKDF2",
-            salt,
-            iterations,
-            hash: KDF_HASH
-        },
-        passwordKey,
-        AES_KEY_LENGTH
-    );
-}
-
-
 async function importAesGcmKey(
     rawKeyBits,
     extractable
@@ -233,39 +169,29 @@ async function importAesGcmKey(
 }
 
 
-async function deriveEncryptionKey(
-    password,
-    salt,
-    iterations = KDF_ITERATIONS
-) {
-    const rawKeyBits =
-        await derivePasswordKeyMaterial(
-            password,
-            salt,
-            iterations
-        );
-
-    // Same result as the old direct deriveKey() call: a
-    // non-extractable AES-GCM key, usable only for encrypt/decrypt.
-    return importAesGcmKey(
-        rawKeyBits,
-        false
-    );
-}
-
-
 /*
- * F12 (scheme 2) wrapper: the identity is encrypted with the wrapKey that the
- * password derives together with the authKey (credentials.js). The salt and
- * iteration count are the ACCOUNT's (the server enforces that they match
- * users.kdf_salt), so any device re-derives the same wrapKey from the password.
- * The wrapKey is never sent anywhere; the authKey cannot be turned into it.
+ * Scheme 3 wrapper: the identity is encrypted with the wrapKey that the
+ * password (and, when on, the Secret Key slot) derives together with the
+ * authKey (credentials.js). The salt and iteration count are the ACCOUNT's
+ * (the server enforces that they match users.kdf_salt), so any device
+ * re-derives the same wrapKey from the password + slot. The wrapKey is never
+ * sent anywhere; the authKey cannot be turned into it.
  */
-async function deriveWrapKey(password, saltB64, iterations) {
+async function deriveWrapKey(
+    password,
+    saltB64,
+    iterations,
+    secretKeyBytes = null
+) {
     validatePassword(password);
 
     const { wrapKeyBytes } =
-        await deriveCredentials(password, saltB64, iterations);
+        await deriveCredentials(
+            password,
+            saltB64,
+            iterations,
+            secretKeyBytes
+        );
 
     try {
         return await importAesGcmKey(wrapKeyBytes, false);
@@ -276,14 +202,15 @@ async function deriveWrapKey(password, saltB64, iterations) {
 
 
 /*
- * Wrap an already-exported PKCS#8 buffer (v2). The password-change and
- * migration paths use this so the identity never has to be imported as an
- * extractable CryptoKey.
+ * Wrap an already-exported PKCS#8 buffer (v3). The password-change, recovery
+ * and initial-upload paths use this so the identity never has to be imported
+ * as an extractable CryptoKey.
  */
 export async function encryptIdentityPkcs8(
     privateKeyBytes,
     password,
-    kdf
+    kdf,
+    secretKeyBytes = null
 ) {
     ensureWebCrypto();
     validatePassword(password);
@@ -307,7 +234,8 @@ export async function encryptIdentityPkcs8(
         await deriveWrapKey(
             password,
             kdf.salt,
-            kdf.iterations
+            kdf.iterations,
+            secretKeyBytes
         );
 
     const encrypted =
@@ -331,99 +259,11 @@ export async function encryptIdentityPkcs8(
             arrayBufferToBase64(iv),
 
         kdf:
-            V2_KDF_NAME,
-
-        kdfParams: {
-            iterations:
-                kdf.iterations,
-
-            hash:
-                KDF_HASH
-        },
-
-        version:
-            V2_IDENTITY_VERSION
-    };
-}
-
-
-// kdf = { salt, iterations } of the account -> v2 wrapper (scheme 2).
-// kdf omitted -> the legacy v1 wrapper (only reachable for unmigrated accounts).
-export async function encryptIdentityPrivateKey(
-    privateKey,
-    password,
-    kdf = null
-) {
-    ensureWebCrypto();
-    validatePassword(password);
-
-    if (!privateKey) {
-        throw new Error(
-            "Private key is required"
-        );
-    }
-
-    const privateKeyBytes =
-        await crypto.subtle.exportKey(
-            "pkcs8",
-            privateKey
-        );
-
-    if (kdf) {
-        try {
-            return await encryptIdentityPkcs8(
-                privateKeyBytes,
-                password,
-                kdf
-            );
-        } finally {
-            new Uint8Array(privateKeyBytes).fill(0);
-        }
-    }
-
-    const salt =
-        crypto.getRandomValues(
-            new Uint8Array(SALT_LENGTH)
-        );
-
-    const iv =
-        crypto.getRandomValues(
-            new Uint8Array(AES_IV_LENGTH)
-        );
-
-    const encryptionKey =
-        await deriveEncryptionKey(
-            password,
-            salt,
-            KDF_ITERATIONS
-        );
-
-    const encrypted =
-        await crypto.subtle.encrypt(
-            {
-                name: "AES-GCM",
-                iv
-            },
-            encryptionKey,
-            privateKeyBytes
-        );
-
-    return {
-        encryptedPrivateKey:
-            arrayBufferToBase64(encrypted),
-
-        salt:
-            arrayBufferToBase64(salt),
-
-        iv:
-            arrayBufferToBase64(iv),
-
-        kdf:
             KDF_NAME,
 
         kdfParams: {
             iterations:
-                KDF_ITERATIONS,
+                kdf.iterations,
 
             hash:
                 KDF_HASH
@@ -435,10 +275,51 @@ export async function encryptIdentityPrivateKey(
 }
 
 
+// kdf = { salt, iterations } of the account -> v3 wrapper.
+export async function encryptIdentityPrivateKey(
+    privateKey,
+    password,
+    kdf = null,
+    secretKeyBytes = null
+) {
+    ensureWebCrypto();
+    validatePassword(password);
+
+    if (!privateKey) {
+        throw new Error(
+            "Private key is required"
+        );
+    }
+
+    if (!kdf) {
+        throw new Error(
+            "Account KDF parameters are required"
+        );
+    }
+
+    const privateKeyBytes =
+        await crypto.subtle.exportKey(
+            "pkcs8",
+            privateKey
+        );
+
+    try {
+        return await encryptIdentityPkcs8(
+            privateKeyBytes,
+            password,
+            kdf,
+            secretKeyBytes
+        );
+    } finally {
+        new Uint8Array(privateKeyBytes).fill(0);
+    }
+}
+
+
 /*
- * Decrypts to the raw PKCS#8 bytes (caller must zero them). Handles both
- * wrappers: v1 (PBKDF2(password, identity salt) -> AES-GCM) and v2 (account
- * salt, PBKDF2+HKDF wrapKey).
+ * Decrypts to the raw PKCS#8 bytes (caller must zero them). Accepts only the
+ * scheme-3 wrapper: account salt, PBKDF2 + HKDF mix over the Secret Key slot,
+ * wrapKey under Wire-Identity-Wrap-v3.
  */
 export async function decryptIdentityPkcs8(
     encryptedPrivateKey,
@@ -446,7 +327,8 @@ export async function decryptIdentityPkcs8(
     salt,
     iv,
     kdfParams,
-    version = 1
+    version = IDENTITY_VERSION,
+    secretKeyBytes = null
 ) {
     ensureWebCrypto();
     validatePassword(password);
@@ -458,6 +340,12 @@ export async function decryptIdentityPkcs8(
     ) {
         throw new Error(
             "Invalid encrypted identity data"
+        );
+    }
+
+    if (version !== IDENTITY_VERSION) {
+        throw new Error(
+            "Unsupported identity version"
         );
     }
 
@@ -473,12 +361,9 @@ export async function decryptIdentityPkcs8(
     const hash =
         params.hash;
 
-    const isV2 =
-        version === V2_IDENTITY_VERSION;
-
     if (
         !Number.isInteger(iterations) ||
-        iterations < (isV2 ? V2_KDF_ITERATIONS : 100000)
+        iterations < KDF_ITERATIONS
     ) {
         throw new Error(
             "Invalid PBKDF2 iterations"
@@ -509,36 +394,13 @@ export async function decryptIdentityPkcs8(
         );
     }
 
-    let encryptionKey;
-
-    if (isV2) {
-        encryptionKey =
-            await deriveWrapKey(
-                password,
-                salt,
-                iterations
-            );
-    } else {
-        const saltBytes =
-            new Uint8Array(
-                base64ToArrayBuffer(salt)
-            );
-
-        if (
-            saltBytes.length !== SALT_LENGTH
-        ) {
-            throw new Error(
-                "Invalid salt length"
-            );
-        }
-
-        encryptionKey =
-            await deriveEncryptionKey(
-                password,
-                saltBytes,
-                iterations
-            );
-    }
+    const encryptionKey =
+        await deriveWrapKey(
+            password,
+            salt,
+            iterations,
+            secretKeyBytes
+        );
 
     try {
         return await crypto.subtle.decrypt(
@@ -563,7 +425,8 @@ export async function decryptIdentityPrivateKey(
     salt,
     iv,
     kdfParams,
-    version = 1
+    version = IDENTITY_VERSION,
+    secretKeyBytes = null
 ) {
     const decrypted =
         await decryptIdentityPkcs8(
@@ -572,7 +435,8 @@ export async function decryptIdentityPrivateKey(
             salt,
             iv,
             kdfParams,
-            version
+            version,
+            secretKeyBytes
         );
 
     try {
@@ -587,7 +451,8 @@ export async function decryptIdentityPrivateKey(
 
 export async function createEncryptedIdentity(
     password,
-    kdf = null
+    kdf = null,
+    secretKeyBytes = null
 ) {
     validatePassword(password);
 
@@ -603,7 +468,8 @@ export async function createEncryptedIdentity(
         await encryptIdentityPrivateKey(
             keyPair.privateKey,
             password,
-            kdf
+            kdf,
+            secretKeyBytes
         );
 
     return {
@@ -614,17 +480,13 @@ export async function createEncryptedIdentity(
 }
 
 
-// (version, kdf) must be exactly one of the two known pairs.
+// Only the scheme-3 wrapper is a known format.
 export function assertKnownIdentityFormat(identity) {
-    const v1 =
+    const v3 =
         identity?.version === IDENTITY_VERSION &&
         identity?.kdf === KDF_NAME;
 
-    const v2 =
-        identity?.version === V2_IDENTITY_VERSION &&
-        identity?.kdf === V2_KDF_NAME;
-
-    if (!v1 && !v2) {
+    if (!v3) {
         throw new Error(
             "Unsupported identity version or KDF"
         );
@@ -634,7 +496,8 @@ export function assertKnownIdentityFormat(identity) {
 
 export async function restoreIdentityFromServer(
     identity,
-    password
+    password,
+    secretKeyBytes = null
 ) {
     if (
         !identity ||
@@ -654,7 +517,8 @@ export async function restoreIdentityFromServer(
             identity.salt,
             identity.iv,
             identity.kdfParams,
-            identity.version
+            identity.version,
+            secretKeyBytes
         );
 
     return {
@@ -676,11 +540,10 @@ export async function restoreIdentityFromServer(
  * touches the KDF parameters, the ciphertext format, or the
  * account password:
  *
- * - deriveIdentityUnlockKey() runs the exact same PBKDF2 step as
- *   deriveEncryptionKey() above and returns the raw derived AES
- *   key bytes (base64) - never the password, never the private
- *   key. It is meaningless without the corresponding
- *   encryptedPrivateKey/iv, which stay server-side.
+ * - deriveIdentityUnlockKey() returns the raw wrapKey bytes
+ *   (base64) - never the password, never the private key. It is
+ *   meaningless without the corresponding encryptedPrivateKey/iv,
+ *   which stay server-side.
  *
  * - decryptIdentityPrivateKeyWithDerivedKey() is the mirror of
  *   decryptIdentityPrivateKey(), except it takes an already-
@@ -692,7 +555,8 @@ export async function deriveIdentityUnlockKey(
     password,
     salt,
     kdfParams,
-    version = 1
+    version = IDENTITY_VERSION,
+    secretKeyBytes = null
 ) {
     ensureWebCrypto();
     validatePassword(password);
@@ -701,22 +565,8 @@ export async function deriveIdentityUnlockKey(
         throw new Error("Invalid salt");
     }
 
-    if (version === V2_IDENTITY_VERSION) {
-        // v2: the cached secret is the wrapKey (never the password, never the
-        // authKey). The floor on the iteration count is enforced by
-        // deriveCredentials().
-        const { wrapKeyBytes } =
-            await deriveCredentials(
-                password,
-                salt,
-                kdfParams?.iterations
-            );
-
-        try {
-            return arrayBufferToBase64(wrapKeyBytes);
-        } finally {
-            wrapKeyBytes.fill(0);
-        }
+    if (version !== IDENTITY_VERSION) {
+        throw new Error("Unsupported identity version");
     }
 
     const params =
@@ -725,46 +575,30 @@ export async function deriveIdentityUnlockKey(
             ? kdfParams
             : {};
 
-    const iterations =
-        params.iterations;
-
-    const hash =
-        params.hash;
+    if (params.hash !== KDF_HASH) {
+        throw new Error("Unsupported KDF hash");
+    }
 
     if (
-        !Number.isInteger(iterations) ||
-        iterations < 100000
+        !Number.isInteger(params.iterations) ||
+        params.iterations < KDF_ITERATIONS
     ) {
-        throw new Error(
-            "Invalid PBKDF2 iterations"
-        );
+        throw new Error("Invalid PBKDF2 iterations");
     }
 
-    if (hash !== KDF_HASH) {
-        throw new Error(
-            "Unsupported KDF hash"
-        );
-    }
-
-    const saltBytes =
-        new Uint8Array(
-            base64ToArrayBuffer(salt)
-        );
-
-    if (saltBytes.length !== SALT_LENGTH) {
-        throw new Error(
-            "Invalid salt length"
-        );
-    }
-
-    const rawKeyBits =
-        await derivePasswordKeyMaterial(
+    const { wrapKeyBytes } =
+        await deriveCredentials(
             password,
-            saltBytes,
-            iterations
+            salt,
+            params.iterations,
+            secretKeyBytes
         );
 
-    return arrayBufferToBase64(rawKeyBits);
+    try {
+        return arrayBufferToBase64(wrapKeyBytes);
+    } finally {
+        wrapKeyBytes.fill(0);
+    }
 }
 
 
@@ -826,12 +660,12 @@ export async function decryptIdentityPrivateKeyWithDerivedKey(
             );
     } catch {
         // Wrong/stale derived key, tampered ciphertext, or a
-        // ciphertext produced under a different salt/password
-        // (e.g. the password was changed elsewhere since this
-        // key was cached) - AES-GCM's auth tag check fails
-        // exactly the same way decryptIdentityPrivateKey() does
-        // on a wrong password. Callers treat this identically:
-        // fall back to prompting for the password.
+        // ciphertext produced under a different salt/password/slot
+        // (e.g. the password or Secret Key changed elsewhere since
+        // this key was cached) - AES-GCM's auth tag check fails
+        // exactly the same way decryptIdentityPrivateKey() does on
+        // a wrong password. Callers treat this identically: fall
+        // back to prompting for the password.
         throw new Error(
             "Unable to decrypt identity key"
         );

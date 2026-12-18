@@ -24,7 +24,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import { Database, assertFixtureUntouched, cleanupTmp, tmpDir, openRaw } from './credentials/_fixture.mjs';
-import { bootServer, cred, wrapIdentityV2, unwrapIdentityV2 } from './credentials/_server.mjs';
+import { bootServer, cred } from './credentials/_server.mjs';
+import { scheme3Credentials, scheme3Identity, unwrapScheme3Identity, KDF_ITERATIONS, IDENTITY_KDF_NAME } from './helpers/scheme3.mjs';
 
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
@@ -91,21 +92,22 @@ async function makeIdentityMaterial() {
 
 // The register endpoint allows 5 registrations per IP per 15 minutes per
 // server process; reboot before going over that, like the 11.2 tests do.
-async function makeScheme2User(username) {
+async function makeUser(username) {
     if (registerCount >= 4) await reboot();
     registerCount++;
     const password = `${username}-password-1`;
-    const salt = cred.newKdfSalt();
-    const { authKey } = cred.deriveCredentialsNode(password, salt);
+    const c = scheme3Credentials(password);
+    const salt = c.salt;
+    const { authKey } = c;
     const reg = await srv.call('POST', '/api/auth/register', {
-        body: { username, email: `${username}@x.invalid`, auth_key: authKey, kdf_salt: salt, kdf_iterations: cred.KDF_ITERATIONS },
+        body: { username, email: `${username}@x.invalid`, auth_key: authKey, kdf_salt: salt, kdf_iterations: KDF_ITERATIONS },
     });
     assert.equal(reg.status, 201, JSON.stringify(reg.body));
     const login = await srv.call('POST', '/api/auth/login', { body: { username, auth_key: authKey } });
     assert.equal(login.status, 200, JSON.stringify(login.body));
 
     const m = await makeIdentityMaterial();
-    const { identity } = wrapIdentityV2(m.pkcs8B64, m.publicKeyB64, password, salt);
+    const identity = scheme3Identity(m.pkcs8B64, m.publicKeyB64, password, IDENTITY_KDF_NAME, null, salt);
     const put = await srv.call('PUT', '/api/me/identity-key', { token: login.body.token, body: identity });
     assert.equal(put.status, 200, JSON.stringify(put.body));
 
@@ -140,7 +142,7 @@ async function enrolRecovery(session) {
 }
 
 async function makeRecoverableUser(username, { totp: withTotp = false } = {}) {
-    const session = await makeScheme2User(username);
+    const session = await makeUser(username);
     session.recoveryKey = await enrolRecovery(session);
     if (withTotp) session.totp = await enableTotp(session);
     return session;
@@ -210,14 +212,15 @@ function makeNewRecoveryKey(identityPublicKey, overrides = {}) {
 }
 
 function completeBody(session, ticket, newPassword = `${session.username}-new-password-1`, opts = {}) {
-    const newSalt = cred.newKdfSalt();
-    const wrapped = wrapIdentityV2(session.pkcs8B64, session.publicKeyB64, newPassword, newSalt);
+    const c = scheme3Credentials(newPassword);
+    const newSalt = c.salt;
+    const identity = scheme3Identity(session.pkcs8B64, session.publicKeyB64, newPassword, IDENTITY_KDF_NAME, null, newSalt);
     const body = {
         ticket,
-        new_auth_key: wrapped.authKey,
+        new_auth_key: c.authKey,
         new_kdf_salt: newSalt,
-        new_kdf_iterations: cred.KDF_ITERATIONS,
-        identity: wrapped.identity,
+        new_kdf_iterations: KDF_ITERATIONS,
+        identity,
     };
     if (opts.new_recovery_key !== undefined) {
         if (opts.new_recovery_key !== null) body.new_recovery_key = opts.new_recovery_key;
@@ -236,7 +239,7 @@ function completeBody(session, ticket, newPassword = `${session.username}-new-pa
 test('recovery login: unknown user, no record and a wrong key are one identical generic 401', async () => {
     await reboot();
     const withRecord = await makeRecoverableUser('rl-generic-a');
-    const withoutRecord = await makeScheme2User('rl-generic-b');
+    const withoutRecord = await makeUser('rl-generic-b');
 
     const unknown = await srv.call('POST', '/api/auth/recovery/start', {
         body: { username: 'rl-nobody-here', recovery_auth_key: withRecord.recoveryKey },
@@ -307,7 +310,7 @@ test('recovery login: no second factor completes in one transaction and spends t
     assert.equal(done.status, 200, JSON.stringify(done.body));
     assert.equal(done.body.id, session.userId);
     assert.equal(done.body.username, session.username);
-    assert.equal(done.body.auth_scheme, 2);
+    assert.equal(done.body.auth_scheme, 3);
     assert.ok(done.body.token, 'completion returns a session token');
 
     // The new token is a full session; the pre-recovery token is revoked.
@@ -323,7 +326,7 @@ test('recovery login: no second factor completes in one transaction and spends t
 
     // The identity is the SAME key pair, re-wrapped under the new password.
     const identity = identityRowAsWrapper(session.userId);
-    assert.equal(unwrapIdentityV2(identity, completion.newPassword), session.pkcs8B64);
+    assert.equal(unwrapScheme3Identity(identity, completion.newPassword), session.pkcs8B64);
     assert.equal(dbRead('SELECT public_key FROM identity_keys WHERE user_id = ?', session.userId).public_key, session.publicKeyB64);
 
     // The old recovery key is spent and the record now holds the NEW key:
@@ -432,14 +435,14 @@ test('recovery login: reusing the current salt is refused without consuming the 
     // Build a *valid* wrapper under the CURRENT salt: the request is
     // well-formed, it is only the reused salt that must be refused.
     const newPassword = `${session.username}-salt-new-password-1`;
-    const underCurrentSalt = wrapIdentityV2(session.pkcs8B64, session.publicKeyB64, newPassword, session.salt);
+    const underCurrentSalt = scheme3Identity(session.pkcs8B64, session.publicKeyB64, newPassword, IDENTITY_KDF_NAME, null, session.salt);
     const reuse = {
         body: {
             ticket: began.body.ticket,
             new_auth_key: underCurrentSalt.authKey,
-            new_kdf_salt: session.salt,
+            new_kdf_salt: underCurrentSalt.salt,
             new_kdf_iterations: cred.KDF_ITERATIONS,
-            identity: underCurrentSalt.identity,
+            identity: underCurrentSalt,
             new_recovery_key: makeNewRecoveryKey(session.publicKeyB64),
         },
     };
@@ -886,11 +889,12 @@ test('recovery login: Email 2FA delivers a real code, binds it to this recovery 
     try {
         const username = 'rl-email-on';
         const password = `${username}-password-1`;
-        const salt = cred.newKdfSalt();
-        const { authKey } = cred.deriveCredentialsNode(password, salt);
+        const c = scheme3Credentials(password);
+        const salt = c.salt;
+        const { authKey } = c;
         registerCount++;
         const reg = await srv.call('POST', '/api/auth/register', {
-            body: { username, email: `${username}@x.invalid`, auth_key: authKey, kdf_salt: salt, kdf_iterations: cred.KDF_ITERATIONS },
+            body: { username, email: `${username}@x.invalid`, auth_key: authKey, kdf_salt: salt, kdf_iterations: KDF_ITERATIONS },
         });
         assert.equal(reg.status, 201, JSON.stringify(reg.body));
         // Email verification is not what this test is about; mark it verified
@@ -917,7 +921,7 @@ test('recovery login: Email 2FA delivers a real code, binds it to this recovery 
             pkcs8B64: m.pkcs8B64,
             publicKeyB64: m.publicKeyB64,
         };
-        const { identity } = wrapIdentityV2(m.pkcs8B64, m.publicKeyB64, password, salt);
+        const identity = scheme3Identity(m.pkcs8B64, m.publicKeyB64, password, IDENTITY_KDF_NAME, null, salt);
         assert.equal((await srv.call('PUT', '/api/me/identity-key', { token: session.token, body: identity })).status, 200);
         session.recoveryKey = await enrolRecovery(session);
 

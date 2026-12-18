@@ -22,9 +22,8 @@
 //     IP per 15 minutes, and it is an in-process Map, so one server allows 5
 //     registrations TOTAL. Registering a fresh pair per test exhausts it by
 //     test 3.
-//   - A fixture user cannot be re-logged-in: its first browser login migrates it
-//     to scheme 2, and after that POST /api/auth/login answers 401 for a
-//     password.
+//   - A fixture user cannot be logged in with a raw password: account login is
+//     scheme 3, and POST /api/auth/login requires the browser-derived auth_key.
 // So the pair is logged in ONCE and every test starts from it with a RELOAD +
 // UNLOCK, which is the state the app is really in between sessions anyway, and
 // with the conversation emptied, so message counts are exact.
@@ -33,7 +32,6 @@
 
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import path from 'node:path';
 
 import {
@@ -45,7 +43,7 @@ import {
     loginUi,
 } from './_acceptance-harness.mjs';
 import { PASSWORD } from './_acceptance-harness.mjs';
-import { Database, cleanupTmp, tmpDir, FIXTURE_DB } from './credentials/_fixture.mjs';
+import { Database, cleanupTmp, tmpDir } from './credentials/_fixture.mjs';
 import { sendComposerMessage } from './_dm-ui-helpers.mjs';
 
 const PLACEHOLDER = 'Unable to decrypt';
@@ -83,7 +81,8 @@ async function pollUntil(probe, {
  * After a reload the session token survives in localStorage but the identity is
  * locked, and the app renders the unlock card ("Enter your password to unlock
  * your encrypted messages on this device"), not the shell. A raw password login
- * is NOT available: the account is scheme 2 and POST /api/auth/login answers 401.
+ * is NOT available: the account is scheme 3, so POST /api/auth/login requires
+ * the browser-derived auth_key.
  *
  * The unlock card is EXPECTED, not required: the app can also come back already
  * unlocked. Waiting for `#unlock-password` unconditionally turns that normal
@@ -258,11 +257,6 @@ async function openBothFresh(pair) {
 before(async () => {
     workDir = tmpDir();
     dbPath = path.join(workDir, 'wire.db');
-    fs.copyFileSync(FIXTURE_DB, dbPath);
-    const { runMigrations } = await import('../database/migrations.js');
-    const db0 = new Database(dbPath, { readonly: false });
-    runMigrations(db0);
-    db0.close();
 
     // LOADTEST_DISABLE_RATE_LIMITS: this file reloads and unlocks one logged-in pair
     // before every test, which exceeds apiLimiter (300 req/min per user) and turns
@@ -272,11 +266,6 @@ before(async () => {
         work: workDir,
         extraEnv: { DB_PATH: dbPath, LOADTEST_DISABLE_RATE_LIMITS: 'true' }
     });
-
-    // The fixture's own DM row (user 2 -> user 3) is not ours, but it is
-    // DELETED here rather than ignored: every count in this file is exact, and a
-    // leftover row that renders as plaintext would make "1 message" read as 2.
-    await withDb((db) => db.prepare('DELETE FROM direct_messages').run());
 
     await registerUser(server.origin, AN);
     await registerUser(server.origin, BN);

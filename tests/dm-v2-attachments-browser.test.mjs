@@ -10,6 +10,14 @@
 // the teardown.
 // NO production change: this file exercises the code shipped in 2A.
 //
+// ROADMAP 13.2a: no legacy fixture, no raw passwords, no hardcoded ids.
+// Each test boots its own server on a FRESH empty DB (schema-3) and registers
+// alice+bob through the real scheme-3 path (registerUser + loginUi with
+// PASSWORD). A fresh DB has no seed admin, so alice/bob ids are read from the
+// pages instead of hardcoded ones. The 5-per-15-min registration budget is
+// per server process; each test gets its own server, so the budget is fresh.
+// NO production change: this file exercises the code shipped in 2A.
+//
 // Base: the reviewer's reference probe (tests/_reference/probe-attachment-v2.mjs).
 // Every mutation follows the STEP 1G rule: SELECT id, ... then
 // UPDATE ... WHERE id = ? and ASSERT .run().changes === 1, then read it back.
@@ -17,9 +25,18 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
-import path from 'node:path';
-import { startRealServer, newUserPage, closeUserBrowsers, openDmUi, ROOT } from './_acceptance-harness.mjs';
-import { Database, cleanupTmp, tmpDir, FIXTURE_DB } from './credentials/_fixture.mjs';
+import path from 'path';
+
+import {
+    startRealServer,
+    newUserPage,
+    closeUserBrowsers,
+    openDmUi,
+    registerUser,
+    loginUi,
+} from './_acceptance-harness.mjs';
+import { Database, cleanupTmp, tmpDir } from './credentials/_fixture.mjs';
+import { writeTempFile } from './_dm-ui-helpers.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -86,7 +103,7 @@ async function poll(fn, timeout = 30000, step = 100) {
   }
 }
 
-/** The highest direct_messages id now (the fixture DB is not empty). */
+/** The highest direct_messages id now (a fresh DB starts empty). */
 function maxDmId(dbPath) { return Number(readDb(dbPath, 'SELECT COALESCE(MAX(id), 0) AS m FROM direct_messages').m); }
 
 /** The newest row after `afterId` matching `where`, polled until the server has stored it. */
@@ -113,20 +130,47 @@ async function threadSettled(page, pred, timeout = 30000) {
   return poll(() => page.evaluate(pred), timeout, 150);
 }
 
+/** Register alice+bob on a fresh scheme-3 server and open browser pages for
+ *  both, logged in through the real UI. Returns { server, a, b, aliceId,
+ *  bobId }. One server per test keeps the 5-per-15-min registration budget
+ *  fresh. */
+async function makePair() {
+  const dir = tmpDir();
+  const dbPath = path.join(dir, 'wire.db');
+  const server = await startRealServer({ work: dir, extraEnv: { DB_PATH: dbPath } });
+  await registerUser(server.origin, 'alice');
+  await registerUser(server.origin, 'bob');
+  const a = await newUserPage();
+  const b = await newUserPage();
+  await loginUi(a.page, server.origin, 'alice');
+  await loginUi(b.page, server.origin, 'bob');
+  const ids = await Promise.all([
+    a.page.evaluate(async () => (await import('/js/core/auth.js')).getCurrentUser().id),
+    b.page.evaluate(async () => (await import('/js/core/auth.js')).getCurrentUser().id),
+  ]);
+  return { server, a, b, aliceId: Number(ids[0]), bobId: Number(ids[1]), dir, dbPath };
+}
+
+function stopPair(pair, fx) {
+  return async () => {
+    await closeUserBrowsers();
+    await pair.server.stop();
+    cleanupTmp();
+    try { fs.rmSync(pair.dir, { recursive: true, force: true }); } catch { /* best effort */ }
+    try { fs.rmSync(fx, { recursive: true, force: true }); } catch { /* best effort */ }
+  };
+}
+
 // ---------------------------------------------------------------- a. file + caption to a v2 peer
 
 test('a. image + caption to a peer: stored v3, bob sees caption and file name, blob not plaintext', { timeout: 120000 }, async () => {
-  const dir = tmpDir(); const dbPath = path.join(dir, 'wire.db'); fs.copyFileSync(FIXTURE_DB, dbPath);
-  const { runMigrations } = await import('../database/migrations.js');
-  const d0 = new Database(dbPath); runMigrations(d0); d0.close();
-  const server = await startRealServer({ work: dir, extraEnv: { DB_PATH: dbPath } });
+  const pair = await makePair();
+  const { server, a, b, aliceId, bobId, dbPath } = pair;
   const fx = fs.mkdtempSync(path.join(os.tmpdir(), 'attfx-'));
   const file = makeFile(fx, 'photo.png', Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==', 'base64'));
+  const teardown = stopPair(pair, fx);
   try {
-    const a = await newUserPage(); const b = await newUserPage();
-    await login(a.page, server.origin, 'alice', 'alice-legacy-pass');
-    await login(b.page, server.origin, 'bob', 'bob-legacy-pass');
-    await openDmUi(a.page, 3, 'bob');
+    await openDmUi(a.page, bobId, 'bob');
     const m0 = maxDmId(dbPath);
     await stageAndSend(a.page, file, 'caption-probe-text');
     // positive control: alice sees her own chip + caption
@@ -140,7 +184,7 @@ test('a. image + caption to a peer: stored v3, bob sees caption and file name, b
     assert.equal('msgId' in JSON.parse(row.attachment_meta).encryption, false, 'v3 has no header msgId');
     assert.ok(!row.attachment_meta.includes('photo.png'), 'the file name must not be in the clear meta');
 
-    await openDmUi(b.page, 2, 'alice');
+    await openDmUi(b.page, aliceId, 'alice');
     await threadSettled(b.page, () => !!document.querySelector('[data-filename="photo.png"]')
       || /Attachment unavailable/.test(document.getElementById('dm-thread').innerText));
     const view = await b.page.evaluate(() => ({
@@ -159,24 +203,20 @@ test('a. image + caption to a peer: stored v3, bob sees caption and file name, b
     const onDisk = fs.readFileSync(path.join(server.dirs.dm, onDiskPath));
     assert.ok(!onDisk.toString('latin1').includes('photo.png'), 'the on-disk blob must not be plaintext');
   } finally {
-    await closeUserBrowsers(); await server.stop(); cleanupTmp(); fs.rmSync(fx, { recursive: true, force: true });
+    await teardown();
   }
 });
 
 // ---------------------------------------------------------------- c. reply binding
 
 test('c1. an attachment sent AS a reply to a text message: stored reply_to_id equals the parent, bob sees the quote', { timeout: 120000 }, async () => {
-  const dir = tmpDir(); const dbPath = path.join(dir, 'wire.db'); fs.copyFileSync(FIXTURE_DB, dbPath);
-  const { runMigrations } = await import('../database/migrations.js');
-  const d0 = new Database(dbPath); runMigrations(d0); d0.close();
-  const server = await startRealServer({ work: dir, extraEnv: { DB_PATH: dbPath } });
+  const pair = await makePair();
+  const { server, a, b, aliceId, bobId, dbPath } = pair;
   const fx = fs.mkdtempSync(path.join(os.tmpdir(), 'attfx-'));
   const file = makeFile(fx, 'reply-child.bin', Buffer.from('child bytes'));
+  const teardown = stopPair(pair, fx);
   try {
-    const a = await newUserPage(); const b = await newUserPage();
-    await login(a.page, server.origin, 'alice', 'alice-legacy-pass');
-    await login(b.page, server.origin, 'bob', 'bob-legacy-pass');
-    await openDmUi(a.page, 3, 'bob');
+    await openDmUi(a.page, bobId, 'bob');
     // The parent is the first row AFTER m0, polled until the server stored it
     // (the old ".chat-msg >= 1" wait could be true before the send landed).
     const m0 = maxDmId(dbPath);
@@ -190,7 +230,7 @@ test('c1. an attachment sent AS a reply to a text message: stored reply_to_id eq
     const row = await newRow(dbPath, parentRow.id, 'id, reply_to_id', 'attachment_meta IS NOT NULL');
     assert.equal(Number(row.reply_to_id), Number(parentRow.id), 'the stored reply_to_id must equal the parent row id');
 
-    await openDmUi(b.page, 2, 'alice');
+    await openDmUi(b.page, aliceId, 'alice');
     await threadSettled(b.page, () => !!document.querySelector('.reply-quote, [class*="reply-quote"], [class*="quote"]'));
     const quote = await b.page.evaluate(() => {
       const q = document.querySelector('.reply-quote, [class*="reply-quote"], [class*="quote"]');
@@ -198,24 +238,18 @@ test('c1. an attachment sent AS a reply to a text message: stored reply_to_id eq
     });
     assert.ok(quote, 'bob must see a reply quote on the attachment');
   } finally {
-    await closeUserBrowsers(); await server.stop(); cleanupTmp(); fs.rmSync(fx, { recursive: true, force: true });
+    await teardown();
   }
 });
 
 test('c2. a text reply to an attachment message: the quote shows the parent attachment CAPTION', { timeout: 120000 }, async () => {
-  const dir = tmpDir(); const dbPath = path.join(dir, 'wire.db'); fs.copyFileSync(FIXTURE_DB, dbPath);
-  const { runMigrations } = await import('../database/migrations.js');
-  const d0 = new Database(dbPath); runMigrations(d0); d0.close();
-  // Both peers must opt in: bob's reply is a v2 text envelope, and the server
-  // rule refuses v2 towards a peer whose min_version is still 1 (alice).
-  const server = await startRealServer({ work: dir, extraEnv: { DB_PATH: dbPath } });
+  const pair = await makePair();
+  const { server, a, b, aliceId, bobId, dbPath } = pair;
   const fx = fs.mkdtempSync(path.join(os.tmpdir(), 'attfx-'));
   const file = makeFile(fx, 'parent-att.bin', Buffer.from('parent bytes'));
+  const teardown = stopPair(pair, fx);
   try {
-    const a = await newUserPage(); const b = await newUserPage();
-    await login(a.page, server.origin, 'alice', 'alice-legacy-pass');
-    await login(b.page, server.origin, 'bob', 'bob-legacy-pass');
-    await openDmUi(a.page, 3, 'bob');
+    await openDmUi(a.page, bobId, 'bob');
     const m0 = maxDmId(dbPath);
     await stageAndSend(a.page, file, 'parent attachment');
     const attRow = await newRow(dbPath, m0, 'id', 'attachment_meta IS NOT NULL');
@@ -231,7 +265,7 @@ test('c2. a text reply to an attachment message: the quote shows the parent atta
     b.page.on('console', (msg) => { if (msg.type() === 'error') consoleErrors.push(msg.text()); });
     b.page.on('pageerror', (err) => consoleErrors.push('PAGEERROR: ' + err.message));
 
-    await openDmUi(b.page, 2, 'alice');
+    await openDmUi(b.page, aliceId, 'alice');
     // Precondition: the composer must actually be in reply mode before typing
     // (replyTo retries until the parent is in the thread cache).
     await replyTo(b.page, attRow.id);
@@ -270,24 +304,18 @@ test('c2. a text reply to an attachment message: the quote shows the parent atta
     const names = await b.page.evaluate(() => [...document.querySelectorAll('.chat-attachment-name')].map((e) => e.textContent.trim()));
     assert.ok(names.includes('parent-att.bin'), 'parent attachment must still render');
   } finally {
-    await closeUserBrowsers(); await server.stop(); cleanupTmp(); fs.rmSync(fx, { recursive: true, force: true });
+    await teardown();
   }
 });
 
 test("c2b. a text reply to an attachment with an EMPTY caption: the quote shows the parent's decrypted file name (not the opaque placeholder), and no key/iv/ciphertext material reaches the DOM", { timeout: 120000 }, async () => {
-  const dir = tmpDir(); const dbPath = path.join(dir, 'wire.db'); fs.copyFileSync(FIXTURE_DB, dbPath);
-  const { runMigrations } = await import('../database/migrations.js');
-  const d0 = new Database(dbPath); runMigrations(d0); d0.close();
-  // Both peers must opt in: bob's reply is a v2 text envelope, and the server
-  // rule refuses v2 towards a peer whose min_version is still 1 (alice).
-  const server = await startRealServer({ work: dir, extraEnv: { DB_PATH: dbPath } });
+  const pair = await makePair();
+  const { server, a, b, aliceId, bobId, dbPath } = pair;
   const fx = fs.mkdtempSync(path.join(os.tmpdir(), 'attfx-'));
   const file = makeFile(fx, 'secret-plaintext-name.bin', Buffer.from('secret bytes'));
+  const teardown = stopPair(pair, fx);
   try {
-    const a = await newUserPage(); const b = await newUserPage();
-    await login(a.page, server.origin, 'alice', 'alice-legacy-pass');
-    await login(b.page, server.origin, 'bob', 'bob-legacy-pass');
-    await openDmUi(a.page, 3, 'bob');
+    await openDmUi(a.page, bobId, 'bob');
     const m0 = maxDmId(dbPath);
     await stageAndSend(a.page, file, '');          // NO caption
 
@@ -308,7 +336,7 @@ test("c2b. a text reply to an attachment with an EMPTY caption: the quote shows 
     b.page.on('console', (msg) => { if (msg.type() === 'error') consoleErrors.push(msg.text()); });
     b.page.on('pageerror', (err) => consoleErrors.push('PAGEERROR: ' + err.message));
 
-    await openDmUi(b.page, 2, 'alice');
+    await openDmUi(b.page, aliceId, 'alice');
     await replyTo(b.page, attRow.id);
     const msgsBefore = await b.page.$$eval('#dm-thread .chat-msg', (e) => e.length);
     const previewActive = await b.page.evaluate(() => !!document.querySelector('.reply-preview-bar.active'));
@@ -357,7 +385,7 @@ test("c2b. a text reply to an attachment with an EMPTY caption: the quote shows 
     }
     assert.deepEqual(consoleErrors, [], 'no console errors during the reply flow');
   } finally {
-    await closeUserBrowsers(); await server.stop(); cleanupTmp(); fs.rmSync(fx, { recursive: true, force: true });
+    await teardown();
   }
 });
 
@@ -369,19 +397,15 @@ function makeTwoRows(dbPath, fx) {
 }
 
 async function tamperScenario(name, mutator, assertFn) {
-  const dir = tmpDir(); const dbPath = path.join(dir, 'wire.db'); fs.copyFileSync(FIXTURE_DB, dbPath);
-  const { runMigrations } = await import('../database/migrations.js');
-  const d0 = new Database(dbPath); runMigrations(d0); d0.close();
-  const server = await startRealServer({ work: dir, extraEnv: { DB_PATH: dbPath } });
+  const pair = await makePair();
+  const { server, a, b, aliceId, bobId, dbPath, dir } = pair;
   const fx = fs.mkdtempSync(path.join(os.tmpdir(), 'attfx-'));
   const f1 = makeFile(fx, 'good-first.bin', Buffer.from('good first bytes'));
   const f2 = makeFile(fx, 'to-tamper.bin', Buffer.from('to tamper bytes'));
   const f3 = makeFile(fx, 'good-last.bin', Buffer.from('good last bytes'));
+  const teardown = stopPair(pair, fx);
   try {
-    const a = await newUserPage(); const b = await newUserPage();
-    await login(a.page, server.origin, 'alice', 'alice-legacy-pass');
-    await login(b.page, server.origin, 'bob', 'bob-legacy-pass');
-    await openDmUi(a.page, 3, 'bob');
+    await openDmUi(a.page, bobId, 'bob');
     await stageAndSend(a.page, f1, 'good-first');
     await stageAndSend(a.page, f2, 'to-tamper');
     const m0 = maxDmId(dbPath);
@@ -392,7 +416,7 @@ async function tamperScenario(name, mutator, assertFn) {
     // tamper BEFORE bob opens the DM, so his first view is the tampered one
     // (the probe's order). The positive control is test (a) / (b).
     const tampered = tamper(dbPath, row.id, mutator);
-    await openDmUi(b.page, 2, 'alice');
+    await openDmUi(b.page, aliceId, 'alice');
     // Settled: both captions rendered and the tampered row reached an end
     // state (its file name, or a placeholder).
     await threadSettled(b.page, () => {
@@ -413,7 +437,7 @@ async function tamperScenario(name, mutator, assertFn) {
     assert.ok(!after.html.includes(tampered.meta?.encryption?.senderFp ?? '§§§'), `${name}: no senderFp material in the DOM`);
     await assertFn(after);
   } finally {
-    await closeUserBrowsers(); await server.stop(); cleanupTmp(); fs.rmSync(fx, { recursive: true, force: true });
+    await teardown();
   }
 }
 
@@ -443,17 +467,13 @@ test('e3. tamper: meta recipientId rewritten -> "Attachment unavailable" only', 
 // ever reached and the WHOLE row falls back to the "Unable to decrypt"
 // placeholder. e4b covers the meta-only case with a caption-less attachment.
 test('e4. tamper: row reply_to_id changed -> the WHOLE row renders "Unable to decrypt" (reply_to_id is in BOTH the meta and the caption AAD)', { timeout: 120000 }, async () => {
-  const dir = tmpDir(); const dbPath = path.join(dir, 'wire.db'); fs.copyFileSync(FIXTURE_DB, dbPath);
-  const { runMigrations } = await import('../database/migrations.js');
-  const d0 = new Database(dbPath); runMigrations(d0); d0.close();
-  const server = await startRealServer({ work: dir, extraEnv: { DB_PATH: dbPath } });
+  const pair = await makePair();
+  const { server, a, b, aliceId, bobId, dbPath, dir } = pair;
   const fx = fs.mkdtempSync(path.join(os.tmpdir(), 'attfx-'));
   const file = makeFile(fx, 'reply-tamper.bin', Buffer.from('reply tamper bytes'));
+  const teardown = stopPair(pair, fx);
   try {
-    const a = await newUserPage(); const b = await newUserPage();
-    await login(a.page, server.origin, 'alice', 'alice-legacy-pass');
-    await login(b.page, server.origin, 'bob', 'bob-legacy-pass');
-    await openDmUi(a.page, 3, 'bob');
+    await openDmUi(a.page, bobId, 'bob');
     // parent text
     const m0 = maxDmId(dbPath);
     await a.page.type('#dm-input', 'parent-for-reply');
@@ -468,7 +488,7 @@ test('e4. tamper: row reply_to_id changed -> the WHOLE row renders "Unable to de
     const changes = db.prepare('UPDATE direct_messages SET reply_to_id = ? WHERE id = ?').run(999999, attRow.id).changes;
     db.close();
     assert.equal(changes, 1);
-    await openDmUi(b.page, 2, 'alice');
+    await openDmUi(b.page, aliceId, 'alice');
     await threadSettled(b.page, () => {
       const t = document.getElementById('dm-thread').innerText;
       return /parent-for-reply/.test(t) && /Unable to decrypt|Attachment unavailable|reply-tamper-caption/.test(t);
@@ -485,23 +505,19 @@ test('e4. tamper: row reply_to_id changed -> the WHOLE row renders "Unable to de
     assert.equal(view.unavailable, false, 'the meta path is never reached here, so no "Attachment unavailable"');
     assert.equal(view.parentShown, true, 'the untouched parent text row must still render');
   } finally {
-    await closeUserBrowsers(); await server.stop(); cleanupTmp(); fs.rmSync(fx, { recursive: true, force: true });
+    await teardown();
   }
 });
 
 test('e5. tamper: attachment_meta swapped between two rows -> "Attachment unavailable" only', { timeout: 120000 }, async () => {
-  const dir = tmpDir(); const dbPath = path.join(dir, 'wire.db'); fs.copyFileSync(FIXTURE_DB, dbPath);
-  const { runMigrations } = await import('../database/migrations.js');
-  const d0 = new Database(dbPath); runMigrations(d0); d0.close();
-  const server = await startRealServer({ work: dir, extraEnv: { DB_PATH: dbPath } });
+  const pair = await makePair();
+  const { server, a, b, aliceId, bobId, dbPath, dir } = pair;
   const fx = fs.mkdtempSync(path.join(os.tmpdir(), 'attfx-'));
   const f1 = makeFile(fx, 'swap-a.bin', Buffer.from('swap a bytes'));
   const f2 = makeFile(fx, 'swap-b.bin', Buffer.from('swap b bytes'));
+  const teardown = stopPair(pair, fx);
   try {
-    const a = await newUserPage(); const b = await newUserPage();
-    await login(a.page, server.origin, 'alice', 'alice-legacy-pass');
-    await login(b.page, server.origin, 'bob', 'bob-legacy-pass');
-    await openDmUi(a.page, 3, 'bob');
+    await openDmUi(a.page, bobId, 'bob');
     const m0 = maxDmId(dbPath);
     await stageAndSend(a.page, f1, 'swap-a');
     await stageAndSend(a.page, f2, 'swap-b');
@@ -516,7 +532,7 @@ test('e5. tamper: attachment_meta swapped between two rows -> "Attachment unavai
     const c2 = db2.prepare('UPDATE direct_messages SET attachment_meta = ? WHERE id = ?').run(r1.attachment_meta, r2.id).changes;
     db2.close();
     assert.equal(c1, 1); assert.equal(c2, 1);
-    await openDmUi(b.page, 2, 'alice');
+    await openDmUi(b.page, aliceId, 'alice');
     await threadSettled(b.page, () => {
       const t = document.getElementById('dm-thread').innerText;
       return (/swap-a/.test(t) || /swap-b/.test(t)) && /Attachment unavailable|Unable to decrypt|swap-[ab]\.bin/.test(t);
@@ -527,22 +543,18 @@ test('e5. tamper: attachment_meta swapped between two rows -> "Attachment unavai
     }));
     assert.equal(view.unavailable, true);
   } finally {
-    await closeUserBrowsers(); await server.stop(); cleanupTmp(); fs.rmSync(fx, { recursive: true, force: true });
+    await teardown();
   }
 });
 
 test('e6. tamper: a TEXT v3 envelope in the meta slot -> "Attachment unavailable"', { timeout: 120000 }, async () => {
-  const dir = tmpDir(); const dbPath = path.join(dir, 'wire.db'); fs.copyFileSync(FIXTURE_DB, dbPath);
-  const { runMigrations } = await import('../database/migrations.js');
-  const d0 = new Database(dbPath); runMigrations(d0); d0.close();
-  const server = await startRealServer({ work: dir, extraEnv: { DB_PATH: dbPath } });
+  const pair = await makePair();
+  const { server, a, b, aliceId, bobId, dbPath, dir } = pair;
   const fx = fs.mkdtempSync(path.join(os.tmpdir(), 'attfx-'));
   const file = makeFile(fx, 'tc.bin', Buffer.from('type confusion bytes'));
+  const teardown = stopPair(pair, fx);
   try {
-    const a = await newUserPage(); const b = await newUserPage();
-    await login(a.page, server.origin, 'alice', 'alice-legacy-pass');
-    await login(b.page, server.origin, 'bob', 'bob-legacy-pass');
-    await openDmUi(a.page, 3, 'bob');
+    await openDmUi(a.page, bobId, 'bob');
     // a text message first (v3), to harvest its envelope
     const m0 = maxDmId(dbPath);
     await a.page.type('#dm-input', 'harvested text');
@@ -556,7 +568,7 @@ test('e6. tamper: a TEXT v3 envelope in the meta slot -> "Attachment unavailable
     const changes = db.prepare('UPDATE direct_messages SET attachment_meta = ? WHERE id = ?').run(textRow.content, attRow.id).changes;
     db.close();
     assert.equal(changes, 1);
-    await openDmUi(b.page, 2, 'alice');
+    await openDmUi(b.page, aliceId, 'alice');
     await threadSettled(b.page, () => {
       const t = document.getElementById('dm-thread').innerText;
       return /tc-caption/.test(t) && /Attachment unavailable|Unable to decrypt|tc\.bin/.test(t);
@@ -568,22 +580,18 @@ test('e6. tamper: a TEXT v3 envelope in the meta slot -> "Attachment unavailable
     assert.equal(view.unavailable, true);
     assert.equal(view.caption, true);
   } finally {
-    await closeUserBrowsers(); await server.stop(); cleanupTmp(); fs.rmSync(fx, { recursive: true, force: true });
+    await teardown();
   }
 });
 
 test('e7. tamper: the attachment meta envelope put into the content slot -> text path refuses', { timeout: 120000 }, async () => {
-  const dir = tmpDir(); const dbPath = path.join(dir, 'wire.db'); fs.copyFileSync(FIXTURE_DB, dbPath);
-  const { runMigrations } = await import('../database/migrations.js');
-  const d0 = new Database(dbPath); runMigrations(d0); d0.close();
-  const server = await startRealServer({ work: dir, extraEnv: { DB_PATH: dbPath } });
+  const pair = await makePair();
+  const { server, a, b, aliceId, bobId, dbPath, dir } = pair;
   const fx = fs.mkdtempSync(path.join(os.tmpdir(), 'attfx-'));
   const file = makeFile(fx, 'slot-swap.bin', Buffer.from('slot swap bytes'));
+  const teardown = stopPair(pair, fx);
   try {
-    const a = await newUserPage(); const b = await newUserPage();
-    await login(a.page, server.origin, 'alice', 'alice-legacy-pass');
-    await login(b.page, server.origin, 'bob', 'bob-legacy-pass');
-    await openDmUi(a.page, 3, 'bob');
+    await openDmUi(a.page, bobId, 'bob');
     const m0 = maxDmId(dbPath);
     await stageAndSend(a.page, file, 'slot-swap-caption');
     const attRow = await newRow(dbPath, m0, 'id, attachment_meta, content', 'attachment_meta IS NOT NULL');
@@ -592,14 +600,14 @@ test('e7. tamper: the attachment meta envelope put into the content slot -> text
     const changes = db.prepare('UPDATE direct_messages SET content = ? WHERE id = ?').run(attRow.attachment_meta, attRow.id).changes;
     db.close();
     assert.equal(changes, 1);
-    await openDmUi(b.page, 2, 'alice');
+    await openDmUi(b.page, aliceId, 'alice');
     await threadSettled(b.page, () => /Unable to decrypt|Attachment unavailable|slot-swap-caption/.test(document.getElementById('dm-thread').innerText));
     // the row must not leak the meta as text; the caption slot now holds a meta
     // envelope whose label is dm-att-v3, so decryptDmText refuses it.
     const text = await b.page.evaluate(() => document.getElementById('dm-thread').innerText);
     assert.ok(!text.includes('slot-swap-caption') || /Unable to decrypt/.test(text), 'the meta envelope must not be shown as a caption');
   } finally {
-    await closeUserBrowsers(); await server.stop(); cleanupTmp(); fs.rmSync(fx, { recursive: true, force: true });
+    await teardown();
   }
 });
 
@@ -611,17 +619,13 @@ test('e7. tamper: the attachment meta envelope put into the content slot -> text
 // before the meta path is reached, so the whole copy renders as "Unable to
 // decrypt". f1b covers the meta-only case with a caption-less attachment.
 test('f1. replay: copying an attachment row (meta + path) to a new row id -> the COPY renders "Unable to decrypt" (the caption-level replay check fires first)', { timeout: 120000 }, async () => {
-  const dir = tmpDir(); const dbPath = path.join(dir, 'wire.db'); fs.copyFileSync(FIXTURE_DB, dbPath);
-  const { runMigrations } = await import('../database/migrations.js');
-  const d0 = new Database(dbPath); runMigrations(d0); d0.close();
-  const server = await startRealServer({ work: dir, extraEnv: { DB_PATH: dbPath } });
+  const pair = await makePair();
+  const { server, a, b, aliceId, bobId, dbPath, dir } = pair;
   const fx = fs.mkdtempSync(path.join(os.tmpdir(), 'attfx-'));
   const file = makeFile(fx, 'replay.bin', Buffer.from('replay bytes'));
+  const teardown = stopPair(pair, fx);
   try {
-    const a = await newUserPage(); const b = await newUserPage();
-    await login(a.page, server.origin, 'alice', 'alice-legacy-pass');
-    await login(b.page, server.origin, 'bob', 'bob-legacy-pass');
-    await openDmUi(a.page, 3, 'bob');
+    await openDmUi(a.page, bobId, 'bob');
     const m0 = maxDmId(dbPath);
     await stageAndSend(a.page, file, 'replay-caption');
     const src = await newRow(dbPath, m0, '*', 'attachment_meta IS NOT NULL');
@@ -632,7 +636,7 @@ test('f1. replay: copying an attachment row (meta + path) to a new row id -> the
     const newId = ins.lastInsertRowid;
     db.close();
     assert.ok(newId && newId !== src.id);
-    await openDmUi(b.page, 2, 'alice');
+    await openDmUi(b.page, aliceId, 'alice');
     await threadSettled(b.page, () => [...document.querySelectorAll('.chat-attachment-name')].some((e) => e.textContent.trim() === 'replay.bin')
       && /Attachment unavailable|Unable to decrypt/.test(document.getElementById('dm-thread').innerText));
     const view = await b.page.evaluate(() => ({
@@ -646,11 +650,12 @@ test('f1. replay: copying an attachment row (meta + path) to a new row id -> the
     assert.equal(view.unable, true, 'the copied row must be "Unable to decrypt"');
     // reading the original row twice is not a replay: reopen the DM
     await b.page.evaluate(() => { /* reopen */ });
-    await openDmUi(b.page, 2, 'alice');
+    await openDmUi(b.page, aliceId, 'alice');
     await threadSettled(b.page, () => [...document.querySelectorAll('.chat-attachment-name')].some((e) => e.textContent.trim() === 'replay.bin'));
     const view2 = await b.page.evaluate(() => [...document.querySelectorAll('.chat-attachment-name')].map((e) => e.textContent.trim()));
     assert.ok(view2.includes('replay.bin'), 're-reading the original row must not be treated as a replay');
   } finally {
-    await closeUserBrowsers(); await server.stop(); await sleep(800); try { cleanupTmp(); fs.rmSync(fx, { recursive: true, force: true }); } catch (e) { console.warn('cleanup (non-fatal on Windows):', e && e.code); }
+    await teardown();
+    await sleep(800);
   }
 });

@@ -25,7 +25,8 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { assertFixtureUntouched, cleanupTmp, tmpDir, openRaw } from './credentials/_fixture.mjs';
-import { bootServer, cred } from './credentials/_server.mjs';
+import { bootServer } from './credentials/_server.mjs';
+import { scheme3Credentials } from './helpers/scheme3.mjs';
 
 let srv, workDir;
 
@@ -42,15 +43,14 @@ before(async () => {
 after(async () => { await srv?.stop(); cleanupTmp(); assertFixtureUntouched(); });
 
 async function makeUser(username) {
-    const salt = cred.newKdfSalt();
-    const { authKey } = cred.deriveCredentialsNode(`${username}-password-1`, salt);
+    const c = scheme3Credentials(`${username}-password-1`);
     const reg = await srv.call('POST', '/api/auth/register', {
-        body: { username, email: `${username}@x.invalid`, auth_key: authKey, kdf_salt: salt, kdf_iterations: cred.KDF_ITERATIONS },
+        body: { username, email: `${username}@x.invalid`, auth_key: c.authKey, kdf_salt: c.salt, kdf_iterations: c.iterations },
     });
     assert.equal(reg.status, 201, JSON.stringify(reg.body));
-    const login = await srv.call('POST', '/api/auth/login', { body: { username, auth_key: authKey } });
+    const login = await srv.call('POST', '/api/auth/login', { body: { username, auth_key: c.authKey } });
     assert.equal(login.status, 200, JSON.stringify(login.body));
-    return { username, salt, authKey, token: login.body.token };
+    return { username, salt: c.salt, authKey: c.authKey, token: login.body.token };
 }
 
 test('recovery start: unknown user, no record and wrong key are indistinguishable by timing', async () => {

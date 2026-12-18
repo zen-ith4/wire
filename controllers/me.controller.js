@@ -17,7 +17,7 @@ const {
   updateAccentColor: updateUserAccentColor,
   updateAvatar: updateUserAvatar,
   updateBanner: updateUserBanner,
-  changeCredentialsV2,
+  changeCredentialsV3,
   getStorageUsage,
   isShowLastSeenEnabled,
 } = require('../services/user.service');
@@ -29,7 +29,7 @@ const {
   isValidAuthKey,
   isValidKdfSalt,
   isValidIterations,
-  validateIdentityV2
+  validateIdentityV3
 } = require('../utils/credentials');
 const { AVATAR_MIME_MAP } = require('../config/multer');
 const {
@@ -126,7 +126,7 @@ function updateBio(req, res) {
 
 // GET /me/kdf-params  -  the caller's own account KDF parameters. The browser
 // needs them to derive the current authKey for "confirm your password" steps
-// and the wrapKey for identity creation. {scheme:1} while not yet migrated.
+// and the wrapKey for identity creation. Scheme 3 only.
 function getOwnKdfParams(req, res) {
   const user =
     findUserWithPassword(req.user.id);
@@ -137,12 +137,15 @@ function getOwnKdfParams(req, res) {
     });
   }
 
-  if (user.auth_scheme !== 2) {
-    return res.json({ scheme: 1 });
+  if (user.auth_scheme !== 3) {
+    return res.status(409).json({
+      error: 'This account uses an older login scheme that is no longer supported. Create a new account.',
+      code: 'scheme_unsupported'
+    });
   }
 
   return res.json({
-    scheme: 2,
+    scheme: 3,
     salt: user.kdf_salt,
     iterations: user.kdf_iterations
   });
@@ -160,7 +163,6 @@ function getOwnKdfParams(req, res) {
 //   new_kdf_salt / new_kdf_iterations   parameters of the new derivation
 //   identity           the identity private key re-encrypted client-side
 //                      (required when the account has an identity)
-// Accounts still on the legacy scheme must migrate first (log in again).
 async function changePassword(req, res) {
   const body = req.body || {};
 
@@ -205,10 +207,10 @@ async function changePassword(req, res) {
     });
   }
 
-  if (user.auth_scheme !== 2) {
+  if (user.auth_scheme !== 3) {
     return res.status(409).json({
-      error: 'Log in again to upgrade this account before changing the password',
-      code: 'migrate_first'
+      error: 'This account uses an older login scheme that is no longer supported. Create a new account.',
+      code: 'scheme_unsupported'
     });
   }
 
@@ -227,7 +229,7 @@ async function changePassword(req, res) {
 
   if (!valid) {
     return res.status(401).json({
-      error: 'Current password is incorrect'
+      error: 'Current password or Secret Key is incorrect.'
     });
   }
 
@@ -247,7 +249,7 @@ async function changePassword(req, res) {
 
   if (existingIdentity) {
     const check =
-      validateIdentityV2(
+      validateIdentityV3(
         identity,
         new_kdf_salt,
         new_kdf_iterations
@@ -271,7 +273,7 @@ async function changePassword(req, res) {
 
   try {
     result =
-      await changeCredentialsV2(
+      await changeCredentialsV3(
         req.user.id,
         {
           currentHash: user.password_hash,
@@ -666,8 +668,8 @@ function getIdentityKey(req, res) {
 //                         outside the migration ticket)
 //   - identity exists  -> 409 identity_exists, nothing changes
 // Deliberate replacement is POST /me/identity-key/rotate.
-// A scheme-2 account must send a v2 wrapper bound to its account KDF
-// parameters; a scheme-1 account a v1 wrapper (it moves to v2 at migration).
+// A scheme-3 account must send a v3 wrapper bound to its account KDF
+// parameters; any other version is refused.
 function saveIdentityKey(req, res) {
   const {
     publicKey,
@@ -676,7 +678,7 @@ function saveIdentityKey(req, res) {
     kdfParams,
     salt,
     iv,
-    version = 1
+    version
   } = req.body || {};
 
   if (
@@ -727,39 +729,27 @@ function saveIdentityKey(req, res) {
 
   let stored;
 
-  if (user.auth_scheme === 2) {
-    const check =
-      validateIdentityV2(
-        req.body,
-        user.kdf_salt,
-        user.kdf_iterations
-      );
-
-    if (!check.ok) {
-      return res.status(400).json({
-        error: check.error
-      });
-    }
-
-    stored = check.value;
-
-  } else {
-    // legacy account: only the v1 wrapper is a legal state
-    if (version !== 1) {
-      return res.status(400).json({
-        error: 'Invalid identity key version'
-      });
-    }
-
-    stored = {
-      encryptedPrivateKey: encryptedPrivateKey.trim(),
-      kdf: kdf.trim(),
-      kdfParams,
-      salt: salt.trim(),
-      iv: iv.trim(),
-      version
-    };
+  if (user.auth_scheme !== 3) {
+    return res.status(409).json({
+      error: 'This account uses an older login scheme that is no longer supported. Create a new account.',
+      code: 'scheme_unsupported'
+    });
   }
+
+  const check =
+    validateIdentityV3(
+      req.body,
+      user.kdf_salt,
+      user.kdf_iterations
+    );
+
+  if (!check.ok) {
+    return res.status(400).json({
+      error: check.error
+    });
+  }
+
+  stored = check.value;
 
   const result = db.prepare(`
     INSERT INTO identity_keys (
@@ -803,7 +793,7 @@ function saveIdentityKey(req, res) {
 //   current_auth_key       proves the password (a stolen JWT is not enough)
 //   expected_public_key    }  compare-and-set against what the caller saw, so a
 //   expected_updated_at    }  concurrent change makes this fail with 409
-//   identity               new v2 wrapper including the NEW publicKey
+//   identity               new v3 wrapper including the NEW publicKey
 // Every rotation is logged in identity_key_rotations.
 async function rotateIdentityKey(req, res) {
   const {
@@ -853,10 +843,10 @@ async function rotateIdentityKey(req, res) {
     });
   }
 
-  if (user.auth_scheme !== 2) {
+  if (user.auth_scheme !== 3) {
     return res.status(409).json({
-      error: 'Log in again to upgrade this account first',
-      code: 'migrate_first'
+      error: 'This account uses an older login scheme that is no longer supported. Create a new account.',
+      code: 'scheme_unsupported'
     });
   }
 
@@ -868,12 +858,12 @@ async function rotateIdentityKey(req, res) {
 
   if (!valid) {
     return res.status(401).json({
-      error: 'Current password is incorrect'
+      error: 'Current password or Secret Key is incorrect.'
     });
   }
 
   const check =
-    validateIdentityV2(
+    validateIdentityV3(
       identity,
       user.kdf_salt,
       user.kdf_iterations
@@ -1228,11 +1218,11 @@ function deregisterPushToken(req, res) {
 // reuse (disable-E-mail-2FA is password-only), so they follow the
 // password-only branch; only totp_enabled accounts present a code.
 //
-// Enrolment is only defined for the fully migrated shape
-// (auth_scheme 2, identity version 2, no forced password change):
-//   (1, none) / (1, v1) -> 409 migrate_first (log in again)
-//   (2, none)           -> 409 no_identity
-//   (2, v1) unreachable by construction, refused as identity_v1 if seen
+// Enrolment is only defined for the live scheme-3 shape
+// (auth_scheme 3, identity version 3, no forced password change):
+//   non-scheme-3 row -> 409 scheme_unsupported
+//   no identity      -> 409 no_identity
+//   non-v3 identity  -> 409 identity_v1 (unreachable by construction)
 //   must_change_password -> 403 password_change_required
 // A restricted password-change token never reaches these handlers at
 // all: `authenticate` rejects every non-session token typ.
@@ -1281,10 +1271,10 @@ function readRecoveryKeyAccount(req, res) {
     return null;
   }
 
-  if (user.auth_scheme !== 2) {
+  if (user.auth_scheme !== 3) {
     res.status(409).json({
-      error: 'Log in again to upgrade this account first',
-      code: 'migrate_first'
+      error: 'This account uses an older login scheme that is no longer supported. Create a new account.',
+      code: 'scheme_unsupported'
     });
     return null;
   }
@@ -1306,7 +1296,7 @@ async function verifyRecoveryKeyActionAuth(req, res, user, body) {
   const valid = await comparePassword(body.current_auth_key, user.password_hash);
 
   if (!valid) {
-    res.status(401).json({ error: 'Current password is incorrect' });
+    res.status(401).json({ error: 'Current password or Secret Key is incorrect.' });
     return false;
   }
 
@@ -1354,7 +1344,7 @@ async function setRecoveryKey(req, res) {
     });
   }
 
-  if (identity.version !== 2) {
+  if (identity.version !== 3) {
     return res.status(409).json({
       error: 'Log in again to upgrade this account first',
       code: 'identity_v1'

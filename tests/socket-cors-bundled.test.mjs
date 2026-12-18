@@ -209,7 +209,7 @@ test('T4: authenticated polling-only connects with a valid session token', async
     try {
       userId = Number(
         db.prepare(
-          "INSERT INTO users (username, password_hash, auth_scheme, kdf_salt, kdf_iterations, is_admin, is_active) VALUES ('t4user', 'x', 2, ?, 600000, 0, 1)"
+          "INSERT INTO users (username, password_hash, auth_scheme, kdf_salt, kdf_iterations, is_admin, is_active) VALUES ('t4user', 'x', 3, ?, 600000, 0, 1)"
         ).run(Buffer.alloc(16, 7).toString('base64')).lastInsertRowid
       );
     } finally { db.close(); }

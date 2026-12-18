@@ -7,17 +7,18 @@
 // no effect any more. Upload refusal (meta/caption) is pinned in
 // tests/dm-v3-server.test.mjs. Plaintext is refused (DM_NOT_ENCRYPTED),
 // v1 still gets DM_V1_REJECTED, and a valid v3 envelope is accepted.
+//
+// Scheme-3 clean break: fresh database, accounts registered with scheme-3
+// auth_key credentials (no legacy fixture, no scheme-1 login).
 
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-
-import { Database, assertFixtureUntouched, cleanupTmp, tmpDir, FIXTURE_DB } from './credentials/_fixture.mjs';
+import { Database, assertFixtureUntouched, cleanupTmp, tmpDir } from './credentials/_fixture.mjs';
 import { bootServer } from './credentials/_server.mjs';
-import { PASSWORD } from './_acceptance-harness.mjs';
+import { scheme3Credentials, KDF_ITERATIONS } from './helpers/scheme3.mjs';
 
-const { runMigrations } = await import('../database/migrations.js');
 
 const V2_REJECTED = {
     error: 'This message uses the legacy DM encryption format (v2), which is no longer accepted',
@@ -67,11 +68,12 @@ function rowCount() {
 }
 
 async function registered(username) {
+    const c = scheme3Credentials('fresh-account-password');
     const reg = await srv.call('POST', '/api/auth/register', {
-        body: { username, email: `${username}@x.invalid`, password: PASSWORD },
+        body: { username, email: `${username}@x.invalid`, auth_key: c.authKey, kdf_salt: c.salt, kdf_iterations: KDF_ITERATIONS },
     });
     assert.equal(reg.status, 201, JSON.stringify(reg.body));
-    const login = await srv.call('POST', '/api/auth/login', { body: { username, password: PASSWORD } });
+    const login = await srv.call('POST', '/api/auth/login', { body: { username, auth_key: c.authKey } });
     assert.equal(login.status, 200, JSON.stringify(login.body));
     return { token: login.body.token, id: login.body.id };
 }
@@ -84,11 +86,6 @@ const send = (from, to, content) => srv.call('POST', '/api/dm/messages', {
 before(async () => {
     dir = tmpDir();
     dbPath = path.join(dir, 'wire.db');
-    fs.copyFileSync(FIXTURE_DB, dbPath);
-    const db = new Database(dbPath, { readonly: false });
-    runMigrations(db);
-    db.prepare('DELETE FROM direct_messages').run();
-    db.close();
     // Leftover rollback flag from a pre-12.3 deployment: must be ignored.
     srv = await bootServer(dbPath, dir, { DM_E2EE_TEXT_ENFORCED: 'false' });
     alice = await registered('v2refusea');

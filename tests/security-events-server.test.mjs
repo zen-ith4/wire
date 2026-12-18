@@ -25,7 +25,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import { Database, assertFixtureUntouched, cleanupTmp, tmpDir, openRaw, columns } from './credentials/_fixture.mjs';
-import { bootServer, cred, wrapIdentityV2, changePasswordBody } from './credentials/_server.mjs';
+import { bootServer, cred } from './credentials/_server.mjs';
+import { scheme3Credentials, scheme3Identity, KDF_ITERATIONS, IDENTITY_KDF_NAME } from './helpers/scheme3.mjs';
 
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
@@ -80,12 +81,13 @@ async function makeIdentityMaterial() {
     };
 }
 
-async function makeScheme2User(username) {
+async function makeUser(username) {
     const password = `${username}-password-1`;
-    const salt = cred.newKdfSalt();
-    const { authKey } = cred.deriveCredentialsNode(password, salt);
+    const c = scheme3Credentials(password);
+    const salt = c.salt;
+    const { authKey } = c;
     const reg = await registerCounted(() => srv.call('POST', '/api/auth/register', {
-        body: { username, email: `${username}@x.invalid`, auth_key: authKey, kdf_salt: salt, kdf_iterations: cred.KDF_ITERATIONS },
+        body: { username, email: `${username}@x.invalid`, auth_key: authKey, kdf_salt: salt, kdf_iterations: KDF_ITERATIONS },
     }));
     assert.equal(reg.status, 201, JSON.stringify(reg.body));
     const login = await srv.call('POST', '/api/auth/login', { body: { username, auth_key: authKey } });
@@ -99,8 +101,8 @@ async function makeScheme2User(username) {
     const m = await makeIdentityMaterial();
     session.pkcs8B64 = m.pkcs8B64;
     session.publicKeyB64 = m.publicKeyB64;
-    const { identity: wrapped } = wrapIdentityV2(m.pkcs8B64, m.publicKeyB64, password, salt);
-    const put = await srv.call('PUT', '/api/me/identity-key', { token: session.token, body: wrapped });
+    const identity = scheme3Identity(m.pkcs8B64, m.publicKeyB64, password, IDENTITY_KDF_NAME, null, salt);
+    const put = await srv.call('PUT', '/api/me/identity-key', { token: session.token, body: identity });
     assert.equal(put.status, 200, JSON.stringify(put.body));
     return session;
 }
@@ -122,7 +124,7 @@ function recoveryPutBody(session, overrides = {}) {
 async function rotateUser(session) {
     const fresh = await makeIdentityMaterial();
     const ident = await srv.call('GET', '/api/me/identity-key', { token: session.token });
-    const { identity } = wrapIdentityV2(fresh.pkcs8B64, fresh.publicKeyB64, session.password, session.salt);
+    const identity = scheme3Identity(fresh.pkcs8B64, fresh.publicKeyB64, session.password, IDENTITY_KDF_NAME, null, session.salt);
     return srv.call('POST', '/api/me/identity-key/rotate', {
         token: session.token,
         body: {
@@ -140,11 +142,23 @@ async function getEvents(session) {
     return res.body.events;
 }
 
+/** Build a scheme-3 PUT /me/password body (with an identity re-wrap). */
+function pwBody(session, newPassword) {
+    const c = scheme3Credentials(newPassword);
+    return {
+        current_auth_key: session.authKey,
+        new_auth_key: c.authKey,
+        new_kdf_salt: c.salt,
+        new_kdf_iterations: KDF_ITERATIONS,
+        identity: scheme3Identity(session.pkcs8B64, session.publicKeyB64, newPassword, IDENTITY_KDF_NAME, null, c.salt),
+    };
+}
+
 /* ------------------------------------------------------------ read endpoint */
 
 test('security events: the read endpoint requires auth, returns own rows and nothing else', async () => {
-    const a = await makeScheme2User('se-shape-a');
-    const b = await makeScheme2User('se-shape-b');
+    const a = await makeUser('se-shape-a');
+    const b = await makeUser('se-shape-b');
 
     // No events yet.
     assert.deepEqual(await getEvents(a), []);
@@ -188,7 +202,7 @@ test('security events: the read endpoint requires auth, returns own rows and not
 /* ------------------------------------------------------------ every kind */
 
 test('security events: set/replace/remove are each recorded, a no-op remove is not', async () => {
-    const s = await makeScheme2User('se-kinds-rk');
+    const s = await makeUser('se-kinds-rk');
     assert.equal((await srv.call('PUT', '/api/me/recovery-key', { token: s.token, body: recoveryPutBody(s) })).status, 200);
     assert.equal((await srv.call('PUT', '/api/me/recovery-key', { token: s.token, body: recoveryPutBody(s) })).status, 200);
     assert.equal((await srv.call('DELETE', '/api/me/recovery-key', { token: s.token, body: { current_auth_key: s.authKey } })).status, 200);
@@ -201,7 +215,7 @@ test('security events: set/replace/remove are each recorded, a no-op remove is n
 });
 
 test('security events: password change is recorded, a wrong current password is not', async () => {
-    const s = await makeScheme2User('se-kinds-pw');
+    const s = await makeUser('se-kinds-pw');
 
     const wrong = await srv.call('PUT', '/api/me/password', {
         token: s.token,
@@ -215,7 +229,7 @@ test('security events: password change is recorded, a wrong current password is 
     assert.ok(wrong.status >= 400, JSON.stringify(wrong.body));
     assert.deepEqual(await getEvents(s), []);
 
-    const { body } = changePasswordBody(s, 'se-kinds-pw-new-password', s.pkcs8B64, s.publicKeyB64);
+    const body = pwBody(s, 'se-kinds-pw-new-password');
     const changed = await srv.call('PUT', '/api/me/password', { token: s.token, body });
     assert.equal(changed.status, 200, JSON.stringify(changed.body));
     assert.deepEqual(
@@ -225,7 +239,7 @@ test('security events: password change is recorded, a wrong current password is 
 });
 
 test('security events: identity rotation is recorded in its transaction', async () => {
-    const s = await makeScheme2User('se-kinds-rotate');
+    const s = await makeUser('se-kinds-rotate');
     const rotated = await rotateUser(s);
     assert.equal(rotated.status, 200, JSON.stringify(rotated.body));
     assert.deepEqual((await getEvents(s)).map((e) => e.kind), ['identity_rotated']);
@@ -234,7 +248,7 @@ test('security events: identity rotation is recorded in its transaction', async 
 /* ------------------------------------------------------------ atomicity */
 
 test('security events: a rolled-back rotation leaves no identity_rotated event', async () => {
-    const s = await makeScheme2User('se-atomic-rotate');
+    const s = await makeUser('se-atomic-rotate');
 
     // Fail the rotation's INSERT, which runs AFTER the identity UPDATE,
     // the recovery DELETE and the event INSERT in the same transaction.
@@ -259,7 +273,7 @@ test('security events: a rolled-back rotation leaves no identity_rotated event',
 });
 
 test('security events: if the event write fails the action itself rolls back', async () => {
-    const s = await makeScheme2User('se-atomic-pw');
+    const s = await makeUser('se-atomic-pw');
     const hashBefore = dbRead('SELECT password_hash FROM users WHERE id = ?', s.userId).password_hash;
 
     dbWrite((d) => d.exec(`
@@ -269,7 +283,7 @@ test('security events: if the event write fails the action itself rolls back', a
         BEGIN SELECT RAISE(ABORT, 'injected event failure'); END;
     `));
     try {
-        const { body } = changePasswordBody(s, 'se-atomic-pw-new-password', s.pkcs8B64, s.publicKeyB64);
+        const body = pwBody(s, 'se-atomic-pw-new-password');
         const changed = await srv.call('PUT', '/api/me/password', { token: s.token, body });
         assert.equal(changed.status, 500, JSON.stringify(changed.body));
     } finally {
@@ -284,7 +298,7 @@ test('security events: if the event write fails the action itself rolls back', a
     assert.deepEqual(await getEvents(s), []);
 
     // And with the fault gone the same change succeeds and records it.
-    const { body } = changePasswordBody(s, 'se-atomic-pw-new-password-2', s.pkcs8B64, s.publicKeyB64);
+    const body = pwBody(s, 'se-atomic-pw-new-password-2');
     const changed = await srv.call('PUT', '/api/me/password', { token: s.token, body });
     assert.equal(changed.status, 200, JSON.stringify(changed.body));
     assert.deepEqual(
@@ -330,7 +344,7 @@ test('security events: the service allowlist rejects unknown and malformed kinds
 /* ------------------------------------------------------------ cap + limit + cascade */
 
 test('security events: the per-kind cap keeps the newest 20 and cannot evict another kind', async () => {
-    const s = await makeScheme2User('se-cap');
+    const s = await makeUser('se-cap');
     const d = openRaw(dbPath);
     try {
         for (let i = 0; i < 25; i++) {
@@ -361,7 +375,7 @@ test('security events: the per-kind cap keeps the newest 20 and cannot evict ano
 });
 
 test('security events: the read is capped at the read limit', async () => {
-    const s = await makeScheme2User('se-readcap');
+    const s = await makeUser('se-readcap');
     const d = openRaw(dbPath);
     try {
         // Per-kind cap is 20, so the account can hold up to 7 kinds x 20 =
@@ -382,7 +396,7 @@ test('security events: the read is capped at the read limit', async () => {
 });
 
 test('security events: rows cascade away with the user', async () => {
-    const s = await makeScheme2User('se-cascade');
+    const s = await makeUser('se-cascade');
     dbWrite((d) => securityEvents.recordSecurityEvent(d, s.userId, 'password_changed'));
     assert.equal(dbRead('SELECT COUNT(*) AS n FROM user_security_events WHERE user_id = ?', s.userId).n, 1);
     dbWrite((d) => d.prepare('DELETE FROM users WHERE id = ?').run(s.userId));
@@ -392,7 +406,7 @@ test('security events: rows cascade away with the user', async () => {
 /* ------------------------------------------------------------ limiter */
 
 test('security events: the read endpoint has its own rate limiter', async () => {
-    const s = await makeScheme2User('se-limited');
+    const s = await makeUser('se-limited');
     let last = null;
     for (let i = 0; i < 121; i++) {
         last = await srv.call('GET', '/api/me/security-events', { token: s.token });

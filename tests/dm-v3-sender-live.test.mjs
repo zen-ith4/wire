@@ -31,7 +31,7 @@ import {
     loginUi,
     PASSWORD,
 } from './_acceptance-harness.mjs';
-import { Database, cleanupTmp, tmpDir, FIXTURE_DB } from './credentials/_fixture.mjs';
+import { Database, cleanupTmp, tmpDir } from './credentials/_fixture.mjs';
 import { sendComposerMessage } from './_dm-ui-helpers.mjs';
 
 const PLACEHOLDER = 'Unable to decrypt';
@@ -139,14 +139,10 @@ const page2TextEmpty = (page) => page.evaluate(() => document.querySelectorAll('
 before(async () => {
     workDir = tmpDir();
     dbPath = path.join(workDir, 'wire.db');
-    fs.copyFileSync(FIXTURE_DB, dbPath);
-    const { runMigrations } = await import('../database/migrations.js');
-    const db0 = new Database(dbPath, { readonly: false }); runMigrations(db0); db0.close();
     server = await startRealServer({
         work: workDir,
         extraEnv: { DB_PATH: dbPath, LOADTEST_DISABLE_RATE_LIMITS: 'true' },
     });
-    await withDb((db) => db.prepare('DELETE FROM direct_messages').run());
     await registerUser(server.origin, AN);
     await registerUser(server.origin, BN);
     const a = await newUserPage(); const b = await newUserPage();

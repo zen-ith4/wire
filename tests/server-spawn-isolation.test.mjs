@@ -14,8 +14,6 @@
 //   _acceptance-harness.mjs                    all eight  (the reference)
 //   dm-csp-handlers-enforced-browser.test.mjs  six        missing GROUP_UPLOAD_DIR, BANNER_DIR
 //   credentials/_server.mjs                    two        missing all five upload dirs + TMPDIR
-//   credentials/f12-boot-legacy.test.mjs       three      missing all five upload dirs
-//   credentials/f12-setup-seed.test.mjs        three      missing all five upload dirs
 //   groups/group-hardening-f6-server-pruner    three      missing all five upload dirs
 //
 // It surfaced as a FAILURE, not as untidiness:
@@ -178,8 +176,6 @@ test('every spawn-site file builds its env with serverEnv()', () => {
     const expect = [
         'tests/_acceptance-harness.mjs',
         'tests/credentials/_server.mjs',
-        'tests/credentials/f12-boot-legacy.test.mjs',
-        'tests/credentials/f12-setup-seed.test.mjs',
         'tests/groups/group-hardening-f6-server-pruner.test.mjs',
         'tests/dm-csp-handlers-enforced-browser.test.mjs'
     ];

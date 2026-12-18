@@ -3,8 +3,8 @@
 // Roadmap 07.1 effective-clock behaviour (docs/CLOCK_MODEL.md), driven by a
 // fake time source: raw and monotonic advance/jump independently, exactly
 // the no-RTC/no-NTP failure modes. Persistence is checked against a real
-// temp database file. The child-process test proves SQL-side expiry uses
-// the bound effective timestamp while SQLite's own clock disagrees.
+// temp database file. The child-process test proves share-link and challenge
+// expiry use effective time and are not revived by a backwards jump.
 
 import { test, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -177,7 +177,7 @@ test('last_seen persistence: throttled (not per call), written on flush, never b
     db.close();
 });
 
-test('integration (child): share link + challenge code expire on effective time; SQL cutoff uses bound effective timestamp', (t) => {
+test('integration (child): share link and challenge code expire on effective time and are not revived by a backwards jump', (t) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wire-clock-it-'));
     const dbPath = path.join(dir, 'wire.db');
     const script = `
@@ -193,7 +193,7 @@ test('integration (child): share link + challenge code expire on effective time;
       const db = initDatabase();
       const result = {};
       (async () => {
-        const user = db.prepare("INSERT INTO users (username, email, password_hash, auth_scheme) VALUES ('clockuser', 'c@x.invalid', 'h', 1)").run();
+        const user = db.prepare("INSERT INTO users (username, email, password_hash, auth_scheme) VALUES ('clockuser', 'c@x.invalid', 'h', 3)").run();
         const userId = Number(user.lastInsertRowid);
         const folder = db.prepare("INSERT INTO folders (path, display_name, owner_id) VALUES ('clockfolder', 'Clock Folder', ?)").run(userId);
         const share = require('./services/shareLink.service');
@@ -210,15 +210,6 @@ test('integration (child): share link + challenge code expire on effective time;
         result.linkActiveAfterJumpBack = share.findActiveLinkByToken(link.token) !== null;
         const verify = await ev.verifyEmailCode(userId, code);
         result.codeVerifyAfterJumpBackSuccess = verify.success === true;
-        // SQL-side cutoff: a legacy user whose last login stamp (SQLite-format,
-        // real-clock based) is NEWER than a raw-clock cutoff would allow, but
-        // OLDER than the effective cutoff (effective is ~200 days ahead).
-        const stamp = new Date().toISOString().slice(0, 19).replace('T', ' ');
-        db.prepare("INSERT INTO users (username, email, password_hash, auth_scheme, legacy_last_login_at) VALUES ('legacyone', 'l@x.invalid', 'h', 1, ?)").run(stamp);
-        const admin = require('./services/credentialAdmin.service');
-        mono += 400 * 24 * 3600 * 1000; raw += 400 * 24 * 3600 * 1000;
-        const cand = admin.inactiveLegacyCandidates(90, userId);
-        result.sqlCutoffIncludesLegacyUser = cand.users.some((u) => u.username === 'legacyone');
         result.effectiveIso = clock.effectiveIso();
         console.log('RESULT=' + JSON.stringify(result));
       })().catch((e) => { console.error('CHILD-ERR', e && e.stack || e); process.exit(2); });
@@ -253,7 +244,6 @@ test('integration (child): share link + challenge code expire on effective time;
         assert.equal(result.linkActiveAfterExpiry, false, 'share link expires on effective time');
         assert.equal(result.linkActiveAfterJumpBack, false, 'share link is NOT revived by a backwards jump');
         assert.equal(result.codeVerifyAfterJumpBackSuccess, false, 'challenge code is NOT revived by a backwards jump');
-        assert.equal(result.sqlCutoffIncludesLegacyUser, true, 'SQL cutoff uses the bound effective timestamp, not SQLite now');
     } finally {
         fs.rmSync(dir, { recursive: true, force: true });
     }

@@ -18,7 +18,7 @@ const { isOnline } = require('../services/presence.service');
 const { getDb } = require('../config/database');
 const { isValidAuthKey } = require('../utils/credentials');
 
-// F12: "confirm your password" steps send the authKey the browser derives from
+// "Confirm your password" steps send the authKey the browser derives from
 // the typed password (never the password). Returns the key to compare against
 // the stored bcrypt hash, or sends the error response itself and returns null.
 function readCurrentAuthKey(req, res) {
@@ -46,10 +46,10 @@ function readCurrentAuthKey(req, res) {
       .prepare('SELECT auth_scheme FROM users WHERE id = ?')
       .get(req.user.id);
 
-  if (!user || user.auth_scheme !== 2) {
+  if (!user || user.auth_scheme !== 3) {
     res.status(409).json({
-      error: 'Log in again to upgrade this account first',
-      code: 'migrate_first'
+      error: 'This account uses an older login scheme that is no longer supported. Create a new account.',
+      code: 'scheme_unsupported'
     });
 
     return null;
@@ -92,7 +92,7 @@ async function enableEmail2FA(req, res) {
   } catch (error) {
     if (error.code === 'INVALID_PASSWORD') {
       return res.status(401).json({
-        error: 'Current password is incorrect'
+        error: 'Current password or Secret Key is incorrect.'
       });
     }
 
@@ -216,7 +216,7 @@ async function disableEmail2FA(req, res) {
   } catch (error) {
     if (error.code === 'INVALID_PASSWORD') {
       return res.status(401).json({
-        error: 'Current password is incorrect'
+        error: 'Current password or Secret Key is incorrect.'
       });
     }
 
@@ -286,7 +286,7 @@ async function updatePrivacy(req, res) {
 function totpError(res, error) {
   switch (error.code) {
     case 'INVALID_PASSWORD':
-      return res.status(401).json({ error: 'Current password is incorrect' });
+      return res.status(401).json({ error: 'Current password or Secret Key is incorrect.' });
     case 'PASSWORD_REQUIRED':
       return res.status(400).json({ error: 'Current password is required' });
     case 'ALREADY_ENABLED':

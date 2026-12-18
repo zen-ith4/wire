@@ -34,7 +34,7 @@ before(() => {
   initDatabase();
   db = getDb();
 
-  db.prepare("INSERT INTO users (username, email, password_hash, auth_scheme, kdf_salt, kdf_iterations, is_admin, is_active, token_version) VALUES ('alice', 'alice@example.test', 'hash', 2, 'salt', 600000, 0, 1, 0)").run();
+  db.prepare("INSERT INTO users (username, email, password_hash, auth_scheme, kdf_salt, kdf_iterations, is_admin, is_active, token_version) VALUES ('alice', 'alice@example.test', 'hash', 3, 'salt', 600000, 0, 1, 0)").run();
 });
 
 after(() => {

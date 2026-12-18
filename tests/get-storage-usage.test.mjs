@@ -33,10 +33,10 @@ before(() => {
   initDatabase();
   db = getDb();
 
-  db.prepare("INSERT INTO users (username, email, password_hash, auth_scheme, kdf_salt, kdf_iterations, is_admin, is_active, token_version) VALUES ('alice', 'alice@example.test', 'hash', 2, 'salt', 600000, 0, 1, 0)").run();
+  db.prepare("INSERT INTO users (username, email, password_hash, auth_scheme, kdf_salt, kdf_iterations, is_admin, is_active, token_version) VALUES ('alice', 'alice@example.test', 'hash', 3, 'salt', 600000, 0, 1, 0)").run();
   const aliceId = db.prepare("SELECT id FROM users WHERE username = 'alice'").get().id;
 
-  db.prepare("INSERT INTO users (username, email, password_hash, auth_scheme, kdf_salt, kdf_iterations, is_admin, is_active, token_version) VALUES ('bob', 'bob@example.test', 'hash', 2, 'salt', 600000, 0, 1, 0)").run();
+  db.prepare("INSERT INTO users (username, email, password_hash, auth_scheme, kdf_salt, kdf_iterations, is_admin, is_active, token_version) VALUES ('bob', 'bob@example.test', 'hash', 3, 'salt', 600000, 0, 1, 0)").run();
   const bobId = db.prepare("SELECT id FROM users WHERE username = 'bob'").get().id;
 
   db.prepare("INSERT INTO groups (name, created_by, created_at) VALUES ('g', ?, datetime('now'))").run(aliceId);

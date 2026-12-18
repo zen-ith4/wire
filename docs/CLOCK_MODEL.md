@@ -9,8 +9,8 @@ never mixed:
    *external device's* clock. Nothing in 07.1 uses it for expiry. (TOTP in
    07.2 is the future raw-clock consumer; see "TOTP" below.)
 2. **EFFECTIVE clock** — used for **every server-side expiry**: JWTs,
-   challenge/2FA codes, migration tickets, share links, rate-limit windows,
-   device pruning, and SQL-side cutoffs.
+   challenge/2FA codes, share links, rate-limit windows, and device
+   pruning.
 
 ```text
 effective_now() = max( raw_now(), anchor + monotonic_elapsed_since_anchor )
@@ -130,11 +130,9 @@ Jump behaviour is stated for the *pre-07.1* code ("today"), then the
 | Session JWT (24 h), password-change JWT (15 min), media JWTs (90 s / 300 s / 6 h) — `utils/jwt.js` sign/verify (all call sites go through it) | `jsonwebtoken` `iat`/`exp` from `Date.now()` | Expired tokens revive; revoked-by-expiry sessions return | All sessions die instantly | **Moves.** Explicit `iat`/`exp` from effective seconds; verify passes `clockTimestamp: effective` |
 | Email verification codes (10 min) — `services/emailVerification.service.js` (`expires_at` ms integer, JS compare) | `Date.now()` | Codes live ~1 extra year | Codes die instantly | **Moves** (issue + check) |
 | Email 2FA codes (10 min) — `services/email2fa.service.js` | `Date.now()` | Same revival | Same instant death | **Moves** |
-| Credential-migration tickets (10 min) — `services/credentialMigration.service.js` (`expires_at` ms, JS compare) | `Date.now()` | Ticket revives | Ticket dies instantly | **Moves**; `scheme_migrated_at`/identity `updated_at` stamps also become bound effective SQL timestamps |
 | Share links (1 h–30 d / never) — `services/shareLink.service.js` (`expires_at` ISO string; purge is a bound-parameter DELETE, but the parameter was raw `now`) | `Date.now()` / `new Date(now)` | Expired links revive and stop being purged | All links die and are purged | **Moves** (create, purge bound parameter, and `isExpired` all effective) |
 | Rate-limit windows — `middleware/rateLimiter.js` (login attempts, register 5/15 min, general/write/upload) | `Date.now()` windows in memory | Windows stretch ~1 year: lockouts never clear, limits never reset | All windows reset instantly: limits briefly unenforced | **Moves** (effective now everywhere in the limiter) |
 | Group device pruning — `services/groupKdm.service.js` `touchDevice`/`pruneStaleDevices` (device TTL) | `Date.now()` default | Stale devices never pruned | All devices pruned at once | **Moves** (`now` defaults to effective; `last_seen_at` stamped effective) |
-| Legacy-login closing cutoff — `services/credentialAdmin.service.js` | **SQL-side:** `datetime('now', '-N days')` against `legacy_last_login_at`/`created_at` — SQLite uses the *raw* OS clock, bypassing any JS clock | Cutoff retreats a year: almost nobody is eligible to close | Cutoff jumps a year: accounts closed en masse | **Moves:** cutoff is computed from the effective clock in JS and passed as a bound parameter; `legacy_last_login_at`/`legacy_login_closed_at` stamps become bound effective SQL timestamps |
 | Socket.IO handshake | `verifySessionToken` (JWT above) | As JWT | As JWT | Moves with JWT |
 
 No cookie-based sessions exist (no `res.cookie` anywhere); there is no
@@ -147,8 +145,8 @@ Message/group timestamps (`controllers/dm.controller.js`,
 `controllers/groups.controller.js`, `services/dm.service.js` seen-at),
 push-token `updated_at`, user `last_seen_at`, identity/audit stamps via
 `CURRENT_TIMESTAMP` in UPDATEs (`services/auth.service.js`,
-`credentialMigration`, `credentialAdmin`, `groups.service.js` role changes,
-`settings.service.js`, `services/user.service.js`, `controllers/me.controller.js`):
+`groups.service.js` role changes, `settings.service.js`,
+`services/user.service.js`, `controllers/me.controller.js`):
 today raw/SQLite time (display and ordering only, but a backwards jump makes
 new rows sort/display before older ones in `created_at`-ordered views).
 07.1 stamps these from the effective clock (bound parameters, same formats:
@@ -160,10 +158,7 @@ ISO strings in JS, `YYYY-MM-DD HH:MM:SS` in SQL).
 - Schema `DEFAULT CURRENT_TIMESTAMP` columns (`database/tables/*`,
   `database/credentialSchema.js`, the `message_reactions` rebuild in
   `database/migrations.js`): recorded/display defaults for inserts that
-  don't bind a timestamp. Not used for expiry decisions — with one noted
-  caveat: `credentialAdmin`'s cutoff falls back to `users.created_at`, whose
-  default stamp remains SQLite-time. The primary compared field
-  (`legacy_last_login_at`) is effective-stamped from 07.1 on.
+  don't bind a timestamp. Not used for expiry decisions.
 - `utils/tlsSetup.js` certificate `notBefore`/`notAfter`: validity against
   the *real* world clock (browsers verify against their own clock); minting
   also refuses a clock before the no-RTC floor — see "TLS certificates"

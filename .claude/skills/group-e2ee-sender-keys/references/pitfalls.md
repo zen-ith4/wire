@@ -29,7 +29,7 @@ Test files are in `tests/groups/` of the Wire repo. IDs (F-x, MD-x, C-x) come fr
 | F10 | Restored or cloned profile rolled the counter back -> identical nonces under the same key | 4-byte random per-process nonce prefix (memory only, never stored with the key); replay set keyed by the full nonce | group-hardening-f10-rollback |
 | F2 | KDM wrap key identical to the DM session key | Own HKDF info `Wire-E2EE-Group-KDM-v2` | group-hardening-wire |
 | F8 | Root key used directly and its id derived from the same material | Root -> independent HKDF enc/id subkeys | group-senderkeyid |
-| F12 | Raw password sent to the server, which could then unwrap the identity | PBKDF2 -> HKDF authKey (sent) / wrapKey (kept); scheme-2 downgrade pin | tests/credentials |
+| F12 | Raw password sent to the server, which could then unwrap the identity | Scheme 3 only: PBKDF2 -> Secret Key slot mix -> HKDF authKey (sent) / wrapKey (kept); raw password login/registration refused; clean break (no scheme-1/2 migration) | tests/credentials |
 
 ## Signing and trust (Phase C, R1)
 | Bug / attack | Fix | Test |

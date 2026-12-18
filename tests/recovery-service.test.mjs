@@ -5,9 +5,9 @@
 // with the REAL recovery-key module underneath. Covers: happy path and
 // the exact PUT body shape, pubkey-mismatch abort, corrupted-record
 // self-check refusal (nothing sent), wrong-password unlock failure,
-// migrate_first propagation, retype-group checks, best-effort buffer
-// zeroing (the PKCS#8 ArrayBuffer the mock hands out must come back
-// zeroed), and that no key material reaches storage.
+// retype-group checks, best-effort buffer zeroing (the PKCS#8 ArrayBuffer
+// the mock hands out must come back zeroed), and that no key material
+// reaches storage.
 
 import { test, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
@@ -43,14 +43,7 @@ const realRk = await import(RK_URL);
 mock.module(new URL('./js/crypto/account-kdf.js', PUBLIC).href, {
     namedExports: {
         MIN_PASSWORD_LENGTH: 12,
-        deriveOwnAuthKey: async (password) => {
-            if (password === 'legacy-password') {
-                const err = new Error('Log in again to upgrade this account first');
-                err.code = 'migrate_first';
-                throw err;
-            }
-            return 'current-auth-key-for-tests';
-        },
+        deriveOwnAuthKey: async () => 'current-auth-key-for-tests',
     },
 });
 
@@ -60,8 +53,8 @@ mock.module(new URL('./js/crypto/identity.js', PUBLIC).href, {
             throw new Error('not used by the enrolment tests');
         },
         assertKnownIdentityFormat: (identity) => {
-            const v2 = identity?.version === 2 && identity?.kdf === 'PBKDF2-SHA-256+HKDF-SHA-256';
-            if (!v2) throw new Error('Unsupported identity version or KDF');
+            const v3 = identity?.version === 3 && identity?.kdf === 'PBKDF2-SHA-256+HKDF-SHA-256+SK-v1';
+            if (!v3) throw new Error('Unsupported identity version or KDF');
         },
         decryptIdentityPkcs8: async (_enc, password) => {
             if (password !== PASSWORD) {
@@ -116,11 +109,11 @@ function installFetch() {
                 exists: true,
                 publicKey: scenario.identityPublicKey,
                 encryptedPrivateKey: 'encrypted-blob',
-                kdf: 'PBKDF2-SHA-256+HKDF-SHA-256',
+                kdf: 'PBKDF2-SHA-256+HKDF-SHA-256+SK-v1',
                 kdfParams: { iterations: 600000, hash: 'SHA-256' },
                 salt: 'salt',
                 iv: 'iv',
-                version: 2,
+                version: 3,
             });
         }
         if (String(url).includes('/api/me/recovery-key')) {
@@ -242,15 +235,6 @@ test('service: wrong password fails to unlock the identity', async () => {
     await assert.rejects(
         () => svc.beginRecoveryEnrolment({ password: 'not-the-password', token: 'tok', userId: USER_ID }),
         (e) => e.code === 'identity_unlock_failed',
-    );
-    assert.equal(putsAttempted(), 0);
-});
-
-test('service: legacy account propagates migrate_first', async () => {
-    installFetch();
-    await assert.rejects(
-        () => svc.beginRecoveryEnrolment({ password: 'legacy-password', token: 'tok', userId: USER_ID }),
-        (e) => e.code === 'migrate_first',
     );
     assert.equal(putsAttempted(), 0);
 });

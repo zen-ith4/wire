@@ -42,10 +42,11 @@ function createDefaultAdmin(db) {
     return anyAdmin.id;
   }
 
-  // F12: the seed is the one place where the SERVER HOST is handed a plaintext
+  // The seed is the one place where the SERVER HOST is handed a plaintext
   // password (by its operator, via the environment). It derives exactly what a
-  // browser would (PBKDF2 + HKDF with a fresh salt) and stores bcrypt(authKey),
-  // so the account is a normal scheme-2 account and logs in like any other.
+  // browser would (scheme 3, zero Secret Key slot, fresh salt) and stores
+  // bcrypt(authKey), so the account is a normal scheme-3 account and logs in
+  // like any other.
   const kdfSalt = newKdfSalt();
 
   const { authKey } = deriveCredentialsNode(
@@ -68,7 +69,7 @@ function createDefaultAdmin(db) {
       kdf_salt,
       kdf_iterations
     )
-    VALUES (?, ?, 1, 2, ?, ?)
+    VALUES (?, ?, 1, 3, ?, ?)
   `).run(
     String(DEFAULT_ADMIN_USER).trim().toLowerCase(),
     hash,

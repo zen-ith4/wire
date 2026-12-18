@@ -42,7 +42,7 @@ const { signToken, signPasswordChangeToken } = require(path.join(ROOT, 'utils', 
 const { authenticate, authenticatePasswordChange } = require(path.join(ROOT, 'middleware', 'authenticate.js'));
 const { mediaAuth, avatarMediaAuth, folderFileMediaAuth } = require(path.join(ROOT, 'middleware', 'mediaAuth.js'));
 const { setupSocketIO } = require(path.join(ROOT, 'config', 'socket.js'));
-const { changeCredentialsV2 } = require(path.join(ROOT, 'services', 'user.service.js'));
+const { changeCredentialsV3 } = require(path.join(ROOT, 'services', 'user.service.js'));
 const { changePassword } = require(path.join(ROOT, 'controllers', 'me.controller.js'));
 const { hashPassword } = require(path.join(ROOT, 'utils', 'password.js'));
 const { io: ioClient } = require('socket.io-client');
@@ -59,7 +59,7 @@ before(async () => {
   const hash = await hashPassword(AUTH_KEY);
   userId = Number(
     db.prepare(
-      "INSERT INTO users (username, password_hash, auth_scheme, kdf_salt, kdf_iterations, is_admin, is_active) VALUES ('alice', ?, 2, ?, 600000, 0, 1)"
+      "INSERT INTO users (username, password_hash, auth_scheme, kdf_salt, kdf_iterations, is_admin, is_active) VALUES ('alice', ?, 3, ?, 600000, 0, 1)"
     ).run(hash, Buffer.alloc(16, 1).toString('base64')).lastInsertRowid
   );
 
@@ -182,11 +182,11 @@ test('password-change token is rejected once the version moves on', () => {
   db().prepare('UPDATE users SET must_change_password = 0 WHERE id = ?').run(userId);
 });
 
-test('changeCredentialsV2 bumps token_version and reports the new value', async () => {
+test('changeCredentialsV3 bumps token_version and reports the new value', async () => {
   const before = storedVersion();
   const currentHash = db().prepare('SELECT password_hash FROM users WHERE id = ?').get(userId).password_hash;
 
-  const result = await changeCredentialsV2(userId, {
+  const result = await changeCredentialsV3(userId, {
     currentHash,
     newAuthKey: 'B'.repeat(43),
     kdfSalt: Buffer.alloc(16, 2).toString('base64'),
@@ -198,7 +198,7 @@ test('changeCredentialsV2 bumps token_version and reports the new value', async 
   assert.equal(storedVersion(), before + 1);
   assert.equal(result.tokenVersion, before + 1);
   // Restore the known auth key for the controller test below.
-  await changeCredentialsV2(userId, {
+  await changeCredentialsV3(userId, {
     currentHash: db().prepare('SELECT password_hash FROM users WHERE id = ?').get(userId).password_hash,
     newAuthKey: AUTH_KEY,
     kdfSalt: Buffer.alloc(16, 3).toString('base64'),

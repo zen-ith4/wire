@@ -119,10 +119,9 @@ export class DmV2TooLargeError extends Error {
 /* =========================================================
  * Storage keying
  *
- * `${serverEndpoint}|${localUserId}|${peerUserId}` - the same shape
- * account-kdf.js keys its scheme-2 pins with, so two accounts in one browser,
- * or one account against two servers, cannot see each other's state. It keys
- * the iv replay store only now; the version pin was deleted with DM v1.
+ * `${serverEndpoint}|${localUserId}|${peerUserId}` - so two accounts in one
+ * browser, or one account against two servers, cannot see each other's state.
+ * It keys the iv replay store only now; the version pin was deleted with DM v1.
  * ========================================================= */
 
 /**

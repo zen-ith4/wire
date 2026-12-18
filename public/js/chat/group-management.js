@@ -285,7 +285,8 @@ async function paintRequests(panel, groupId, gen, requests, ctx) {
 
             try {
                 await api(`/api/groups/${groupId}/join-requests/${requestId}/approve`, { method: 'POST' });
-                showToast(t('chat.group.request_approved', { name: `<bdi>${escapeHtml(request?.requester_username || '')}</bdi>` }), 'success');
+                // showToast() assigns textContent: plain text, no <bdi>.
+                showToast(t('chat.group.request_approved', { name: request?.requester_username || '' }), 'success');
                 // The approver's own client also receives the server's
                 // 'added' event, but a dropped socket must not leave the
                 // member list stale — refresh directly too.

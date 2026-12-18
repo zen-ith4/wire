@@ -859,6 +859,63 @@ Receive-side only — no composer change needed. Send plain text with markers an
 
 ---
 
+## 36. Group description + invite links (R6.9)
+
+### Owner / admin surfaces
+
+| Step | Expected |
+|------|----------|
+| Open a group you own; open Settings | A description field with a 500-char counter sits above the member list, plus "Invite links" and "Join requests" sections |
+| Type a description, Save | "Description updated" toast; the field keeps the value; closing and reopening shows it |
+| Clear the description, Save | The list subtitle disappears |
+| Invite links → choose policy, optional label / max uses / expiry → Create link | "Invite link created" toast; the link appears exactly once in a read-only box with a Copy button; the list underneath gains the row (state Active, uses 0/∞, label, creator) |
+| Reopen Settings after copying | The link box is gone (shown once); the link row is still in the list |
+| Revoke an active link (confirm dialog) | The row stays in the list marked "Revoked" with no Revoke button; the link now answers with the generic invalid-link failure |
+| Join requests section after a pending request | Requester avatar + username with Approve / Decline buttons |
+| Approve a request | "{name} was approved" toast; the requester appears in the member list; the request row disappears |
+| Decline a request | The row disappears; the requester can request again |
+
+### Joiner flow
+
+| Step | Expected |
+|------|----------|
+| As a plain member, open Settings | No description editor (a read-only paragraph shows when one exists); NO Invite links or Join requests sections |
+| Signed out, open an approve-mode invite URL | The `?invite=` param is stripped from the address bar immediately; after logging in: "Request sent to the group admins" toast and the groups LIST (not the group) |
+| A pending requester opens the group | Not possible — they are not a member yet |
+| Signed out, open a direct-mode invite URL, log in | "You joined {name}" toast and straight into the group thread |
+| Already a member, open the same direct link again | Idempotent: lands in the group, no duplicate membership, no error |
+| Open a used-up / revoked / expired / bogus link | ONE generic toast ("That invite link is invalid or no longer usable"); the app stays usable; nothing joined |
+| Refresh the page after joining through a link | No second join attempt |
+
+### Description propagation
+
+| Step | Expected |
+|------|----------|
+| Owner saves a description | The group list row shows it as a subtitle under the name on every device with the group open |
+| Owner edits it again while a second device has the group open | The second device's subtitle updates without a reload |
+| A member opens Settings for that group | They see the description as a read-only paragraph (no editor, no save button) |
+
+### Viewports / a11y / motion
+
+| Step | Expected |
+|------|----------|
+| 390px phone viewport: open group Settings | Both sections render and scroll; no sideways scroll anywhere on the page |
+| Keyboard: Tab through the create-link form and the request buttons | Every control reachable and operable; Enter activates buttons; Escape closes the dialog |
+| Screen reader | Labels announced (description field + char count, policy select, Approve/Decline/Revoke buttons); toasts announced |
+| System reduced-motion | No animations appear (the feature adds none); nothing shifts |
+
+### Automated
+
+| Check | Result |
+|-------|--------|
+| `node --experimental-test-module-mocks --env-file=tests/test.env --test tests/group-invite-ui.test.mjs tests/groups/group-invites.test.mjs` | 14 + 14 tests pass |
+| `CHROMIUM_DIR=... PW_USE_BUNDLED=1 node --env-file=tests/test.env tests/ui/group-invites.playwright.mjs` | approve / direct / desc / invalid / phone all pass |
+| `npm run test:docs` | claims + facts citations resolve |
+
+☐ Chrome ☐ Firefox ☐ Safari ☐ APK ☐ Electron
+
+---
+
 ## Sign-off
 
 | Platform | Tester | Date | All checks passed? |

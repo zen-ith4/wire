@@ -1932,10 +1932,13 @@ export function handleGroupJoinRequest(payload) {
         return;
     }
 
+    // showToast() assigns textContent, so the name goes in as plain text —
+    // no <bdi> wrapper (it would render as literal tags). Bidi isolation is
+    // only meaningful in the HTML-rendered paths.
     const name = String(payload?.requester_username || '');
     showToast(
         name
-            ? t('chat.group.request_pending_toast', { name: `<bdi>${escapeHtml(name)}</bdi>` })
+            ? t('chat.group.request_pending_toast', { name })
             : t('chat.group.request_pending'),
         'info'
     );

@@ -205,6 +205,8 @@ elevated members through the dedicated `PATCH /api/groups/:id/description`.
 - `tests/group-invite-ui.test.mjs` — test `an invalid link toasts once and never throws`
 - `tests/group-invite-ui.test.mjs` — test `plain members see neither section, only the read-only description`
 - `tests/group-invite-ui.test.mjs` — test `description save PATCHes the dedicated endpoint with a JSON header and trimmed value`
+- `tests/ui/group-invites.playwright.mjs` — test `approve` (acceptance step: logged-out requester, approval, member lands with decryptable messages)
+- `tests/ui/group-invites.playwright.mjs` — test `invalid` (acceptance step: a spent link toasts once and the app stays usable)
 
 ## DM v3: revision rollback and caption/metadata binding
 

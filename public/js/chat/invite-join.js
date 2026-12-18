@@ -22,7 +22,7 @@
 
 import { api } from '../core/api.js';
 import { getCurrentUser } from '../core/auth.js';
-import { showToast, escapeHtml } from '../core/utils.js';
+import { showToast } from '../core/utils.js';
 import { navigate } from '../core/router.js';
 import { t } from '../core/i18n.js';
 
@@ -145,7 +145,8 @@ async function consumeInviteToken(token) {
     }
 
     if (result?.joined) {
-        showToast(t('chat.group.joined_toast', { name: `<bdi>${escapeHtml(result.group_name || '')}</bdi>` }), 'success');
+        // showToast() assigns textContent: plain text, no <bdi> wrapper.
+        showToast(t('chat.group.joined_toast', { name: result.group_name || '' }), 'success');
         // Deep-link straight into the group; the group is in the fresh
         // list by now either way (the added event or the list load
         // above brought it in).

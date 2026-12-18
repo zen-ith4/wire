@@ -1,16 +1,24 @@
 # Secret Key design (ROADMAP 08b; owner follow-ups 2026-12-17 applied in 08c)
 
-**Status: DESIGN ONLY — NOT BUILT.** Nothing in this document is implemented,
-tested, or claimed as shipped. The 2026-12-16 owner decision and the
-2026-12-17 follow-up decisions are recorded verbatim in
+**Status: ROADMAP 13.1 primitives BUILT; the rest is DESIGN ONLY.** The Secret
+Key text format (`public/js/crypto/secret-key.js`), the additive scheme-3
+derivation primitives (`public/js/crypto/credentials.js`,
+`utils/credentials.js`), the `WSK1` wrong-kind rejection
+(`public/js/crypto/recovery-key.js`, `public/js/crypto/recovery-service.js`)
+and the frozen known-answer vectors
+(`tests/fixtures/secret-key-vectors.json`, pinned by
+`tests/secret-key-format.test.mjs`, `tests/secret-key-vectors.test.mjs` and
+`tests/secret-key-unused-guard.test.mjs`) are shipped. The running app is
+still on scheme 2 and no account, login, recovery or UI path calls the new
+module or derivation; §13.2/§13.3 remain proposals. The 2026-12-16 owner
+decision and the 2026-12-17 follow-up decisions are recorded verbatim in
 `docs/FORWARD_SECRECY_AND_SECRET_KEY_DECISION.md` (§ "Decision (2026-12-16)"
 and § "Follow-up decisions (2026-12-17)"); the follow-ups are applied
-throughout this document (§1.1 maps them). Every constant, label, endpoint,
-error code, markup string and test name below is a **proposal** for ROADMAP
-13.1–13.3 unless it is explicitly cited to existing code or an existing named
-test. No SECURITY_CLAIMS entry is added for the Secret Key until the code
-exists and a named test pins it (ROADMAP 13.2/13.3, in the same commit, per
-CLAUDE.md).
+throughout this document (§1.1 maps them). Everything below outside the
+built 13.1 primitives is a **proposal** unless it is explicitly cited to
+existing code or an existing named test. No SECURITY_CLAIMS entry is added
+for the Secret Key until a user-visible guarantee exists and a named test
+pins it (ROADMAP 13.2/13.3, in the same commit, per CLAUDE.md).
 
 The proposal keeps the existing design of `docs/RECOVERY_KEY_DESIGN.md`
 unchanged: the Recovery Key container (`WRC1`), its labels
@@ -117,8 +125,8 @@ payload characters), and carries a split CRC block. A Secret Key can never be mi
 for a Recovery Key at a glance, and the two parsers refuse each other's text
 with a specific message.
 
-Proposed constants (new, in `public/js/crypto/secret-key.js`; **not** existing
-constants, so **not** entries in `docs/facts.json` until 13.1 lands):
+Constants (built in ROADMAP 13.1 in `public/js/crypto/secret-key.js`; listed
+in `docs/facts.json` and `docs/CRYPTO_CONSTANTS.md`):
 
 | Name | Value | Meaning |
 |---|---|---|
@@ -160,9 +168,10 @@ Encoding rules (mirroring the Recovery Key's conventions):
   `crypto.randomBytes` in Node tests), retry if all-zero (probability 2^-128;
   the retry is for totality, not a practical loop).
 
-Proposed error codes (new, thrown locally before any network request):
+Error codes (built in the 13.1 parser, thrown locally before any network
+request; the UI wires these messages in 13.2/13.3):
 
-| Code | Trigger | Proposed user-facing message |
+| Code | Trigger | User-facing message |
 |---|---|---|
 | `ERR_SECRET_KEY_LENGTH` | normalised length ≠ 30, or text is not a Secret Key and not a Recovery Key | "That does not look like a Secret Key. Check it for typos and try again." |
 | `ERR_SECRET_KEY_CHARACTER` | non-ASCII, or a character outside the Crockford alphabet (including I, L, O, U) | "That does not look like a Secret Key. Check it for typos and try again." |
@@ -194,9 +203,10 @@ CRC and format (no change to the Recovery Key's encoding helpers except the
 two implementations so a shared refactor is possible later without changing
 the wire format.
 
-**Worked example** (draft vector — not a frozen test vector until
-ROADMAP 13.1 adds the fixture; computed with Node `crypto` and an independent
-Python implementation that agree, see §5.3):
+**Worked example** (frozen vector in
+`tests/fixtures/secret-key-vectors.json`, pinned by
+`tests/secret-key-vectors.test.mjs`; computed with Node `crypto` and an
+independent Python implementation that agree, see §5.3):
 
 - Secret Key bytes hex: `f0e1d2c3b4a5968778695a4b3c2d1e0f`
   (base64 `8OHSw7Sllod4aVpLPC0eDw==`)
@@ -257,7 +267,7 @@ fresh database only creates scheme-3 rows. No schema column is dropped in
 
 ---
 
-## 5. Proposed derivation for scheme 3
+## 5. Derivation for scheme 3 (13.1 primitives built; not active)
 
 ### 5.1 Exact construction
 
@@ -294,9 +304,11 @@ Parameter meanings:
   existing zero-salt convention (`deriveCredentialsNode`,
   `deriveRecoveryKeys`); it is not a secret.
 
-Proposed constants (new in scheme 3; the final names are in the table; 13.1
-may introduce them under `SCHEME3_`-prefixed names while scheme 2 still exists,
-and 13.2 renames to these final names when the old path is removed):
+Constants for scheme 3 (13.1 built them under `SCHEME3_`-prefixed names while
+scheme 2 still exists: `SCHEME3_KDF_NAME`, `SCHEME3_IDENTITY_VERSION`,
+`SCHEME3_KDF_MIX_INFO`, `SCHEME3_AUTH_INFO`, `SCHEME3_WRAP_INFO`,
+`SCHEME3_SECRET_KEY_SLOT_BYTES`; 13.2 renames them to the final names in the
+table when the old path is removed):
 
 | Name | Proposed value | Notes |
 |---|---|---|
@@ -359,15 +371,15 @@ in this design reuses an existing one.
   without the password or Secret Key, by design; recovery of a Secret Key
   account forces a new Secret Key as part of the flow (§8.2).
 
-### 5.3 Draft known-answer vectors
+### 5.3 Frozen known-answer vectors (13.1)
 
-Draft only; they become frozen test fixtures in ROADMAP 13.1
-(`tests/fixtures/secret-key-vectors.json` or inline in
-`tests/secret-key-vectors.test.mjs`). Inputs: password
+Frozen in `tests/fixtures/secret-key-vectors.json` and pinned by
+`tests/secret-key-vectors.test.mjs`, which checks the browser WebCrypto path,
+the Node twin and an independent HMAC-only RFC 5869 oracle. Inputs: password
 `correct horse battery staple`, salt hex `000102030405060708090a0b0c0d0e0f`
 (base64 `AAECAwQFBgcICQoLDA0ODw==`), iterations `600000`. Node's `crypto`
 (PBKDF2 + HKDF) and an independent Python implementation agree on these
-values; the independent oracle in the tests must reproduce them (§15).
+values; the independent oracle in the tests reproduces them (§15).
 
 | Step | No Secret Key (zero slot) | Secret Key hex `f0e1d2c3b4a5968778695a4b3c2d1e0f` |
 |---|---|---|
@@ -384,19 +396,19 @@ differs from any scheme-2 value because the labels and mixing step differ.
 
 ### 5.4 Functions that change (and how)
 
-No change is made in 08b. 13.1 adds the v3 derivation alongside the current
-one; 13.2 replaces the callers in place and removes the old path, as follows:
+ROADMAP 13.1 added the v3 derivation alongside the current one; 13.2 replaces
+the callers in place and removes the old path, as follows:
 
-- `public/js/crypto/credentials.js`: 13.1 adds `deriveCredentialsV3(password,
-  saltB64, iterations = KDF_ITERATIONS, secretKeyBytes = null)`; 13.2 moves
-  its body into `deriveCredentials(password, saltB64, iterations =
+- `public/js/crypto/credentials.js`: 13.1 added `deriveCredentialsV3(password,
+  saltB64, iterations = KDF_ITERATIONS, secretKeyBytes = null)` (built); 13.2
+  moves its body into `deriveCredentials(password, saltB64, iterations =
   KDF_ITERATIONS, secretKeyBytes = null)` and deletes the scheme-2 body. It
   returns `{ authKey, wrapKeyBytes, ... }` as today. The new body performs the
   five lines above and zeroes `master` and `kdfOutput` after use. In 13.2
   `KDF_NAME`, `IDENTITY_VERSION`, `AUTH_INFO`, `WRAP_INFO` become the v3
   values; `KDF_MIX_INFO` and `SECRET_KEY_SLOT_BYTES` are added.
-- `utils/credentials.js`: 13.1 adds `deriveCredentialsNodeV3(password,
-  saltB64, iterations, secretKeyBytes)` (using `crypto.pbkdf2Sync` and
+- `utils/credentials.js`: 13.1 added `deriveCredentialsNodeV3(password,
+  saltB64, iterations, secretKeyBytes)` (built, using `crypto.pbkdf2Sync` and
   `crypto.hkdfSync`); 13.2 makes it the only `deriveCredentialsNode` and
   removes the old body. `KDF_NAME`/`IDENTITY_KDF_NAME`/`IDENTITY_VERSION`/
   `AUTH_INFO`/`WRAP_INFO` become the v3 values in 13.2. New
@@ -1811,7 +1823,17 @@ Each PR keeps `npm run test:docs`, `node scripts/build-sw-manifest.mjs
 updated in the same commit as the code they describe). The split is ordered so
 that each merged commit runs the app.
 
-### 13.1 — Secret Key format + scheme-3 derivation primitives (no account switch)
+### 13.1 — Secret Key format + scheme-3 derivation primitives (no account switch) — BUILT
+
+Delivered in this PR: `public/js/crypto/secret-key.js`; the additive
+`deriveCredentialsV3` / `deriveCredentialsNodeV3` functions and `SCHEME3_*`
+constants; the WSK1 rejection in `recovery-key.js` and the
+`ERR_RECOVERY_KEY_WRONG_KIND` mapping in `recovery-service.js`; frozen
+vectors in `tests/fixtures/secret-key-vectors.json` with
+`tests/secret-key-format.test.mjs`, `tests/secret-key-vectors.test.mjs` and
+`tests/secret-key-unused-guard.test.mjs`; updated `docs/facts.json`,
+`docs/CRYPTO_CONSTANTS.md` and this status note. No account, store, flow or
+schema uses scheme 3 yet.
 
 Scope:
 

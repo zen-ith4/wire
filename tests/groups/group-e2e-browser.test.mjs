@@ -143,6 +143,13 @@ test('group lifecycle in real Chromium: create, send, receive, reply, delete, ad
         await page.waitForSelector('#group-input');
     }
     async function send(page, text) {
+        // A real user switches to the tab before typing. Puppeteer's click()
+        // first calls scrollIntoViewIfNeeded(), which awaits an
+        // IntersectionObserver promise. In headless Chromium a hidden tab never
+        // delivers that callback, so clicking a background tab hangs in
+        // Runtime.callFunctionOn until protocolTimeout even though the page is
+        // responsive. Bring the tab forward before interacting with it.
+        await page.bringToFront();
         await page.click('#group-input');
         await page.type('#group-input', text);
         await page.click('[data-action="group-send"]');

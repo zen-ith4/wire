@@ -204,6 +204,7 @@ export async function renderAdminUsers() {
   } catch (e) {
     if (!isCurrent()) return;
 
+    // xss-sink-owner: renderAdminUsers
     main.innerHTML = `<div class="card">
       ${emptyState(
         ICONS.empty,

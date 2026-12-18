@@ -52,7 +52,11 @@ mock.module(jsPath('ui/confirm.js'), {
     },
 });
 
-const { classifyHostname, initLinkSafety, resetLinkSafetyCache } = await import(jsPath('chat/link-safety.js'));
+const { classifyHostname, resetLinkSafetyCache } = await import(jsPath('chat/link-safety.js'));
+// The click-time glue is a separate module: it statically imports
+// ui/confirm.js, which needs `window` — hence the mock above must be
+// installed BEFORE this import (it is; see line 40).
+const { initLinkSafety } = await import(jsPath('chat/link-safety-actions.js'));
 const { linkifyHtml } = await import(jsPath('core/utils.js'));
 
 beforeEach(() => {

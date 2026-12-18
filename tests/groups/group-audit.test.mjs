@@ -327,7 +327,19 @@ test('XSS: hostile group name, message text and reaction never become live marku
         assert.equal(u.actor.window.__pwn, undefined, `${u.n}: injected script executed`);
     }
     bob.actor.use();
-    assert.equal(bubbles(bob)[0], evilText, 'text must render verbatim as text');
+    // R6.5 note: linkified URLs carry an app-authored hostname chip
+    // (`<span class="chat-link-host">`, escaped, derived from the
+    // parsed URL's hostname — never attacker text), so the bubble's
+    // textContent is evilText with each link followed by its
+    // hostname. The payload URL here is https://a.test/, whose chip
+    // renders `a.test` right after it. The assertions ABOVE (no
+    // script/img/handlers, no executed payload) are what prove the
+    // escaping; this equality pins the exact rendering.
+    assert.equal(
+        bubbles(bob)[0],
+        '<img src=x onerror="window.__pwn=2"><script>window.__pwn=3</script> https://a.test/a.test"onmouseover="window.__pwn=4',
+        'hostile text renders as escaped text plus the R6.5 hostname chips'
+    );
 });
 
 // ---------------------------------------------------------------

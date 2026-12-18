@@ -50,7 +50,10 @@ import { initSurfaces } from '../settings/appearance-surfaces.js';
 
 import { initCustomBackground } from '../settings/custom-background.js';
 
-import { initLinkSafety } from '../chat/link-safety.js';
+// The click-time glue lives in its own module so the render chain
+// (formatting.js -> link-safety.js classification) stays free of
+// ui/confirm.js, which needs a browser at module load.
+import { initLinkSafety } from '../chat/link-safety-actions.js';
 
 import { initSidebarResize } from '../ui/sidebar-resize.js';
 

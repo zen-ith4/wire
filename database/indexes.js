@@ -30,6 +30,19 @@ function createIndexes(db) {
     CREATE INDEX IF NOT EXISTS idx_dm_reply_to
     ON direct_messages(reply_to_id);
 
+    -- Roadmap R6.3 (docs/DISAPPEARING_MESSAGES_DESIGN.md): partial
+    -- indexes for the expiry sweeper. Most rows never expire (NULL),
+    -- so keeping them out of the index keeps it small and the sweep
+    -- query narrow. Same shape as the existing partial unique indexes
+    -- below.
+    CREATE INDEX IF NOT EXISTS idx_dm_expires_at
+    ON direct_messages(expires_at)
+    WHERE expires_at IS NOT NULL;
+
+    CREATE INDEX IF NOT EXISTS idx_group_messages_expires_at
+    ON group_messages(expires_at)
+    WHERE expires_at IS NOT NULL;
+
     CREATE INDEX IF NOT EXISTS idx_email_verification_codes_user_id
     ON email_verification_codes(user_id);
 

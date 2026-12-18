@@ -18,6 +18,7 @@ module.exports = [
   require('./serverSettings.tabels'),
   require('./invites.tabels'),
   require('./conversationMutes.tabels'),
+  require('./conversationTimers.tabels'),
   require('./blocks.tabels'),
   require('./reports.tabels')
 ];

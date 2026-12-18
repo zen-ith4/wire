@@ -149,12 +149,18 @@ by `database/tables/index.js` and `ensureSchema` automatically):
 conversation_timers
   conversation_kind  TEXT NOT NULL CHECK IN ('dm','group')
   conversation_id    INTEGER NOT NULL
-  ttl_ms             INTEGER NOT NULL CHECK (ttl_ms IS NULL OR ttl_ms > 0)
-                     -- NULL or absent row = OFF
-  updated_by         INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE
-  updated_at_ms      INTEGER NOT NULL   -- effective clock, merge-friendly
+  ttl_ms             INTEGER NOT NULL DEFAULT 0 CHECK (ttl_ms >= 0)
+                     -- 0 and an absent row = OFF
+  updated_by         INTEGER              -- informational; NO FK
+  updated_at_ms      INTEGER NOT NULL DEFAULT 0   -- effective clock
   PRIMARY KEY (conversation_kind, conversation_id)
 ```
+
+`updated_by` deliberately has no FK: a conversation's timer belongs to
+the conversation, not to whoever last edited it. Cascading on user
+deletion would let one participant's account removal erase the other
+participant's setting (e.g. Bob deleting his account would wipe Alice's
+1h timer on a DM they both care about).
 
 Shape rationale: this mirrors `database/tables/conversationMutes.tabels.js`
 (the only existing per-conversation setting precedent) but is

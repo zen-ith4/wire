@@ -102,7 +102,21 @@ const VALID_COLUMNS = {
     // dm.service.js's updateDmMessageContent). Null for every message
     // that has never been edited, including all pre-existing rows —
     // no backfill needed since NULL is exactly "never edited".
-    edited_at: "edited_at TEXT DEFAULT NULL"
+    edited_at: "edited_at TEXT DEFAULT NULL",
+
+    // Roadmap R6.3 (docs/DISAPPEARING_MESSAGES_DESIGN.md): expiry
+    // timestamp stamped by the server at insert when the conversation
+    // has an active timer (conversation_timers table). NULL on every
+    // pre-existing row — which is exactly "never expires", so no
+    // backfill is needed either.
+    expires_at: "expires_at INTEGER"
+  },
+
+  group_messages: {
+    // Same semantics as direct_messages.expires_at (R6.3): server-
+    // stamped expiry from the conversation timer; NULL = never expires
+    // for every pre-existing row.
+    expires_at: "expires_at INTEGER"
   }
 };
 

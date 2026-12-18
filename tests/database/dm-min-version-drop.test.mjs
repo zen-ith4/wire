@@ -13,7 +13,7 @@
 //       and both triggers, keeps every user row and other column, passes
 //       integrity_check and foreign_key_check — and the pre-drop backup
 //       (database/backup.js backupBeforeDmMinVersionDrop) is taken BEFORE
-//       the drop, while the old F12 backup correctly stays out of it
+//       the drop
 //   (d) running the migration twice is idempotent
 //   (e) when some other object references the column, the drop is skipped
 //       with a warning and nothing else changes
@@ -33,7 +33,7 @@ import { fileURLToPath } from 'node:url';
 import { Database, FIXTURE_DB, tmpDir, cleanupTmp, assertFixtureUntouched } from '../credentials/_fixture.mjs';
 import { ensureSchema } from '../../database/schema.js';
 import { runMigrations, dropDmE2eeMinVersionColumn } from '../../database/migrations.js';
-import { backupBeforeDmMinVersionDrop, backupBeforeCredentialMigration } from '../../database/backup.js';
+import { backupBeforeDmMinVersionDrop } from '../../database/backup.js';
 
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -157,11 +157,8 @@ test('(c) previous-schema database: backup first, then column and triggers dropp
     assert.ok(columnsOf(db).includes('dm_e2ee_min_version'));
     assert.deepEqual(triggerNames(db), ['trg_users_dm_e2ee_min_version_ins', 'trg_users_dm_e2ee_min_version_upd']);
 
-    // The F12 backup must NOT claim this database (auth_scheme exists) —
-    // that gap is exactly why the drop has its own backup. The drop backup
-    // fires, and its file still contains the column and the users, i.e. it
-    // was taken BEFORE the drop.
-    assert.equal(backupBeforeCredentialMigration(db, dbPath), null, 'F12 backup does not cover an already-migrated database');
+    // The drop backup fires, and its file still contains the column and the
+    // users, i.e. it was taken BEFORE the drop.
     const backupPath = backupBeforeDmMinVersionDrop(db, dbPath);
     assert.ok(backupPath && fs.existsSync(backupPath), `pre-drop backup written: ${backupPath}`);
     const backup = new Database(backupPath, { readonly: true });

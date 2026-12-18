@@ -15,11 +15,7 @@ const {
   listUsers,
   usernameAudit,
   auditLog,
-  credentialStatus,
   clockStatus,
-  previewInactiveLegacy,
-  closeInactiveLegacy,
-  setLegacyLogin,
   createUser,
   transferAdmin,
   deleteUser,
@@ -72,36 +68,16 @@ router.get(
   auditLog
 );
 
-// F12 migration tools
+// Username audit
 router.get(
   '/usernames/audit',
   usernameAudit
-);
-
-router.get(
-  '/credentials/status',
-  credentialStatus
 );
 
 // Roadmap 07.1: read-only raw/effective clock status.
 router.get(
   '/clock',
   clockStatus
-);
-
-router.get(
-  '/credentials/legacy-login/inactive',
-  previewInactiveLegacy
-);
-
-router.post(
-  '/credentials/legacy-login/close-inactive',
-  closeInactiveLegacy
-);
-
-router.put(
-  '/users/:id/legacy-login',
-  setLegacyLogin
 );
 
 router.delete(

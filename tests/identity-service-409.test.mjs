@@ -27,13 +27,13 @@ afterEach(() => {
 
 /* ---------------------------------------------------------------- module deps */
 
-// Mock credentials.js: exports used by createIdentity and credential-migration.js.
+// Mock credentials.js: exports used by createIdentity.
 mock.module(new URL('./js/crypto/credentials.js', PUBLIC).href, {
     namedExports: {
         KDF_ITERATIONS: 1000,
         KDF_SALT_BYTES: 16,
-        KDF_NAME: 'PBKDF2-SHA-256+HKDF-SHA-256',
-        IDENTITY_VERSION: 2,
+        KDF_NAME: 'PBKDF2-SHA-256+HKDF-SHA-256+SK-v1',
+        IDENTITY_VERSION: 3,
         bytesToB64: (b) => Buffer.from(b).toString('base64'),
         bytesToB64Url: (b) => Buffer.from(b).toString('base64'),
         generateKdfSalt: () => crypto.getRandomValues(new Uint8Array(16)),
@@ -42,11 +42,10 @@ mock.module(new URL('./js/crypto/credentials.js', PUBLIC).href, {
     },
 });
 
-// Mock account-kdf.js: fetchOwnKdfParams returns scheme 1 (legacy, no salt needed).
+// Mock account-kdf.js: fetchOwnKdfParams returns scheme 3 parameters.
 mock.module(new URL('./js/crypto/account-kdf.js', PUBLIC).href, {
     namedExports: {
-        fetchOwnKdfParams: async () => ({ scheme: 1 }),
-        pinScheme2: () => {},
+        fetchOwnKdfParams: async () => ({ scheme: 3, salt: 'test-salt', iterations: 1000 }),
     },
 });
 

@@ -42,11 +42,7 @@ const VALID_COLUMNS = {
     secret_key_enabled: "secret_key_enabled INTEGER NOT NULL DEFAULT 0 CHECK (secret_key_enabled IN (0, 1))",
     kdf_salt: "kdf_salt TEXT",
     kdf_iterations: "kdf_iterations INTEGER",
-    scheme_migrated_at: "scheme_migrated_at TEXT",
-    legacy_last_login_at: "legacy_last_login_at TEXT",
     must_change_password: "must_change_password INTEGER NOT NULL DEFAULT 0",
-    legacy_login_closed: "legacy_login_closed INTEGER NOT NULL DEFAULT 0",
-    legacy_login_closed_at: "legacy_login_closed_at TEXT",
 
     // Session revocation (utils/jwt.js). Bumped on password change; every
     // session-token check compares the token's `tv` claim against it.

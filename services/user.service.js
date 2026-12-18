@@ -96,31 +96,6 @@ function findUserWithPassword(id) {
 }
 
 
-// ساخت ادمین
-// فقط از admin controller استفاده شود
-async function createAdmin(username, password) {
-
-  username = normalizeUsername(username);
-
-  const hash = await hashPassword(password);
-
-  return getDb()
-    .prepare(`
-      INSERT INTO users
-      (
-        username,
-        password_hash,
-        is_admin
-      )
-      VALUES (?, ?, 1)
-    `)
-    .run(
-      username,
-      hash
-    );
-}
-
-
 // Errors thrown by createUser() carry the same `code`s that
 // registerUser() (auth.service.js) uses, so callers can map them to
 // HTTP statuses the same way auth.controller.js does.
@@ -937,7 +912,7 @@ function deleteUser(userId) {
   // account goes: hand each one to its successor (oldest admin, else
   // oldest member) and rotate keys for whoever stays, or delete it if they
   // were the only member. Same transaction as the DELETE below so a failure
-  // can't leave a half-migrated state.
+  // can't leave a half-finished state.
   let groupChanges = [];
 
   const result =
@@ -1033,9 +1008,7 @@ function listUsers() {
         email,
         is_admin,
         auth_scheme,
-        must_change_password,
-        legacy_login_closed,
-        legacy_last_login_at
+        must_change_password
       FROM users
       ORDER BY username
     `)
@@ -1064,7 +1037,6 @@ module.exports = {
   findActiveUserById,
   findUserWithPassword,
 
-  createAdmin,
   createUser,
 
   transferAdmin,

@@ -25,12 +25,11 @@ test('fresh DB: register with auth_key, kdf-params serves the real salt, login w
     assert.deepEqual((await srv.call('GET', '/api/auth/kdf-params?username=freshy')).body, { scheme: 3, salt, iterations: KDF_ITERATIONS });
     const ok = await srv.call('POST', '/api/auth/login', { body: { username: 'freshy', auth_key: authKey } });
     assert.equal(ok.status, 200);
-    assert.equal(ok.body.credential_migration, undefined);
     assert.equal((await srv.call('POST', '/api/auth/login', { body: { username: 'freshy', password: 'fresh-account-password' } })).status, 401);
     assert.equal((await srv.call('POST', '/api/auth/login', { body: { username: 'freshy', password: authKey } })).status, 401);
-    // a scheme-3 account cannot use the legacy migrate endpoint
+    // the removed legacy migrate endpoint is not mounted
     const m = await srv.call('POST', '/api/auth/migrate-credentials', { token: ok.body.token, body: { ticket: 'x'.repeat(43), auth_key: authKey, kdf_salt: salt, kdf_iterations: KDF_ITERATIONS } });
-    assert.equal(m.status, 409);
+    assert.equal(m.status, 404);
 });
 
 test('fresh DB: unknown user and wrong auth_key give the same answer', async () => {
@@ -41,10 +40,10 @@ test('fresh DB: unknown user and wrong auth_key give the same answer', async () 
     assert.deepEqual(a, b);
 });
 
-test('fresh DB: schema has no legacy rows and no tickets', () => {
+test('fresh DB: schema has no legacy rows and no migration tickets', () => {
     const d = new Database(dbPath, { readonly: true });
     assert.equal(d.prepare('SELECT COUNT(*) AS n FROM users WHERE auth_scheme = 1').get().n, 0);
     assert.equal(d.prepare('SELECT COUNT(*) AS n FROM users WHERE auth_scheme = 3').get().n, 1);
-    assert.equal(d.prepare('SELECT COUNT(*) AS n FROM auth_migration_tickets').get().n, 0);
+    assert.equal(d.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'auth_migration_tickets'").get().n, 0);
     d.close();
 });

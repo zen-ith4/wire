@@ -26,6 +26,7 @@ const ROOT = path.resolve(import.meta.dirname, '..');
 const PUPPETEER_DIR = process.env.CHROMIUM_DIR || '/home/arman/e2e-deps';
 
 import { startRealServer } from './_acceptance-harness.mjs';
+import { registerPayload } from './helpers/scheme3.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const unique = () => `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
@@ -315,9 +316,10 @@ async function createPage(browser, uiOrigin, { wireHost, token, capacitorSavedEn
 // ---------------------------------------------------------------------------
 
 async function registerUser(serverOrigin, username, password) {
+  const { body } = registerPayload(username, `${username}@example.com`, password);
   const res = await jsonFetch(`${serverOrigin}/api/auth/register`, {
     method: 'POST',
-    body: JSON.stringify({ username, email: `${username}@example.com`, password }),
+    body: JSON.stringify(body),
   });
   if (res.status !== 201) throw new Error(`register ${username}: ${res.status} ${JSON.stringify(res.body)}`);
   return res.body;
@@ -486,8 +488,8 @@ test('wireHost with a throwing getter => remote mode with error', async () => {
 });
 
 // ---------------------------------------------------------------------------
-// B2: A5 tests — identity storage scope, KDF pins, peer pins keyed to
-// server endpoint in remote mode, not UI origin.
+// B2: A5 tests — identity storage scope and peer pins keyed to server
+// endpoint in remote mode, not UI origin.
 // ---------------------------------------------------------------------------
 
 test('B2: identity storage origin returns server endpoint, not location.origin', async () => {
@@ -509,48 +511,6 @@ test('B2: identity storage origin returns server endpoint, not location.origin',
       'getServerEndpoint() must NOT return location.origin in remote mode');
     // getIdentityStorageOrigin() calls getServerEndpoint(), so identity storage
     // is keyed to the server endpoint in remote mode.
-  } finally {
-    delete globalThis.window;
-    delete globalThis.localStorage;
-  }
-});
-
-test('B2: KDF pin key includes server endpoint, not location.origin', async () => {
-  const store = {};
-
-  globalThis.window = {
-    location: { origin: 'https://ui-origin.example', protocol: 'https:' },
-    localStorage: {
-      getItem: (k) => store[k] ?? null,
-      setItem: (k, v) => { store[k] = v; },
-      removeItem: (k) => { delete store[k]; },
-    },
-  };
-  globalThis.localStorage = globalThis.window.localStorage;
-
-  try {
-    // Verify by reading source that pinKey() uses getServerEndpoint()
-    // (server endpoint in remote mode) rather than location.origin.
-    const fs = await import('node:fs');
-    const path = await import('node:path');
-
-    const kdfSrc = fs.readFileSync(
-      path.join(ROOT, 'public/js/crypto/account-kdf.js'),
-      'utf8'
-    );
-
-    // pinKey() must call getServerEndpoint()
-    assert.ok(kdfSrc.includes('getServerEndpoint()'),
-      'account-kdf.js pinKey() must call getServerEndpoint()');
-
-    // pinKey() must NOT use location.origin
-    assert.ok(!kdfSrc.includes('location.origin'),
-      'account-kdf.js pinKey() must not use location.origin');
-
-    // pinScheme2() and isScheme2Pinned() must be exported
-    const { pinScheme2, isScheme2Pinned } = await import('../public/js/crypto/account-kdf.js');
-    assert.ok(typeof pinScheme2 === 'function', 'pinScheme2 is a function');
-    assert.ok(typeof isScheme2Pinned === 'function', 'isScheme2Pinned is a function');
   } finally {
     delete globalThis.window;
     delete globalThis.localStorage;

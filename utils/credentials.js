@@ -32,11 +32,6 @@ const AUTH_INFO = 'Wire-Auth-v3';
 const WRAP_INFO = 'Wire-Identity-Wrap-v3';
 const SECRET_KEY_SLOT_BYTES = 16;
 
-// Retained only for the legacy credential-migration module, which is removed
-// in the next commit.
-const LEGACY_IDENTITY_KDF_NAME = 'PBKDF2-SHA-256+HKDF-SHA-256';
-const LEGACY_IDENTITY_VERSION = 2;
-
 const AUTH_KEY_RE = /^[A-Za-z0-9_-]{43}$/;
 
 function isValidAuthKey(v) {
@@ -168,44 +163,6 @@ function validateIdentityV3(identity, accountSalt, accountIterations) {
   };
 }
 
-// Legacy v2 wrapper validation, kept only until the credential-migration
-// module is deleted.
-function validateIdentityV2(identity, accountSalt, accountIterations) {
-  if (!identity || typeof identity !== 'object' || Array.isArray(identity)) {
-    return { ok: false, error: 'Invalid identity data' };
-  }
-  const { encryptedPrivateKey, kdf, kdfParams, salt, iv, version } = identity;
-  if (
-    typeof encryptedPrivateKey !== 'string' ||
-    !encryptedPrivateKey.trim() ||
-    kdf !== LEGACY_IDENTITY_KDF_NAME ||
-    !kdfParams ||
-    typeof kdfParams !== 'object' ||
-    Array.isArray(kdfParams) ||
-    !isValidIterations(kdfParams.iterations) ||
-    kdfParams.hash !== 'SHA-256' ||
-    typeof iv !== 'string' ||
-    !iv.trim() ||
-    version !== LEGACY_IDENTITY_VERSION
-  ) {
-    return { ok: false, error: 'Invalid encrypted identity data' };
-  }
-  if (salt !== accountSalt || kdfParams.iterations !== accountIterations) {
-    return { ok: false, error: 'Identity must be wrapped with the account KDF parameters' };
-  }
-  return {
-    ok: true,
-    value: {
-      encryptedPrivateKey: encryptedPrivateKey.trim(),
-      kdf,
-      kdfParams: { iterations: kdfParams.iterations, hash: kdfParams.hash },
-      salt,
-      iv: iv.trim(),
-      version
-    }
-  };
-}
-
 function newKdfSalt() {
   return crypto.randomBytes(KDF_SALT_BYTES).toString('base64');
 }
@@ -225,7 +182,6 @@ module.exports = {
   fakeKdfSalt,
   FAKE_KDF_SALT_LABEL,
   newKdfSalt,
-  validateIdentityV2,
   validateIdentityV3,
   deriveCredentialsNode,
 };

@@ -163,7 +163,6 @@ function getOwnKdfParams(req, res) {
 //   new_kdf_salt / new_kdf_iterations   parameters of the new derivation
 //   identity           the identity private key re-encrypted client-side
 //                      (required when the account has an identity)
-// Accounts still on the legacy scheme must migrate first (log in again).
 async function changePassword(req, res) {
   const body = req.body || {};
 
@@ -1219,11 +1218,11 @@ function deregisterPushToken(req, res) {
 // reuse (disable-E-mail-2FA is password-only), so they follow the
 // password-only branch; only totp_enabled accounts present a code.
 //
-// Enrolment is only defined for the fully migrated shape
-// (auth_scheme 2, identity version 2, no forced password change):
-//   (1, none) / (1, v1) -> 409 migrate_first (log in again)
-//   (2, none)           -> 409 no_identity
-//   (2, v1) unreachable by construction, refused as identity_v1 if seen
+// Enrolment is only defined for the live scheme-3 shape
+// (auth_scheme 3, identity version 3, no forced password change):
+//   non-scheme-3 row -> 409 scheme_unsupported
+//   no identity      -> 409 no_identity
+//   non-v3 identity  -> 409 identity_v1 (unreachable by construction)
 //   must_change_password -> 403 password_change_required
 // A restricted password-change token never reaches these handlers at
 // all: `authenticate` rejects every non-session token typ.

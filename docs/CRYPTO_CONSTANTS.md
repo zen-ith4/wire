@@ -36,4 +36,5 @@ The live login scheme is scheme 3
 account derives with `KDF_NAME`, mixes the 16-byte Secret Key slot (all zero
 until the opt-in Secret Key feature ships), and wraps the identity with
 `Wire-Identity-Wrap-v3`. The scheme-1/2 labels `Wire-Auth-v1` and
-`Wire-Identity-Wrap-v1` are no longer used.
+`Wire-Identity-Wrap-v1` were removed with the other scheme-1/2 code in the
+cleanup commit.

@@ -210,8 +210,8 @@ it needs a normal implementation GO.
 | `utils/setupWizard.js` | replace both hardcoded two-key arrays with `SECRET_KEYS` | ~4–6 lines |
 | `.env.example` | add `KDF_FAKE_SALT_SECRET=CHANGE_ME` | 1 line |
 | `tests/test.env` | add a fixed 32+ character test value | 1 line |
-| tests that spawn a child with an explicit env | add the new key wherever `JWT_SECRET:` is constructed by hand (currently `dm-attachments-migration`, `delete-user-admin-cli`, `remote-mode-exit`, `secrets-config`, `socket-disconnect-order`, `_acceptance-harness`, `_two-origin-env`, and the new secure-delete test) | ~8 files, 1 line each |
-| new tests | independence (new key != JWT), fatal for missing/short/placeholder/equal, wizard generates exactly one value, fake salt stays stable when `JWT_SECRET` changes, fake salt still matches the endpoint in `f12-usernames` / `f12-server-legacy` | ~120–180 lines |
+| tests that spawn a child with an explicit env | add the new key wherever `JWT_SECRET:` is constructed by hand (currently `dm-min-version-drop`, `delete-user-admin-cli`, `remote-mode-exit`, `secrets-config`, `socket-disconnect-order`, `_acceptance-harness`, `_two-origin-env`, and the new secure-delete test) | ~8 files, 1 line each |
+| new tests | independence (new key != JWT), fatal for missing/short/placeholder/equal, wizard generates exactly one value, fake salt stays stable when `JWT_SECRET` changes, fake salt still matches the endpoint in `tests/fake-salt-secret.test.mjs` and `tests/credentials/f12-me.test.mjs` | ~120–180 lines |
 | docs | a `docs/SECURITY_CLAIMS.md` entry citing the new tests; update this document's status | ~10–20 lines |
 
 Total: roughly **170–250 lines**, mostly tests and docs, one small derivation

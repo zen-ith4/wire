@@ -3,8 +3,8 @@
 // Roadmap 07.1 effective-clock behaviour (docs/CLOCK_MODEL.md), driven by a
 // fake time source: raw and monotonic advance/jump independently, exactly
 // the no-RTC/no-NTP failure modes. Persistence is checked against a real
-// temp database file. The child-process test proves SQL-side expiry uses
-// the bound effective timestamp while SQLite's own clock disagrees.
+// temp database file. The child-process test proves share-link and challenge
+// expiry use effective time and are not revived by a backwards jump.
 
 import { test, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -177,7 +177,7 @@ test('last_seen persistence: throttled (not per call), written on flush, never b
     db.close();
 });
 
-test('integration (child): share link + challenge code expire on effective time; SQL cutoff uses bound effective timestamp', (t) => {
+test('integration (child): share link and challenge code expire on effective time and are not revived by a backwards jump', (t) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wire-clock-it-'));
     const dbPath = path.join(dir, 'wire.db');
     const script = `

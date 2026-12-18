@@ -24,6 +24,7 @@ import {
     ROOT,
 } from './_acceptance-harness.mjs';
 import { clickReal, pollUntil } from './_dm-ui-helpers.mjs';
+import { registerPayload } from './helpers/scheme3.mjs';
 
 const require = createRequire(import.meta.url);
 const Database = require(path.join(ROOT, 'node_modules', 'better-sqlite3'));
@@ -148,11 +149,12 @@ test('admin panel: set invite mode, create an invite (code shown once + local QR
     // A revoked code cannot register anyone.
     const refused = await jsonClient(server.origin)('/api/auth/register', {
         method: 'POST',
-        body: JSON.stringify({
-            username: `revoked-${Date.now().toString(36)}`,
-            password: REGISTER_PASSWORD,
-            invite_code: code,
-        }),
+        body: JSON.stringify(registerPayload(
+            `revoked-${Date.now().toString(36)}`,
+            undefined,
+            REGISTER_PASSWORD,
+            { invite_code: code }
+        ).body),
     });
     assert.equal(refused.status, 403, `${refused.status} ${JSON.stringify(refused.body)}`);
     assert.deepEqual(refused.body, { error: 'Invalid invite' });

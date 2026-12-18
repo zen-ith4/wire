@@ -98,10 +98,12 @@ WHERE dm.sender_id IN (SELECT id FROM users WHERE is_active = 0)
 
 ## 5. Schema readiness (must match what the branch expects)
 
-This branch changes **no** schema: `git diff github/main...HEAD -- database/`
-touches only two comment lines in `database/migrations.js` (the
-`docs/…` → `docs/archive/…` path rewrite). So the production database only has
-to satisfy what `github/main` already requires. Confirm the columns are there:
+This branch is the scheme-3 clean break: it **requires** a scheme-3 database
+and refuses a pre-scheme-3 one at startup, untouched, before any backup,
+migration or seed, with `this database predates scheme 3; copy it, then reset
+it` (`database/schemeGuard.js` — symbol `SCHEME_GUARD_MESSAGE`). There is no
+in-place upgrade; an operator must reset or restore a scheme-3 database
+instead. Confirm the required columns are there:
 
 ```sql
 -- Columns the DM E2EE v2 code and the attachment routes read
@@ -115,16 +117,22 @@ WHERE name IN ('attachment_path', 'attachment_iv', 'is_voice_message', 'reply_to
 
 SELECT name, type, "notnull", dflt_value
 FROM pragma_table_info('users')
-WHERE name IN ('is_active', 'must_change_password',
-               'legacy_login_closed', 'legacy_login_closed_at');
+WHERE name IN ('auth_scheme', 'secret_key_enabled', 'kdf_salt', 'kdf_iterations',
+               'is_active', 'must_change_password');
+
+SELECT COUNT(*) AS non_scheme3 FROM users WHERE auth_scheme <> 3;
+
+SELECT name FROM sqlite_master
+WHERE name IN ('auth_migration_tickets', 'trg_users_auth_scheme_monotonic',
+               'trg_users_scheme2_params_insert', 'trg_users_scheme2_params_update');
 ```
 
-Expected: every row listed (4 columns for `users`, 5 for `direct_messages`,
-4 for `group_messages`). A missing row means production is behind `github/main`
-and must be updated **before** this deploy; migrations in
-`database/migrations.js` run at boot and would not be able to add a column the
-code reads. (Roadmap 05 commit 2 drops `users.dm_e2ee_min_version` at boot;
-its absence after that deploy is expected.)
+Expected: every row listed (6 columns for `users`, 5 for `direct_messages`,
+4 for `group_messages`), `non_scheme3` = 0, and no removed migration-ticket or
+scheme-2 trigger rows. A missing row or a non-zero count means the database is
+not scheme-3 and the new server will refuse it rather than migrate it. (Roadmap
+05 commit 2 drops `users.dm_e2ee_min_version` at boot; its absence after that
+deploy is expected.)
 
 ## 6. Filesystem checks (not SQL — run on the server host)
 

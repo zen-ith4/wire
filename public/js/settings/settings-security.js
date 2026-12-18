@@ -986,8 +986,6 @@ function createPrivacyController() {
 
 function recoveryFlowErrorMessage(error) {
   switch (error?.code) {
-    case 'migrate_first':
-      return 'Sign out and sign in again to upgrade this account first.';
     case 'scheme_unsupported':
       return 'This account uses an older login scheme that is no longer supported. Create a new account.';
     case 'no_identity':

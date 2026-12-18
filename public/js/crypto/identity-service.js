@@ -14,8 +14,7 @@ import {
 } from "../core/server.js";
 
 import {
-    fetchOwnKdfParams,
-    pinScheme2
+    fetchOwnKdfParams
 } from "./account-kdf.js";
 
 import {
@@ -23,10 +22,6 @@ import {
     generateKdfSalt,
     KDF_ITERATIONS
 } from "./credentials.js";
-
-import {
-    buildMigrationPayload
-} from "./credential-migration.js";
 
 import {
     clearLocalWrapKeyCache
@@ -536,84 +531,6 @@ export async function restoreIdentityWithUnlockKey(
 }
 
 /* =========================================================
- * Migrate a legacy account (one time, right after a legacy login)
- * ========================================================= */
-
-/*
- * The legacy login just succeeded with the raw password and the server handed
- * out a single-use ticket. Derive the new credentials locally, re-wrap the
- * identity under the new wrapKey (same key pair, same public key) and send both
- * in ONE request; the server commits them in one transaction.
- *
- * Throws (account stays legacy, nothing changed) if the identity cannot be
- * decrypted with this password or does not match its public key.
- */
-export async function migrateLegacyAccount(
-    password,
-    ticket,
-    token,
-    username
-) {
-    requireToken(token);
-
-    const identity =
-        await fetchIdentity(token);
-
-    const { body } =
-        await buildMigrationPayload({
-            password,
-            ticket,
-            identity
-        });
-
-    const response =
-        await fetch(
-            resolveServerUrl(
-                "/api/auth/migrate-credentials"
-            ),
-            {
-                method: "POST",
-
-                headers: {
-                    "Content-Type":
-                        "application/json",
-
-                    "Authorization":
-                        `Bearer ${token}`
-                },
-
-                body: JSON.stringify(body)
-            }
-        );
-
-    let data = null;
-
-    try {
-        data = await response.json();
-    } catch {
-        data = null;
-    }
-
-    // 409 already_migrated: an earlier attempt of ours (response lost) or another
-    // device won. The password is the same, so the account is on scheme 2 either way.
-    if (
-        !response.ok &&
-        !(response.status === 409 && data?.code === "already_migrated")
-    ) {
-        throw new Error(
-            data?.error ||
-            `Credential migration failed (${response.status})`
-        );
-    }
-
-    pinScheme2(username);
-
-    return {
-        migrated: true
-    };
-}
-
-/* =========================================================
  * Change password (client side of PUT /api/me/password)
  * ========================================================= */
 
@@ -661,17 +578,6 @@ export async function prepareCredentialChange(
 
     const oldKdf =
         await fetchOwnKdfParams();
-
-    if (oldKdf.scheme !== 3) {
-        const err =
-            new Error(
-                "Log out and sign in again to upgrade this account before changing the password"
-            );
-
-        err.code = "migrate_first";
-
-        throw err;
-    }
 
     const old =
         await deriveCredentials(

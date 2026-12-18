@@ -269,12 +269,12 @@ existing account's credentials, and it bumps `users.token_version` in the same
 transaction as the identity re-wrap. There is no legacy scheme-1/2 credential
 migration path and no raw-password `updatePassword` helper (removed in
 11-pre-A because it bypassed the identity re-wrap). A guard test pins the
-remaining exported writers (`createAdmin`, `createUser`, `changeCredentialsV3`)
+remaining exported writers (`createUser`, `changeCredentialsV3`)
 as the only ones.
 
 - `services/user.service.js` — symbol `changeCredentialsV3`
 - `tests/password-writer-guard.test.mjs` — test `guard: updatePassword is gone from services/user.service.js`
-- `tests/password-writer-guard.test.mjs` — test `guard: the only exported password_hash writers are createAdmin, createUser, changeCredentialsV3`
+- `tests/password-writer-guard.test.mjs` — test `guard: the only exported password_hash writers are createUser, changeCredentialsV3`
 - `tests/token-version.test.mjs` — test `changeCredentialsV3 bumps token_version and reports the new value`
 - `tests/token-version-socket-disconnect.test.mjs` — test `after password change, reconnect with NEW token from changeCredentialsV3 result`
 
@@ -320,8 +320,8 @@ server's own code; see the threat-model boundary above.)
 
 ## Server clock: expiries survive a dead RTC / no NTP
 
-Every server-side expiry (JWTs, email/2FA codes, migration tickets, share
-links, rate-limit windows, device pruning, the legacy-login SQL cutoff) runs
+Every server-side expiry (JWTs, email/2FA codes, share links, rate-limit
+windows, device pruning) runs
 on the effective clock in `utils/clock.js`:
 `max(raw, last_seen anchor + monotonic elapsed)`, persisted throttled to the
 `server_clock` table and never moved backwards except by the audited admin
@@ -336,7 +336,7 @@ resumes from `last_seen` and keeps advancing. Raw-clock reads outside
 - `tests/clock.test.mjs` — test `clock jumps back 1 year while running: effective time never decreases (nothing revives)`
 - `tests/clock.test.mjs` — test `an expired JWT is not revived by a backwards clock jump`
 - `tests/clock.test.mjs` — test `restart with raw clock at 1970: effective resumes from last_seen and advances monotonically`
-- `tests/clock.test.mjs` — test `integration (child): share link + challenge code expire on effective time; SQL cutoff uses bound effective timestamp`
+- `tests/clock.test.mjs` — test `integration (child): share link and challenge code expire on effective time and are not revived by a backwards jump`
 - `tests/clock-guard.test.mjs` — test `clock guard: raw-clock reads only at allowlisted sites`
 - `tests/clock-admin.test.mjs` — test `admin CLI: reset-last-seen requires --yes, moves last_seen backwards only then, and is audit-logged`
 

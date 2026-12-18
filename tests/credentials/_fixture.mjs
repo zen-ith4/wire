@@ -1,4 +1,4 @@
-// Shared helpers for the F12 credential-migration tests.
+// Shared helpers for the credential and server tests.
 //
 // Rule: NOTHING ever opens tests/fixtures/legacy-x.db directly. Every test copies it
 // into a fresh temp directory first (copyLegacyFixture) and works on the copy. The
@@ -64,15 +64,6 @@ export function openRaw(dbPath) {
     db.pragma('journal_mode = WAL');
     db.pragma('foreign_keys = ON');
     return db;
-}
-
-/** The two steps initDatabase() runs before seeding. Returns the backup path (or null). */
-export function upgrade(db, dbPath, now) {
-    const { backupBeforeCredentialMigration } = require(path.join(ROOT, 'database', 'backup.js'));
-    const { ensureSchema } = require(path.join(ROOT, 'database', 'schema.js'));
-    const backup = backupBeforeCredentialMigration(db, dbPath, now);
-    ensureSchema(db);
-    return backup;
 }
 
 export function columns(db, table) {

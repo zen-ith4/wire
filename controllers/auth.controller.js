@@ -43,10 +43,6 @@ const {
 } = require('../middleware/rateLimiter');
 
 const {
-  migrateCredentials
-} = require('../services/credentialMigration.service');
-
-const {
   fakeKdfSalt,
   KDF_ITERATIONS
 } = require('../utils/credentials');
@@ -713,7 +709,6 @@ async function verifyTwoFactor(req, res) {
         is_active,
         accent_color,
         auth_scheme,
-        legacy_login_closed,
         token_version,
         must_change_password
       FROM users
@@ -784,31 +779,6 @@ async function verifyTwoFactor(req, res) {
 }
 
 
-/* =========================================================
- * Migrate credentials (legacy -> authKey)
- * ========================================================= */
-
-async function migrateCredentialsHandler(req, res) {
-  const result =
-    await migrateCredentials(
-      req.user.id,
-      req.body
-    );
-
-  if (!result.ok) {
-    return res.status(result.status).json({
-      error: result.error,
-      code: result.code
-    });
-  }
-
-  return res.json({
-    success: true,
-    auth_scheme: 2
-  });
-}
-
-
 module.exports = {
   login,
   register,
@@ -816,6 +786,5 @@ module.exports = {
   resendVerification,
   verifyTwoFactor,
   getKdfParams,
-  getAuthConfig,
-  migrateCredentials: migrateCredentialsHandler
+  getAuthConfig
 };

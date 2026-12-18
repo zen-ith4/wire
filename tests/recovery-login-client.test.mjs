@@ -270,7 +270,7 @@ test('client recovery login: prepare builds the new key record locally and sends
     );
     assert.deepEqual(new Uint8Array(decrypted), pkcs8Bytes);
 
-    // new_auth_key is exactly the scheme-2 authKey for the new password.
+    // new_auth_key is exactly the scheme-3 authKey for the new password.
     const expected = await credentials.deriveCredentials(
         NEW_PASSWORD,
         pending.newSalt,

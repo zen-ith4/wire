@@ -109,7 +109,6 @@ test('13.2a absent Secret Key: new accounts store secret_key_enabled 0 and every
         ['GET', '/api/settings/security', token, undefined],
         ['GET', '/api/settings/privacy', token, undefined],
         ['GET', '/api/admin/users', bossToken, undefined],
-        ['GET', '/api/admin/credentials/status', bossToken, undefined],
         ['GET', '/api/admin/invites', bossToken, undefined],
         ['GET', '/api/admin/registration', bossToken, undefined],
     ];

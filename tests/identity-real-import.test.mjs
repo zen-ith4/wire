@@ -41,7 +41,6 @@ test('REAL identity-service.js imports without error', async () => {
     assert.ok(typeof identityService.createIdentity === 'function', 'createIdentity should be exported');
     assert.ok(typeof identityService.restoreIdentity === 'function', 'restoreIdentity should be exported');
     assert.ok(typeof identityService.restoreIdentityWithUnlockKey === 'function', 'restoreIdentityWithUnlockKey should be exported');
-    assert.ok(typeof identityService.migrateLegacyAccount === 'function', 'migrateLegacyAccount should be exported');
     assert.ok(typeof identityService.prepareCredentialChange === 'function', 'prepareCredentialChange should be exported');
     assert.ok(typeof identityService.initializeIdentity === 'function', 'initializeIdentity should be exported');
     assert.ok(typeof identityService.getCurrentIdentity === 'function', 'getCurrentIdentity should be exported');

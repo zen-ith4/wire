@@ -409,7 +409,7 @@ kept for 13.2b verification.
 ### 5.4 Functions changed by 13.2a
 
 The 13.2a switch replaced callers in place; the cleanup commit of this PR
-removes the dead scheme-1/2 helpers and services.
+removed the dead scheme-1/2 helpers and services.
 
 - `public/js/crypto/credentials.js`: `deriveCredentials(password, saltB64,
   iterations = KDF_ITERATIONS, secretKeyBytes = null)` performs the five lines
@@ -423,7 +423,7 @@ removes the dead scheme-1/2 helpers and services.
   `validateIdentityV3` is the active validator (version 3, `IDENTITY_KDF_NAME`,
   iterations, salt/iterations equal to the account, non-empty
   `encryptedPrivateKey`/`iv`, hash `SHA-256`); `validateIdentityV2` is dead
-  after 13.2a and removed in the cleanup commit. `isValidAuthKey`,
+  after 13.2a and was removed in the cleanup commit. `isValidAuthKey`,
   `isValidKdfSalt`, `isValidIterations`, `fakeKdfSalt` and `newKdfSalt` keep
   their signatures; `fakeKdfSalt` (HMAC with `KDF_FAKE_SALT_SECRET` over
   `wire-fake-kdf-salt-v1|` + lowercase username) is unchanged.
@@ -439,11 +439,11 @@ removes the dead scheme-1/2 helpers and services.
   `fetchOwnKdfParams` expect scheme 3; `check()` accepts only scheme 3 and
   refuses a missing/weak iteration floor; `deriveOwnAuthKey(password,
   secretKeyBytes = null)` passes the slot; the stale scheme-2 pin helpers are
-  dead after 13.2a and removed by the cleanup commit.
+  dead after 13.2a and were removed by the cleanup commit.
 - `public/js/crypto/identity-service.js`: `createIdentity`, `restoreIdentity`,
   `prepareCredentialChange`, `initializeIdentity` thread the optional
   `secretKeyBytes`; `restoreIdentityWithUnlockKey` does not need it. Dead
-  `migrateLegacyAccount` is removed by the cleanup commit.
+  `migrateLegacyAccount` was removed by the cleanup commit.
 - `services/user.service.js` (`registerUser`/`changeCredentialsV3`),
   `services/auth.service.js`, `services/recoveryLogin.service.js`,
   `controllers/auth.controller.js`, `controllers/me.controller.js`,
@@ -480,11 +480,14 @@ dead scheme-1/2 services, routes, triggers and tests. The concrete results:
   `create-user` command still accepts a temporary password only to derive the
   initial zero-slot `authKey`; it is not stored in plaintext and is still
   forced to change at first login.
-- Deleted/retired in the cleanup commit of this PR: `POST /api/auth/migrate-credentials`,
+- Removed by the cleanup commit of this PR: `POST /api/auth/migrate-credentials`,
   `services/credentialMigration.service.js`, `services/credentialAdmin.service.js`
   and its `/admin/credentials/*` routes and `controllers/admin.controller.js`
-  legacy handlers, the `auth_migration_tickets` table (left in old DBs,
-  unused), `public/js/crypto/credential-migration.js`, the scheme-2 pin
+  legacy handlers, the `auth_migration_tickets` table and scheme-2 triggers
+  (no longer created; pre-scheme-3 databases are refused at startup), the
+  legacy login columns (`legacy_last_login_at`, `legacy_login_closed`,
+  `legacy_login_closed_at`, `scheme_migrated_at`),
+  `public/js/crypto/credential-migration.js`, the scheme-2 pin
   helpers, `migrateLegacyAccount`, and every `migrate_first` branch
   (`controllers/me.controller.js`, `controllers/settings.controller.js`,
   `controllers/admin.controller.js`, `identity-service.js`, `account-kdf.js`).
@@ -1107,7 +1110,7 @@ message do:
   existing list is `changePassword`, `rotateIdentityKey`, recovery-key
   PUT/DELETE and their helpers; the upgrade/reauth endpoints are new.
 
-`migrate_first` is removed with the clean break; none of these endpoints has a
+`migrate_first` was removed with the clean break; none of these endpoints has a
 scheme check left beyond "the session is scheme 3" (and in practice only
 scheme-3 accounts can hold a session).
 
@@ -1928,13 +1931,14 @@ behaviour change versus commit 1). The active switch:
   unwrap; the failure is ignored/purged and the user signs in again
   (`tests/stale-unlock-key-web.test.mjs`,
   `electron-client/tests/unlock-key-stale-state.test.mjs`).
-- Clean break: the cleanup commit deletes `services/credentialMigration.service.js`,
+- Clean break: the cleanup commit deleted `services/credentialMigration.service.js`,
   `services/credentialAdmin.service.js` and its `/admin/credentials/*` routes,
   `POST /api/auth/migrate-credentials`, the scheme-2 pin helpers,
   `migrateLegacyAccount`, every `migrate_first` branch, dead v1/v2 identity
-  helpers, `database/backup.js` upgrade/F12 backups, the scheme-2 triggers and
-  `auth_migration_tickets` schema, plus obsolete scheme-1/2 tests. Recovery
-  Key, TOTP, DM/group crypto, 2FA email, sessions, the startup guard,
+  helpers, `database/backup.js` upgrade/F12 backups, the scheme-2 triggers,
+  the `auth_migration_tickets` table and the legacy-login columns, plus
+  obsolete scheme-1/2 tests. Recovery Key, TOTP, DM/group crypto, 2FA email,
+  sessions, the startup guard,
   `auth_scheme` and `secret_key_enabled` stay.
 - Docs updated in the same commits: `docs/CRYPTO_CONSTANTS.md`,
   `docs/facts.json`, `docs/SECURITY_CLAIMS.md`, `docs/FAKE_SALT_SECRET_DESIGN.md`,
@@ -2363,8 +2367,7 @@ CLAUDE.md (c).
   `auth_scheme`, `secret_key_enabled`), `database/schemeGuard.js`
   (`assertScheme3Database`, `SCHEME_GUARD_MESSAGE`),
   `database/tables/users.tabels.js`, `database/credentialSchema.js`
-  (`MIN_KDF_ITERATIONS`,
-  `trg_identity_keys_version_monotonic`,
+  (`trg_identity_keys_version_monotonic`,
   `trg_recovery_keys_public_key_write_once` (11.4: public_key may move only to
   a key present in `identity_keys` for the same user), tables `identity_keys`,
   `recovery_keys`, `recovery_attempts`, `user_security_events`,

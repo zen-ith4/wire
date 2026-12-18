@@ -3,7 +3,7 @@ const constants = require('./constants');
 
 const { ensureSchema } = require('../database/schema');
 const { seedDatabase } = require('../database/seed');
-const { backupBeforeCredentialMigration, backupBeforeDmMinVersionDrop } = require('../database/backup');
+const { backupBeforeDmMinVersionDrop } = require('../database/backup');
 const { assertScheme3Database } = require('../database/schemeGuard');
 
 let db = null;
@@ -58,15 +58,9 @@ function initDatabase() {
   // a genuinely stuck request doesn't hang the caller indefinitely.
   db.pragma('busy_timeout = 5000');
 
-  // F12: snapshot an existing database BEFORE its first credential-scheme upgrade.
+  // Roadmap 05: snapshot the database BEFORE users.dm_e2ee_min_version is
+  // dropped. Must stay before ensureSchema, which is where the drop runs.
   // Throws (server refuses to start) if the backup cannot be written.
-  backupBeforeCredentialMigration(db, constants.DB_PATH);
-
-  // Roadmap 05: same snapshot BEFORE users.dm_e2ee_min_version is dropped.
-  // The F12 backup above does not cover this: it only fires when
-  // `auth_scheme` is missing, so an already-F12 database (the normal case)
-  // would otherwise drop the column with no pre-upgrade copy. Must stay
-  // before ensureSchema, which is where the drop runs.
   backupBeforeDmMinVersionDrop(db, constants.DB_PATH);
 
   ensureSchema(db);

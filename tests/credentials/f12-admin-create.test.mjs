@@ -67,7 +67,6 @@ test('first login with the temporary password yields ONLY the restricted token',
     const login = await srv.call('POST', '/api/auth/login', { body: { username: 'hire2', auth_key: t.authKey } });
     assert.equal(login.status, 200);
     assert.equal(login.body.requiresPasswordChange, true);
-    assert.equal(login.body.credential_migration, undefined);
     const payload = jwt.decode(login.body.token);
     assert.equal(payload.typ, 'pcr');
     assert.ok(payload.exp - payload.iat <= 15 * 60);

@@ -186,7 +186,7 @@ Module: `public/js/crypto/recovery-key.js`, reusing `encryptBytes` /
   derived public key equals `identityPublicKey`. Public-key derivation from
   PKCS#8 bytes follows the codebase's existing method (import the PKCS#8
   X25519 private key and export the public half, as in
-  `publicKeyFromPkcs8` in `public/js/crypto/credential-migration.js`).
+  `publicKeyBytesFromPkcs8` in `public/js/crypto/recovery-key.js`).
   Returns `{ containerVersion, entries, identityPrivateKeyPkcs8 }` with no
   partial material on any failure. **Two buffers, same secret:** the type-1
   entry's `entries[].data` and the separate `identityPrivateKeyPkcs8` are
@@ -216,9 +216,9 @@ IndexedDB by this module.
 ### Server table
 
 One additive table, created in `ensureCredentialSchema`
-(`database/credentialSchema.js`, the same home as the migration-ticket and
-key-rotation tables, so `runMigrations` alone on an older database creates
-it before its triggers):
+(`database/credentialSchema.js`, the same home as the identity-key rotation
+table, so `runMigrations` alone on an older database creates it before its
+triggers):
 
 ```sql
 CREATE TABLE IF NOT EXISTS recovery_keys (
@@ -286,16 +286,15 @@ payloads are `400` with code `invalid_request`; a malformed
 hash and record are written in **one transaction** (single upsert), so a
 replace atomically invalidates the previous Recovery Key's auth hash.
 
-Account-shape gate for PUT/DELETE (the only reachable states are
-`(auth_scheme, identity version)` pairs):
+Account-shape gate for PUT/DELETE:
 
 | Shape | Result |
 |---|---|
-| `(1, none)` and `(1, v1)` | `409 migrate_first` — log in again to upgrade |
-| `(2, none)` | `409 no_identity` |
-| `(2, v1)` (unreachable by construction) | `409 identity_v1`, refused defensively |
-| `(2, v2)` | proceeds |
-| `must_change_password = 1` (any shape) | `403 password_change_required` |
+| non-scheme-3 row (PUT and DELETE) | `409 scheme_unsupported` — refused defensively |
+| `must_change_password = 1` (PUT and DELETE) | `403 password_change_required` |
+| scheme 3, no identity (PUT only) | `409 no_identity` |
+| scheme 3, non-v3 identity (PUT only; unreachable by construction) | `409 identity_v1`, refused defensively |
+| scheme 3, v3 identity (PUT) | proceeds |
 
 ### Password/2FA proof, guard and limiter reuse
 
@@ -633,10 +632,10 @@ app code imports the deterministic-IV test export.
 
 11.2/11.4 add: `tests/recovery-service.test.mjs` (mocked fetch/identity:
 happy path and exact PUT shape, pubkey-mismatch abort, corrupted-record
-self-check refusal, wrong-password and `migrate_first` failures, retype
-groups, buffer zeroing, storage scan), `tests/recovery-key-server.test.mjs`
-(real server: status shape, replace-invalidates-hash, DELETE, all four
-account shapes + forced-change/restricted token, wrong password,
+self-check refusal, wrong-password failure, retype groups, buffer zeroing,
+storage scan), `tests/recovery-key-server.test.mjs`
+(real server: status shape, replace-invalidates-hash, DELETE, no-identity
+and non-v3-identity refusals + forced-change/restricted token, wrong password,
   TOTP happy path, guard counting to `429 LOCKED`, strict validation
   matrix incl. the 1024-byte bound, password-change-keeps-record,
   rotation atomic replacement + required/refused keys + rollback injection at

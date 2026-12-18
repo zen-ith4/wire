@@ -24,8 +24,7 @@ export const SECURITY_EVENTS_ENDPOINT = '/api/me/security-events';
 
 // Storage key for the "newest event the user has already been told about"
 // marker. Scoped per server endpoint + user id, like the other local
-// per-account preferences (see recovery-service.js offer dismissals and
-// account-kdf.js scheme pins).
+// per-account preferences (see recovery-service.js offer dismissals).
 const LAST_SEEN_STORAGE_KEY = 'wire.security-events.last-seen.v1';
 
 const RECOVERY_RELEVANT_KINDS = Object.freeze(['recovered', 'recovery_2fa_failed']);

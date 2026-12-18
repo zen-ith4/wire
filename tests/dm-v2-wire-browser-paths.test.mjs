@@ -22,9 +22,8 @@
 //     IP per 15 minutes, and it is an in-process Map, so one server allows 5
 //     registrations TOTAL. Registering a fresh pair per test exhausts it by
 //     test 3.
-//   - A fixture user cannot be re-logged-in: its first browser login migrates it
-//     to scheme 2, and after that POST /api/auth/login answers 401 for a
-//     password.
+//   - A fixture user cannot be logged in with a raw password: account login is
+//     scheme 3, and POST /api/auth/login requires the browser-derived auth_key.
 // So the pair is logged in ONCE and every test starts from it with a RELOAD +
 // UNLOCK, which is the state the app is really in between sessions anyway, and
 // with the conversation emptied, so message counts are exact.
@@ -82,7 +81,8 @@ async function pollUntil(probe, {
  * After a reload the session token survives in localStorage but the identity is
  * locked, and the app renders the unlock card ("Enter your password to unlock
  * your encrypted messages on this device"), not the shell. A raw password login
- * is NOT available: the account is scheme 2 and POST /api/auth/login answers 401.
+ * is NOT available: the account is scheme 3, so POST /api/auth/login requires
+ * the browser-derived auth_key.
  *
  * The unlock card is EXPECTED, not required: the app can also come back already
  * unlocked. Waiting for `#unlock-password` unconditionally turns that normal

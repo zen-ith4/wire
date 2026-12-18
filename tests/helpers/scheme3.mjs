@@ -4,10 +4,9 @@
 //
 // Builds register payloads, derives scheme-3 auth keys and v3 identity
 // wrappers, registers/logs users against a real server, and pre-seeds
-// scheme-3 accounts directly into a database (no HTTP). Every scheme-2 /
-// legacy-fixture test file migrates to this instead of the scheme-2
-// helpers in tests/helpers/scheme3.mjs instead of the removed scheme-2
-// helpers (wrapIdentityV2, migrateLegacyUser, deriveCredentialsNode scheme-2 semantics).
+// scheme-3 accounts directly into a database (no HTTP). Tests use this
+// instead of the removed scheme-2 helpers (wrapIdentityV2,
+// migrateLegacyUser, deriveCredentialsNode scheme-2 semantics).
 //
 // Coded to the FINAL production API (utils/credentials.js, scheme 3):
 //   KDF_ITERATIONS = 600000

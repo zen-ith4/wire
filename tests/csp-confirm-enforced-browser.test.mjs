@@ -171,9 +171,8 @@ async function runFlows(origin, enforce) {
     await login(page, names.alice);
 
     // --- real REST sessions ---
-    // Both accounts signed in through the real form above, so each is already
-    // on login scheme 2 and a second raw-password login is refused by the
-    // anti-downgrade rule. Reuse each page's own session instead.
+    // Both accounts signed in through the real form above. Reuse each page's
+    // own session instead of signing in again.
     const sess = {};
     sess.bob = await sessionFromPage(bobPage, origin, names.bob);
     sess.alice = await sessionFromPage(page, origin, names.alice);

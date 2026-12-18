@@ -332,16 +332,14 @@ function recoveryAad(userId, identityPublicKeyBytes) {
 }
 
 /**
- * The X25519 public key bytes for a PKCS#8 private key — the same method as
- * publicKeyFromPkcs8 in credential-migration.js (import the private key,
- * export the public half), returning raw bytes instead of base64.
+ * The X25519 public key bytes for a PKCS#8 private key: import the private
+ * key and export the public half, returning raw bytes.
  */
 export async function publicKeyBytesFromPkcs8(pkcs8) {
     if (!(pkcs8 instanceof Uint8Array) || pkcs8.length === 0) {
         fail('ERR_RECOVERY_INPUT', 'Identity private key must be PKCS#8 bytes.');
     }
-    // Same method as publicKeyFromPkcs8 in credential-migration.js: import
-    // the private key extractable and read the public half from its JWK.
+    // Import the private key extractable and read the public half from its JWK.
     const key = await crypto.subtle.importKey('pkcs8', pkcs8, { name: 'X25519' }, true, ['deriveBits']);
     const jwk = await crypto.subtle.exportKey('jwk', key);
     const x = String(jwk.x || '').replace(/-/g, '+').replace(/_/g, '/');

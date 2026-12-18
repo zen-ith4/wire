@@ -627,15 +627,6 @@ const authConfigRateLimiter =
     message: 'Too many requests, please try again later'
   });
 
-// One bcrypt + one transaction per call; a ticket is single-use anyway.
-const migrateCredentialsRateLimiter =
-  createRateLimiter({
-    windowMs: 10 * 60 * 1000,
-    max: 20,
-    keyFn: req => `migrate-credentials:${req.ip}`,
-    message: 'Too many requests, please try again later'
-  });
-
 // TOTP settings endpoints (enable/confirm/disable/regenerate). They sit behind
 // `authenticate` and (for enable/disable/regenerate) a password check, so this
 // is not an unauthenticated surface — it bounds per-user password/code
@@ -769,7 +760,6 @@ module.exports = {
   identityHistoryRateLimiter,
   kdfParamsRateLimiter,
   authConfigRateLimiter,
-  migrateCredentialsRateLimiter,
   totpSettingsRateLimiter,
   recoveryKeySettingsRateLimiter,
   recoveryStartRateLimiter,

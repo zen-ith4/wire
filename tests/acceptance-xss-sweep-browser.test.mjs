@@ -148,9 +148,8 @@ async function run() {
     await loginUi(page, origin, names.alice);
     assert.ok(await socketConnected(page), 'alice socket connected');
     await sleep(800);
-    // All three of these accounts have been through the UI login, so they
-    // are on login scheme 2 and a second raw-password login is refused by
-    // the anti-downgrade rule. Reuse each browser session instead.
+    // All three of these accounts have been through the UI login. Reuse each
+    // browser session instead of signing in again.
     const sess = {
         alice: await sessionFromPage(page, origin, names.alice),
         bob: await sessionFromPage(bobPage, origin, names.bob),

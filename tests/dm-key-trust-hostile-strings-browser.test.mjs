@@ -55,6 +55,7 @@ import {
   cspViolations,
   watchPage,
 } from './_dm-ui-helpers.mjs';
+import { registerPayload } from './helpers/scheme3.mjs';
 
 const require = createRequire(import.meta.url);
 const { validateNewUsername } = require(path.join(ROOT, 'utils', 'username.js'));
@@ -138,13 +139,14 @@ async function animateSweep(server, { label }) {
 
   const rejected = await jsonClient(server.origin)('/api/auth/register', {
     method: 'POST',
-    body: JSON.stringify({
-      username: '<img src=x onerror=alert(1)>',
-      email: 'hostile-name@example.com',
-      password: PASSWORD,
-    }),
+    body: JSON.stringify(registerPayload(
+      '<img src=x onerror=alert(1)>',
+      'hostile-name@example.com',
+      PASSWORD
+    ).body),
   });
   assert.equal(rejected.status, 400, 'the real registration endpoint must refuse a hostile username');
+  assert.equal(rejected.body?.error, 'Username is required', 'refused by the username rule, not for another reason');
 
   // ---------------------------------------------------------- real DM thread
   const aliceName = `${label}-alice`;

@@ -575,3 +575,94 @@ test('thread UI: after switching A -> B -> A, Reply/Delete act on A (not the las
     assert.deepEqual(apiCalls.filter((c) => c.method === 'DELETE').map((c) => c.url),
         ['/api/groups/7/messages/21'], 'Delete must target the group actually on screen');
 });
+
+// ---------------------------------------------------------------------------
+// R6.1: receive-side message formatting (chat/formatting.js, wired through
+// chat/message-body.js). Rendered through the same sink the app uses
+// (host.innerHTML) and inspected via parse5: hostile markers must become
+// inert escaped text, never markup.
+// ---------------------------------------------------------------------------
+
+const { formatMessageHtml } = await import(jsPath('chat/formatting.js'));
+
+test('R6.1: hostile markup inside markers stays inert text', () => {
+    for (const hostile of HOSTILE) {
+        const root = parse(formatMessageHtml(`**${hostile}** and _${hostile}_`));
+        assertNoActiveAttrs(root, `formatMessageHtml(**${hostile.slice(0, 24)}…**)`);
+        assert.equal(root.querySelector(FORBIDDEN_TAGS), null, `no forbidden element for ${hostile.slice(0, 24)}`);
+        // The hostile characters are escaped, not parsed.
+        assert.equal(root.querySelectorAll('img,script,iframe,style').length, 0);
+    }
+});
+
+test('R6.1: markers render as fixed tags; plain text is untouched', () => {
+    assert.equal(formatMessageHtml('plain hello'), 'plain hello');
+    assert.equal(formatMessageHtml('**bold**'), '<strong>bold</strong>');
+    assert.equal(formatMessageHtml('_it_'), '<em>it</em>');
+    assert.equal(formatMessageHtml('`code`'), '<code class="chat-code">code</code>');
+    assert.equal(formatMessageHtml('***both***'), '<strong><em>both</em></strong>');
+});
+
+test('R6.1: word boundaries keep snake_case literal; unclosed markers stay literal', () => {
+    assert.equal(formatMessageHtml('snake_case_name'), 'snake_case_name');
+    assert.match(formatMessageHtml('unclosed ** marker'), /\*\*/);
+    assert.equal(formatMessageHtml('_unclosed tail'), '_unclosed tail');
+    assert.equal(formatMessageHtml('**open'), '**open');
+});
+
+test('R6.1: nesting works — links inside bold, italic inside bold', () => {
+    const root = parse(formatMessageHtml('**see https://example.com/p now**'));
+    const link = root.querySelector('strong a.chat-link');
+    assert.ok(link, 'a link inside bold must survive');
+    assert.equal(link.getAttribute('href'), 'https://example.com/p');
+    assert.equal(link.getAttribute('rel'), 'noopener noreferrer');
+
+    const nested = parse(formatMessageHtml('**bold _italic_ here**'));
+    assert.ok(nested.querySelector('strong em'), 'italic inside bold must render');
+});
+
+test('R6.1: a URL is never chopped in half by emphasis rules', () => {
+    const root = parse(formatMessageHtml('https://example.com/**x**'));
+    const a = root.querySelector('a.chat-link');
+    assert.ok(a, 'the whole URL must linkify');
+    assert.equal(a.textContent, 'https://example.com/**x**');
+    assert.equal(root.querySelector('strong'), null, 'markers inside a URL are literal');
+});
+
+test('R6.1: fenced code blocks become pre/code with highlight spans', () => {
+    const root = parse(formatMessageHtml('```js\nconst x = 1;\n```'));
+    const pre = root.querySelector('pre.chat-code-block > code');
+    assert.ok(pre, 'a known language must produce a code block');
+    assert.ok(pre.querySelector('.hl-keyword'), 'the language must be highlighted');
+    // The code content keeps its own trailing newline (the closing
+    // fence sits after it); the fence markers themselves are syntax.
+    assert.equal(pre.textContent, 'const x = 1;\n', 'fence markers are syntax, not content');
+
+    const unclosed = parse(formatMessageHtml('```js\nx = 1;'));
+    assert.ok(unclosed.querySelector('pre.chat-code-block'), 'an unclosed fence swallows the rest');
+});
+
+test('R6.1: hostile input inside a fenced block stays inert', () => {
+    const root = parse(formatMessageHtml('```html\n<img src=x onerror=alert(1)>\n```'));
+    assertNoActiveAttrs(root, 'fenced html block');
+    assert.equal(root.querySelector('img'), null);
+    assert.ok(root.textContent.includes('<img src=x onerror=alert(1)>'), 'the source shows as escaped text');
+});
+
+test('R6.1: pathological lengths fall back to escape+linkify only', () => {
+    const html = formatMessageHtml('a'.repeat(260000) + '**b**');
+    assert.equal(html.includes('<strong>'), false, 'above the cap no emphasis may be parsed');
+    assert.equal(html.length, 260005);
+});
+
+test('R6.1: messageBodyHtml renders markers in bubbles and keeps undecryptable rows plain', async () => {
+    const { messageBodyHtml } = await import(jsPath('chat/message-body.js'));
+
+    const formatted = parse(messageBodyHtml('**hi** there'));
+    assert.ok(formatted.querySelector('.chat-bubble strong'), 'bubble text goes through formatting');
+
+    const undecryptable = parse(messageBodyHtml('<img src=x onerror=alert(1)>', { undecryptable: true }));
+    assertNoActiveAttrs(undecryptable, 'undecryptable bubble');
+    assert.equal(undecryptable.querySelector('img'), null);
+    assert.equal(undecryptable.querySelector('strong,em,code'), null, 'no formatting on undecryptable rows');
+});

@@ -17,7 +17,11 @@
 // ============================================================
 
 import { t } from '../core/i18n.js';
-import { escapeHtml, formatBytes, linkifyHtml } from '../core/utils.js';
+import { escapeHtml, formatBytes } from '../core/utils.js';
+// R6.1: receive-side formatting (**bold**, _italic_, `code`, fenced
+// blocks) on top of the linkify pipeline — marker-free text renders
+// exactly as before, and undecryptable rows stay plain-escaped.
+import { formatMessageHtml } from './formatting.js';
 import { ICONS } from '../icons.js';
 import { registerActions } from '../ui/actions.js';
 
@@ -91,7 +95,7 @@ export function messageBodyHtml(text, { undecryptable = false } = {}) {
 
   if (!raw || undecryptable || raw.length <= LONG_MESSAGE_THRESHOLD) {
     return `<div class="chat-bubble" dir="auto">${
-      undecryptable ? escapeHtml(raw) : linkifyHtml(raw)
+      undecryptable ? escapeHtml(raw) : formatMessageHtml(raw)
     }</div>`;
   }
 
@@ -102,13 +106,15 @@ export function messageBodyHtml(text, { undecryptable = false } = {}) {
     name: 'message.txt',
     metaHtml: `${formatBytes(bytes)} · ${lines} ${lines === 1 ? 'line' : 'lines'}`,
     bodyId: `msg-card-${++textCardSeq}`,
-    // Same linkify pipeline the bubble uses, so URLs inside a long
-    // message stay clickable and everything else stays escaped.
-    bodyHtml: linkifyHtml(raw),
+    // Same formatting pipeline the bubble uses (R6.1), so URLs stay
+    // clickable, markers render, and everything else stays escaped.
+    bodyHtml: formatMessageHtml(raw),
     // The card's body IS the message text: a download button that
-    // saves exactly what is on screen as message.txt. linkify only
-    // wraps URLs in <a> tags and never rewrites text, so the handler
-    // ('text-card-download' below) can save body.textContent verbatim.
+    // saves what is on screen as message.txt. The formatting tags
+    // never add text characters, so the handler ('text-card-download'
+    // below) saves body.textContent — the only difference from the
+    // stored plaintext is the ``` fence markers themselves, which
+    // Markdown semantics treat as syntax rather than content.
     extraButtonHtml: `
       <button
         type="button"

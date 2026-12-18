@@ -92,7 +92,7 @@ a byte-identical copy (classic script, no module loader), pinned by
 | loadRecentDm | .innerHTML = | escaped | subtitle goes through emptyState(), which escapes title/subtitle |
 | loadRecentDm | .innerHTML = | escaped | subtitle goes through emptyState(), which escapes title/subtitle |
 | loadRecentDm | .innerHTML = | escaped | subtitle goes through emptyState(), which escapes title/subtitle |
-| buildDmMessageEl | .innerHTML = | escaped | sender/preview via escapeHtml/linkifyHtml + builders; ids numeric |
+| buildDmMessageEl | .innerHTML = | escaped | sender via escapeHtml; bubble body via message-body.js → formatting.js (escape-first, fixed tags only) → linkifyHtml; builders escape; ids numeric |
 | copyDmMessageText | .innerHTML = | constant | literal/empty/icon-only RHS, no interpolation |
 | copyDmMessageText | .innerHTML = | constant | literal/empty/icon-only RHS, no interpolation |
 | addDmMessage | .innerHTML = | constant | literal/empty/icon-only RHS, no interpolation |
@@ -148,7 +148,7 @@ a byte-identical copy (classic script, no module loader), pinned by
 
 | Enclosing function | Sink | Class | Evidence |
 |---|---|---|---|
-| buildPendingSendRow | .innerHTML = | escaped | username via escapeHtml/avatarHtml; preview text through the shared linkifyHtml (the confirmed bubble's pipeline); reply quote through buildReplyQuoteHtml; times/icons are constants |
+| buildPendingSendRow | .innerHTML = | escaped | username via escapeHtml/avatarHtml; preview text through linkifyHtml (the optimistic row is plain; the confirmed bubble renders through message-body.js → formatting.js); reply quote through buildReplyQuoteHtml; times/icons are constants |
 | setPendingSendState | .innerHTML = | constant | Failure labels resolve through the seeded catalog (`t()`) — no user-data interpolation; retry glyph is `ICONS.reset`; the R0.2 peer-no-key explanation is static catalog text with no Retry button |
 
 ## public/js/chat/reactions.js
@@ -172,7 +172,7 @@ a byte-identical copy (classic script, no module loader), pinned by
 
 | Enclosing function | Sink | Class | Evidence |
 |---|---|---|---|
-| buildMessageEl | .innerHTML = | escaped | sender via escapeHtml; bubble via linkifyHtml; quote/reactions builders escape |
+| buildMessageEl | .innerHTML = | escaped | sender via escapeHtml; bubble body via message-body.js → formatting.js (escape-first, fixed tags only) → linkifyHtml; quote/reactions builders escape |
 | renderEmptyState | .innerHTML = | constant | literal/empty/icon-only RHS, no interpolation |
 | paintFromCache | .innerHTML = | constant | literal/empty/icon-only RHS, no interpolation |
 | loadRecent | .innerHTML = | constant | literal/empty/icon-only RHS, no interpolation |

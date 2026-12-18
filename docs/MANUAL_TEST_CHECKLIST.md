@@ -754,6 +754,25 @@ Backend-only; verified with curl plus the app still connecting normally.
 
 ---
 
+## 32. Message formatting (R6.1, F-018)
+
+Receive-side only — no composer change needed. Send plain text with markers and verify the RECEIVER renders them.
+
+| Step | Expected |
+|------|----------|
+| Send `**bold** _italic_ \`code\` and ```js\nconst x = 1;\n``` from another account | Bold, italic, inline code and a highlighted fenced block render; fence markers are not shown |
+| Send `snake_case_name` and `unclosed ** marker` | Rendered literally (word-boundary + unclosed-marker rules) |
+| Send `**see https://example.com**` | The link works INSIDE bold |
+| Send `**<img src=x onerror=alert(1)>**` | Shows as escaped text; nothing executes |
+| Send a 600+ character message containing markers | The collapsible text card renders the same formatting |
+| An undecryptable row | Stays plain text, never formatted |
+| Old client receiving a new client's markers | Sees raw asterisks (accepted degradation) |
+| Run `node --test tests/csp-xss-render.test.mjs` | All tests pass (R6.1 section: 9 tests) |
+
+☐ Chrome ☐ Firefox ☐ Safari ☐ APK ☐ Electron
+
+---
+
 ## Sign-off
 
 | Platform | Tester | Date | All checks passed? |

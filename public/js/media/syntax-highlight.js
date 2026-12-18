@@ -143,6 +143,20 @@ const FENCE_LANGS = {
 };
 
 /**
+ * Resolve a fenced-code-block info string to a language key (R6.1: chat
+ * message formatting uses the same mapping the Markdown scanner uses).
+ * Unknown info strings — and anything blank — return null; the caller
+ * then falls back to plain escaped text.
+ *
+ * @param {string|null} info  the first word of the opening fence line
+ * @returns {string|null} language key, or null
+ */
+export function fenceLanguage(info) {
+  const key = String(info ?? '').trim().toLowerCase();
+  return key && FENCE_LANGS[key] ? FENCE_LANGS[key] : null;
+}
+
+/**
  * Resolve a language key for a file from its extension (primary) and MIME
  * type (secondary). Returns null when neither yields a known language — the
  * caller then falls back to plain escaped text.

@@ -2100,17 +2100,62 @@ input.conv-search-input:focus{
   overscroll-behavior:contain;
 }
 
-/* Syntax highlighting inside text-card bodies. The spans are produced
-   by js/media/syntax-highlight.js (text-file previews + group text
-   preview card); the colors are theme tokens from core/tokens.css, and
-   comments/operators reuse the existing muted tokens. */
-.chat-text-card-body .hl-keyword{ color:var(--syntax-keyword); }
-.chat-text-card-body .hl-string{ color:var(--syntax-string); }
-.chat-text-card-body .hl-number{ color:var(--syntax-number); }
-.chat-text-card-body .hl-function{ color:var(--syntax-function); }
-.chat-text-card-body .hl-tag{ color:var(--syntax-tag); }
-.chat-text-card-body .hl-comment{ color:var(--muted2); font-style:italic; }
-.chat-text-card-body .hl-operator{ color:var(--muted); }
+/* Syntax highlighting inside text-card bodies AND message bubbles
+   (R6.1 fenced code blocks go through the same highlighter). The
+   spans are produced by js/media/syntax-highlight.js; the colors are
+   theme tokens from core/tokens.css, and comments/operators reuse
+   the existing muted tokens. */
+.chat-text-card-body .hl-keyword,
+.chat-bubble .hl-keyword{ color:var(--syntax-keyword); }
+.chat-text-card-body .hl-string,
+.chat-bubble .hl-string{ color:var(--syntax-string); }
+.chat-text-card-body .hl-number,
+.chat-bubble .hl-number{ color:var(--syntax-number); }
+.chat-text-card-body .hl-function,
+.chat-bubble .hl-function{ color:var(--syntax-function); }
+.chat-text-card-body .hl-tag,
+.chat-bubble .hl-tag{ color:var(--syntax-tag); }
+.chat-text-card-body .hl-comment,
+.chat-bubble .hl-comment{ color:var(--muted2); font-style:italic; }
+.chat-text-card-body .hl-operator,
+.chat-bubble .hl-operator{ color:var(--muted); }
+
+/* R6.1: inline code and fenced blocks inside message bodies. The
+   mono stack matches the text-card body; the block gets a bordered
+   inset surface that reads on every bubble style (filled/soft/
+   outline) and both themes. Wrapped like the rest of the app — no
+   horizontal scrollbars on phones. */
+.chat-bubble .chat-code,
+.chat-text-card-body .chat-code{
+  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  font-size:calc(12.5px * var(--wire-font-scale));
+  background:rgba(var(--ink-rgb),.08);
+  border:1px solid var(--border);
+  border-radius:6px;
+  padding:1px 5px;
+}
+.chat-bubble .chat-code-block,
+.chat-text-card-body .chat-code-block{
+  display:block;
+  margin:6px 0;
+  padding:calc(8px * var(--wire-density-scale)) calc(10px * var(--wire-density-scale));
+  background:rgba(var(--ink-rgb),.08);
+  border:1px solid var(--border);
+  border-radius:8px;
+  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  font-size:calc(12.5px * var(--wire-font-scale));
+  line-height:1.45;
+  white-space:pre-wrap;
+  overflow-wrap:break-word;
+  overflow-x:auto;
+}
+/* Code inside a text-card body is already the card's mono surface;
+   the block only needs its border/inset, not another mono stack. */
+.chat-text-card-body .chat-code-block{
+  margin:0 0 6px;
+  font-size:inherit;
+  line-height:inherit;
+}
 
 /* The wrapper a group text-preview card renders into. The group row's
    lazy placeholder (.chat-attachment) carries its own chrome —

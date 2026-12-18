@@ -241,6 +241,16 @@ function emitGroupUpdated(memberUserIds, payload) {
   emitToUsers(memberUserIds, 'group:updated', payload);
 }
 
+// Roadmap R6.9 (docs/GROUP_INVITES_DESIGN.md): a pending join request
+// arrived for a group. Emitted to the group's ELEVATED members only —
+// plain members have no approval surface, and telling them would leak
+// who is trying to get in. Metadata only (D4-style): ids + requester
+// username, never anything about the requester's account beyond what
+// group membership rows already show.
+function emitGroupJoinRequest(memberUserIds, payload) {
+  emitToUsers(memberUserIds, 'group:join-request', payload);
+}
+
 // Roadmap R6.3: a conversation's disappearing-message timer changed.
 // userIds is whoever should re-render the setting — both DM
 // participants, or every current group member (same fan-out shape as
@@ -296,6 +306,7 @@ module.exports = {
   removeUserFromGroupRoom,
   emitGroupKdmDelivered,
   emitGroupUpdated,
+  emitGroupJoinRequest,
   emitConversationTimerUpdated,
   emitGroupChangesAfterUserDeletion,
   disconnectUserSockets,

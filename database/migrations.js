@@ -60,6 +60,13 @@ const VALID_COLUMNS = {
     role_changed_at: "role_changed_at TEXT"
   },
 
+  // Roadmap R6.9 (docs/GROUP_INVITES_DESIGN.md): group descriptions.
+  // Additive; NULL on every pre-existing group ("no description"), and the
+  // client shows a placeholder rather than an error.
+  groups: {
+    description: "description TEXT"
+  },
+
   messages: {
     attachment_path: "attachment_path TEXT",
     attachment_name: "attachment_name TEXT",

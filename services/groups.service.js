@@ -8,7 +8,7 @@ const { effectiveSqlTimestamp } = require('../utils/clock');
 // (See dm.service.js / chat.service.js for the same split.)
 
 const GROUP_SELECT = `
-  SELECT g.id, g.name, g.avatar_path, g.created_by, g.created_at
+  SELECT g.id, g.name, g.description, g.avatar_path, g.created_by, g.created_at
   FROM groups g
 `;
 
@@ -48,7 +48,7 @@ function findGroupById(groupId) {
 // group_members.key_epoch).
 function listGroupsForUser(userId) {
   return getDb().prepare(`
-    SELECT g.id, g.name, g.avatar_path, g.created_by, g.created_at,
+    SELECT g.id, g.name, g.description, g.avatar_path, g.created_by, g.created_at,
            gm.role, gm.key_epoch, gm.joined_at
     FROM group_members gm
     JOIN groups g ON g.id = gm.group_id

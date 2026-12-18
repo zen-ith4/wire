@@ -35,7 +35,7 @@ import { pushOverlay, closeOverlay } from '../core/navigation.js';
 import { ICONS } from '../icons.js';
 import { avatarHtml } from '../ui/avatar.js';
 import { assertCanSendTo } from './dm-key-trust.js';
-import { encryptDmTextV2 } from '../crypto/messages/message-crypto.js';
+import { encryptDmText } from '../crypto/messages/message-crypto.js';
 import {
     encryptOutgoingGroupMessage,
     ensureSenderKeyForGroup,
@@ -210,7 +210,7 @@ async function forwardOne(target, plaintext) {
             );
         }
 
-        const enc = await encryptDmTextV2(content, senderId, Number(target.id), 0);
+        const enc = await encryptDmText(content, senderId, Number(target.id), 0);
         await api('/api/dm/messages', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },

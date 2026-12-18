@@ -2169,14 +2169,14 @@ thread.innerHTML = `
       ),
     // Long-text reroute: a message whose plaintext no longer fits the
     // server's DM_MAX_CONTENT_CHARS cap as an encrypted envelope is refused
-    // by encryptDmTextV2 before the request - the sender would get a "too
+    // by encryptDmText before the request - the sender would get a "too
     // long" error and lose their words. Hand the whole message to the
     // attachment pipeline instead: the same E2EE path a picked file takes,
     // rendered on arrival as the inline text-preview card. The budget is
-    // exact for the v2 envelope and conservative for v1 peers (whose
-    // envelope is strictly smaller). If the upload later fails, the staged
-    // file stays in the composer with the text inside it - retryable, like
-    // any failed attachment - so nothing is dropped silently.
+    // exact for the v3 envelope the sender emits and conservative for v1
+    // peers (whose envelope is strictly smaller). If the upload later
+    // fails, the staged file stays in the composer with the text inside it -
+    // retryable, like any failed attachment - so nothing is dropped silently.
     stageLongText: ({ content }) => {
       const senderId = Number(getCurrentUser()?.id);
       const peerId = dmActivePeer ? Number(dmActivePeer.id) : 0;

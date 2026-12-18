@@ -64,7 +64,7 @@ mock.module(js('chat/dm-key-trust.js'), {
 });
 mock.module(js('crypto/messages/message-crypto.js'), {
     namedExports: {
-        encryptDmTextV2: async (plain) => ({ version: 2, content: `ENC:${plain}`, msgId: 1 }),
+        encryptDmText: async (plain) => ({ version: 3, content: `ENC:${plain}`, msgId: 1 }),
     },
 });
 mock.module(js('crypto/messages/group-message-crypto.js'), {

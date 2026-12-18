@@ -57,7 +57,8 @@ async function recoveryVerifySecondFactor(req, res) {
 }
 
 // POST /api/auth/recovery/complete
-// { ticket, new_auth_key, new_kdf_salt, new_kdf_iterations, identity }
+// { ticket, new_auth_key, new_kdf_salt, new_kdf_iterations, identity,
+//   new_recovery_key: { recovery_auth_key, record, identity_public_key } }
 // -> a normal session (same fields login returns) and a fresh token.
 async function recoveryComplete(req, res) {
   const result = await completeRecovery(req.body);

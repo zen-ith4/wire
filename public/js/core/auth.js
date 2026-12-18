@@ -708,48 +708,6 @@ export async function initializeIdentity(
     })();
   }
 
-  // Roadmap 11.3: after a recovery the old Recovery Key is spent and the
-  // account has no new one yet. Force setup (blocking, with an explicit
-  // "I understand I will have no way back" escape) before the user settles
-  // in — also on the first reload after recovering. Fire-and-forget: it
-  // must never block or fail login/auto-unlock.
-  void (async () => {
-    try {
-      const {
-        fetchSecurityEvents,
-        takeForcedRecoveryKeyRequirement
-      } = await import(
-        './security-events.js'
-      );
-
-      const {
-        showRecoveryKeySetupRequired
-      } = await import(
-        '../settings/settings-security.js'
-      );
-
-      const events =
-        await fetchSecurityEvents();
-
-      const required =
-        takeForcedRecoveryKeyRequirement(
-          currentUser?.id,
-          events
-        );
-
-      if (required) {
-        await showRecoveryKeySetupRequired(
-          required
-        );
-      }
-    } catch (error) {
-      console.warn(
-        '[Identity] Recovery Key requirement failed:',
-        error?.message || error
-      );
-    }
-  })();
-
   // Roadmap 11.3: after the app mounts, show a one-time notice when a
   // recovery event (a completed recovery or a recovery attempt that failed
   // the second factor) is newer than the last one this browser showed.
@@ -2005,19 +1963,29 @@ function renderTwoFactor(
 }
 
 /* =========================================================
- * Recovery Key login (roadmap 11.3)
+ * Recovery Key login (roadmap 11.3 + 11.4 atomic replacement)
  *
- * Three cards, all rendered into #login-wrap like the login cards:
+ * Four cards, all rendered into #login-wrap like the login cards:
  *   1. username + Recovery Key          (POST /api/auth/recovery/start)
  *   2. second factor, when the account has one (POST .../verify-2fa)
- *   3. choose a new password            (POST .../complete)
+ *   3. choose a new password            (local prepare; sends nothing)
+ *   4. save the NEW Recovery Key and re-type 3 groups
+ *                                       (POST .../complete, which also
+ *                                        installs the new record atomically)
  *
- * The Recovery Key text only ever lives in this closure: it is not put in
- * the DOM after step 1 (the input is destroyed with the card), not stored,
- * and not logged. The crypto (unwrap + rewrap under the new password) is in
- * crypto/recovery-service.js. The forced new-Recovery-Key step after a
- * successful recovery is hooked from initializeIdentity() below, so a reload
- * right after recovering still requires it.
+ * The old Recovery Key text only ever lives in this closure: it is not put
+ * in the DOM after step 1 (the input is destroyed with the card), not stored,
+ * and not logged. The crypto (unwrap + rewrap under the new password + build
+ * and self-check the new record) is in crypto/recovery-service.js.
+ *
+ * Step 3 sends NOTHING: the new key is generated locally and the server
+ * keeps the old record until step 4 is confirmed. Leaving before confirming
+ * therefore leaves the old key valid. On an ambiguous /complete failure
+ * (network loss, 5xx, invalid_ticket after send) the UI never claims nothing
+ * changed: the user is sent to sign in with the new password, which succeeds
+ * only if the atomic commit really happened. The pending new key/password
+ * stay in memory (module-level, one per username) for a retry/restart and
+ * are NOT regenerated; they are dropped on success or page close.
  * ========================================================= */
 
 function recoveryCardShell() {
@@ -2035,6 +2003,47 @@ function recoveryCardShell() {
 
   wrap.style.display = 'flex';
   return wrap;
+}
+
+// One pending prepared recovery per page (the pending new key/password must
+// not be regenerated on retry or on a restart of the recovery cards).
+let recoveryPendingEntry = null;
+
+function findPendingRecovery(username) {
+  if (!recoveryPendingEntry) return null;
+  if (recoveryPendingEntry.username !== username) return null;
+  return recoveryPendingEntry.pending;
+}
+
+function storePendingRecovery(username, pending) {
+  if (recoveryPendingEntry && recoveryPendingEntry.username !== username) {
+    clearPendingRecovery(recoveryPendingEntry.username);
+  }
+  recoveryPendingEntry = { username, pending };
+}
+
+function clearPendingRecovery(username) {
+  if (!recoveryPendingEntry) return;
+  if (username !== undefined && recoveryPendingEntry.username !== username) return;
+  const { pending } = recoveryPendingEntry;
+  recoveryPendingEntry = null;
+  if (!pending) return;
+  void import('../crypto/recovery-service.js').then(({ disposeRecoveryLogin }) => {
+    disposeRecoveryLogin(pending);
+  }).catch(() => {});
+}
+
+// /complete failures after which the server MAY have committed (lost
+// response, 5xx, or the ticket was consumed by a commit whose response never
+// arrived). Never tell the user "nothing was changed" in these cases.
+function isAmbiguousRecoveryFailure(error) {
+  if (!error) return true;
+  if (error.code === 'invalid_pending') return false;
+  if (error.code === 'network_error' || error.code === 'invalid_ticket' || error.code === 'invalid_response') {
+    return true;
+  }
+  if (!Number.isInteger(error.status)) return true;
+  return error.status >= 500;
 }
 
 function renderRecoveryStart(onSuccess) {
@@ -2057,8 +2066,9 @@ function renderRecoveryStart(onSuccess) {
 
   <p class="hint">
     Enter your username and your Recovery Key. Your password will be
-    replaced, every other signed-in device will be signed out, and you will
-    set up a new Recovery Key afterwards.
+    replaced, every other signed-in device will be signed out, and before
+    recovery finishes you will be shown a new Recovery Key to replace the
+    one you use now.
   </p>
 
   <form id="recovery-form">
@@ -2168,9 +2178,13 @@ function renderRecoveryStart(onSuccess) {
       console.error('Recovery start failed:', error);
 
       if (errorEl) {
+        const pendingNotice = findPendingRecovery(username)
+          ? ' If you already confirmed a new Recovery Key, sign in with your new password.'
+          : '';
         errorEl.textContent =
-          error?.message ||
-          'Recovery failed. Check the username and the Recovery Key.';
+          (error?.message ||
+            'Recovery failed. Check the username and the Recovery Key.') +
+          pendingNotice;
       }
 
       if (button) button.disabled = false;
@@ -2208,6 +2222,19 @@ function renderRecoveryTwoFactor(recovery, ctx, onSuccess) {
         : 'We sent a 6-digit verification code to the email address on the account.'
     }
   </p>
+
+  ${
+    isTotp
+      ? `<p class="hint auth-recovery-hint">
+          A code cannot be used twice: if you already used it, wait for the next
+          code or use another recovery code. Recovery steps expire 30 minutes
+          after the Recovery Key was accepted; if that happens, start again.
+        </p>`
+      : `<p class="hint auth-recovery-hint">
+          Recovery steps expire 30 minutes after the Recovery Key was accepted.
+          If that happens, start again.
+        </p>`
+  }
 
   <form id="recovery-2fa-form">
 
@@ -2315,6 +2342,72 @@ function renderRecoveryTwoFactor(recovery, ctx, onSuccess) {
   codeInput?.focus();
 }
 
+async function finishRecoverySignIn(data, newPassword, onSuccess) {
+  setToken(data.token);
+
+  setCurrentUser({
+    id: data.id,
+    username: data.username,
+    email: data.email ?? null,
+    email_verified: Boolean(data.email_verified),
+    is_admin: Boolean(data.is_admin),
+    email_2fa_enabled: Boolean(data.email_2fa_enabled),
+    totp_enabled: Boolean(data.totp_enabled),
+    accent_color: data.accent_color ?? null,
+  });
+
+  pinScheme2(data.username);
+
+  // The user just performed this recovery: do not tell them about it
+  // as if it were someone else's action.
+  try {
+    const {
+      fetchSecurityEvents,
+      markSecurityEventsSeen
+    } = await import('./security-events.js');
+
+    markSecurityEventsSeen(data.id, await fetchSecurityEvents());
+  } catch {
+    // Notice suppression is cosmetic; never block the recovery.
+  }
+
+  await initializeIdentity(
+    newPassword,
+    async () => {
+      if (typeof onSuccess === 'function') {
+        await onSuccess();
+      }
+    },
+    { rememberMe: false }
+  );
+}
+
+// Ambiguous /complete failure: the server MAY have committed the new
+// password + Recovery Key. Never say "nothing was changed"; send the user to
+// sign in with the new password (success proves the commit happened). The
+// pending key/password stay in memory so a failed sign-in can retry or
+// restart recovery without regenerating them.
+function showRecoverySignInAfterAmbiguous(ctx, onSuccess) {
+  const wrappedSuccess = async () => {
+    clearPendingRecovery(ctx.username);
+    if (typeof onSuccess === 'function') await onSuccess();
+  };
+
+  renderLogin(wrappedSuccess);
+
+  const errorEl = document.getElementById('auth-error');
+  if (errorEl) {
+    errorEl.textContent =
+      'The recovery request did not get a clear answer, so your new password ' +
+      'and Recovery Key may already be active. Sign in with your new password. ' +
+      'If sign-in fails, start recovery again with your old Recovery Key (it ' +
+      'still works if recovery did not finish).';
+  }
+  const usernameInput = document.getElementById('auth-username');
+  if (usernameInput && ctx.username) usernameInput.value = ctx.username;
+  document.getElementById('auth-password')?.focus();
+}
+
 function renderRecoveryNewPassword(ticketBody, ctx, onSuccess) {
   const wrap = recoveryCardShell();
   if (!wrap) return;
@@ -2335,8 +2428,8 @@ function renderRecoveryNewPassword(ticketBody, ctx, onSuccess) {
 
   <p class="hint">
     This password unlocks your encrypted messages on this device. Other
-    devices will have to sign in again. Afterwards you will set up a new
-    Recovery Key — the one you just used is spent.
+    devices will have to sign in again. Next you will be shown a new Recovery
+    Key to replace the one you just used.
   </p>
 
   <form id="recovery-password-form">
@@ -2361,7 +2454,7 @@ function renderRecoveryNewPassword(ticketBody, ctx, onSuccess) {
       type="submit"
       class="btn btn-primary"
     >
-      Set password and sign in
+      Continue
     </button>
 
   </form>
@@ -2398,11 +2491,20 @@ function renderRecoveryNewPassword(ticketBody, ctx, onSuccess) {
   const passwordInput = document.getElementById('recovery-new-password');
   const confirmInput = document.getElementById('recovery-confirm-password');
   const errorEl = document.getElementById('recovery-password-error');
+  const button = form?.querySelector('button[type="submit"]');
 
   const restart = document.getElementById('recovery-restart');
   if (restart) restart.onclick = () => renderRecoveryStart(onSuccess);
   const signout = document.getElementById('recovery-signout');
-  if (signout) signout.onclick = () => renderLogin(onSuccess);
+  if (signout) {
+    signout.onclick = () => {
+      const wrappedSuccess = async () => {
+        clearPendingRecovery(ctx.username);
+        if (typeof onSuccess === 'function') await onSuccess();
+      };
+      renderLogin(wrappedSuccess);
+    };
+  }
 
   if (!form) return;
 
@@ -2424,84 +2526,44 @@ function renderRecoveryNewPassword(ticketBody, ctx, onSuccess) {
       return;
     }
 
-    const button = form.querySelector('button[type="submit"]');
     if (button) button.disabled = true;
     if (errorEl) errorEl.textContent = '';
 
-    let completed = false;
-
     try {
       const {
-        completeRecoveryLogin
+        prepareRecoveryLogin
       } = await import('../crypto/recovery-service.js');
 
-      const data = await completeRecoveryLogin({
-        recoveryKeyText: ctx.recoveryKeyText,
-        ticket: ticketBody,
-        newPassword,
-      });
+      // Reuse the pending new key/password if the user restarted recovery
+      // with the same new password: never regenerate a key that was already
+      // shown while the old record is still valid. A different password
+      // cannot reuse it (the wrapper is bound to the password), so prepare a
+      // fresh pending (the old key is still valid because nothing was sent).
+      let pending = findPendingRecovery(ctx.username);
+      if (pending && pending.newPassword !== newPassword) {
+        clearPendingRecovery(ctx.username);
+        pending = null;
+      }
+      if (!pending) {
+        pending = await prepareRecoveryLogin({
+          recoveryKeyText: ctx.recoveryKeyText,
+          ticket: ticketBody,
+          newPassword,
+        });
+        storePendingRecovery(ctx.username, pending);
+      } else {
+        pending.ticketToken = ticketBody.ticket;
+      }
 
-      // The spent key is dropped from memory and from the form now.
+      // The old key text is no longer needed in the UI closure.
       ctx.recoveryKeyText = '';
       if (passwordInput) passwordInput.value = '';
       if (confirmInput) confirmInput.value = '';
 
-      setToken(data.token);
-
-      setCurrentUser({
-        id: data.id,
-        username: data.username,
-        email: data.email ?? null,
-        email_verified: Boolean(data.email_verified),
-        is_admin: Boolean(data.is_admin),
-        email_2fa_enabled: Boolean(data.email_2fa_enabled),
-        totp_enabled: Boolean(data.totp_enabled),
-        accent_color: data.accent_color ?? null,
-      });
-
-      pinScheme2(data.username);
-
-      // The user just performed this recovery: do not tell them about it
-      // as if it were someone else's action.
-      try {
-        const {
-          fetchSecurityEvents,
-          markSecurityEventsSeen
-        } = await import('./security-events.js');
-
-        markSecurityEventsSeen(data.id, await fetchSecurityEvents());
-      } catch {
-        // Notice suppression is cosmetic; never block the recovery.
-      }
-
-      completed = true;
-
-      await initializeIdentity(
-        newPassword,
-        async () => {
-          if (typeof onSuccess === 'function') {
-            await onSuccess();
-          }
-        },
-        { rememberMe: false }
-      );
+      await renderRecoveryNewKey(pending, ticketBody, ctx, onSuccess);
 
     } catch (error) {
-      console.error('Recovery completion failed:', error);
-
-      if (completed) {
-        // The server already committed the new password and signed the user
-        // in; only local identity restore failed. Say so instead of claiming
-        // nothing changed, and send them to a normal sign-in retry.
-        renderLogin(onSuccess);
-        const retryErrorEl = document.getElementById('auth-error');
-        if (retryErrorEl) {
-          retryErrorEl.textContent =
-            'Your password was changed, but this device could not unlock ' +
-            'your messages. Sign in again with your new password.';
-        }
-        return;
-      }
+      console.error('Recovery preparation failed:', error);
 
       if (errorEl) {
         errorEl.textContent =
@@ -2517,6 +2579,238 @@ function renderRecoveryNewPassword(ticketBody, ctx, onSuccess) {
   };
 
   passwordInput?.focus();
+}
+
+async function renderRecoveryNewKey(pending, ticketBody, ctx, onSuccess) {
+  const wrap = recoveryCardShell();
+  if (!wrap) return;
+
+  const {
+    pickRecoveryKeyCheckGroups,
+    verifyRecoveryKeyCheckGroups,
+  } = await import('../crypto/recovery-service.js');
+
+  wrap.innerHTML = `
+<div class="card login-card">
+
+  <div class="login-mark">
+    <img
+      src="/img/logo.jpg"
+      alt="Wire"
+    />
+  </div>
+
+  <h1>
+    Save your new Recovery Key
+  </h1>
+
+  <p class="hint">
+    This is the only time your new Recovery Key will be shown. Write it down
+    and keep it somewhere safe. When you finish below, your old Recovery Key
+    is spent and this new one replaces it. Without the key and your password,
+    nobody — including the admin — can recover your encrypted messages.
+  </p>
+
+  <textarea
+    id="recovery-new-key-text"
+    rows="3"
+    readonly
+    autocomplete="off"
+    spellcheck="false"
+  ></textarea>
+
+  <div class="settings-row-between-wide">
+    <button type="button" id="recovery-new-key-copy" class="btn btn-sm">Copy</button>
+    <button type="button" id="recovery-new-key-download" class="btn btn-sm">Download</button>
+  </div>
+
+  <div id="recovery-new-key-checks"></div>
+
+  <button
+    type="button"
+    id="recovery-new-key-confirm"
+    class="btn btn-primary"
+  >
+    Save key and finish recovery
+  </button>
+
+  <div
+    id="recovery-new-key-error"
+    class="field-error"
+  ></div>
+
+  <div class="auth-switch">
+
+    <button
+      type="button"
+      id="recovery-new-key-restart"
+      class="btn btn-ghost btn-sm"
+    >
+      Start recovery again
+    </button>
+
+    <button
+      type="button"
+      id="recovery-new-key-signin"
+      class="btn btn-ghost btn-sm"
+    >
+      Back to sign in
+    </button>
+
+  </div>
+
+</div>
+`;
+
+  const keyTextEl = document.getElementById('recovery-new-key-text');
+  const checksEl = document.getElementById('recovery-new-key-checks');
+  const errorEl = document.getElementById('recovery-new-key-error');
+  const confirmBtn = document.getElementById('recovery-new-key-confirm');
+  const restartBtn = document.getElementById('recovery-new-key-restart');
+  const signinBtn = document.getElementById('recovery-new-key-signin');
+  const copyBtn = document.getElementById('recovery-new-key-copy');
+  const downloadBtn = document.getElementById('recovery-new-key-download');
+
+  // Key text reaches the DOM only through the textarea value (never HTML).
+  if (keyTextEl) keyTextEl.value = pending.keyText;
+
+  const checkInputs = [];
+  if (checksEl) {
+    for (const sel of pickRecoveryKeyCheckGroups(pending.keyText)) {
+      const groupWrap = document.createElement('div');
+      const label = document.createElement('div');
+      label.className = 'settings-row-sublabel';
+      label.textContent = `Retype ${sel.label} from the key above`;
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.autocomplete = 'off';
+      input.setAttribute('aria-label', `Retype ${sel.label}`);
+      groupWrap.appendChild(label);
+      groupWrap.appendChild(input);
+      checksEl.appendChild(groupWrap);
+      checkInputs.push({ index: sel.index, input });
+    }
+  }
+
+  function setError(message = '') {
+    if (errorEl) errorEl.textContent = message;
+  }
+
+  function clearKeyDisplay() {
+    if (keyTextEl) keyTextEl.value = '';
+    if (checksEl) {
+      while (checksEl.firstChild) checksEl.removeChild(checksEl.firstChild);
+    }
+    checkInputs.length = 0;
+  }
+
+  copyBtn?.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(pending.keyText);
+      const { showToast } = await import('./utils.js');
+      showToast('Recovery Key copied', 'success');
+    } catch {
+      keyTextEl?.select();
+    }
+  });
+
+  downloadBtn?.addEventListener('click', () => {
+    const blob = new Blob([pending.keyText], { type: 'text/plain' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'wire-recovery-key.txt';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  });
+
+  restartBtn?.addEventListener('click', () => {
+    // Keep the pending key/password in memory: if the user comes back with
+    // the same new password it is reused, not regenerated. The old key is
+    // still valid because /complete has not been sent.
+    renderRecoveryStart(onSuccess);
+  });
+
+  signinBtn?.addEventListener('click', () => {
+    const wrappedSuccess = async () => {
+      clearPendingRecovery(ctx.username);
+      if (typeof onSuccess === 'function') await onSuccess();
+    };
+    renderLogin(wrappedSuccess);
+  });
+
+  confirmBtn?.addEventListener('click', async () => {
+    setError('');
+
+    if (!pending || !pending.keyText || !pending.newRecoveryKey) {
+      setError('This recovery has expired. Start again.');
+      return;
+    }
+
+    const selections = checkInputs.map(({ index, input }) => ({ index, value: input.value }));
+    if (!verifyRecoveryKeyCheckGroups(pending.keyText, selections)) {
+      setError('Those groups do not match the new Recovery Key above. Check them and try again.');
+      return;
+    }
+
+    if (confirmBtn) confirmBtn.disabled = true;
+    if (restartBtn) restartBtn.disabled = true;
+    if (signinBtn) signinBtn.disabled = true;
+
+    let completed = false;
+    const newPassword = pending.newPassword;
+
+    try {
+      const {
+        submitRecoveryLogin
+      } = await import('../crypto/recovery-service.js');
+
+      // The only network write in the whole recovery flow: password wrapper +
+      // new_recovery_key travel together and are applied in one transaction.
+      const data = await submitRecoveryLogin(pending, { ticketToken: ticketBody.ticket });
+
+      completed = true;
+      clearPendingRecovery(ctx.username);
+      clearKeyDisplay();
+
+      await finishRecoverySignIn(data, newPassword, onSuccess);
+
+    } catch (error) {
+      console.error('Recovery completion failed:', error);
+
+      if (completed) {
+        // The server already committed the new password and signed the user
+        // in; only local identity restore failed. Say so instead of claiming
+        // nothing changed, and send them to a normal sign-in retry.
+        renderLogin(onSuccess);
+        const retryErrorEl = document.getElementById('auth-error');
+        if (retryErrorEl) {
+          retryErrorEl.textContent =
+            'Your password and Recovery Key were changed, but this device ' +
+            'could not unlock your messages. Sign in again with your new ' +
+            'password.';
+        }
+        return;
+      }
+
+      if (isAmbiguousRecoveryFailure(error)) {
+        // Leave the pending key/password in memory and navigate to sign-in;
+        // success with the new password proves the commit happened.
+        clearKeyDisplay();
+        showRecoverySignInAfterAmbiguous(ctx, onSuccess);
+        return;
+      }
+
+      // Definitive refusal (4xx): the server changed nothing, so the old key
+      // and old password still work and the pending new key can be retried.
+      setError(error?.message || 'Recovery failed. Nothing was changed.');
+      if (confirmBtn) confirmBtn.disabled = false;
+      if (restartBtn) restartBtn.disabled = false;
+      if (signinBtn) signinBtn.disabled = false;
+    }
+  });
+
+  keyTextEl?.focus();
 }
 
 /* =========================================================

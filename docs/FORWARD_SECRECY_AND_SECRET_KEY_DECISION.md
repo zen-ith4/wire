@@ -74,8 +74,10 @@ verbatim:
 8. Recovery (11.3) interaction: if the account had a Secret Key, completing recovery
    FORCES creation of a NEW Secret Key (new password + new Secret Key; old password
    and old Secret Key both invalid; other devices must enter the new one). Mirror the
-   forced "new Recovery Key" step. The recovery container needs NO new entry (it
-   wraps identity independently under `recoveryWrapKey`). "Show Secret Key again" in
+   11.4 new-Recovery-Key pattern: the new key is shown and re-type-confirmed BEFORE
+   the commit, and there is no post-recovery forced step. The recovery container
+   needs NO new entry (it wraps identity independently under `recoveryWrapKey`).
+   "Show Secret Key again" in
    Settings is allowed only behind password (+2FA).
 9. Loss: password + Secret Key + no Recovery Key = E2EE lost (state plainly); UI
    warning as strong as the Recovery Key one; Settings show whether a Recovery Key
@@ -117,8 +119,8 @@ The owner recorded five follow-up decisions on 2026-12-17. They refine the 2026-
 3. Bundled storage of the Secret Key is automatic ONLY on a protected safeStorage backend, with a "Forget on this device" button. On Linux without a keyring (backend basic_text etc.) NOTHING is stored and the user types it on every launch/login. No weak fallback, ever; same rule as the unlock key (isUnprotectedStorageBackend, pruneUnprotectedRecords).
 
 4. NO window without a recovery path. Design (proposed) this atomic rule:
-   a. While a Secret Key is on, an identity rotation request MUST carry the NEW Recovery Key record (version, iv, ciphertext, recovery_auth_hash; public key is the new identity's) and the server REJECTS the request without it. The old record is replaced in the SAME transaction (never "delete now, create later").
-   b. Recovery (11.3 completeRecovery) has the same flaw today (the record is deleted and a new key is created afterwards; the app can be closed in between). Evaluate and write a proposal: the /complete request carries the NEW Recovery Key record and the server replaces it in the same transaction; the client generates the new key, SHOWS it and requires the re-type confirmation BEFORE sending /complete. State whether this should apply to ALL accounts (one path, preferred) or only Secret-Key accounts, and the cost. Check what 11.3 does today (cite file + symbol + test) and describe the exact window.
+   a. While a Secret Key is on, an identity rotation request MUST carry the NEW Recovery Key record (version, iv, ciphertext, recovery_auth_hash; public key is the new identity's) and the server REJECTS the request without it. The old record is replaced in the SAME transaction (never "delete now, create later"). **ROADMAP 11.4 shipped the record-replacement half for all accounts** (`new_recovery_key:{recovery_auth_key, record, identity_public_key}` on `/api/me/identity-key/rotate`; a record-less rotation needs no key); only the Secret-Key-gated requirement remains proposal.
+   b. Recovery (11.3 completeRecovery) had the same flaw (the record was deleted and a new key was created afterwards; the app could be closed in between). **ROADMAP 11.4 shipped the atomic rule for all accounts, one path**: `/complete` requires `new_recovery_key`, the server replaces the old record in the same transaction, and the client generates the new key, SHOWS it and requires the re-type confirmation BEFORE sending `/complete`; the post-recovery forced step was removed. See `docs/RECOVERY_KEY_DESIGN.md` and `docs/SECURITY_CLAIMS.md` ("Recovery Key login (11.3/11.4)").
    c. For every flow that creates a Secret Key (enable, rotate, recovery with SK) the new Secret Key is generated client-side, SHOWN, and confirmed by re-typing BEFORE the server commit; if the app closes before the commit nothing changed on the server. There must be no state in which the server holds a password/wrap that depends on a Secret Key the user never saw or saved. Write the failure matrix rows for "closed mid-flow" for each of the three flows.
 
 5. Web: an account with a Secret Key can log in on the web only by typing it, EVERY login (web never stores it). The web entry UI shows a visible warning that the server can see the typed Secret Key (it is server-supplied code), i.e. it protects against a database dump only. Enable and rotate exist ONLY in the bundled client; the web Settings only shows status text and instructions to use the bundled app. Add the warning to the UX copy list.
@@ -131,7 +133,7 @@ The owner recorded five follow-up decisions on 2026-12-17. They refine the 2026-
 | 4 | No window without a recovery path | §7.3, §8.2, §8.4, §8.5, §12, §13.2, §13.3, §14.1, §15 |
 | 5 | Web login by typing the Secret Key at every login | §10.1, §11.3, §13.3, §14.1 |
 
-These follow-ups change nothing by themselves: everything in docs/SECRET_KEY_DESIGN.md remains **proposed / DESIGN ONLY, NOT BUILT**; no code, wire format, crypto, schema or test is changed by this record. The recovery `/complete` proposal is marked as a proposed change in docs/RECOVERY_KEY_DESIGN.md.
+These follow-ups change nothing by themselves: everything in docs/SECRET_KEY_DESIGN.md remains **proposed / DESIGN ONLY, NOT BUILT**; no code, wire format, crypto, schema or test is changed by this record. **Update: ROADMAP 11.4 later shipped the Recovery Key half of follow-up 4 for all accounts** (atomic `new_recovery_key` replacement on recovery `/complete` and rotation, shown/re-typed before the commit); see `docs/RECOVERY_KEY_DESIGN.md` and `docs/SECURITY_CLAIMS.md`. The Secret Key parts remain proposed.
 
 ---
 
@@ -272,25 +274,28 @@ outside forward secrecy while a client keeps local history.
   types 2 (signing key) and 3 (prekey-wrapping key) are declared constants reserved
   for future FS work and are **not implemented**; an unknown entry with the
   must-understand flag is rejected (`ERR_CONTAINER_UNKNOWN_MUST_UNDERSTAND`).
-- `public/js/crypto/recovery-service.js` — symbol `completeRecoveryLogin`: derives a
+- `public/js/crypto/recovery-service.js` — symbols `prepareRecoveryLogin` and
+  `submitRecoveryLogin` (11.4 replaced `completeRecoveryLogin`): prepare derives a
   fresh salt, re-encrypts the **same** identity private key under the new password
   (`encryptIdentityPkcs8`), derives the new auth key with
-  `deriveCredentials(newPassword, newSalt, KDF_ITERATIONS)`, and posts only
-  `new_auth_key`, new salt/iterations and the wrapper (no public key).
+  `deriveCredentials(newPassword, newSalt, KDF_ITERATIONS)`, generates and
+  self-checks a new Recovery Key record bound to the same public key, and sends
+  nothing; submit posts `new_auth_key`, new salt/iterations, the wrapper and
+  `new_recovery_key` (no top-level public key).
 - `services/recoveryLogin.service.js` — symbols `startRecovery`, `completeRecovery`:
   start is generic for unknown user / no record / wrong key; complete re-wraps the
   same identity (`public_key` is not in the `UPDATE`), consumes the ticket with a
   single-use compare-and-set, bumps `token_version`, and requires the account to be
   scheme 2.
 - Tests: `tests/recovery-login-client.test.mjs` — test `client recovery login:
-  complete rewraps the SAME identity under the new password and sends no public key`;
+  prepare builds the new key record locally and sends NOTHING`;
   `tests/recovery-login-server.test.mjs` — test `recovery login: the identity public
   key cannot be changed by recovery`; `tests/recovery-login-ui-browser.test.mjs` —
-  test `recovery login UI: fresh profile recovers with the key, keeps DM/group
-  history, forces a new key`.
+  test `recovery login UI: fresh profile recovers with the key, shows the new key
+  before /complete, keeps history`.
 - Recovery is an independent path: it proves possession of the Recovery Key, not of
-  the password, and after 11.3 it forces a new Recovery Key (test above). It does not
-  use or produce a Secret Key.
+  the password, and after 11.4 it atomically replaces the Recovery Key (test above;
+  there is no forced post-recovery step). It does not use or produce a Secret Key.
 
 **Electron storage rule**
 
@@ -441,7 +446,7 @@ container under A:
   wrapper. The old Secret Key and the old password both stop working: the old
   `authKey` no longer matches the new password hash, and the old `wrapKey` no longer
   opens the re-wrapped identity. Recovery shows the new Secret Key once and requires
-  saving it, alongside the already-forced new Recovery Key.
+  saving it, alongside the atomically replaced new Recovery Key.
 - Keeping the old Secret Key during recovery is rejected: recovery must work when
   the user's device (and therefore its stored Secret Key) is lost; requiring the old
   Secret Key would make recovery unusable in its main case. A manual "set a new
@@ -873,7 +878,7 @@ which governs where a proposed default differs. The defaults are kept for the re
    Default: **regenerate a fresh Secret Key during recovery** — same identity
    re-wrapped under the new password and new Secret Key, old password and old Secret
    Key both invalidated, new Secret Key shown once and required to be saved,
-   alongside the already-forced new Recovery Key. Alternatives: keep the old Secret
+   alongside the atomically replaced new Recovery Key. Alternatives: keep the old Secret
    Key (recovery then needs it, so it fails when the device is lost) or a manual
    re-setup step (more UI state for no benefit).
 4. **FS (B): "not now" or "no"?**

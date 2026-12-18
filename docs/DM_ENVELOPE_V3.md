@@ -174,7 +174,8 @@ f. AES-GCM open under the exact AAD (directional key via
    (11.3) derives the same key and opens the same history; nothing here
    depends on the password. Evidence: `tests/recovery-login-ui-browser.test.mjs`
    — test `recovery login UI: fresh profile recovers with the key, keeps
-   DM/group history, forces a new key`.
+   DM/group history` (the 11.4 test title: `recovery login UI: fresh profile
+   recovers with the key, shows the new key before /complete, keeps history`).
 g. Payload parse: truncation or any reserved flag bit set →
    `DM_V3_PAYLOAD_INVALID`.
 h. Revision rule (below) → `DM_V3_STALE_REVISION` on a lower revision, or

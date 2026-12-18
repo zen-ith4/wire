@@ -427,6 +427,20 @@ const ALLOWLIST = [
   },
   {
     "file": "public/js/core/auth.js",
+    "fn": "renderRecoveryNewKey",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: literal markup only; all dynamic text goes through textContent/value"
+  },
+  {
+    "file": "public/js/core/auth.js",
+    "fn": "clearKeyDisplay",
+    "kind": "href",
+    "count": 1,
+    "reason": "blob/media URL: new-key download anchor href is a locally created object URL for the one-time key text file (heuristically attributed to clearKeyDisplay, the preceding function)"
+  },
+  {
+    "file": "public/js/core/auth.js",
     "fn": "renderUnlock",
     "kind": "innerHTML",
     "count": 1,

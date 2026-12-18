@@ -158,6 +158,8 @@ a byte-identical copy (classic script, no module loader), pinned by
 | renderRecoveryStart | .innerHTML = | constant | literal markup only; all dynamic text goes through textContent/value |
 | renderRecoveryTwoFactor | .innerHTML = | constant | ternary picks one of two literal hint sentences; no interpolation |
 | renderRecoveryNewPassword | .innerHTML = | constant | literal markup only; all dynamic text goes through textContent/value |
+| renderRecoveryNewKey | .innerHTML = | constant | literal markup only; all dynamic text goes through textContent/value |
+| clearKeyDisplay (heuristic attribution; true site is the new-key download handler in renderRecoveryNewKey) | .href = | blob/media URL | href is a locally created object URL for the one-time new Recovery Key text download; never user/server text |
 | renderAuthCard | .innerHTML = | constant | ternary branches are literal markup (the 07.3 closed-registration card is a literal too); dynamic fields escaped |
 | renderAuthCard | .innerHTML = | constant | ternary branches are literal markup; dynamic fields escaped |
 | renderUnlock | .innerHTML = | constant | ternary branches are literal markup; username escaped |

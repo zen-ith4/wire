@@ -8,21 +8,24 @@
 //      Key, chooses a new password and lands signed in. The old DM thread
 //      (both directions) and the old group message decrypt with the
 //      recovered identity, which is the point of the Recovery Key.
-//   2. The forced new-Recovery-Key step blocks the app (Escape/backdrop do
-//      nothing), shows the exact copy, saves a new key through the same
-//      retype flow, and leaves no key material in the page or in web
-//      storage.
+//   2. Roadmap 11.4: BEFORE /complete is sent, the new Recovery Key is shown
+//      and 3 groups must be re-typed; no /complete request exists while the
+//      new-key card is open, a wrong retype sends nothing, and after the
+//      confirm the user is signed in with no forced-step modal. Leaving the
+//      card without confirming leaves the old password and old key valid.
 //   3. The network record of the whole recovery proves the key text never
 //      leaves the page: start carries only username + recoveryAuthKey, and
-//      complete carries only the ticket, new auth key, salt and wrapper.
+//      complete carries the ticket, new auth key, salt, wrapper AND the
+//      atomic new_recovery_key record (whose auth key is derived from the
+//      new key text).
 //   4. The old session is revoked (old page falls back to the login card,
 //      old password no longer works, new password does) and the old
 //      Recovery Key is spent (a second recovery with it gets the generic
 //      401).
 //   5. TOTP variant: recovery asks for the second factor, a wrong code
-//      leaves the flow on the 2FA card (no ticket), the right code
-//      completes, and the explicit "I understand I will have no way back"
-//      acknowledgement is honoured on the next login.
+//      leaves the flow on the 2FA card (no ticket) with reuse/expiry help,
+//      the right code reaches the new-key confirmation, and reload after
+//      recovery shows no forced-step modal.
 
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -231,6 +234,28 @@ async function fillNewPassword(page, newPassword, { confirm = newPassword } = {}
     await page.click('#recovery-password-form button[type="submit"]');
 }
 
+async function readNewRecoveryKey(page) {
+    await page.waitForSelector('#recovery-new-key-text', { timeout: 30000 });
+    const heading = await page.$eval('#login-wrap .login-card h1', (el) => el.textContent.trim());
+    assert.equal(heading, 'Save your new Recovery Key');
+    const newKeyText = await pollUntil(async () => {
+        const v = await page.$eval('#recovery-new-key-text', (el) => el.value).catch(() => '');
+        return v && v.includes('-') ? v : null;
+    }, { timeout: 20000, what: 'the new Recovery Key to be shown before /complete' });
+    assert.match(newKeyText, /^([0-9A-Z]{4}-){13}[0-9A-Z]{3}$/);
+    return newKeyText;
+}
+
+async function confirmNewRecoveryKey(page, newKeyText) {
+    await fillCheckGroups(page, '#recovery-new-key-checks', newKeyText);
+    await page.click('#recovery-new-key-confirm');
+}
+
+async function completeRequests(page) {
+    return page.evaluate(() => (window.__wireCapture || [])
+        .filter((r) => r.method === 'POST' && r.url.includes('/api/auth/recovery/complete')));
+}
+
 async function loginUiWithPassword(page, origin, username, password) {
     await page.goto(`${origin}/`, { waitUntil: 'domcontentloaded' });
     await page.evaluate(() => { localStorage.clear(); sessionStorage.clear(); });
@@ -278,7 +303,7 @@ async function enableTotpViaUi(page) {
 
 /* ------------------------------------------------------------ main flow */
 
-test('recovery login UI: fresh profile recovers with the key, keeps DM/group history, forces a new key', async () => {
+test('recovery login UI: fresh profile recovers with the key, shows the new key before /complete, keeps history', async () => {
     const userA = `rk-rec-a-${rand()}`;
     const userB = `rk-rec-b-${rand()}`;
     await registerUser(server.origin, userA);
@@ -346,43 +371,47 @@ test('recovery login UI: fresh profile recovers with the key, keeps DM/group his
 
     const newPassword = 'RecoveredPassw0rd!';
     await fillNewPassword(pageR, newPassword);
+
+    // Roadmap 11.4: the new key card appears BEFORE /complete; nothing has
+    // been sent to /complete yet.
+    const newKeyText = await readNewRecoveryKey(pageR);
+    assert.equal(
+        (await completeRequests(pageR)).length,
+        0,
+        'no /complete request may exist before the new key is confirmed'
+    );
+
+    // A wrong retype is refused locally and still sends no /complete.
+    await fillCheckGroups(pageR, '#recovery-new-key-checks', newKeyText, { wrongFirst: true });
+    await pageR.click('#recovery-new-key-confirm');
+    const retypeError = await pollUntil(async () => {
+        const t = await pageR.$eval('#recovery-new-key-error', (el) => el.textContent.trim()).catch(() => '');
+        return t ? t : null;
+    }, { timeout: 15000, what: 'the wrong-retype error' });
+    assert.match(retypeError, /do not match|match/i);
+    assert.equal((await completeRequests(pageR)).length, 0, 'wrong retype must not send /complete');
+    assert.equal(
+        await pageR.evaluate(() => !!document.getElementById('recovery-new-key-text')),
+        true,
+        'the new key card must stay open after a wrong retype'
+    );
+
+    // Correct retype confirms: this is the one /complete that commits the new
+    // password and the atomic replacement of the Recovery Key.
+    await confirmNewRecoveryKey(pageR, newKeyText);
     await pageR.waitForSelector('.nav-link', { timeout: 60000 });
 
-    // Forced new-key step: blocking, exact copy, Escape does nothing.
-    await pageR.waitForSelector('#recovery-key-required', { timeout: 30000 });
-    const modalText = await pageR.$eval('#recovery-key-required', (el) => el.innerText);
-    assert.match(modalText, /Set up a new Recovery Key/);
-    assert.match(modalText, /that key is spent/i);
-    assert.match(modalText, /I understand I will have no way back/);
-    await pageR.keyboard.press('Escape');
-    await sleep(400);
+    // No forced-step modal after 11.4: the key was already installed.
+    await sleep(800);
     assert.equal(
         await pageR.evaluate(() => !!document.getElementById('recovery-key-required')),
-        true,
-        'Escape must not dismiss the forced step'
+        false,
+        'the removed 11.3 forced new-key modal must not appear'
     );
-    await pageR.mouse.click(5, 5);
-    await sleep(300);
     assert.equal(
-        await pageR.evaluate(() => !!document.getElementById('recovery-key-required')),
-        true,
-        'backdrop click must not dismiss the forced step'
+        await pageR.evaluate(() => !!document.getElementById('recovery-key-required-ack')),
+        false
     );
-
-    // Save a new key through the forced step.
-    await pageR.click('#recovery-key-required-setup');
-    await pageR.type('#recovery-key-required-password', newPassword);
-    await pageR.click('#recovery-key-required-begin');
-    const newKeyText = await pollUntil(async () => {
-        const v = await pageR.$eval('#recovery-key-required-text', (el) => el.value).catch(() => '');
-        return v && v.includes('-') ? v : null;
-    }, { timeout: 25000, what: 'the new Recovery Key in the forced step' });
-    await fillCheckGroups(pageR, '#recovery-key-required-checks', newKeyText);
-    await pageR.click('#recovery-key-required-confirm');
-    await pollUntil(async () => {
-        const gone = await pageR.evaluate(() => !document.getElementById('recovery-key-required')).catch(() => false);
-        return gone ? true : null;
-    }, { timeout: 20000, what: 'the forced step to close after saving' });
 
     const newKey = await secretForms(newKeyText);
     await storageScan(pageR, [...oldKey.forms, ...newKey.forms]);
@@ -391,24 +420,33 @@ test('recovery login UI: fresh profile recovers with the key, keeps DM/group his
         assert.ok(!pageText.includes(secret), 'key material must not be left in the page');
     }
 
-    // The network record: the key text never goes out; only the derived
-    // recoveryAuthKey in start, and no public key in complete.
+    // The network record: the old key text never goes out; only the derived
+    // recoveryAuthKey in start. The single complete carries the ticket, new
+    // password proof/wrapper AND new_recovery_key, with no public key at the
+    // top level and none of the raw key material anywhere.
     const captured = await pageR.evaluate(() => window.__wireCapture || []);
     const startReq = captured.find((r) => r.method === 'POST' && r.url.includes('/api/auth/recovery/start'));
-    const completeReq = captured.find((r) => r.method === 'POST' && r.url.includes('/api/auth/recovery/complete'));
+    const completes = captured.filter((r) => r.method === 'POST' && r.url.includes('/api/auth/recovery/complete'));
     assert.ok(startReq, 'start request must be captured');
-    assert.ok(completeReq, 'complete request must be captured');
+    assert.equal(completes.length, 1, 'exactly one /complete after confirming the new key');
     assert.deepEqual(Object.keys(JSON.parse(startReq.body)).sort(), ['recovery_auth_key', 'username']);
     assert.equal(JSON.parse(startReq.body).recovery_auth_key, oldKey.authB64);
-    const completeBody = JSON.parse(completeReq.body);
+    const completeBody = JSON.parse(completes[0].body);
     assert.deepEqual(Object.keys(completeBody).sort(), [
-        'identity', 'new_auth_key', 'new_kdf_iterations', 'new_kdf_salt', 'ticket',
+        'identity', 'new_auth_key', 'new_kdf_iterations', 'new_kdf_salt',
+        'new_recovery_key', 'ticket',
     ]);
     assert.equal(completeBody.identity_public_key, undefined);
+    assert.deepEqual(Object.keys(completeBody.new_recovery_key).sort(), [
+        'identity_public_key', 'record', 'recovery_auth_key',
+    ]);
+    assert.equal(completeBody.new_recovery_key.recovery_auth_key, newKey.authB64);
+    assert.equal(completeBody.new_recovery_key.public_key, undefined);
+    assert.equal(completeBody.new_recovery_key.record.version, 1);
     for (const req of captured) {
         const haystack = `${req.url}\n${req.body}`;
-        for (const secret of oldKey.forms) {
-            assert.ok(!haystack.includes(secret), 'recovery traffic must not contain the Recovery Key');
+        for (const secret of [...oldKey.forms, ...newKey.forms]) {
+            assert.ok(!haystack.includes(secret), 'recovery traffic must not contain Recovery Key material');
         }
         assert.ok(!haystack.includes(newPassword), 'recovery traffic must not contain the new password');
     }
@@ -473,11 +511,89 @@ test('recovery login UI: fresh profile recovers with the key, keeps DM/group his
         false,
         'a spent key must not advance to the new-password step'
     );
+    await pageSpent.close();
+
+    // The new key from the atomic replacement works end-to-end: start is
+    // accepted, prepare unwraps the new record and brings up the new-key
+    // card; leaving BEFORE confirming leaves the server unchanged, so the
+    // same key is still accepted afterwards (no half-committed replacement).
+    const newPassword2 = 'SecondRecovered!77';
+    const { page: pageNewKey } = await newUserPage({});
+    await openRecoveryCard(pageNewKey);
+    await submitRecoveryKey(pageNewKey, userA, newKeyText);
+    await fillNewPassword(pageNewKey, newPassword2);
+    const secondNewKeyText = await readNewRecoveryKey(pageNewKey);
+    assert.notEqual(secondNewKeyText, newKeyText);
+    assert.equal((await completeRequests(pageNewKey)).length, 0);
+    await pageNewKey.close();
+
+    const { page: pageStillNewKey } = await newUserPage({});
+    await openRecoveryCard(pageStillNewKey);
+    await submitRecoveryKey(pageStillNewKey, userA, newKeyText);
+    await pageStillNewKey.waitForSelector('#recovery-password-form', { timeout: 30000 });
+    await pageStillNewKey.close();
+});
+
+/* ------------------------------------------------------------ abort before confirm */
+
+test('recovery login UI: leaving before confirming the new key keeps the old password and old key valid', async () => {
+    const username = `rk-rec-abort-${rand()}`;
+    await registerUser(server.origin, username);
+
+    const { page: setup } = await newUserPage({});
+    await loginUi(setup, server.origin, username);
+    await dismissOfferIfShown(setup);
+    const keyText = await setRecoveryKeyViaUi(setup, PASSWORD);
+    await setup.close();
+
+    const { page: pageR } = await newUserPage({
+        onNewDocument: () => {
+            window.__wireCapture = [];
+            const origFetch = window.fetch.bind(window);
+            window.fetch = async (...args) => {
+                try {
+                    const [input, init] = args;
+                    window.__wireCapture.push({
+                        url: String(typeof input === 'string' ? input : input && input.url),
+                        method: String((init && init.method) || (input && input.method) || 'GET'),
+                        body: init && init.body ? String(init.body) : '',
+                    });
+                } catch { /* capture must never break the app */ }
+                return origFetch(...args);
+            };
+        },
+    });
+    await openRecoveryCard(pageR);
+    await submitRecoveryKey(pageR, username, keyText);
+    await fillNewPassword(pageR, 'AbandonedPass!123');
+    const shownNewKey = await readNewRecoveryKey(pageR);
+    assert.match(shownNewKey, /^([0-9A-Z]{4}-){13}[0-9A-Z]{3}$/);
+    assert.equal((await completeRequests(pageR)).length, 0, 'no /complete before confirm');
+    await pageR.close();
+
+    // Old password still works and no forced step appears.
+    const { page: pagePassword } = await newUserPage({});
+    await loginUiWithPassword(pagePassword, server.origin, username, PASSWORD);
+    await pagePassword.waitForSelector('.nav-link', { timeout: 30000 });
+    await sleep(800);
+    assert.equal(
+        await pagePassword.evaluate(() => !!document.getElementById('recovery-key-required')),
+        false
+    );
+    await pagePassword.close();
+
+    // Old Recovery Key still starts recovery and reaches the new-password
+    // card (the server record was never touched).
+    const { page: pageKey } = await newUserPage({});
+    await openRecoveryCard(pageKey);
+    await submitRecoveryKey(pageKey, username, keyText);
+    await pageKey.waitForSelector('#recovery-password-form', { timeout: 30000 });
+    await pageKey.close();
 });
 
 /* ------------------------------------------------------------ TOTP variant */
 
-test('recovery login UI: TOTP second factor cannot be skipped, wrong code keeps the flow, ack is honoured', async () => {
+test('recovery login UI: TOTP second factor cannot be skipped, wrong code keeps the flow, new key confirms before commit', async () => {
     const username = `rk-rec-totp-${rand()}`;
     await registerUser(server.origin, username);
 
@@ -499,6 +615,9 @@ test('recovery login UI: TOTP second factor cannot be skipped, wrong code keeps 
     await pageR.waitForSelector('#recovery-2fa-form', { timeout: 25000 });
     const hint = await pageR.$eval('#login-wrap .login-card p.hint', (el) => el.textContent.trim());
     assert.match(hint, /authenticator app|recovery code/i);
+    const cardText = await pageR.$eval('#login-wrap .login-card', (el) => el.innerText);
+    assert.match(cardText, /cannot be used twice/i);
+    assert.match(cardText, /30 minutes/i);
     assert.equal(
         await pageR.evaluate(() => !!document.getElementById('recovery-password-form')),
         false,
@@ -519,25 +638,26 @@ test('recovery login UI: TOTP second factor cannot be skipped, wrong code keeps 
         'a failed second factor must not advance'
     );
 
-    // Correct code completes.
+    // Correct code -> new password -> new key shown BEFORE /complete ->
+    // retype -> signed in, no forced-step modal.
     await pageR.type('#recovery-2fa-code', await freshCode(secretBytes, usedStep));
     await pageR.click('#recovery-2fa-form button[type="submit"]');
     const newPassword = 'TotpRecovered!42';
     await fillNewPassword(pageR, newPassword);
+    const newKeyText = await readNewRecoveryKey(pageR);
+    await confirmNewRecoveryKey(pageR, newKeyText);
     await pageR.waitForSelector('.nav-link', { timeout: 60000 });
+    await sleep(800);
+    assert.equal(
+        await pageR.evaluate(() => !!document.getElementById('recovery-key-required')),
+        false,
+        'no forced new-key modal after TOTP recovery'
+    );
 
-    // Forced step: take the explicit no-way-back acknowledgement.
-    await pageR.waitForSelector('#recovery-key-required', { timeout: 30000 });
-    const ack = await pageR.$eval('#recovery-key-required-ack', (el) => el.textContent.trim());
-    assert.equal(ack, 'I understand I will have no way back');
-    await pageR.click('#recovery-key-required-ack');
-    await pollUntil(async () => {
-        const gone = await pageR.evaluate(() => !document.getElementById('recovery-key-required')).catch(() => false);
-        return gone ? true : null;
-    }, { timeout: 15000, what: 'the acknowledgement to close the forced step' });
+    const newKey = await secretForms(newKeyText);
+    await storageScan(pageR, [...(await secretForms(keyText)).forms, ...newKey.forms]);
 
-    // The acknowledgement is remembered for this recovery event: a reload
-    // does not force it again, but the account still has no Recovery Key.
+    // Reload: normal unlock with the new password; no forced modal.
     await pageR.reload({ waitUntil: 'domcontentloaded' });
     const locked = await pageR.waitForSelector('#unlock-password', { timeout: 20000 })
         .then(() => true, () => false);
@@ -550,6 +670,6 @@ test('recovery login UI: TOTP second factor cannot be skipped, wrong code keeps 
     assert.equal(
         await pageR.evaluate(() => !!document.getElementById('recovery-key-required')),
         false,
-        'an acknowledged forced step must not reappear on reload'
+        'no forced step on reload either'
     );
 });

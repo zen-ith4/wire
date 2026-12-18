@@ -109,7 +109,7 @@ test('a group text forwarded to a DM arrives decrypted, labelled, marker-strippe
     assert.ok(!raw.includes('\u27E6'), `the marker leaked into the render: ${raw}`);
     assert.ok(!raw.includes('forwarded'), 'a stray marker fragment leaked into the render');
 
-    // ---------- server side: a real v2 envelope, alice's send path ----------
+    // ---------- server side: a real v3 envelope, alice's send path ----------
 
     const convs = await S.api(bob, '/api/dm/conversations');
     const conv = convs.find((c) => c.peer_id === alice.ident.id);
@@ -122,8 +122,9 @@ test('a group text forwarded to a DM arrives decrypted, labelled, marker-strippe
     const stored = msgs.find((m) => m.sender_id === alice.ident.id);
     assert.ok(stored, 'the server never stored the forwarded message');
 
-    // Re-encrypted for bob, not the group's envelope: a DM v2 row.
+    // Re-encrypted for bob, not the group's envelope: a DM v3 row (the
+    // sender speaks v3 only; the server refuses older versions).
     const env = JSON.parse(stored.content);
-    assert.equal(env.encryption.version, 2, 'the forward did not use the v2 DM envelope');
+    assert.equal(env.encryption.version, 3, 'the forward did not use the v3 DM envelope');
     assert.equal(env.senderId, alice.ident.id);
 });

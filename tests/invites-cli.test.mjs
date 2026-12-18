@@ -62,6 +62,11 @@ function cliEnv(dir, dbPath) {
         // zero-user test depends on an empty users table.
         DEFAULT_ADMIN_USER: '',
         DEFAULT_ADMIN_PASS: '',
+        // Hermetic TLS dir: utils/tlsSetup.js falls back to ROOT/tls, and a
+        // developer machine that has local self-signed certs there would make
+        // `invite create` demand --origin and fail these tests for reasons
+        // that have nothing to do with the invite code paths.
+        WIRE_TLS_DIR: path.join(dir, 'tls'),
     };
 
     for (const v of ['USER_DATA_ROOT', 'CHAT_UPLOAD_DIR', 'DM_UPLOAD_DIR', 'GROUP_UPLOAD_DIR', 'AVATAR_DIR', 'BANNER_DIR', 'TMPDIR']) {

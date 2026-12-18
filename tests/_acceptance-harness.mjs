@@ -18,11 +18,13 @@ import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { FETCH_BLOCKED_PORTS } from './_port.mjs';
 import { blackoutChromiumArgs, attachBlackout, attachBlackoutBrowser } from './_blackout.mjs';
+import { scheme3Credentials, registerPayload } from './helpers/scheme3.mjs';
 
 const require = createRequire(import.meta.url);
 
 export const ROOT = path.resolve(import.meta.dirname, '..');
 export const PASSWORD = 'Passw0rd!x';
+const registeredCredentials = new Map();
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const rand = () => crypto.randomBytes(5).toString('hex');
 
@@ -479,24 +481,26 @@ export async function newUserPage({ viewport = { width: 1280, height: 900 }, tim
 }
 
 export async function registerUser(origin, username) {
-    const r = await jsonClient(origin)('/api/auth/register', { method: 'POST', body: JSON.stringify({ username, email: `${username}@example.com`, password: PASSWORD }) });
+    const { body, authKey, salt, iterations } = registerPayload(username, `${username}@example.com`, PASSWORD);
+    const r = await jsonClient(origin)('/api/auth/register', { method: 'POST', body: JSON.stringify(body) });
     if (r.status !== 201) throw new Error(`register ${username}: ${r.status} ${JSON.stringify(r.body)}`);
+    registeredCredentials.set(`${origin}\0${String(username).toLowerCase()}`, { authKey, salt, iterations });
+    return { authKey, salt, iterations };
 }
 
 /**
- * A REST session for an account that has NOT been through the browser, so it is
- * still on login scheme 1 and a raw password is accepted.
+ * A REST session for an account registered through registerUser() (a
+ * browser-less account), using the scheme-3 authKey derived for that
+ * registration. Any scheme-3 account accepts an auth_key login; to reuse the
+ * session a browser page already holds, use sessionFromPage().
  *
- * After a browser login this is no longer usable: the UI login migrates the
- * account to scheme 2 (services/credentialMigration.service.js), and the only
- * credential that can ever be produced for it is an authKey that exists solely
- * inside that browser page and never leaves it. A second raw-password login is
- * refused by the anti-downgrade rule in services/auth.service.js. Use
- * sessionFromPage() after loginUi(); use this for a browser-less client, which
- * must therefore be a different, never-UI-logged-in account.
+ * The registration helper remembers each account's authKey by origin and
+ * username so this helper never has to re-derive it from a different salt.
  */
 export async function restLogin(origin, username) {
-    const r = await jsonClient(origin)('/api/auth/login', { method: 'POST', body: JSON.stringify({ username, password: PASSWORD }) });
+    const stored = registeredCredentials.get(`${origin}\0${String(username).toLowerCase()}`);
+    const authKey = stored ? stored.authKey : scheme3Credentials(PASSWORD).authKey;
+    const r = await jsonClient(origin)('/api/auth/login', { method: 'POST', body: JSON.stringify({ username, auth_key: authKey }) });
     if (r.status !== 200) throw new Error(`login ${username}: ${r.status} ${JSON.stringify(r.body)}`);
     const token = r.body.token || r.body.accessToken || r.body.access_token;
     return { token, id: (r.body.user || r.body).id, api: jsonClient(origin, token), raw: r.body };
@@ -507,10 +511,6 @@ export async function restLogin(origin, username) {
  * page. Same shape as restLogin(), same Bearer token the REST routes accept
  * (setToken() writes exactly this JWT into localStorage.token, and
  * middleware/authenticate.js reads it back as `Authorization: Bearer`).
- *
- * This is the only way to get a REST client for an account that has been
- * through the UI login, because after that login no raw password is accepted
- * and no other credential can be obtained from outside the page.
  */
 export async function sessionFromPage(page, origin, username) {
     // Read the token from this page's LIVE module graph, not from localStorage.
@@ -534,15 +534,12 @@ export async function sessionFromPage(page, origin, username) {
 }
 
 /**
- * Real login form. The first browser login also creates the user's identity keys
- * and performs the one-time credential migration.
+ * Real login form. The first browser login also creates the user's identity keys.
  *
- * Completion is an OBSERVED condition, not a sleep. Order in the client is:
- *   renderAuthCard -> await initializeIdentity(password, onSuccess)
- *     -> await migrateLegacyAccount(...)      (auth.js:418)
- *     -> await onSuccess()                    (auth.js:505, renders the app)
- * so `.nav-link` cannot appear before the migration has settled. The token is
- * checked too, because everything below depends on it.
+ * Completion is an OBSERVED condition, not a sleep: initializeIdentity() runs
+ * before onSuccess() renders the app, so `.nav-link` cannot appear until login
+ * and identity initialization have settled. The token is checked too, because
+ * everything below depends on it.
  */
 export async function loginUi(page, origin, username) {
     await page.goto(`${origin}/`, { waitUntil: 'domcontentloaded' });

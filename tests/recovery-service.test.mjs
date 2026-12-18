@@ -60,8 +60,8 @@ mock.module(new URL('./js/crypto/identity.js', PUBLIC).href, {
             throw new Error('not used by the enrolment tests');
         },
         assertKnownIdentityFormat: (identity) => {
-            const v2 = identity?.version === 2 && identity?.kdf === 'PBKDF2-SHA-256+HKDF-SHA-256';
-            if (!v2) throw new Error('Unsupported identity version or KDF');
+            const v3 = identity?.version === 3 && identity?.kdf === 'PBKDF2-SHA-256+HKDF-SHA-256+SK-v1';
+            if (!v3) throw new Error('Unsupported identity version or KDF');
         },
         decryptIdentityPkcs8: async (_enc, password) => {
             if (password !== PASSWORD) {
@@ -116,11 +116,11 @@ function installFetch() {
                 exists: true,
                 publicKey: scenario.identityPublicKey,
                 encryptedPrivateKey: 'encrypted-blob',
-                kdf: 'PBKDF2-SHA-256+HKDF-SHA-256',
+                kdf: 'PBKDF2-SHA-256+HKDF-SHA-256+SK-v1',
                 kdfParams: { iterations: 600000, hash: 'SHA-256' },
                 salt: 'salt',
                 iv: 'iv',
-                version: 2,
+                version: 3,
             });
         }
         if (String(url).includes('/api/me/recovery-key')) {

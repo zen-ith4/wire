@@ -51,7 +51,7 @@ function insertUser({ name, verified = 1, twoFa = 0, mustChange = 0 }) {
       INSERT INTO users
         (username, email, password_hash, auth_scheme, kdf_salt, kdf_iterations,
          is_admin, is_active, email_verified, email_2fa_enabled, must_change_password)
-      VALUES (?, ?, ?, 2, ?, 600000, 0, 1, ?, ?, ?)
+      VALUES (?, ?, ?, 3, ?, 600000, 0, 1, ?, ?, ?)
     `).run(name, `${name}@example.test`, HASH, KDF_SALT, verified, twoFa, mustChange).lastInsertRowid
   );
   return id;

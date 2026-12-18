@@ -21,7 +21,6 @@ import {
   createIdentity,
   restoreIdentity,
   restoreIdentityWithUnlockKey,
-  migrateLegacyAccount,
   prepareCredentialChange,
   lockIdentity
 } from '../crypto/identity-service.js';
@@ -38,7 +37,6 @@ import {
 
 import {
   fetchPublicKdfParams,
-  pinScheme2,
   MIN_PASSWORD_LENGTH
 } from '../crypto/account-kdf.js';
 
@@ -170,14 +168,6 @@ let token = (function () {
  * Never store this in localStorage/sessionStorage.
  */
 let pendingVerification = null;
-
-/*
- * F12: set when a LEGACY login (raw password, account not upgraded yet) hands out
- * a single-use migration ticket. initializeIdentity() consumes it right after the
- * login, while the password is still at hand, and upgrades the account. Memory
- * only.
- */
-let pendingMigration = null;
 
 /* =========================================================
  * Token / User
@@ -578,65 +568,11 @@ export async function initializeIdentity(
     );
   }
 
-  /*
-   * F12: a legacy login was just completed with this password. Upgrade the
-   * account now (new credentials + identity re-wrapped, same key pair). It is
-   * all-or-nothing on the server; if anything fails here the account simply
-   * stays legacy and the next login tries again. The cached auto-unlock key
-   * belonged to the old wrapper, so it is dropped either way.
-   */
-  let migrated = false;
-
-  if (pendingMigration) {
-    const m = pendingMigration;
-
-    pendingMigration = null;
-
-    try {
-      await migrateLegacyAccount(
-        password,
-        m.ticket,
-        token,
-        m.username
-      );
-
-      migrated = true;
-
-      await clearPersistedUnlockKey(
-        currentUser
-      );
-
-    } catch (error) {
-      console.warn(
-        '[Identity] Credential migration skipped, account stays on the legacy login:',
-        error?.message || error
-      );
-    }
-  }
-
-  const identityNow =
-    migrated
-      ? await api(
-          '/api/me/identity-key',
-          {
-            method: 'GET',
-
-            headers: {
-              'Authorization': `Bearer ${token}`
-            }
-          }
-        )
-      : identity;
-
-  // Roadmap 11.2: if no identity existed before a successful migration,
-  // the migration just created the first one. The Recovery Key offer
-  // (below, after onSuccess) keys off first-ever creation only.
-  let firstIdentityCreated =
-    migrated && !identity.exists;
+  let firstIdentityCreated = false;
 
   let result;
 
-  if (!identityNow.exists) {
+  if (!identity.exists) {
     console.log(
       '[Identity] Creating identity...'
     );
@@ -802,42 +738,27 @@ export async function login(
   username,
   password
 ) {
-  pendingMigration = null;
-
-  // F12: ask which scheme this account uses. Upgraded accounts: derive in the
-  // browser and send only the authKey (the salt is public; unknown usernames get
-  // a deterministic fake one, so this reveals nothing). Accounts not upgraded
-  // yet are logged in with the raw password ONE last time and migrated right
-  // after (see initializeIdentity). If this browser has seen the account
-  // upgraded, fetchPublicKdfParams() refuses to fall back to a raw password.
+  // Scheme 3 only: derive in the browser (zero Secret Key slot in 13.2a) and
+  // send only the authKey. Unknown usernames get a deterministic fake salt of
+  // the same shape, so the parameters reveal nothing.
   const kdf =
     await fetchPublicKdfParams(
       username
     );
 
-  let credentials;
+  const { authKey, wrapKeyBytes } =
+    await deriveCredentials(
+      password,
+      kdf.salt,
+      kdf.iterations
+    );
 
-  if (kdf.scheme === 2) {
-    const { authKey, wrapKeyBytes } =
-      await deriveCredentials(
-        password,
-        kdf.salt,
-        kdf.iterations
-      );
+  wrapKeyBytes.fill(0);
 
-    wrapKeyBytes.fill(0);
-
-    credentials = {
-      username,
-      auth_key: authKey
-    };
-
-  } else {
-    credentials = {
-      username,
-      password
-    };
-  }
+  const credentials = {
+    username,
+    auth_key: authKey
+  };
 
   const data =
     await api(
@@ -899,10 +820,6 @@ export async function login(
   if (data.requiresPasswordChange === true) {
     setToken(data.token);
 
-    if (kdf.scheme === 2) {
-      pinScheme2(data.username);
-    }
-
     return data;
   }
 
@@ -927,23 +844,7 @@ export async function login(
     accent_color: data.accent_color ?? null
   });
 
-  if (kdf.scheme === 2) {
-    pinScheme2(data.username);
-  }
-
-  rememberMigrationTicket(data);
-
   return data;
-}
-
-function rememberMigrationTicket(data) {
-  const ticket =
-    data?.credential_migration?.ticket;
-
-  pendingMigration =
-    typeof ticket === 'string' && ticket
-      ? { ticket, username: data.username }
-      : null;
 }
 
 /* =========================================================
@@ -1011,8 +912,6 @@ export async function verifyTwoFactor(
     ),
     accent_color: data.accent_color ?? null
   });
-
-  rememberMigrationTicket(data);
 
   return data;
 }
@@ -1109,8 +1008,6 @@ export async function register(
       );
     }
 
-    pinScheme2(data.username);
-
     pendingVerification = {
       userId: data.id,
       username: data.username,
@@ -1128,8 +1025,6 @@ export async function register(
   }
 
   setToken(data.token);
-
-  pinScheme2(data.username);
 
   setCurrentUser({
     id: data.id,
@@ -2355,8 +2250,6 @@ async function finishRecoverySignIn(data, newPassword, onSuccess) {
     totp_enabled: Boolean(data.totp_enabled),
     accent_color: data.accent_color ?? null,
   });
-
-  pinScheme2(data.username);
 
   // The user just performed this recovery: do not tell them about it
   // as if it were someone else's action.

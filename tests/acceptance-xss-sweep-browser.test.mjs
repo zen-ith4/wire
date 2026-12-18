@@ -56,6 +56,7 @@ import {
     newUserPage,
     closeUserBrowsers,
 } from './_acceptance-harness.mjs';
+import { registerPayload } from './helpers/scheme3.mjs';
 
 let server = null; let fixtureDir = null;
 after(async () => {
@@ -124,7 +125,7 @@ async function run() {
     const names = { alice: `al${n}`, bob: `bo${n}` };
     for (const u of Object.values(names)) await registerUser(origin, u);
     // user with a hostile username (only possible because /api/auth/register skips isValidUsername)
-    const hReg = await jsonClient(origin)('/api/auth/register', { method: 'POST', body: JSON.stringify({ username: HUSER, email: `h${n}@example.com`, password: 'Passw0rd!x' }) });
+    const hReg = await jsonClient(origin)('/api/auth/register', { method: 'POST', body: JSON.stringify(registerPayload(HUSER, `h${n}@example.com`, 'Passw0rd!x').body) });
     const hostileUserExists = hReg.status === 201;
 
     const out = { views: [], rest: {}, controls: {} };
@@ -132,7 +133,7 @@ async function run() {
     // B: hostile usernames must be rejected by the official register route
     out.rest.usernames = [];
     for (const bad of [`"><img src=x onerror=__pwned=1>`, `a<svg onload=__pwned=1>`, `x' onmouseover='__pwned=1`, `javascript:__pwned=1`]) {
-        const r = await jsonClient(origin)('/api/auth/register', { method: 'POST', body: JSON.stringify({ username: bad, email: `h${rand()}@example.com`, password: 'Passw0rd!x' }) });
+        const r = await jsonClient(origin)('/api/auth/register', { method: 'POST', body: JSON.stringify(registerPayload(bad, `h${rand()}@example.com`, 'Passw0rd!x').body) });
         out.rest.usernames.push({ bad, status: r.status });
     }
 

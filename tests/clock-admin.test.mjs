@@ -13,11 +13,13 @@ import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
-import { copyLegacyFixture, assertFixtureUntouched, cleanupTmp, Database, META } from './credentials/_fixture.mjs';
-import { bootServer, migrateLegacyUser } from './credentials/_server.mjs';
+import { assertFixtureUntouched, cleanupTmp, Database, tmpDir } from './credentials/_fixture.mjs';
+import { bootServer } from './credentials/_server.mjs';
+import { scheme3Credentials, KDF_ITERATIONS } from './helpers/scheme3.mjs';
 
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const { hashPassword } = require(path.join(ROOT, 'utils/password.js'));
 
 const tmpDirs = [];
 after(async () => {
@@ -58,9 +60,17 @@ function runCli(dbPath, dir, args) {
     });
 }
 
-test('admin CLI: clock status prints raw/effective/last_seen/behind/ahead', () => {
-    const { dbPath, dir } = copyLegacyFixture();
+function freshClockDb() {
+    const dir = tmpDir();
     tmpDirs.push(dir);
+    const dbPath = path.join(dir, 'clock.db');
+    const db = new Database(dbPath, { readonly: false });
+    db.close();
+    return { dbPath, dir };
+}
+
+test('admin CLI: clock status prints raw/effective/last_seen/behind/ahead', () => {
+    const { dbPath, dir } = freshClockDb();
     const run = runCli(dbPath, dir, ['clock', 'status']);
     assert.equal(run.status, 0, `status must succeed: ${run.stderr} ${run.stdout}`);
     for (const label of ['raw:', 'effective:', 'last_seen:', 'behind_by_ms:', 'ahead_by_ms:']) {
@@ -69,8 +79,7 @@ test('admin CLI: clock status prints raw/effective/last_seen/behind/ahead', () =
 });
 
 test('admin CLI: reset-last-seen requires --yes, moves last_seen backwards only then, and is audit-logged', () => {
-    const { dbPath, dir } = copyLegacyFixture();
-    tmpDirs.push(dir);
+    const { dbPath, dir } = freshClockDb();
 
     // Establish a last_seen via a status run (initDatabase anchors+persist).
     assert.equal(runCli(dbPath, dir, ['clock', 'status']).status, 0);
@@ -106,14 +115,34 @@ test('admin CLI: reset-last-seen requires --yes, moves last_seen backwards only 
 });
 
 test('GET /api/admin/clock: admin gets the clock block shape; non-admin is refused', async () => {
-    const { dbPath, dir } = copyLegacyFixture();
-    tmpDirs.push(dir);
+    const { dbPath, dir } = freshClockDb();
+    const adminCred = scheme3Credentials('admin-account-password');
+    // Seed a scheme-3 admin user directly into the fresh DB before booting,
+    // so no separate DB connection is needed during the test.
+    {
+        const db = new Database(dbPath, { readonly: false });
+        const { ensureSchema } = require('../database/schema.js');
+        ensureSchema(db);
+        const passwordHash = await hashPassword(adminCred.authKey);
+        db.prepare(
+            `INSERT INTO users (username, email, password_hash, auth_scheme, kdf_salt, kdf_iterations, is_admin, is_active, token_version)
+             VALUES (?, ?, ?, 3, ?, ?, 1, 1, 0)`
+        ).run('clockadmin', 'clockadmin@x.invalid', passwordHash, adminCred.salt, adminCred.iterations);
+        db.close();
+    }
     const srv = await bootServer(dbPath, dir, {});
     try {
-        const admin = await migrateLegacyUser(srv, META, 'Admin', { withIdentity: false });
-        const alice = await migrateLegacyUser(srv, META, 'alice');
+        const admin = await srv.call('POST', '/api/auth/login', { body: { username: 'clockadmin', auth_key: adminCred.authKey } });
+        assert.equal(admin.status, 200, `admin login: ${admin.status} ${JSON.stringify(admin.body)}`);
 
-        const ok = await srv.call('GET', '/api/admin/clock', { token: admin.token });
+        const aliceC = scheme3Credentials('alice-account-password');
+        await srv.call('POST', '/api/auth/register', {
+            body: { username: 'alice', email: 'alice@x.invalid', auth_key: aliceC.authKey, kdf_salt: aliceC.salt, kdf_iterations: KDF_ITERATIONS },
+        });
+        const alice = await srv.call('POST', '/api/auth/login', { body: { username: 'alice', auth_key: aliceC.authKey } });
+        assert.equal(alice.status, 200, `alice login: ${alice.status} ${JSON.stringify(alice.body)}`);
+
+        const ok = await srv.call('GET', '/api/admin/clock', { token: admin.body.token });
         assert.equal(ok.status, 200, `admin clock status: ${ok.status} ${JSON.stringify(ok.body)}`);
         for (const key of ['raw_ms', 'raw_iso', 'effective_ms', 'effective_iso', 'last_seen_ms', 'last_seen_iso', 'behind_ms', 'ahead_ms']) {
             assert.ok(key in ok.body, `response carries ${key}`);
@@ -121,7 +150,7 @@ test('GET /api/admin/clock: admin gets the clock block shape; non-admin is refus
         assert.equal(typeof ok.body.raw_ms, 'number');
         assert.ok(ok.body.effective_ms >= ok.body.last_seen_ms, 'effective is never behind last_seen');
 
-        const denied = await srv.call('GET', '/api/admin/clock', { token: alice.token });
+        const denied = await srv.call('GET', '/api/admin/clock', { token: alice.body.token });
         assert.equal(denied.status, 403, `non-admin must be refused: ${denied.status}`);
     } finally {
         await srv.stop().catch(() => {});

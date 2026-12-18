@@ -268,7 +268,8 @@ async function uploadIdentity(
 
 export async function createIdentity(
     password,
-    token
+    token,
+    secretKeyBytes = null
 ) {
     requireToken(token);
 
@@ -291,22 +292,20 @@ export async function createIdentity(
         "[IdentityService] Generating encrypted identity..."
     );
 
-    // Scheme 2: the identity is wrapped under THIS account's KDF parameters
-    // (the server refuses anything else), so any device can re-derive the
-    // wrapKey from the password alone. A not-yet-migrated account gets the
-    // legacy v1 wrapper (it moves to v2 at migration).
+    // Scheme 3: the identity is wrapped under THIS account's KDF parameters
+    // and the Secret Key slot (zero slot for every 13.2a account), so any
+    // device can re-derive the wrapKey from the password and slot.
     const accountKdf =
         await fetchOwnKdfParams();
 
     const identity =
         await createEncryptedIdentity(
             password,
-            accountKdf.scheme === 2
-                ? {
-                    salt: accountKdf.salt,
-                    iterations: accountKdf.iterations
-                }
-                : null
+            {
+                salt: accountKdf.salt,
+                iterations: accountKdf.iterations
+            },
+            secretKeyBytes
         );
 
     // Re-import the generated private key as non-extractable, matching
@@ -366,7 +365,8 @@ export async function createIdentity(
             password,
             identity.salt,
             identity.kdfParams,
-            identity.version
+            identity.version,
+            secretKeyBytes
         );
 
     return {
@@ -383,7 +383,8 @@ export async function createIdentity(
 
 export async function restoreIdentity(
     password,
-    token
+    token,
+    secretKeyBytes = null
 ) {
     requireToken(token);
 
@@ -418,7 +419,8 @@ export async function restoreIdentity(
     const restored =
         await restoreIdentityFromServer(
             identity,
-            password
+            password,
+            secretKeyBytes
         );
 
     if (
@@ -448,7 +450,8 @@ export async function restoreIdentity(
             password,
             identity.salt,
             identity.kdfParams,
-            identity.version
+            identity.version,
+            secretKeyBytes
         );
 
     return {
@@ -633,7 +636,8 @@ export async function migrateLegacyAccount(
 export async function prepareCredentialChange(
     currentPassword,
     newPassword,
-    token
+    token,
+    secretKeyBytes = null
 ) {
     requireToken(token);
 
@@ -658,7 +662,7 @@ export async function prepareCredentialChange(
     const oldKdf =
         await fetchOwnKdfParams();
 
-    if (oldKdf.scheme !== 2) {
+    if (oldKdf.scheme !== 3) {
         const err =
             new Error(
                 "Log out and sign in again to upgrade this account before changing the password"
@@ -673,7 +677,8 @@ export async function prepareCredentialChange(
         await deriveCredentials(
             currentPassword,
             oldKdf.salt,
-            oldKdf.iterations
+            oldKdf.iterations,
+            secretKeyBytes
         );
 
     old.wrapKeyBytes.fill(0);
@@ -685,7 +690,8 @@ export async function prepareCredentialChange(
         await deriveCredentials(
             newPassword,
             newSalt,
-            KDF_ITERATIONS
+            KDF_ITERATIONS,
+            secretKeyBytes
         );
 
     next.wrapKeyBytes.fill(0);
@@ -726,7 +732,8 @@ export async function prepareCredentialChange(
             identity.salt,
             identity.iv,
             identity.kdfParams,
-            identity.version
+            identity.version,
+            secretKeyBytes
         );
 
     console.log(
@@ -743,7 +750,8 @@ export async function prepareCredentialChange(
                 {
                     salt: newSalt,
                     iterations: KDF_ITERATIONS
-                }
+                },
+                secretKeyBytes
             );
     } finally {
         // Zero the real buffer: `new Uint8Array(buf).fill(0)` only zeroes a
@@ -784,7 +792,8 @@ export async function prepareCredentialChange(
 
 export async function initializeIdentity(
     password,
-    token
+    token,
+    secretKeyBytes = null
 ) {
     requireToken(token);
 
@@ -794,13 +803,15 @@ export async function initializeIdentity(
     if (identity.exists) {
         return restoreIdentity(
             password,
-            token
+            token,
+            secretKeyBytes
         );
     }
 
     return createIdentity(
         password,
-        token
+        token,
+        secretKeyBytes
     );
 }
 

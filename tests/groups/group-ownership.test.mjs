@@ -67,7 +67,7 @@ before(async () => {
   siteAdminAuthKey = deriveCredentialsNode('site-admin-password-1', adminSalt, KDF_ITERATIONS).authKey;
   siteAdmin = Number(getDb().prepare(`
     INSERT INTO users (username, email, password_hash, auth_scheme, kdf_salt, kdf_iterations, is_admin, is_active, email_verified)
-    VALUES ('own_site_admin', 'own_site_admin@example.test', ?, 2, ?, ?, 1, 1, 1)
+    VALUES ('own_site_admin', 'own_site_admin@example.test', ?, 3, ?, ?, 1, 1, 1)
   `).run(await hashPassword(siteAdminAuthKey), adminSalt, KDF_ITERATIONS).lastInsertRowid);
 
   httpServer = http.createServer();
@@ -91,7 +91,7 @@ function makeUser(isAdmin = 0) {
   const n = ++userCounter;
   return Number(getDb().prepare(`
     INSERT INTO users (username, email, password_hash, auth_scheme, kdf_salt, kdf_iterations, is_admin, is_active, email_verified)
-    VALUES (?, ?, ?, 2, ?, 600000, ?, 1, 1)
+    VALUES (?, ?, ?, 3, ?, 600000, ?, 1, 1)
   `).run(`own_u${n}`, `own_u${n}@example.test`, HASH, KDF_SALT, isAdmin).lastInsertRowid);
 }
 
@@ -557,7 +557,7 @@ test('migration rebuilds legacy groups (NOT NULL + CASCADE) without losing data'
 
   const mkUser = (n) => Number(db.prepare(`
     INSERT INTO users (username, email, password_hash, auth_scheme, kdf_salt, kdf_iterations, is_admin, is_active, email_verified)
-    VALUES (?, ?, ?, 2, ?, 600000, 0, 1, 1)
+    VALUES (?, ?, ?, 3, ?, 600000, 0, 1, 1)
   `).run(`leg_${n}`, `leg_${n}@example.test`, HASH, KDF_SALT).lastInsertRowid);
   const u1 = mkUser(1), u2 = mkUser(2);
 

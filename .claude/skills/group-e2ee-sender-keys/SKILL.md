@@ -92,7 +92,7 @@ The server is assumed to be an **active adversary** against confidentiality and 
 - No epoch/membership cut-off on receive (see above).
 - TOFU first contact; the server can still withhold the key-change alarm itself.
 - Receipts and device tables are pruned by TTL only; seen-set rows live as long as their key.
-- Identity key is password-portable: login scheme 2 derives `master = PBKDF2-SHA256(password, salt, 600k)`, then `authKey` (sent to the server, bcrypt-hashed) and `wrapKey` (wraps the X25519 private key, stored server-side) via HKDF with distinct labels. The server never sees the password, but password + wrapped blob = identity, so password strength is the root of trust.
+- Identity key is password-portable: login scheme 3 derives `master = PBKDF2-SHA256(password, salt, 600k)`, mixes the Secret Key slot (all-zero until the Secret Key feature ships) with HKDF, then derives `authKey` (sent to the server, bcrypt-hashed) and `wrapKey` (wraps the X25519 private key, stored server-side) via HKDF with distinct `Wire-Auth-v3` / `Wire-Identity-Wrap-v3` labels. The server never sees the password, but password + wrapped blob = identity, so password strength is the root of trust.
 - A hostile role served by a hostile members API is untested.
 
 ## When adapting to another stack

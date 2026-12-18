@@ -61,16 +61,45 @@ whitespace-split input is accepted and normalised to canonical base64.
 
 Every connection opened by `initDatabase` sets `secure_delete = ON`, so deleted
 row content is zeroed in the main database file by a TRUNCATE checkpoint. This
-is not whole-disk erasure: the WAL, the pre-migration backup, snapshots, the
+is not whole-disk erasure: the WAL, the pre-DM-migration backup, snapshots, the
 filesystem journal and SSD remapping are outside that pragma. The limits are
 recorded in `docs/PROD_CHECKS.md` §8.
 
 - `config/database.js` — symbol `initDatabase`
 - `tests/database/secure-delete-wal.test.mjs` — test `config: config/database.js opens connections with secure_delete = ON`
 - `tests/database/secure-delete-wal.test.mjs` — test `secure_delete ON scrubs the deleted row after checkpoint; the OFF control still finds it`
-- `tests/database/backup-permissions.test.mjs` — test `pre-dm-min-version-drop backup is 0600`
-- `tests/database/backup-permissions.test.mjs` — test `backup file is never wider than 0600, even with the chmod fallback disabled`
-- `tests/database/backup-permissions.test.mjs` — test `F12 pre-migration backup is created with mode 0600`
+
+## Scheme 3 only: one live account scheme, clean break, no Secret Key feature yet
+
+Every account is scheme 3 (`auth_scheme = 3`, schema CHECK; v3 identity wrappers
+and `PBKDF2-SHA-256+HKDF-SHA-256+SK-v1`), deriving `authKey`/`wrapKey` with the
+16-byte Secret Key slot all zero. Registration and login accept `auth_key`
+only; a raw password is refused (`raw_password_rejected` on registration,
+generic 401 on login), and a pre-scheme-3 database is refused at startup,
+untouched, with `this database predates scheme 3; copy it, then reset it` (no
+automatic migration or repair). The schema carries `secret_key_enabled` with
+DEFAULT 0/CHECK, but 13.2a has no Secret Key UI, endpoint, event kind or
+`new_secret_key_created` field: nothing sets, reads or returns the column.
+Stale scheme-2 unlock keys held locally (web IndexedDB or Electron
+`safeStorage`) fail the v3 unwrap and are purged, so the user signs in again.
+
+- `database/schemeGuard.js` — symbol `assertScheme3Database`
+- `database/schemeGuard.js` — symbol `SCHEME_GUARD_MESSAGE`
+- `database/tables/users.tabels.js` — symbol `auth_scheme`
+- `database/migrations.js` — symbol `secret_key_enabled`
+- `tests/database/scheme3-startup-guard.test.mjs` — test `guard: a copied pre-scheme-3 legacy database is refused, untouched, before any backup/seed`
+- `tests/database/scheme3-startup-guard.test.mjs` — test `guard: a scheme-3 shape carrying an auth_scheme <> 3 row is refused`
+- `tests/database/scheme3-startup-guard.test.mjs` — test `guard: a fresh database (no users table yet) boots normally`
+- `tests/database/scheme3-startup-guard.test.mjs` — test `guard: a database with the current scheme-3 schema boots normally`
+- `tests/credentials/f12-server-fresh.test.mjs` — test `fresh DB: register with auth_key, kdf-params serves the real salt, login works, raw password never does`
+- `tests/credentials/f12-server-fresh.test.mjs` — test `fresh DB: unknown user and wrong auth_key give the same answer`
+- `tests/credentials/f12-me.test.mjs` — test `GET /me/kdf-params: scheme 3 with the account salt once registered, 401 without a session`
+- `tests/secret-key-vectors.test.mjs` — test `labels and constants: final scheme-3 names match the frozen fixture`
+- `tests/secret-key-absence.test.mjs` — test `13.2a absent Secret Key: new accounts store secret_key_enabled 0 and every API response carries no Secret Key field`
+- `tests/secret-key-absence.test.mjs` — test `13.2a absent Secret Key: schema rejects any non-zero secret_key_enabled and any scheme other than 3`
+- `tests/secret-key-absence.test.mjs` — test `13.2a absent Secret Key: no event kind, route or production read/write of the flag exists`
+- `tests/stale-unlock-key-web.test.mjs` — test `stale scheme-2 web IndexedDB unlock key fails v3 decrypt, is purged, and scheme-3 re-login unlocks`
+- `electron-client/tests/unlock-key-stale-state.test.mjs` — test `Electron handler: stale scheme-2 safeStorage key fails v3 unwrap, clears, then scheme-3 key works`
 
 ## DM v3: revision rollback and caption/metadata binding
 
@@ -202,7 +231,7 @@ rejected on HTTP and on the socket handshake.
 
 - `middleware/authenticate.js` — symbol `authenticate`
 - `middleware/authenticate.js` — symbol `verifySessionToken`
-- `services/user.service.js` — symbol `changeCredentialsV2`
+- `services/user.service.js` — symbol `changeCredentialsV3`
 - `tests/token-version.test.mjs` — test `after a bump, tokens from the old version are rejected on all three paths`
 
 Decision (2026-12-12): **Option B — token stays in localStorage for now; revisit after Trusted Types (09.4).** No cookie migration in roadmap 09.
@@ -233,22 +262,21 @@ limiting.
 - `tests/constants-production-guards.test.mjs` — test `production refuses ALLOWED_SUBNET=::/0 at startup`
 - `tests/constants-production-guards.test.mjs` — test `production starts with a restricted ALLOWED_SUBNET`
 
-## credentialMigration does not bump token_version
+## Credential writes go through the atomic path
 
-The legacy-to-scheme-2 credential migration never touches `users.token_version`.
-The reachable bump is `changeCredentialsV2`. There is no other exported
-password-hash writer that bypasses identity re-wrapping: roadmap 11-pre-A
-removed the dead `updatePassword` helper (it hashed a raw password and
-bumped `token_version` without re-wrapping the identity — wiring it up
-would have bricked scheme-2 E2EE), and a guard test pins the remaining
-writers (`createAdmin`, `createUser`, `changeCredentialsV2`) as the only
-exported ones.
+`changeCredentialsV3` is the only exported password-hash writer that rewrites an
+existing account's credentials, and it bumps `users.token_version` in the same
+transaction as the identity re-wrap. There is no legacy scheme-1/2 credential
+migration path and no raw-password `updatePassword` helper (removed in
+11-pre-A because it bypassed the identity re-wrap). A guard test pins the
+remaining exported writers (`createAdmin`, `createUser`, `changeCredentialsV3`)
+as the only ones.
 
-- `services/credentialMigration.service.js` — symbol `migrateCredentials`
-- `services/user.service.js` — symbol `changeCredentialsV2`
+- `services/user.service.js` — symbol `changeCredentialsV3`
 - `tests/password-writer-guard.test.mjs` — test `guard: updatePassword is gone from services/user.service.js`
-- `tests/password-writer-guard.test.mjs` — test `guard: the only exported password_hash writers are createAdmin, createUser, changeCredentialsV2`
-- `tests/credentials/f12-server-legacy.test.mjs` — test `migration leaves token_version unchanged and the pre-migration session token still valid`
+- `tests/password-writer-guard.test.mjs` — test `guard: the only exported password_hash writers are createAdmin, createUser, changeCredentialsV3`
+- `tests/token-version.test.mjs` — test `changeCredentialsV3 bumps token_version and reports the new value`
+- `tests/token-version-socket-disconnect.test.mjs` — test `after password change, reconnect with NEW token from changeCredentialsV3 result`
 
 ## Fake salts: independent secret, never the JWT secret
 
@@ -352,7 +380,7 @@ Scope, stated plainly (roadmap 10.4 pass):
   pinning claim is made anywhere in this document.
 - **A pin secures the channel; it does not replace E2EE.** Message content
   stays protected by E2EE whether or not a pin exists. Conversely,
-  `authKey` is itself a login credential — a scheme-2 account logs in with
+  `authKey` is itself a login credential — a scheme-3 account logs in with
   the derived `authKey` alone — so on an unpinned channel a MITM who
   impersonates the server can capture and replay that credential material.
   Pinning stops that impersonation for the bundled client; it does not make a
@@ -435,7 +463,7 @@ claims pass plus the `GUIDE.md` rewrite.
 - `electron-client/main.js` — symbol `loadRemoteServer`
 - `electron-client/tests/main-pinning-wiring.test.mjs` — test `default: pinned request is refused as unsupported and installs no verify proc`
 - `electron-client/tests/main-pinning-wiring.test.mjs` — test `default: a stored pin is ignored (strict CA validation)`
-- `tests/credentials/f12-browser-login.test.mjs` — test `second login of the upgraded account: authKey only, no migration, same identity; downgrade is refused`
+- `tests/credentials/f12-server-fresh.test.mjs` — test `fresh DB: register with auth_key, kdf-params serves the real salt, login works, raw password never does`
 - `electron-client/tests/connection-string-client.test.mjs` — test `bundled TOFU: confirming the displayed pin stores it and restarts once`
 - `electron-client/tests/connection-string-client.test.mjs` — test `bundled TOFU: a server that re-keys between display and confirmation is refused`
 - `electron-client/tests/connection-string-client.test.mjs` — test `bundled: plain forget keeps storage and other-origin unlock keys (regression)`

@@ -4,6 +4,7 @@ const constants = require('./constants');
 const { ensureSchema } = require('../database/schema');
 const { seedDatabase } = require('../database/seed');
 const { backupBeforeCredentialMigration, backupBeforeDmMinVersionDrop } = require('../database/backup');
+const { assertScheme3Database } = require('../database/schemeGuard');
 
 let db = null;
 
@@ -11,6 +12,21 @@ function initDatabase() {
   if (db) return db;
 
   db = new Database(constants.DB_PATH);
+
+  // Roadmap 13.2a: refuse a pre-scheme-3 database BEFORE any pragma, backup,
+  // migration or seed, so it is left untouched. There is no automatic repair;
+  // the operator must copy and reset it.
+  try {
+    assertScheme3Database(db);
+  } catch (error) {
+    try {
+      db.close();
+    } catch {
+      // ignore close failure; the startup error below is what matters
+    }
+    db = null;
+    throw error;
+  }
 
   db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');

@@ -115,9 +115,9 @@ did not match the code):
 
 - Group endpoints require `X-Wire-Group-Proto: 2` or newer (`GROUP_PROTOCOL_MIN`
   in `middleware/groupProtocol.js`); the old text said `1`, which answers 426.
-- `POST /api/auth/login` with a raw `password` only works for scheme-1
-  accounts. Scheme-2 accounts need an `auth_key` derived with the client KDF, so a
-  plain curl login cannot work for them; the script derives it.
+- `POST /api/auth/login` accepts only an `auth_key` derived with the scheme-3
+  client KDF (raw passwords are refused with the generic 401), so a plain curl
+  login cannot work; `scripts/smoke.mjs` derives it.
 - DM and group messages are end-to-end encrypted; a plaintext `curl` POST is
   not a meaningful test. Sending messages and uploads must be tested with a real
   client (`docs/MANUAL_TEST_CHECKLIST.md`).

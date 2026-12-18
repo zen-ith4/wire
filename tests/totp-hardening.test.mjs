@@ -87,8 +87,8 @@ function challengeRow(userId) {
     return db.prepare('SELECT * FROM totp_challenges WHERE user_id = ?').get(userId);
 }
 
-async function makeUser(username, { passwordHash = 'h', authScheme = 1 } = {}) {
-    const kdfSalt = authScheme === 2 ? crypto.randomBytes(16).toString('base64') : null;
+async function makeUser(username, { passwordHash = 'h', authScheme = 3 } = {}) {
+    const kdfSalt = authScheme === 3 ? crypto.randomBytes(16).toString('base64') : null;
     const info = db.prepare(
         'INSERT INTO users (username, email, password_hash, auth_scheme, kdf_salt, kdf_iterations) VALUES (?, ?, ?, ?, ?, ?)'
     ).run(
@@ -97,7 +97,7 @@ async function makeUser(username, { passwordHash = 'h', authScheme = 1 } = {}) {
         passwordHash,
         authScheme,
         kdfSalt,
-        authScheme === 2 ? 600000 : null
+        authScheme === 3 ? 600000 : null
     );
     return { id: Number(info.lastInsertRowid), username };
 }
@@ -303,7 +303,7 @@ test('disable/regenerate verification counts failures on the account guard and r
 test('settings disable endpoint: wrong codes lock (429), correct code refused until the window passes', async () => {
     const authKey = 'A'.repeat(43);
     const passwordHash = await hashPassword(authKey);
-    const user = await makeUser('settings-http-victim', { passwordHash, authScheme: 2 });
+    const user = await makeUser('settings-http-victim', { passwordHash, authScheme: 3 });
     const { secretBytes } = await enroll(user);
     advanceBoth(30_000);
 

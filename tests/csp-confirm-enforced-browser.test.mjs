@@ -46,6 +46,7 @@
 
 import './groups/_env.mjs';
 import { sessionFromPage, groupProtocolHeaders, newUserPage, closeUserBrowsers } from './_acceptance-harness.mjs';
+import { registerPayload } from './helpers/scheme3.mjs';
 import { sendComposerMessage } from './_dm-ui-helpers.mjs';
 
 import path from 'node:path';
@@ -147,7 +148,7 @@ async function runFlows(origin, enforce) {
 
     // --- users via the official register route ---
     for (const u of Object.values(names)) {
-        const r = await json(origin)('/api/auth/register', { method: 'POST', body: JSON.stringify({ username: u, email: `${u}@example.com`, password: PASSWORD }) });
+        const r = await json(origin)('/api/auth/register', { method: 'POST', body: JSON.stringify(registerPayload(u, `${u}@example.com`, PASSWORD).body) });
         assert.equal(r.status, 201, `register ${u}: ${JSON.stringify(r.body)}`);
     }
     const login = async (page, user) => {

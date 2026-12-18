@@ -15,8 +15,9 @@ import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
-import { copyLegacyFixture, assertFixtureUntouched, cleanupTmp, Database, META } from './credentials/_fixture.mjs';
-import { bootServer, migrateLegacyUser } from './credentials/_server.mjs';
+import { assertFixtureUntouched, cleanupTmp, Database } from './credentials/_fixture.mjs';
+import { bootServer } from './credentials/_server.mjs';
+import { scheme3Credentials } from './helpers/scheme3.mjs';
 
 const require = createRequire(import.meta.url);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -102,9 +103,10 @@ before(async () => {
     const { ensureSchema } = require(path.join(ROOT, 'database/schema.js'));
     ensureSchema(db);
     clock.initClock(db);
+    const c = scheme3Credentials('totpuser-password-1');
     const info = db.prepare(
-        "INSERT INTO users (username, email, password_hash, auth_scheme) VALUES ('totpuser', 't@x.invalid', 'h', 1)"
-    ).run();
+        "INSERT INTO users (username, email, password_hash, auth_scheme, kdf_salt, kdf_iterations, is_admin, is_active, token_version) VALUES ('totpuser', 't@x.invalid', ?, 3, ?, ?, 0, 1, 0)"
+    ).run(c.authKey, c.salt, c.iterations);
     chainUser = { id: Number(info.lastInsertRowid), username: 'totpuser' };
     void getDb;
 });
@@ -177,7 +179,8 @@ test('recovery code: single-use at login, reported remaining count', () => {
 test('pending enrollment expires on the effective clock', async () => {
     const { getDb } = require(path.join(ROOT, 'config/database.js'));
     const db = getDb();
-    const info = db.prepare("INSERT INTO users (username, email, password_hash, auth_scheme) VALUES ('pendinguser', 'p@x.invalid', 'h', 1)").run();
+    const c = scheme3Credentials('pendinguser-password-1');
+    const info = db.prepare("INSERT INTO users (username, email, password_hash, auth_scheme, kdf_salt, kdf_iterations, is_admin, is_active, token_version) VALUES ('pendinguser', 'p@x.invalid', ?, 3, ?, ?, 0, 1, 0)").run(c.authKey, c.salt, c.iterations);
     const pendingUser = { id: Number(info.lastInsertRowid), username: 'pendinguser' };
     const begun = await totp.beginEnrollment(pendingUser);
     const secret = totp.base32Decode(begun.secretBase32);
@@ -210,12 +213,20 @@ test('clock-wrong hint: wrong code with raw clock behind last_seen reports clock
 // ------------------------------------------------------------- API + CLI flow
 
 test('API flow: enroll → login challenge → replay rejected → recovery login → regenerate → disable; CLI reset', async (t) => {
-    const copied = copyLegacyFixture();
+    const copied = copiedForProcess;
     const srv = await bootServer(copied.dbPath, copied.dir, {});
     let sess;
     const recovery = [];
     try {
-        sess = await migrateLegacyUser(srv, META, 'alice');
+        sess = await (async () => {
+            const c = scheme3Credentials('alice-password-1');
+            await srv.call('POST', '/api/auth/register', {
+                body: { username: 'alice', email: 'alice@x.invalid', auth_key: c.authKey, kdf_salt: c.salt, kdf_iterations: c.iterations },
+            });
+            const login = await srv.call('POST', '/api/auth/login', { body: { username: 'alice', auth_key: c.authKey } });
+            assert.equal(login.status, 200);
+            return { token: login.body.token, authKey: c.authKey, salt: c.salt, iterations: c.iterations };
+        })();
         const authKey = sess.authKey;
 
         const begin = await srv.call('POST', '/api/settings/2fa/totp/enable', { token: sess.token, body: { current_auth_key: authKey } });

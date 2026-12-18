@@ -17,7 +17,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import { Database, assertFixtureUntouched, cleanupTmp, tmpDir, openRaw } from './credentials/_fixture.mjs';
-import { bootServer, cred, wrapIdentityV2, changePasswordBody } from './credentials/_server.mjs';
+import { bootServer, cred } from './credentials/_server.mjs';
+import { scheme3Credentials, scheme3Identity, unwrapScheme3Identity, KDF_ITERATIONS, IDENTITY_KDF_NAME } from './helpers/scheme3.mjs';
 
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
@@ -72,14 +73,15 @@ async function makeIdentityMaterial() {
     };
 }
 
-// Scheme-2 account with a v2 identity. Returns the session bits the
+// Scheme-3 account with a v3 identity. Returns the session bits the
 // recovery endpoints need.
-async function makeScheme2User(username, { identity = true } = {}) {
+async function makeUser(username, { identity = true } = {}) {
     const password = `${username}-password-1`;
-    const salt = cred.newKdfSalt();
-    const { authKey } = cred.deriveCredentialsNode(password, salt);
+    const c = scheme3Credentials(password);
+    const salt = c.salt;
+    const { authKey } = c;
     const reg = await registerCounted(() => srv.call('POST', '/api/auth/register', {
-        body: { username, email: `${username}@x.invalid`, auth_key: authKey, kdf_salt: salt, kdf_iterations: cred.KDF_ITERATIONS },
+        body: { username, email: `${username}@x.invalid`, auth_key: authKey, kdf_salt: salt, kdf_iterations: KDF_ITERATIONS },
     }));
     assert.equal(reg.status, 201, JSON.stringify(reg.body));
     const login = await srv.call('POST', '/api/auth/login', { body: { username, auth_key: authKey } });
@@ -94,7 +96,7 @@ async function makeScheme2User(username, { identity = true } = {}) {
         const m = await makeIdentityMaterial();
         session.pkcs8B64 = m.pkcs8B64;
         session.publicKeyB64 = m.publicKeyB64;
-        const { identity: wrapped } = wrapIdentityV2(m.pkcs8B64, m.publicKeyB64, password, salt);
+        const wrapped = scheme3Identity(m.pkcs8B64, m.publicKeyB64, password, IDENTITY_KDF_NAME, null, salt);
         const put = await srv.call('PUT', '/api/me/identity-key', { token: session.token, body: wrapped });
         assert.equal(put.status, 200, JSON.stringify(put.body));
     }
@@ -112,6 +114,21 @@ function recoveryPutBody(session, overrides = {}) {
         },
         identity_public_key: session.publicKeyB64,
         ...overrides,
+    };
+}
+
+/** Build a scheme-3 PUT /me/password body (with an identity re-wrap). */
+function pwBody(session, newPassword) {
+    const c = scheme3Credentials(newPassword);
+    return {
+        body: {
+            current_auth_key: session.authKey,
+            new_auth_key: c.authKey,
+            new_kdf_salt: c.salt,
+            new_kdf_iterations: KDF_ITERATIONS,
+            identity: scheme3Identity(session.pkcs8B64, session.publicKeyB64, newPassword, IDENTITY_KDF_NAME, null, c.salt),
+        },
+        newAuthKey: c.authKey,
     };
 }
 
@@ -144,7 +161,7 @@ async function enableTotp(session) {
 /* ------------------------------------------------------------ happy paths */
 
 test('recovery server: GET status shape has only enabled/createdAt/version and no secrets', async () => {
-    const s = await makeScheme2User('rk-shape');
+    const s = await makeUser('rk-shape');
     const beforeRes = await srv.call('GET', '/api/me/recovery-key', { token: s.token });
     assert.equal(beforeRes.status, 200);
     assert.deepEqual(Object.keys(beforeRes.body).sort(), ['createdAt', 'enabled', 'version']);
@@ -181,7 +198,7 @@ test('recovery server: GET status shape has only enabled/createdAt/version and n
 });
 
 test('recovery server: replace changes the stored auth hash (old key invalidated)', async () => {
-    const s = await makeScheme2User('rk-replace');
+    const s = await makeUser('rk-replace');
     const first = recoveryPutBody(s);
     assert.equal((await srv.call('PUT', '/api/me/recovery-key', { token: s.token, body: first })).status, 200);
     const hash1 = dbRead('SELECT recovery_auth_hash FROM recovery_keys WHERE user_id = ?', s.userId).recovery_auth_hash;
@@ -196,7 +213,7 @@ test('recovery server: replace changes the stored auth hash (old key invalidated
 });
 
 test('recovery server: DELETE removes the record and is idempotent', async () => {
-    const s = await makeScheme2User('rk-delete');
+    const s = await makeUser('rk-delete');
     assert.equal((await srv.call('PUT', '/api/me/recovery-key', { token: s.token, body: recoveryPutBody(s) })).status, 200);
 
     const del = await srv.call('DELETE', '/api/me/recovery-key', {
@@ -214,59 +231,8 @@ test('recovery server: DELETE removes the record and is idempotent', async () =>
 
 /* ------------------------------------------------------------ account shapes */
 
-test('recovery server: shape (1,none) is refused with migrate_first', async () => {
-    const reg = await registerCounted(() => srv.call('POST', '/api/auth/register', {
-        body: { username: 'rk-legacy-none', email: 'rk-legacy-none@x.invalid', password: 'Passw0rd!x' },
-    }));
-    assert.equal(reg.status, 201, JSON.stringify(reg.body));
-    const login = await srv.call('POST', '/api/auth/login', {
-        body: { username: 'rk-legacy-none', password: 'Passw0rd!x' },
-    });
-    assert.equal(login.status, 200, JSON.stringify(login.body));
-    const authKey = cred.deriveCredentialsNode('whatever-password', cred.newKdfSalt()).authKey;
-    const put = await srv.call('PUT', '/api/me/recovery-key', {
-        token: login.body.token,
-        body: {
-            current_auth_key: authKey,
-            recovery_auth_key: crypto.randomBytes(32).toString('base64'),
-            record: { version: 1, iv: crypto.randomBytes(12).toString('base64'), ciphertext: crypto.randomBytes(77).toString('base64') },
-            identity_public_key: crypto.randomBytes(32).toString('base64'),
-        },
-    });
-    assert.equal(put.status, 409);
-    assert.equal(put.body.code, 'migrate_first');
-});
-
-test('recovery server: shape (1,v1) is refused with migrate_first', async () => {
-    const reg = await registerCounted(() => srv.call('POST', '/api/auth/register', {
-        body: { username: 'rk-legacy-v1', email: 'rk-legacy-v1@x.invalid', password: 'Passw0rd!x' },
-    }));
-    assert.equal(reg.status, 201, JSON.stringify(reg.body));
-    const login = await srv.call('POST', '/api/auth/login', {
-        body: { username: 'rk-legacy-v1', password: 'Passw0rd!x' },
-    });
-    assert.equal(login.status, 200);
-    const userId = dbRead('SELECT id FROM users WHERE username = ?', 'rk-legacy-v1').id;
-    dbWrite((d) => d.prepare(`
-        INSERT INTO identity_keys (user_id, public_key, encrypted_private_key, kdf, kdf_params, salt, iv, version)
-        VALUES (?, ?, 'x', 'PBKDF2-SHA-256', '{}', 'x', 'x', 1)
-    `).run(userId, crypto.randomBytes(32).toString('base64')));
-    const authKey = cred.deriveCredentialsNode('whatever-password', cred.newKdfSalt()).authKey;
-    const put = await srv.call('PUT', '/api/me/recovery-key', {
-        token: login.body.token,
-        body: {
-            current_auth_key: authKey,
-            recovery_auth_key: crypto.randomBytes(32).toString('base64'),
-            record: { version: 1, iv: crypto.randomBytes(12).toString('base64'), ciphertext: crypto.randomBytes(77).toString('base64') },
-            identity_public_key: crypto.randomBytes(32).toString('base64'),
-        },
-    });
-    assert.equal(put.status, 409);
-    assert.equal(put.body.code, 'migrate_first');
-});
-
-test('recovery server: shape (2,none) is refused with no_identity', async () => {
-    const s = await makeScheme2User('rk-none', { identity: false });
+test('recovery server: an account with no identity is refused with no_identity', async () => {
+    const s = await makeUser('rk-none', { identity: false });
     const put = await srv.call('PUT', '/api/me/recovery-key', {
         token: s.token,
         body: recoveryPutBody(s, { identity_public_key: crypto.randomBytes(32).toString('base64') }),
@@ -275,8 +241,8 @@ test('recovery server: shape (2,none) is refused with no_identity', async () => 
     assert.equal(put.body.code, 'no_identity');
 });
 
-test('recovery server: shape (2,v1) is refused with identity_v1', async () => {
-    const s = await makeScheme2User('rk-v1', { identity: false });
+test('recovery server: a non-v3 identity row is refused with identity_v1', async () => {
+    const s = await makeUser('rk-v1', { identity: false });
     dbWrite((d) => d.prepare(`
         INSERT INTO identity_keys (user_id, public_key, encrypted_private_key, kdf, kdf_params, salt, iv, version)
         VALUES (?, ?, 'x', 'PBKDF2-SHA-256', '{}', 'x', 'x', 1)
@@ -290,7 +256,7 @@ test('recovery server: shape (2,v1) is refused with identity_v1', async () => {
 });
 
 test('recovery server: forced password change and restricted token are refused', async () => {
-    const s = await makeScheme2User('rk-forced');
+    const s = await makeUser('rk-forced');
     dbWrite((d) => d.prepare('UPDATE users SET must_change_password = 1 WHERE id = ?').run(s.userId));
 
     const put = await srv.call('PUT', '/api/me/recovery-key', { token: s.token, body: recoveryPutBody(s) });
@@ -318,7 +284,7 @@ test('recovery server: forced password change and restricted token are refused',
 /* ------------------------------------------------------------ auth failures */
 
 test('recovery server: wrong password is 401 and stores nothing', async () => {
-    const s = await makeScheme2User('rk-wrongpw');
+    const s = await makeUser('rk-wrongpw');
     const wrongAuthKey = cred.deriveCredentialsNode('not-the-password', s.salt).authKey;
     const put = await srv.call('PUT', '/api/me/recovery-key', {
         token: s.token, body: recoveryPutBody(s, { current_auth_key: wrongAuthKey }),
@@ -334,7 +300,7 @@ test('recovery server: wrong password is 401 and stores nothing', async () => {
 });
 
 test('recovery server: TOTP happy path enrols with a fresh code', async () => {
-    const s = await makeScheme2User('rk-totp-ok');
+    const s = await makeUser('rk-totp-ok');
     const { secretBytes, usedStep } = await enableTotp(s);
     const code = await freshCode(secretBytes, usedStep);
     const put = await srv.call('PUT', '/api/me/recovery-key', {
@@ -345,7 +311,7 @@ test('recovery server: TOTP happy path enrols with a fresh code', async () => {
 });
 
 test('recovery server: wrong/missing 2FA counts on the shared guard and locks with 429', async () => {
-    const s = await makeScheme2User('rk-totp-guard');
+    const s = await makeUser('rk-totp-guard');
     const { secretBytes, usedStep } = await enableTotp(s);
 
     const wrongCode = '000000';
@@ -379,7 +345,7 @@ test('recovery server: wrong/missing 2FA counts on the shared guard and locks wi
 /* ------------------------------------------------------------ strict validation */
 
 test('recovery server: strict validation refuses malformed auth key, record and public key', async () => {
-    const s = await makeScheme2User('rk-validate');
+    const s = await makeUser('rk-validate');
     const good = recoveryPutBody(s);
     const cases = [
         ['bad base64 auth key', { ...good, recovery_auth_key: '!!!not-base64!!!' }],
@@ -409,7 +375,7 @@ test('recovery server: strict validation refuses malformed auth key, record and 
 
     // Boundary: exactly 1024 decoded ciphertext bytes is accepted.
     // (Separate user: the user above has nearly spent its limiter budget.)
-    const s2 = await makeScheme2User('rk-validate-boundary');
+    const s2 = await makeUser('rk-validate-boundary');
     const boundary = recoveryPutBody(s2, {
         record: { version: 1, iv: crypto.randomBytes(12).toString('base64'), ciphertext: crypto.randomBytes(1024).toString('base64') },
     });
@@ -420,11 +386,11 @@ test('recovery server: strict validation refuses malformed auth key, record and 
 /* ------------------------------------------------------------ lifecycle */
 
 test('recovery server: password change leaves the recovery record valid', async () => {
-    const s = await makeScheme2User('rk-pwchange');
+    const s = await makeUser('rk-pwchange');
     assert.equal((await srv.call('PUT', '/api/me/recovery-key', { token: s.token, body: recoveryPutBody(s) })).status, 200);
     const before = dbRead('SELECT * FROM recovery_keys WHERE user_id = ?', s.userId);
 
-    const { body, newAuthKey } = changePasswordBody(s, 'rk-pwchange-new-password', s.pkcs8B64, s.publicKeyB64);
+    const { body, newAuthKey } = pwBody(s, 'rk-pwchange-new-password');
     const changed = await srv.call('PUT', '/api/me/password', { token: s.token, body });
     assert.equal(changed.status, 200, JSON.stringify(changed.body));
 
@@ -454,7 +420,7 @@ function newRecoveryKeyFor(identityPublicKey, overrides = {}) {
 async function rotateUser(session, opts = {}) {
     const fresh = await makeIdentityMaterial();
     const ident = await srv.call('GET', '/api/me/identity-key', { token: session.token });
-    const { identity } = wrapIdentityV2(fresh.pkcs8B64, fresh.publicKeyB64, session.password, session.salt);
+    const identity = scheme3Identity(fresh.pkcs8B64, fresh.publicKeyB64, session.password, IDENTITY_KDF_NAME, null, session.salt);
     const body = {
         current_auth_key: session.authKey,
         expected_public_key: ident.body.publicKey,
@@ -482,7 +448,7 @@ async function startWithKey(session, recoveryAuthKey) {
 }
 
 test('recovery server: identity rotation atomically replaces the recovery record with one bound to the new key', async () => {
-    const s = await makeScheme2User('rk-rotate');
+    const s = await makeUser('rk-rotate');
     const enrol = recoveryPutBody(s);
     assert.equal((await srv.call('PUT', '/api/me/recovery-key', { token: s.token, body: enrol })).status, 200);
     const beforeRow = dbRead('SELECT * FROM recovery_keys WHERE user_id = ?', s.userId);
@@ -527,7 +493,7 @@ test('recovery server: identity rotation atomically replaces the recovery record
 });
 
 test('recovery server: a record-less rotation needs no new key, and an optional one is installed', async () => {
-    const plain = await makeScheme2User('rk-rot-plain');
+    const plain = await makeUser('rk-rot-plain');
     const plainRotated = await rotateUser(plain);
     assert.equal(plainRotated.status, 200, JSON.stringify(plainRotated.body));
     assert.equal(dbRead('SELECT COUNT(*) AS n FROM recovery_keys WHERE user_id = ?', plain.userId).n, 0);
@@ -540,7 +506,7 @@ test('recovery server: a record-less rotation needs no new key, and an optional 
     assert.equal(malformed.body.code, 'invalid_request');
     assert.equal((await srv.call('GET', '/api/me/recovery-key', { token: plain.token })).body.enabled, false);
 
-    const installing = await makeScheme2User('rk-rot-install');
+    const installing = await makeUser('rk-rot-install');
     const installed = await rotateUser(installing, { withNewRecoveryKey: true });
     assert.equal(installed.status, 200, JSON.stringify(installed.body));
     const row = dbRead('SELECT * FROM recovery_keys WHERE user_id = ?', installing.userId);
@@ -553,7 +519,7 @@ test('recovery server: a record-less rotation needs no new key, and an optional 
 });
 
 test('recovery server: rotation requires a valid, different new_recovery_key when a record exists', async () => {
-    const s = await makeScheme2User('rk-rot-refuse');
+    const s = await makeUser('rk-rot-refuse');
     const enrol = recoveryPutBody(s);
     assert.equal((await srv.call('PUT', '/api/me/recovery-key', { token: s.token, body: enrol })).status, 200);
     const beforeRow = dbRead('SELECT * FROM recovery_keys WHERE user_id = ?', s.userId);
@@ -613,7 +579,7 @@ test('recovery server: rotation requires a valid, different new_recovery_key whe
 });
 
 test('recovery server: rotation rollback leaves identity and recovery record untouched', async () => {
-    const s = await makeScheme2User('rk-atomic');
+    const s = await makeUser('rk-atomic');
     const enrol = recoveryPutBody(s);
     assert.equal((await srv.call('PUT', '/api/me/recovery-key', { token: s.token, body: enrol })).status, 200);
     const beforeRow = dbRead('SELECT * FROM recovery_keys WHERE user_id = ?', s.userId);
@@ -654,7 +620,7 @@ test('recovery server: rotation rollback leaves identity and recovery record unt
 });
 
 test('recovery server: a failed replacement write during rotation rolls back the identity too', async () => {
-    const s = await makeScheme2User('rk-rot-replace-rollback');
+    const s = await makeUser('rk-rot-replace-rollback');
     const enrol = recoveryPutBody(s);
     assert.equal((await srv.call('PUT', '/api/me/recovery-key', { token: s.token, body: enrol })).status, 200);
     const beforeRow = dbRead('SELECT * FROM recovery_keys WHERE user_id = ?', s.userId);
@@ -700,7 +666,7 @@ test('recovery server: a failed replacement write during rotation rolls back the
 // connection. The write transaction must then re-read the CURRENT key and
 // refuse the stale one.
 test('recovery server: a rotation during the password proof cannot leave a record bound to the old key', async () => {
-    const s = await makeScheme2User('rk-race');
+    const s = await makeUser('rk-race');
 
     const bcrypt = require('bcrypt');
     const slowHash = await bcrypt.hash(s.authKey, 14);
@@ -739,7 +705,7 @@ test('recovery server: a rotation during the password proof cannot leave a recor
 });
 
 test('recovery server: user deletion cascades to the recovery record', async () => {
-    const s = await makeScheme2User('rk-cascade');
+    const s = await makeUser('rk-cascade');
     assert.equal((await srv.call('PUT', '/api/me/recovery-key', { token: s.token, body: recoveryPutBody(s) })).status, 200);
     dbWrite((d) => d.prepare('DELETE FROM users WHERE id = ?').run(s.userId));
     assert.equal(dbRead('SELECT COUNT(*) AS n FROM recovery_keys WHERE user_id = ?', s.userId).n, 0);
@@ -748,7 +714,7 @@ test('recovery server: user deletion cascades to the recovery record', async () 
 /* ------------------------------------------------------------ limiter and logs */
 
 test('recovery server: dedicated rate limiter caps the endpoints per user', async () => {
-    const s = await makeScheme2User('rk-limited');
+    const s = await makeUser('rk-limited');
     for (let i = 0; i < 10; i++) {
         const res = await srv.call('GET', '/api/me/recovery-key', { token: s.token });
         assert.equal(res.status, 200, `request ${i + 1}`);
@@ -758,7 +724,7 @@ test('recovery server: dedicated rate limiter caps the endpoints per user', asyn
 });
 
 test('recovery server: logs contain no recovery secret material', async () => {
-    const s = await makeScheme2User('rk-logs');
+    const s = await makeUser('rk-logs');
     const authKeyB64 = Buffer.alloc(32, 0xab).toString('base64');
     const ciphertextB64 = Buffer.alloc(100, 0xcd).toString('base64');
     const ivB64 = Buffer.alloc(12, 0xef).toString('base64');

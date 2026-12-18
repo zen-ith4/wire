@@ -40,9 +40,10 @@ export async function renderAdminUsers() {
             <button class="btn btn-danger btn-sm" data-delete-user="${Number(u.id)}">Delete</button>
           </div>`;
 
-      // F12: where this account is in the credential migration.
+      // Every live account is scheme 3; a legacy row (if one somehow reached
+      // the list) is never active.
       let signIn;
-      if (Number(u.auth_scheme) === 2) {
+      if (Number(u.auth_scheme) === 3) {
         signIn = u.must_change_password
           ? '<span class="badge"><span class="badge-dot"></span>Must change password</span>'
           : '<span class="badge badge-green"><span class="badge-dot"></span>Upgraded</span>';
@@ -53,7 +54,7 @@ export async function renderAdminUsers() {
       }
 
       let legacyAction = '';
-      if (!isSelf && Number(u.auth_scheme) !== 2) {
+      if (!isSelf && Number(u.auth_scheme) !== 3) {
         legacyAction = u.legacy_login_closed
           ? `<button class="btn btn-sm" data-legacy-toggle="${Number(u.id)}" data-legacy-close="0">Reopen legacy login</button>`
           : `<button class="btn btn-sm" data-legacy-toggle="${Number(u.id)}" data-legacy-close="1">Close legacy login</button>`;

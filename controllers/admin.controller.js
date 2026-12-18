@@ -264,10 +264,10 @@ async function callerPasswordMatches(req, res) {
     return false;
   }
 
-  if (caller.auth_scheme !== 2) {
+  if (caller.auth_scheme !== 3) {
     res.status(409).json({
-      error: 'Log in again to upgrade this account first',
-      code: 'migrate_first',
+      error: 'This account uses an older login scheme that is no longer supported. Create a new account.',
+      code: 'scheme_unsupported',
     });
     return false;
   }
@@ -275,7 +275,7 @@ async function callerPasswordMatches(req, res) {
   const valid = await comparePassword(current_auth_key, caller.password_hash);
 
   if (!valid) {
-    res.status(403).json({ error: 'Password is incorrect' });
+    res.status(403).json({ error: 'Current password or Secret Key is incorrect.' });
     return false;
   }
 

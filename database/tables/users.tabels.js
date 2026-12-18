@@ -6,6 +6,14 @@ CREATE TABLE IF NOT EXISTS users (
     email TEXT UNIQUE,
     password_hash TEXT NOT NULL,
 
+    -- Roadmap 13.2a: one live account scheme (3). The CHECK is what the
+    -- startup guard requires; older databases are refused, never migrated.
+    auth_scheme INTEGER NOT NULL DEFAULT 3 CHECK (auth_scheme = 3),
+
+    -- Roadmap 13.2a: schema slot for the future Secret Key state (13.2b/13.3).
+    -- Nothing in 13.2a sets, reads or returns it beyond its default 0.
+    secret_key_enabled INTEGER NOT NULL DEFAULT 0 CHECK (secret_key_enabled IN (0, 1)),
+
     email_verified INTEGER NOT NULL DEFAULT 0,
     email_2fa_enabled INTEGER NOT NULL DEFAULT 0,
     totp_enabled INTEGER NOT NULL DEFAULT 0,

@@ -650,8 +650,8 @@ class SetupWizard {
             // 7. Hash Admin Password
             // ----------------------------------------------------
 
-            // F12: store exactly what a browser would derive (PBKDF2 + HKDF,
-            // fresh salt) so the admin logs in like any other account.
+            // Store exactly what a browser would derive (scheme 3, zero Secret
+            // Key slot, fresh salt) so the admin logs in like any other account.
             const kdfSalt = newKdfSalt();
 
             const { authKey } =
@@ -724,7 +724,7 @@ class SetupWizard {
                     kdf_salt,
                     kdf_iterations
                 )
-                VALUES (?, ?, ?, ?, 1, 2, ?, ?)
+                VALUES (?, ?, ?, ?, 1, 3, ?, ?)
             `);
 
             const result = stmt.run(

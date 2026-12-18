@@ -52,7 +52,7 @@ const insertUser = (username) =>
     INSERT INTO users
       (username, email, password_hash, auth_scheme, kdf_salt, kdf_iterations,
        is_admin, is_active, token_version)
-    VALUES (?, ?, 'hash', 2, 'salt', 600000, 0, 1, 0)
+    VALUES (?, ?, 'hash', 3, 'salt', 600000, 0, 1, 0)
   `).run(username, `${username}@example.test`);
 
 before(() => {

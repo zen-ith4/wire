@@ -101,7 +101,7 @@ function setupDb({ withAdmin = false } = {}) {
         try {
             const r = db.prepare(`
                 INSERT INTO users (username, password_hash, is_admin, auth_scheme, kdf_salt, kdf_iterations, is_active, token_version)
-                VALUES (?, 'hash', 1, 1, 'salt', 600000, 1, 0)
+                VALUES (?, 'hash', 1, 3, 'salt', 600000, 1, 0)
             `).run(ADMIN_USERNAME);
             ctx.adminId = Number(r.lastInsertRowid);
         } finally {

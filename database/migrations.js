@@ -32,10 +32,14 @@ const VALID_COLUMNS = {
     // this is only the timestamp of their last disconnect.
     last_seen_at: "last_seen_at TEXT DEFAULT NULL",
 
-    // F12 login scheme (see database/credentialSchema.js and the design doc).
-    // Existing rows become auth_scheme = 1 (legacy: bcrypt of the raw password);
-    // every code path that creates an account sets 2 explicitly.
-    auth_scheme: "auth_scheme INTEGER NOT NULL DEFAULT 1",
+    // Roadmap 13.2a: one live login scheme (3), enforced by CHECK and by the
+    // startup guard in database/schemeGuard.js. Older databases are refused
+    // before this migration can run; fresh databases get the same shape from
+    // database/tables/users.tabels.js.
+    auth_scheme: "auth_scheme INTEGER NOT NULL DEFAULT 3 CHECK (auth_scheme = 3)",
+    // Reserved for the Secret Key feature (13.2b/13.3); unused in 13.2a beyond
+    // the 0 default.
+    secret_key_enabled: "secret_key_enabled INTEGER NOT NULL DEFAULT 0 CHECK (secret_key_enabled IN (0, 1))",
     kdf_salt: "kdf_salt TEXT",
     kdf_iterations: "kdf_iterations INTEGER",
     scheme_migrated_at: "scheme_migrated_at TEXT",

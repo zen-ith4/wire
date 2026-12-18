@@ -76,7 +76,7 @@ async function recoveryComplete(req, res) {
     email_verified: result.email_verified,
     is_admin: result.is_admin,
     accent_color: result.accent_color,
-    auth_scheme: 2,
+    auth_scheme: 3,
     token: signToken({
       id: result.userId,
       username: result.username,

@@ -43,7 +43,6 @@ const {
 } = require('../middleware/rateLimiter');
 
 const {
-  issueTicket,
   migrateCredentials
 } = require('../services/credentialMigration.service');
 
@@ -58,9 +57,9 @@ const {
  * ========================================================= */
 
 // GET /api/auth/kdf-params?username=...   (public, rate limited)
-//   scheme 1 (not migrated yet) -> { scheme: 1 }          (accepted leak, plan T3)
-//   scheme 2                    -> { scheme: 2, salt, iterations }
-//   unknown / inactive          -> { scheme: 2, salt: <fake>, iterations }
+//   active scheme-3 account -> { scheme: 3, salt, iterations }
+//   unknown / inactive / retired scheme row -> { scheme: 3, salt: <fake>, iterations }
+// One response shape for every input (docs/SECRET_KEY_DESIGN.md §9).
 function getKdfParams(req, res) {
   const username =
     String(req.query?.username || '')
@@ -83,12 +82,9 @@ function getKdfParams(req, res) {
     `).get(username, username);
 
   if (row && row.is_active !== 0) {
-    if (row.auth_scheme === 1) {
-      return res.json({ scheme: 1 });
-    }
-    if (row.kdf_salt && row.kdf_iterations) {
+    if (row.auth_scheme === 3 && row.kdf_salt && row.kdf_iterations) {
       return res.json({
-        scheme: 2,
+        scheme: 3,
         salt: row.kdf_salt,
         iterations: row.kdf_iterations
       });
@@ -96,7 +92,7 @@ function getKdfParams(req, res) {
   }
 
   return res.json({
-    scheme: 2,
+    scheme: 3,
     salt: fakeKdfSalt(username),
     iterations: KDF_ITERATIONS
   });
@@ -167,7 +163,7 @@ async function login(req, res) {
   if (!result) {
     return res.status(401).json({
       error:
-        'Invalid credentials'
+        'Username, password or Secret Key is wrong.'
     });
   }
 
@@ -199,14 +195,15 @@ async function register(req, res) {
   const authKey =
     req.body?.auth_key;
 
-  const isV2 =
-    typeof authKey === 'string';
-
-  if (isV2 && password) {
+  if (typeof password === 'string' && password.length > 0) {
     return res.status(400).json({
-      error: 'Send either password or auth_key'
+      error: 'Raw passwords are not accepted. Update the app.',
+      code: 'raw_password_rejected'
     });
   }
+
+  const hasAuthKey =
+    typeof authKey === 'string';
 
   /*
    * Roadmap 07.3: email is required only while the email feature is ON.
@@ -218,7 +215,7 @@ async function register(req, res) {
   if (
     !username ||
     (emailRequired && !email) ||
-    (!password && !isV2)
+    !hasAuthKey
   ) {
     return res.status(400).json({
       error: emailRequired
@@ -233,13 +230,11 @@ async function register(req, res) {
       await registerUser(
         username,
         email,
-        isV2
-          ? {
-              authKey,
-              kdfSalt: req.body?.kdf_salt,
-              kdfIterations: req.body?.kdf_iterations
-            }
-          : password,
+        {
+          authKey,
+          kdfSalt: req.body?.kdf_salt,
+          kdfIterations: req.body?.kdf_iterations
+        },
         {
           inviteCode:
             typeof req.body?.invite_code === 'string'
@@ -756,12 +751,7 @@ async function verifyTwoFactor(req, res) {
   }
 
 
-  // A challenge for a scheme-1 account can only have come from a successful
-  // raw-password login, so the migration ticket is released here (and never
-  // earlier). If the admin closed legacy login in the meantime, it is refused.
-  const isLegacy = user.auth_scheme === 1;
-
-  if (isLegacy && user.legacy_login_closed) {
+  if (user.auth_scheme !== 3) {
     return res.status(401).json({
       error: 'Account is not available'
     });
@@ -789,10 +779,7 @@ async function verifyTwoFactor(req, res) {
         }
       : {}),
     auth_scheme: user.auth_scheme,
-    ...session,
-    ...(isLegacy
-      ? { credential_migration: issueTicket(user.id) }
-      : {})
+    ...session
   });
 }
 

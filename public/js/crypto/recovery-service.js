@@ -9,7 +9,7 @@
 //      - derives current_auth_key from the password (never sends it yet),
 //      - fetches the server identity record and unwraps it with the
 //        password to raw PKCS#8 (the prepareCredentialChange pattern in
-//        identity-service.js), requiring the wrapper to be v2,
+//        identity-service.js), requiring the wrapper to be v3,
 //      - derives the public key from that PKCS#8 and requires it to match
 //        the server-stored identity public key (else abort),
 //      - generates a Recovery Key, wraps the PKCS#8 under it, and runs a
@@ -174,7 +174,7 @@ async function fetchServerIdentity(token) {
  * except GETs. Returns the pending enrolment (handle with care: it holds
  * the one-time key text and the password-derived auth key as strings).
  */
-export async function beginRecoveryEnrolment({ password, token, userId }) {
+export async function beginRecoveryEnrolment({ password, token, userId, secretKeyBytes = null }) {
     requireToken(token);
     if (typeof password !== 'string' || password.length === 0) {
         fail('password_required', 'Current password is required');
@@ -189,18 +189,14 @@ export async function beginRecoveryEnrolment({ password, token, userId }) {
     let opened = null;
 
     try {
-        // Throws code 'migrate_first' for scheme-1 accounts.
-        const currentAuthKey = await deriveOwnAuthKey(password);
+        const currentAuthKey = await deriveOwnAuthKey(password, secretKeyBytes);
 
         const identity = await fetchServerIdentity(token);
         if (!identity.exists) {
             fail('no_identity', 'Set up your encryption identity first.');
         }
-        if (identity.version !== 2) {
-            fail(
-                identity.version === 1 ? 'identity_v1' : 'identity_format',
-                'Your encryption identity uses an older format. Sign out and sign in again to upgrade your account.'
-            );
+        if (identity.version !== 3) {
+            fail('identity_format', 'Unsupported identity version or KDF');
         }
         try {
             assertKnownIdentityFormat(identity);
@@ -216,7 +212,8 @@ export async function beginRecoveryEnrolment({ password, token, userId }) {
                 identity.salt,
                 identity.iv,
                 identity.kdfParams,
-                identity.version
+                identity.version,
+                secretKeyBytes
             );
         } catch {
             fail('identity_unlock_failed', 'Could not unlock your identity key with that password.');
@@ -379,12 +376,12 @@ export async function submitRecoveryKeyEnrolment(pending, { token, code } = {}) 
 }
 
 /** DELETE with the same password (+ code when enabled) proof as PUT. */
-export async function removeRecoveryKey({ password, token, code }) {
+export async function removeRecoveryKey({ password, token, code, secretKeyBytes = null }) {
     requireToken(token);
     if (typeof password !== 'string' || password.length === 0) {
         fail('password_required', 'Current password is required');
     }
-    const currentAuthKey = await deriveOwnAuthKey(password);
+    const currentAuthKey = await deriveOwnAuthKey(password, secretKeyBytes);
     const body = { current_auth_key: currentAuthKey };
     if (typeof code === 'string' && code.trim()) {
         body.code = code.trim();
@@ -575,7 +572,7 @@ export async function verifyRecoverySecondFactor({ challengeId, code }) {
  * disposeRecoveryLogin(pending) once recovery has succeeded (or the page is
  * closing — JS strings cannot be zeroed).
  */
-export async function prepareRecoveryLogin({ recoveryKeyText, ticket, newPassword }) {
+export async function prepareRecoveryLogin({ recoveryKeyText, ticket, newPassword, secretKeyBytes = null }) {
     if (!ticket || typeof ticket !== 'object' || typeof ticket.ticket !== 'string'
         || !Number.isInteger(ticket.userId) || typeof ticket.identityPublicKey !== 'string'
         || !ticket.record || typeof ticket.record !== 'object') {
@@ -621,7 +618,7 @@ export async function prepareRecoveryLogin({ recoveryKeyText, ticket, newPasswor
         wrapper = await encryptIdentityPkcs8(pkcs8, newPassword, {
             salt: newSalt,
             iterations: KDF_ITERATIONS,
-        });
+        }, secretKeyBytes);
 
         // Round-trip self-check before anything is sent: the wrapper that
         // travels must open under the new password to exactly this PKCS#8.
@@ -631,7 +628,8 @@ export async function prepareRecoveryLogin({ recoveryKeyText, ticket, newPasswor
             wrapper.salt,
             wrapper.iv,
             wrapper.kdfParams,
-            wrapper.version
+            wrapper.version,
+            secretKeyBytes
         ));
         if (!bytesEqual(check, pkcs8)) {
             loginFail('self_check_failed', 'Recovery failed its self-check. Nothing was changed.');
@@ -639,7 +637,7 @@ export async function prepareRecoveryLogin({ recoveryKeyText, ticket, newPasswor
         zero(check);
         check = null;
 
-        const derived = await deriveCredentials(newPassword, newSalt, KDF_ITERATIONS);
+        const derived = await deriveCredentials(newPassword, newSalt, KDF_ITERATIONS, secretKeyBytes);
         derivedNew = derived;
         zero(derived.wrapKeyBytes);
 

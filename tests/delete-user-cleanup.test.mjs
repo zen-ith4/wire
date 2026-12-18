@@ -40,8 +40,8 @@ before(() => {
   db = getDb();
 
   // Create two users: one to delete, one whose files must remain.
-  db.prepare("INSERT INTO users (username, email, password_hash, auth_scheme, kdf_salt, kdf_iterations, is_admin, is_active, token_version) VALUES ('delete_me', 'delete@example.test', 'hash1', 2, 'salt1', 600000, 0, 1, 0)").run();
-  db.prepare("INSERT INTO users (username, email, password_hash, auth_scheme, kdf_salt, kdf_iterations, is_admin, is_active, token_version) VALUES ('keep_me', 'keep@example.test', 'hash2', 2, 'salt2', 600000, 0, 1, 0)").run();
+  db.prepare("INSERT INTO users (username, email, password_hash, auth_scheme, kdf_salt, kdf_iterations, is_admin, is_active, token_version) VALUES ('delete_me', 'delete@example.test', 'hash1', 3, 'salt1', 600000, 0, 1, 0)").run();
+  db.prepare("INSERT INTO users (username, email, password_hash, auth_scheme, kdf_salt, kdf_iterations, is_admin, is_active, token_version) VALUES ('keep_me', 'keep@example.test', 'hash2', 3, 'salt2', 600000, 0, 1, 0)").run();
 
   const deleteMeId = db.prepare("SELECT id FROM users WHERE username = 'delete_me'").get().id;
   const keepMeId = db.prepare("SELECT id FROM users WHERE username = 'keep_me'").get().id;

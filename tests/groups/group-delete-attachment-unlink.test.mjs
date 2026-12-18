@@ -48,7 +48,7 @@ before(async () => {
   const db = getDb();
   ownerId = Number(db.prepare(`
     INSERT INTO users (username, email, password_hash, auth_scheme, kdf_salt, kdf_iterations, is_admin, is_active, email_verified)
-    VALUES ('gdel_owner', 'gdel_owner@example.test', ?, 2, ?, 600000, 0, 1, 1)
+    VALUES ('gdel_owner', 'gdel_owner@example.test', ?, 3, ?, 600000, 0, 1, 1)
   `).run(HASH, KDF_SALT).lastInsertRowid);
   groupId = Number(db.prepare(`
     INSERT INTO groups (name, created_by) VALUES ('gdel group', ?)

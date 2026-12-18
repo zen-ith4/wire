@@ -1,6 +1,9 @@
 # Recovery Key design (roadmap 11.1 format/module; 11.2 enrolment; 11.3 recovery login; 11.4 atomic replacement)
 
-Status: **11.1 (format + crypto module), 11.2 (enrolment: server table,
+Status: **13.2a (all accounts use login scheme 3, identity wrapper v3 and the
+scheme-3 KDF; recovery enrolment/login/rotation follow the same scheme; no
+Secret Key feature yet) is implemented, following 11.1 (format + crypto
+module), 11.2 (enrolment: server table,
 authenticated status/set/replace/remove endpoints, client service, and
 Settings UI) and 11.3 (recovery start / verify-2fa / complete endpoints,
 `recovery_attempts` table, recovery guard namespace, per-endpoint limiters,
@@ -30,9 +33,10 @@ key`.
 - No password-reset flow, and no admin reset of a Recovery Key (or admin
   password reset at all).
 - No Secret Key wiring (stage 13). ROADMAP 13.1 built the Secret Key format and
-  scheme-3 derivation primitives (`docs/SECRET_KEY_DESIGN.md`); the account's
-  key derivation, login, recovery and Settings are still on scheme 2 and
-  unchanged, and the rest of that design is not built. The recovery container
+  scheme-3 derivation primitives (`docs/SECRET_KEY_DESIGN.md`) and 13.2a made
+  scheme 3 the only live account/login/recovery scheme, always with the
+  all-zero slot. There is no Secret Key UI, endpoint, event or `new_secret_key_created`
+  field yet; the rest of that design is not built. The recovery container
   deliberately has no Secret Key entry (it wraps the identity independently).
 - **No record-less state after recovery or rotation.** `/complete` and
   identity rotation now replace an existing `recovery_keys` row in the same
@@ -54,9 +58,9 @@ key`.
   QR in the product is the server-generated TOTP enrolment QR; there is no
   client QR library). The key text is shown once, with copy and a
   text-file download in Settings.
-- No change to existing identity wrappers, DM/group envelopes, AAD of
-  existing messages, or existing HKDF labels, and no schema change beyond
-  the one additive `recovery_keys` table below.
+- No change to DM/group envelopes, AAD of existing messages, or the
+  Recovery Key labels. 13.2a switched account identity wrappers to v3;
+  the `recovery_keys` table is unchanged.
 - Container entry types 2 and 3 are **reserved only** (see below).
 
 ## Recovery Key
@@ -532,7 +536,7 @@ resend cooldown. Every expiry uses the server effective clock
   by tests). The login namespace keeps `totp_login_guard` byte-for-byte.
 - **One transaction on completion.** CAS-consume the ticket, refuse salt
   reuse, CAS the credentials on the old `password_hash`, re-wrap the SAME
-  identity (the v2 wrapper carries no public key, so the key pair cannot
+  identity (the v3 wrapper carries no public key, so the key pair cannot
   change), CAS-replace the recovery record the flow was verified against
   with the new record bound to the same public key (Replace mid-flow keeps
   the newer record and rolls back with `stale_ticket`), clear
@@ -542,7 +546,7 @@ resend cooldown. Every expiry uses the server effective clock
   nothing. Sockets are disconnected after commit and the response is a
   normal login body, so the user is signed in on the recovered identity.
 - **No identity key means no recovery.** The recovery record is only
-  written for scheme-2 accounts with an identity; recovery cannot create a
+  written for scheme-3 accounts with an identity; recovery cannot create a
   missing identity (that would be a different, unimplemented flow).
 
 ### Threat limits
@@ -570,7 +574,7 @@ history. The start-step timing claim covers the three failure shapes only.
   `tests/recovery-key-server.test.mjs`).
 - **Password change leaves the record valid**: the AAD binds user id +
   identity public key, and the auth hash is over the Recovery Key — neither
-  depends on the password (see `changeCredentialsV2` in
+  depends on the password (see `changeCredentialsV3` in
   `services/user.service.js`, untouched).
 - **Account deletion cascades** via the FK `ON DELETE CASCADE`.
 
@@ -606,7 +610,7 @@ from the page on save/cancel/close.
 Settings → Security shows `Recovery Key: not set` or
 `Recovery Key: set on <date>`, with Set up/Replace/Remove behind a
 password (+2FA code when enabled) panel, and a one-line reason with the
-buttons disabled when enrolment is impossible (scheme 1, v1 wrapper, no
+buttons disabled when enrolment is impossible (not scheme 3, not a v3 wrapper, no
 identity yet; a forced password change is refused by the server with
 `password_change_required`). The first-identity offer appears once after
 the first identity creation (hooked in `initializeIdentity` in

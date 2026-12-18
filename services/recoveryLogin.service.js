@@ -57,7 +57,7 @@ const {
   isValidAuthKey,
   isValidKdfSalt,
   isValidIterations,
-  validateIdentityV2,
+  validateIdentityV3,
 } = require('../utils/credentials');
 const totpService = require('./totp.service');
 const {
@@ -192,14 +192,14 @@ function loadAccount(username) {
 }
 
 // True only when the account is in a state a Recovery Key record may be
-// bound to: scheme 2, an active account and a v2 identity whose public key
+// bound to: scheme 3, an active account and a v3 identity whose public key
 // is the one the record was written for. Anything else is the same
 // generic failure as a wrong key.
 function accountIsRecoverable(user) {
   return Boolean(
     user &&
       user.is_active !== 0 &&
-      user.auth_scheme === 2 &&
+      user.auth_scheme === 3 &&
       user.record_auth_hash &&
       user.record_version &&
       user.record_public_key &&
@@ -577,7 +577,7 @@ function validateCompletePayload(body) {
   ) {
     return { ok: false, status: 400, code: 'invalid_request', error: 'Invalid recovery request' };
   }
-  const identity = validateIdentityV2(body.identity, body.new_kdf_salt, body.new_kdf_iterations);
+  const identity = validateIdentityV3(body.identity, body.new_kdf_salt, body.new_kdf_iterations);
   if (!identity.ok) {
     return { ok: false, status: 400, code: 'invalid_request', error: identity.error };
   }
@@ -613,7 +613,7 @@ async function completeRecovery(body) {
       FROM users WHERE id = ?
     `).get(attempt.user_id);
 
-    if (!user || user.auth_scheme !== 2 || user.is_active === 0) {
+    if (!user || user.auth_scheme !== 3 || user.is_active === 0) {
       return { ok: false, status: 401, code: 'invalid_ticket', error: INVALID_TICKET.error };
     }
 
@@ -697,7 +697,7 @@ async function completeRecovery(body) {
           must_change_password = 0,
           token_version = token_version + 1,
           updated_at = ?
-      WHERE id = ? AND auth_scheme = 2 AND password_hash = ?
+      WHERE id = ? AND auth_scheme = 3 AND password_hash = ?
     `).run(
       newHash,
       body.new_kdf_salt,

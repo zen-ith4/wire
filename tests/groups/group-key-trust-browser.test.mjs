@@ -100,7 +100,7 @@ async function rotateInPage(page) {
 
         const password = window.__gtPassword;
         const kdf = await api('/api/me/kdf-params');
-        if (kdf.scheme !== 2) throw new Error(`expected scheme 2, got ${kdf.scheme}`);
+        if (kdf.scheme !== 3) throw new Error(`expected scheme 3, got ${kdf.scheme}`);
 
         const { authKey } = await deriveCredentials(password, kdf.salt, kdf.iterations);
         const before = await api('/api/me/identity-key');

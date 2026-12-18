@@ -19,7 +19,6 @@
 
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import path from 'node:path';
 
 import {
@@ -31,7 +30,7 @@ import {
     loginUi,
     sendDmTextUi,
 } from './_acceptance-harness.mjs';
-import { Database, cleanupTmp, tmpDir, FIXTURE_DB } from './credentials/_fixture.mjs';
+import { Database, cleanupTmp, tmpDir } from './credentials/_fixture.mjs';
 
 const PLACEHOLDER = 'Unable to decrypt';
 const MARKER = 'v1-row-must-not-render';
@@ -62,12 +61,6 @@ async function until(probe, timeout = 30000, what = 'a condition') {
 before(async () => {
     dir = tmpDir();
     dbPath = path.join(dir, 'wire.db');
-    fs.copyFileSync(FIXTURE_DB, dbPath);
-    const db = new Database(dbPath, { readonly: false });
-    const { runMigrations } = await import('../database/migrations.js');
-    runMigrations(db);
-    db.prepare('DELETE FROM direct_messages').run();
-    db.close();
 
     server = await startRealServer({ work: dir, extraEnv: { DB_PATH: dbPath } });
     await registerUser(server.origin, AN);

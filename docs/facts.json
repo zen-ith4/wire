@@ -508,54 +508,54 @@
       ]
     },
     {
-      "fact": "SCHEME3_KDF_NAME",
+      "fact": "KDF_NAME",
       "code": "public/js/crypto/credentials.js",
-      "regex": "SCHEME3_KDF_NAME = '([^']+)';",
+      "regex": "KDF_NAME = '([^']+)';",
       "docs": [
         "docs/CRYPTO_CONSTANTS.md",
         "docs/SECRET_KEY_DESIGN.md"
       ]
     },
     {
-      "fact": "SCHEME3_IDENTITY_VERSION",
+      "fact": "IDENTITY_VERSION",
       "code": "public/js/crypto/credentials.js",
-      "regex": "SCHEME3_IDENTITY_VERSION = (\\d+);",
+      "regex": "IDENTITY_VERSION = (\\d+);",
       "docs": [
         "docs/CRYPTO_CONSTANTS.md",
         "docs/SECRET_KEY_DESIGN.md"
       ]
     },
     {
-      "fact": "SCHEME3_KDF_MIX_INFO",
+      "fact": "KDF_MIX_INFO",
       "code": "public/js/crypto/credentials.js",
-      "regex": "SCHEME3_KDF_MIX_INFO = '([^']+)';",
+      "regex": "KDF_MIX_INFO = '([^']+)';",
       "docs": [
         "docs/CRYPTO_CONSTANTS.md",
         "docs/SECRET_KEY_DESIGN.md"
       ]
     },
     {
-      "fact": "SCHEME3_AUTH_INFO",
+      "fact": "AUTH_INFO",
       "code": "public/js/crypto/credentials.js",
-      "regex": "SCHEME3_AUTH_INFO = '([^']+)';",
+      "regex": "AUTH_INFO = '([^']+)';",
       "docs": [
         "docs/CRYPTO_CONSTANTS.md",
         "docs/SECRET_KEY_DESIGN.md"
       ]
     },
     {
-      "fact": "SCHEME3_WRAP_INFO",
+      "fact": "WRAP_INFO",
       "code": "public/js/crypto/credentials.js",
-      "regex": "SCHEME3_WRAP_INFO = '([^']+)';",
+      "regex": "WRAP_INFO = '([^']+)';",
       "docs": [
         "docs/CRYPTO_CONSTANTS.md",
         "docs/SECRET_KEY_DESIGN.md"
       ]
     },
     {
-      "fact": "SCHEME3_SECRET_KEY_SLOT_BYTES",
+      "fact": "SECRET_KEY_SLOT_BYTES",
       "code": "public/js/crypto/credentials.js",
-      "regex": "SCHEME3_SECRET_KEY_SLOT_BYTES = (\\d+);",
+      "regex": "SECRET_KEY_SLOT_BYTES = (\\d+);",
       "docs": [
         "docs/CRYPTO_CONSTANTS.md",
         "docs/SECRET_KEY_DESIGN.md"

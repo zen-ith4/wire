@@ -988,6 +988,8 @@ function recoveryFlowErrorMessage(error) {
   switch (error?.code) {
     case 'migrate_first':
       return 'Sign out and sign in again to upgrade this account first.';
+    case 'scheme_unsupported':
+      return 'This account uses an older login scheme that is no longer supported. Create a new account.';
     case 'no_identity':
       return 'Set up your encryption identity first.';
     case 'identity_v1':
@@ -1257,11 +1259,11 @@ function createRecoveryKeyController() {
           : 'Recovery Key: not set';
       }
       let reason = '';
-      if (kdf?.scheme !== 2) {
+      if (kdf?.scheme !== 3) {
         reason = 'Sign out and sign in again to upgrade this account first.';
       } else if (!identity?.exists) {
         reason = 'Set up your encryption identity first.';
-      } else if (identity.version !== 2) {
+      } else if (identity.version !== 3) {
         reason = 'Your encryption identity uses an older format; sign out and sign in again to upgrade.';
       }
       if (reasonEl) {
@@ -1307,7 +1309,7 @@ export async function offerRecoveryKeySetup() {
       dismissRecoveryOffer(user.id);
       return;
     }
-    if (kdf?.scheme !== 2) return;
+    if (kdf?.scheme !== 3) return;
   } catch {
     return;
   }

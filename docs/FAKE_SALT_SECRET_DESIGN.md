@@ -23,11 +23,11 @@ the recommended response to exposure is still **not** to rotate.
 
 ## 1. What a "fake salt" is for
 
-`GET /api/auth/kdf-params` is public and rate limited. For a real scheme-2
-account it returns that account's stored `kdf_salt`; for an unknown *or
-inactive* username it returns a deterministic value computed by
-`utils/credentials.js` — symbol `fakeKdfSalt`. The goal is that "username does
-not exist" and "username exists" have the same response shape: the caller
+`GET /api/auth/kdf-params` is public and rate limited. For a real active
+scheme-3 account it returns that account's stored `kdf_salt`; for an unknown,
+inactive or retired-scheme username it returns a deterministic value computed
+by `utils/credentials.js` — symbol `fakeKdfSalt`. The goal is that "username
+does not exist" and "username exists" have the same response shape: the caller
 cannot tell them apart from one response.
 
 The endpoint is reachable before login and is a known username-enumeration
@@ -52,10 +52,10 @@ salt happens to be public anyway; it hides the absence of one.
     KDF_FAKE_SALT_SECRET, independent of JWT_SECRET` and test `fakeKdfSalt never
     reads JWT_SECRET (static guard)`; the same file covers first-run/pre-flight
     generation of the key.
-  - `tests/credentials/f12-usernames.test.mjs` — test `kdf-params resolves mixed-case accounts case-insensitively and still hides unknown ones`
-    (asserts `cred.fakeKdfSalt('nobody-here')`).
-  - `tests/credentials/f12-server-legacy.test.mjs` — test `kdf-params: legacy -> {scheme:1}; unknown/inactive -> deterministic fake scheme-2 salt`
-    (asserts `cred.fakeKdfSalt('erin')`).
+  - `tests/credentials/f12-server-fresh.test.mjs` — test `fresh DB: register with auth_key, kdf-params serves the real salt, login works, raw password never does`
+    (a real scheme-3 account gets its stored salt).
+  - `tests/database/scheme3-startup-guard.test.mjs` — test `guard: a fresh database (no users table yet) boots normally`
+    (an unknown username gets the deterministic fake salt while a fresh database comes up).
   - `tests/credentials/_server.mjs` starts the child server with the same
     `JWT_SECRET` as the test process for the credential tests as a whole; the
     fake salt itself does not depend on it.

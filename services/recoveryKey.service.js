@@ -19,9 +19,9 @@ const { getDb } = require('../config/database');
 const { recordSecurityEvent } = require('./securityEvents.service');
 
 const RECOVERY_RECORD_VERSION = 1;
-// The identity_wrapper version a recovery record may be bound to (v2 is the
-// only format that exists on a fully migrated account; see utils/credentials.js).
-const RECOVERY_IDENTITY_VERSION = 2;
+// The identity wrapper version a recovery record may be bound to (scheme 3 is
+// the only format that exists; see utils/credentials.js).
+const RECOVERY_IDENTITY_VERSION = 3;
 const RECOVERY_AUTH_KEY_BYTES = 32;
 const RECOVERY_IV_BYTES = 12;
 const RECOVERY_PUBLIC_KEY_BYTES = 32;

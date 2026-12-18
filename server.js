@@ -66,6 +66,11 @@ async function startServer() {
     // disappears REPORT_RETENTION_DAYS after filing (boot sweep +
     // daily repeat, unref'd; see services/report.service.js).
     require('./services/report.service').startReportSweeper();
+    // R6.3: disappearing messages — delete message rows whose
+    // expires_at has passed (files, reactions, rows) and emit the
+    // existing deletion events (boot sweep + 60s repeat, unref'd;
+    // see services/expirySweeper.js).
+    require('./services/expirySweeper').startExpirySweeper();
 
     // 2. Run setup wizard (only if SETUP_COMPLETED is not 'true')
     await runSetupWizard();

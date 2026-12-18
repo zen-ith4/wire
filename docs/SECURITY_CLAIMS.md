@@ -72,6 +72,49 @@ recorded in `docs/PROD_CHECKS.md` §8.
 - `tests/database/backup-permissions.test.mjs` — test `backup file is never wider than 0600, even with the chmod fallback disabled`
 - `tests/database/backup-permissions.test.mjs` — test `F12 pre-migration backup is created with mode 0600`
 
+## Disappearing messages (R6.3)
+
+A conversation's timer is the ONE setting both sides see (decision D2/D6-style
+symmetry for DMs): `setTimer` writes both of a DM conversation's keys
+(`(dm, peer)` and `(dm, setter)`) in one transaction with identical values, so
+the two lookups can never disagree. Expiry is stamped SERVER-side at insert
+from that setting (`expiresAtForNewMessage` against the effective clock), so
+there is nothing client-supplied to spoof: a client cannot give another user's
+messages an early or late expiry by claiming one. Edits never re-stamp —
+expiry is anchored to the original send. Who may change it: either DM
+participant; group owner/admin only (members see the setting, they cannot
+change it — `canManageTimer` is the only gate, and a denied PUT stores
+nothing and emits nothing).
+
+Enforcement is a sweeper that deletes expired rows, their reactions and their
+attachment files (files unlinked AFTER the DB delete, ENOENT-tolerant, bounded
+to MAX_BATCH rows per tick), and then emits the EXISTING deletion events —
+`dm-message-deleted` to both participants, `group-message-deleted` to every
+current member — with the same payload shapes the manual-delete handlers use,
+so clients that never heard of timers converge on the same deletion. The
+server never decrypts anything to do this: it deletes ciphertext rows and
+ciphertext files, and the sweeper reads only id/sender/recipient/group/path
+columns. The setting itself is metadata both participants chose to share —
+there is no way to set a timer on a conversation you are not part of
+(403 `not_member`/`not_authorized`/`peer_not_found`), and the event carries no
+message content.
+
+- `database/tables/conversationTimers.tabels.js` — symbol `conversation_timers`
+- `services/conversationTimers.service.js` — symbols `setTimer`, `canManageTimer`, `getTimer`, `expiresAtForNewMessage`
+- `services/dm.service.js` — symbols `insertDmMessage`, `DM_SELECT`
+- `services/groupMessages.service.js` — symbol `insertGroupMessage`, `GROUP_MESSAGE_SELECT`
+- `services/expirySweeper.js` — symbols `sweepExpiredMessages`, `startExpirySweeper`
+- `tests/expiry-stamping.test.mjs` — test `a DM in a timed conversation stamps expires_at = send time + ttl`
+- `tests/expiry-stamping.test.mjs` — test `editing a message never re-stamps its expiry`
+- `tests/expiry-stamping.test.mjs` — test `group inserts stamp from the group timer, NULL otherwise`
+- `tests/conversation-timers.service.test.mjs` — test `canManageTimer: group owner/admin only, members see but cannot set`
+- `tests/conversation-timers-http.test.mjs` — test `a plain member cannot change a group timer — 403, nothing stored, nothing emitted`
+- `tests/expiry-sweeper.test.mjs` — test `an expired DM is deleted — row, reactions, and the attachment file — and both participants are told`
+- `tests/expiry-sweeper.test.mjs` — test `an expired group message is deleted — row, reactions, file — and every current member is told`
+- `tests/expiry-sweeper.test.mjs` — test `a not-yet-expired message is untouched, and NULL expires_at is never swept`
+- `tests/expiry-sweeper.test.mjs` — test `each sweep is bounded by MAX_BATCH — a backlog drains across ticks`
+- `tests/database/expiry-columns.test.mjs` — test `(a) fresh database: expires_at on both message tables, timers table, partial indexes`
+
 ## DM v3: revision rollback and caption/metadata binding
 
 A v3 payload carries `msgId(16) || revision(u32be)`. A device that has already

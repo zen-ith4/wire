@@ -94,6 +94,7 @@ The server is assumed to be an **active adversary** against confidentiality and 
 - Receipts and device tables are pruned by TTL only; seen-set rows live as long as their key.
 - Identity key is password-portable: login scheme 2 derives `master = PBKDF2-SHA256(password, salt, 600k)`, then `authKey` (sent to the server, bcrypt-hashed) and `wrapKey` (wraps the X25519 private key, stored server-side) via HKDF with distinct labels. The server never sees the password, but password + wrapped blob = identity, so password strength is the root of trust.
 - A hostile role served by a hostile members API is untested.
+- Disappearing messages (R6.3): expiry is stamped server-side at insert from the conversation timer — never in the envelope — and edits never re-stamp, so a client cannot claim an early or late expiry. The server never decrypts to delete: it removes ciphertext rows, reactions and files, emitting the EXISTING deletion events so clients without timer awareness converge. But a hostile server can *delay or refuse* deletion (availability is out of scope), and the mere fact that messages were scheduled to expire is metadata it can observe; server-side deletion is authoritative, client-side hiding is a convenience.
 
 ## When adapting to another stack
 

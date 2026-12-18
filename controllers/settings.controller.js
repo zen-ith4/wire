@@ -408,19 +408,32 @@ async function updateDisappearing(req, res) {
   // participants (the requester included — their other devices).
   // Group: every current member, the same fan-out shape as
   // emitGroupMessageDeleted. The payload carries no message content.
+  //
+  // DM conversations are symmetric but each side addresses them by the
+  // OTHER user's id, so a payload keyed by the setter's peer id would
+  // be unmatchable on the receiving end. The DM payload therefore
+  // carries both participants (`userIds`); the client matches by
+  // "am I in there, and is the other one the conversation I have
+  // open?". Group ids are symmetric already and stay conversationId.
   const notifyUserIds = kind === 'dm'
     ? [conversationId, req.user.id]
     : groupsService.getMemberUserIds(conversationId);
-  emitConversationTimerUpdated(
-    {
-      kind,
-      conversationId,
-      ttlMs: timer.ttlMs,
-      changedBy: req.user.id,
-      changedByName: req.user.username,
-    },
-    notifyUserIds
-  );
+  const payload = kind === 'dm'
+    ? {
+        kind,
+        userIds: [conversationId, req.user.id],
+        ttlMs: timer.ttlMs,
+        changedBy: req.user.id,
+        changedByName: req.user.username,
+      }
+    : {
+        kind,
+        conversationId,
+        ttlMs: timer.ttlMs,
+        changedBy: req.user.id,
+        changedByName: req.user.username,
+      };
+  emitConversationTimerUpdated(payload, notifyUserIds);
 
   return res.json({ timer });
 }

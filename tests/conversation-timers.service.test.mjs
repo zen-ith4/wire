@@ -108,9 +108,21 @@ test('setTimer stores, upserts, and stamps the effective clock', () => {
     assert.equal(
         getDb().prepare('SELECT COUNT(*) AS n FROM conversation_timers WHERE conversation_kind = ? AND conversation_id = ?').get('dm', 2).n,
         1,
-        'one row per conversation (the upsert replaced, it did not append)'
+        'one row per key (the upsert replaced, it did not append)'
     );
     assert.deepEqual(timers.getTimer('dm', 2), second);
+
+    // Symmetry: a DM conversation is ONE setting seen by both sides,
+    // addressed by either participant's peer id — the setter's own key
+    // resolves to a row carrying the identical value (its own
+    // conversationId differs by design: each side looks itself up by
+    // its peer's id).
+    const mirror = timers.getTimer('dm', 1);
+    assert.ok(mirror, 'the setter\'s own key resolves');
+    assert.equal(mirror.ttlMs, second.ttlMs);
+    assert.equal(mirror.updatedBy, second.updatedBy);
+    assert.equal(mirror.updatedAtMs, second.updatedAtMs);
+    assert.equal(mirror.conversationId, 1);
 });
 
 test('setTimer rejects nonsense input', () => {

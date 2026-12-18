@@ -118,9 +118,14 @@ test('PUT a DM timer: 200, stored, event to both participants', async () => {
         ['user:1', 'user:2'],
         'exactly both DM participants are notified'
     );
-    assert.equal(timerEvents[0].payload.conversationId, 2);
+    // DM payloads carry BOTH participant ids (userIds), never a
+    // setter-perspective conversationId — the receiving side matches
+    // "am I in there?" rather than guessing whose peer id this is.
+    assert.deepEqual(timerEvents[0].payload.userIds, [2, 1]);
+    assert.equal(timerEvents[0].payload.ttlMs, HOUR);
     assert.equal(timerEvents[0].payload.changedBy, 1);
     assert.equal(timerEvents[0].payload.changedByName, 'u1');
+    assert.equal('conversationId' in timerEvents[0].payload, false, 'no asymmetric conversationId on DM events');
 });
 
 test('PUT a group timer: event goes to every current member, not just members of the group', async () => {

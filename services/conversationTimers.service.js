@@ -156,8 +156,17 @@ function canManageTimer(userId, kind, conversationId) {
  * Set (or turn off) a conversation's timer. Throws on invalid input
  * so callers never have to second-guess what got stored.
  *
+ * DM conversations are symmetric — between users A and B there is ONE
+ * setting both sides see — but a row is keyed by a single conversation
+ * id, and each participant addresses the conversation by THEIR peer's
+ * id. A single row can't serve both lookups, so a DM set writes BOTH
+ * keys ((dm, peer) and (dm, setter)) in one transaction with identical
+ * values; they can never diverge because every write goes through here.
+ * Group ids are already symmetric (the group itself is the key), so
+ * groups get one row.
+ *
  * @param {'dm'|'group'} kind
- * @param {number} conversationId
+ * @param {number} conversationId  peer user id for DMs, group id for groups
  * @param {number} ttlMs   0 = off; otherwise MIN_TTL_MS..MAX_TTL_MS
  * @param {number} updatedBy  the user making the change
  * @returns {{kind, conversationId, ttlMs, updatedBy, updatedAtMs}}
@@ -177,18 +186,25 @@ function setTimer(kind, conversationId, ttlMs, updatedBy) {
   }
 
   const now = effectiveNowMs();
-  getDb()
-    .prepare(
-      `INSERT INTO conversation_timers
-         (conversation_kind, conversation_id, ttl_ms, updated_by, updated_at_ms)
-       VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT (conversation_kind, conversation_id)
-       DO UPDATE SET
-         ttl_ms = excluded.ttl_ms,
-         updated_by = excluded.updated_by,
-         updated_at_ms = excluded.updated_at_ms`
-    )
-    .run(kind, conversationId, ttlMs, updatedBy, now);
+  const upsert = getDb().prepare(
+    `INSERT INTO conversation_timers
+       (conversation_kind, conversation_id, ttl_ms, updated_by, updated_at_ms)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT (conversation_kind, conversation_id)
+     DO UPDATE SET
+       ttl_ms = excluded.ttl_ms,
+       updated_by = excluded.updated_by,
+       updated_at_ms = excluded.updated_at_ms`
+  );
+
+  const db = getDb();
+  db.transaction(() => {
+    upsert.run(kind, conversationId, ttlMs, updatedBy, now);
+    if (kind === 'dm') {
+      // The mirror key: the setter's own view of the same conversation.
+      upsert.run(kind, updatedBy, ttlMs, updatedBy, now);
+    }
+  })();
 
   return {
     kind,
@@ -199,6 +215,25 @@ function setTimer(kind, conversationId, ttlMs, updatedBy) {
   };
 }
 
+/**
+ * expires_at for a newly inserted message: null unless the
+ * conversation has an active timer. Stamped against the effective
+ * clock at insert time — created_at is effectiveIso() stamped by the
+ * same clock in the controllers, so expiry is always "TTL after the
+ * message was sent", never after some client's idea of the send time.
+ *
+ * Edits deliberately do NOT re-stamp: expiry is anchored to the
+ * original send (docs/DISAPPEARING_MESSAGES_DESIGN.md section 5.1).
+ *
+ * @param {'dm'|'group'} kind
+ * @param {number} conversationId  peer user id for DMs, group id for groups
+ * @returns {number|null}
+ */
+function expiresAtForNewMessage(kind, conversationId) {
+  const timer = getTimer(kind, conversationId);
+  return timer ? effectiveNowMs() + timer.ttlMs : null;
+}
+
 module.exports = {
   OFF,
   MIN_TTL_MS,
@@ -207,4 +242,5 @@ module.exports = {
   getTimersForUser,
   canManageTimer,
   setTimer,
+  expiresAtForNewMessage,
 };

@@ -1,4 +1,6 @@
 const { getDb } = require('../config/database');
+// Roadmap R6.3: disappearing-message timers stamp expires_at on insert.
+const conversationTimers = require('./conversationTimers.service');
 
 // Same shape/reasoning as dm.service.js's DM_SELECT + shapeReplyTo:
 // created_at is aliased to timestamp for the frontend, and a
@@ -7,7 +9,7 @@ const { getDb } = require('../config/database');
 const GROUP_MESSAGE_SELECT = `
   SELECT gm.id, gm.group_id, gm.sender_id, su.username AS sender_username,
          su.accent_color,
-         gm.content, gm.created_at AS timestamp,
+         gm.content, gm.created_at AS timestamp, gm.expires_at,
          gm.attachment_name, gm.attachment_size, gm.attachment_mime,
          gm.attachment_width, gm.attachment_height, gm.attachment_iv,
          gm.is_voice_message,
@@ -97,11 +99,16 @@ function findGroupMessageWithUser(id) {
 // content is always an opaque Sender-Key AES-GCM envelope string —
 // this layer never inspects it, same as dm.service.js's
 // insertDmMessage/insertDmMessageWithAttachment.
+// Roadmap R6.3: same stamping as dm.service.js's inserts —
+// expires_at comes from the conversation's timer (NULL = never), so
+// the sweeper deletes ciphertext rows on schedule. Edits never
+// re-stamp; expiry is anchored to the original send.
 function insertGroupMessage(groupId, senderId, content, timestamp, replyToId = null) {
+  const expiresAt = conversationTimers.expiresAtForNewMessage('group', groupId);
   return getDb().prepare(`
-    INSERT INTO group_messages (group_id, sender_id, content, created_at, reply_to_id)
-    VALUES (?, ?, ?, ?, ?)
-  `).run(groupId, senderId, content, timestamp, replyToId);
+    INSERT INTO group_messages (group_id, sender_id, content, created_at, reply_to_id, expires_at)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `).run(groupId, senderId, content, timestamp, replyToId, expiresAt);
 }
 
 function insertGroupMessageWithAttachment(
@@ -109,12 +116,13 @@ function insertGroupMessageWithAttachment(
   filename, originalName, size, mime,
   replyToId = null, isVoiceMessage = false, width = null, height = null, attachmentIv = null
 ) {
+  const expiresAt = conversationTimers.expiresAtForNewMessage('group', groupId);
   return getDb().prepare(`
     INSERT INTO group_messages (group_id, sender_id, content, created_at,
                                 attachment_path, attachment_name, attachment_size, attachment_mime,
-                                attachment_width, attachment_height, reply_to_id, is_voice_message, attachment_iv)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(groupId, senderId, content, timestamp, filename, originalName, size, mime, width, height, replyToId, isVoiceMessage ? 1 : 0, attachmentIv);
+                                attachment_width, attachment_height, reply_to_id, is_voice_message, attachment_iv, expires_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(groupId, senderId, content, timestamp, filename, originalName, size, mime, width, height, replyToId, isVoiceMessage ? 1 : 0, attachmentIv, expiresAt);
 }
 
 function deleteGroupMessage(id) {

@@ -40,6 +40,7 @@
 // ============================================================
 
 import { t } from '../core/i18n.js';
+import { isMessageExpired } from './expiry.js';
 
 const JOIN_PREV = 'chat-msg--joined-prev';
 const JOIN_NEXT = 'chat-msg--joined-next';
@@ -179,6 +180,9 @@ function groupStartFor(join, prev, prevStart, msg) {
  */
 export function findFirstUnreadId(messages, myId) {
   for (const m of messages) {
+    // R6.3: expired rows never count unread — they are hidden, so
+    // they cannot mark anything as new below them.
+    if (isMessageExpired(m)) continue;
     if (Number(m.sender_id) !== Number(myId) && m.read_at == null) {
       return m.id;
     }

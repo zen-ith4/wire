@@ -73,6 +73,11 @@ import { createTypingEmitter, createTypingIndicator, wireTypingInput } from './t
 import { getSocket } from '../core/socket.js';
 import { createComposer } from './composer.js';
 import { createMessageThread, wirePasteImage } from './thread.js';
+// R6.3: disappearing messages — expired rows are hidden at render
+// time and removed from the mounted thread by the per-minute watch
+// (public/js/chat/expiry.js) through thread.removeMessage, which runs
+// the same purge + removal the delete-event handler uses.
+import { isMessageExpired, registerExpirySweep } from './expiry.js';
 // R3.3: forwarding picker. The delegated thread-forward action lands
 // here because only group.js knows the group thread cache.
 import { openForwardPicker } from './forward.js';
@@ -201,6 +206,24 @@ window.addEventListener('wire:logout', () => {
 });
 
 setActiveGroupIdGetter(() => activeGroupId);
+
+// R6.3: the per-minute expiry watch (public/js/chat/expiry.js) calls
+// this. Expired rows in the MOUNTED group's cache go through
+// thread.removeMessage — the same path the server's delete event
+// takes, so the attachment-row/waveform purge (onMessageRemoved above)
+// and the removal animation come with it. Inert when no group thread
+// is mounted (getActiveGroupId() is null between threads).
+registerExpirySweep(() => {
+    const groupId = getActiveGroupId();
+    if (!groupId) return;
+    const thread = groupThreads.get(groupId);
+    if (!thread) return;
+    for (const msg of [...thread.cache.messages]) {
+        // keepInCache: derived data + rendered row go now; the cache
+        // row waits for the server's delete event to retire it.
+        if (isMessageExpired(msg)) thread.removeMessage(msg.id, { keepInCache: true });
+    }
+});
 
 // ---------- Typing indicator ----------
 
@@ -521,14 +544,15 @@ function onGroupMessageArrived(msg, groupId) {
 // R3.4: the rows the search provider may index — decrypted text only.
 // Undecryptable/placeholder rows carry ciphertext that must never be
 // matched, the forwarded marker is stripped so the search text is
-// exactly what the bubble shows, and blocked senders' rows never
-// appear here either — a block hides their messages, search results
-// included (the cache itself keeps them, so unblocking restores
-// everything).
+// exactly what the bubble shows, blocked senders' rows never appear
+// here either — a block hides their messages, search results included
+// (the cache itself keeps them, so unblocking restores everything) —
+// and R6.3 expired rows are excluded too: a disappearing message the
+// server sweep is about to delete must not linger in the index.
 function searchableGroupMessages(groupId) {
     const msgs = groupThreads.get(Number(groupId))?.cache?.messages || [];
     return msgs
-        .filter((m) => !m.__placeholder && !m.undecryptable && !isBlocked(m.sender_id))
+        .filter((m) => !m.__placeholder && !m.undecryptable && !isBlocked(m.sender_id) && !isMessageExpired(m))
         .map((m) => ({
             id: m.id,
             text: splitForwardedText(m.content ?? '').text,
@@ -562,7 +586,10 @@ function getOrCreateThread(groupId) {
         // and never notified or sounded about either (the gate below).
         // DMs are NOT filtered this way: server-side blocking refuses
         // those sends outright, so dm.js has no hidden rows to hide.
-        isHiddenMessage: (m) => isBlocked(m.sender_id),
+        // R6.3: expired rows join the same seam — cached (pagination
+        // cursors stay intact) but never drawn; the minute watch and
+        // the server's delete event remove them for real.
+        isHiddenMessage: (m) => isBlocked(m.sender_id) || isMessageExpired(m),
         // R2.1: the thread decrypts once per live message; the hook runs
         // with the decrypted row after the cache update (never for bulk
         // loads or silent reconnect catch-up -- see thread.js).

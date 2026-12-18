@@ -94,6 +94,11 @@ import {
   buildReplyPreview
 } from './reply.js';
 import { bindSwipeToReply } from './swipe-reply.js';
+// R6.3: disappearing messages — expired rows are cached but never
+// drawn, and the per-minute watch (public/js/chat/expiry.js) runs the
+// same purge + removal the server delete event uses (minus the cache
+// bookkeeping, which waits for that event).
+import { isMessageExpired, registerExpirySweep } from './expiry.js';
 import {
   createLayoutBuilder,
   repairSeam,
@@ -2515,7 +2520,9 @@ function renderDmMessagesFromCache() {
     boundaryId: dmEntry.unreadFromId,
     myId: currentUserId()
   });
+  // R6.3: expired rows are cached (cursors stay intact) but never drawn.
   for (const msg of dmEntry.messages) {
+    if (isMessageExpired(msg)) continue;
     layout.add(msg, buildDmMessageEl(msg, currentUser));
   }
   if (layout.unreadInserted) dmEntry.unreadShown = true;
@@ -2655,6 +2662,9 @@ async function syncDmMessagesSince() {
     });
 
     for (const msg of fresh) {
+      // R6.3: never draw expired rows (they are cached for cursor
+      // continuity; the minute watch and the server delete event remove them).
+      if (isMessageExpired(msg)) continue;
       if (container) layout.add(msg, buildDmMessageEl(msg, currentUser));
     }
     if (layout.unreadInserted) dmEntry.unreadShown = true;
@@ -2750,6 +2760,8 @@ async function loadRecentDm() {
       myId: currentUserId()
     });
     for (const msg of entry.messages) {
+      // R6.3: expired rows stay cached but are never drawn.
+      if (isMessageExpired(msg)) continue;
       layout.add(msg, buildDmMessageEl(msg, currentUser));
     }
     if (layout.unreadInserted) entry.unreadShown = true;
@@ -2827,11 +2839,17 @@ async function loadOlderDm() {
       myId: currentUserId()
     });
     let lastNewEl = null;
+    let lastRenderedMsg = null;
     for (const msg of decryptedMessages) {
+      // R6.3: expired rows enter the cache (cursor continuity) but are
+      // never drawn — the minute watch and the server delete event remove
+      // them for real.
       if (!entry.ids.has(msg.id)) {
         entry.ids.add(msg.id);
         entry.byId.set(msg.id, msg);
         newMessages.push(msg);
+        if (isMessageExpired(msg)) continue;
+        lastRenderedMsg = msg;
         lastNewEl = buildDmMessageEl(msg, currentUser);
         layout.add(msg, lastNewEl);
       }
@@ -2847,10 +2865,12 @@ async function loadOlderDm() {
     container.insertBefore(frag, container.firstChild);
 
     // The page above joins the old top of the list: its date separator
-    // (it used to be first) and its group may need to change.
-    if (firstOldEl && lastNewEl) {
+    // (it used to be first) and its group may need to change. If every
+    // row of the page turned out to be expired, nothing was drawn and
+    // there is no seam to repair.
+    if (firstOldEl && lastNewEl && lastRenderedMsg) {
       repairSeam({
-        prevMsg: newMessages[newMessages.length - 1],
+        prevMsg: lastRenderedMsg,
         prevEl: lastNewEl,
         nextMsg: firstOldMsg,
         nextEl: firstOldEl,
@@ -3248,6 +3268,17 @@ export async function addDmMessage(msg, opts = {}) {
       ? String(opts.replacePendingKey)
       : null;
 
+  // R6.3: a row that arrives already expired (clock skew, or a very
+  // late delivery) is never cached, drawn or notified about — the
+  // server sweeper deletes it and its delete event would be a no-op
+  // here. Same early-return shape as the block check above; if an
+  // optimistic send's confirmation ever arrives already expired, the
+  // placeholder is dropped so it does not stay stuck on "Sending…".
+  if (isMessageExpired(msg)) {
+    if (replacePendingKey) dropPendingDmRow(replacePendingKey);
+    return;
+  }
+
   // The other delivery of this row is already being processed: wait for it
   // instead of decrypting and inserting the same message a second time.
   const incomingKey = `${peerId}:${msg.id}`;
@@ -3585,6 +3616,11 @@ export async function updateDmMessage(msg) {
     return;
   }
 
+  // R6.3: expired rows are never drawn, and the sweeper deletes them
+  // moments later — an edit that lands after expiry is moot. Neither
+  // the cache nor the DOM is touched.
+  if (isMessageExpired(msg)) return;
+
   let decrypted;
   try {
     decrypted = await decryptDmMessage(msg);
@@ -3664,26 +3700,43 @@ export async function updateDmMessage(msg) {
 }
 
 // ---------- Delete message ----------
-export function removeDmMessage(id) {
+// Remove a message from cache, derived data and the DOM.
+//
+// `opts.keepInCache` is the disappearing-messages (R6.3) variant used
+// by the minute watch when a row crosses expiry locally: derived data
+// and the rendered row still go (same animation, same purges), but
+// the cache bookkeeping is skipped — the row stays in ids/byId/
+// messages until the server's delete event calls removeDmMessage()
+// without the flag and retires it for good.
+export function removeDmMessage(id, opts = {}) {
+  const keepInCache = Boolean(opts.keepInCache);
   for (const entry of dmCache.values()) {
-    if (entry.ids.delete(id)) {
-      entry.byId.delete(id);
-      const idx = entry.messages.findIndex((m) => m.id === id);
-      if (idx !== -1) entry.messages.splice(idx, 1);
+    const idx = entry.messages.findIndex((m) => m.id === id);
+    if (idx === -1 && !entry.ids.has(id)) continue;
 
-      // The boundary message itself was deleted: it moves to the next
-      // message from the peer (everything after it is unread too), or
-      // disappears if there is none.
-      if (entry.unreadFromId === id) {
-        const me = currentUserId();
-        const next =
-          idx === -1
-            ? null
-            : entry.messages
-                .slice(idx)
-                .find((m) => Number(m.sender_id) !== me);
-        entry.unreadFromId = next ? next.id : null;
-      }
+    if (!keepInCache) {
+      entry.ids.delete(id);
+      entry.byId.delete(id);
+      if (idx !== -1) entry.messages.splice(idx, 1);
+    }
+
+    // The boundary message itself was deleted (or expired locally and
+    // is waiting on the server event): it moves to the next unread
+    // message from the peer (everything after it is unread too), or
+    // disappears if there is none. Expired rows never hold the
+    // boundary — they are hidden, so they cannot mark anything unread.
+    if (entry.unreadFromId === id) {
+      const me = currentUserId();
+      const rest =
+        idx === -1
+          ? []
+          : keepInCache
+            ? entry.messages.slice(idx + 1)
+            : entry.messages;
+      const next = rest.find(
+        (m) => Number(m.sender_id) !== me && !isMessageExpired(m)
+      );
+      entry.unreadFromId = next ? next.id : null;
     }
   }
 
@@ -3737,6 +3790,21 @@ export function removeDmMessage(id) {
     }
   });
 }
+
+// R6.3: the minute watch (public/js/chat/expiry.js) calls this. Expired
+// rows of the MOUNTED conversation go through removeDmMessage with
+// keepInCache — derived data purged, rendered row removed with the
+// same animation a deletion gets — while the cache row waits for the
+// server's delete event. Inert between threads (dmEntry is null when no
+// conversation is open, and wire:logout nulls it).
+registerExpirySweep(() => {
+  if (!dmActivePeer) return;
+  const entry = dmEntry;
+  if (!entry) return;
+  for (const msg of [...entry.messages]) {
+    if (isMessageExpired(msg)) removeDmMessage(msg.id, { keepInCache: true });
+  }
+});
 
 // ---------- Emoji ----------
 window.openDmEmojiPicker = function (triggerEl) {

@@ -1045,10 +1045,18 @@ export function createMessageThread(config) {
         return resolved;
     }
 
-    function removeMessage(id) {
-        cache.ids.delete(id);
-        cache.byId.delete(id);
-        cache.messages = cache.messages.filter((m) => m.id !== id);
+    function removeMessage(id, opts = {}) {
+        // R6.3 keepInCache: the disappearing-messages minute watch
+        // calls this when a cached row crosses expiry locally. Derived
+        // data, the onMessageRemoved hook and the DOM removal still run;
+        // the cache bookkeeping is skipped — the row stays in the cache
+        // until the server's delete event retires it via a plain call.
+        const keepInCache = Boolean(opts && opts.keepInCache);
+        if (!keepInCache) {
+            cache.ids.delete(id);
+            cache.byId.delete(id);
+            cache.messages = cache.messages.filter((m) => m.id !== id);
+        }
 
         // Scope-specific per-message cleanup, BEFORE any DOM work: the
         // scope may keep decrypted per-message state outside this module

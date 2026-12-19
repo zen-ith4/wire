@@ -220,6 +220,37 @@ function ensureCredentialSchema(db) {
     BEGIN
       SELECT RAISE(ABORT, 'recovery_keys.public_key is write-once');
     END;
+
+    -- Roadmap 13.2b: a Secret Key never exists without its recovery path.
+    -- These are ADDITIVE triggers (the schema invariant holds even for raw
+    -- SQL or a controller bug):
+    --   * a new user cannot be inserted with secret_key_enabled = 1 (there
+    --     cannot be a recovery_keys row before the user row exists);
+    --   * flipping the flag 0 -> 1 is refused unless a recovery_keys row for
+    --     that user already exists. Enable requires the recovery record to
+    --     exist beforehand and the application refuses
+    --     DELETE /api/me/recovery-key while the flag is 1.
+    -- Deliberately NO trigger blocks DELETE of recovery_keys: deleting the
+    -- account cascades to recovery_keys, so a DELETE trigger would break
+    -- account deletion. The 409 guard lives in services/recoveryKey.service.js
+    -- inside the delete transaction.
+    CREATE TRIGGER IF NOT EXISTS trg_users_secret_key_requires_recovery_insert
+    BEFORE INSERT ON users
+    WHEN NEW.secret_key_enabled = 1
+    BEGIN
+      SELECT RAISE(ABORT, 'secret_key_enabled cannot be set on insert');
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS trg_users_secret_key_requires_recovery_update
+    BEFORE UPDATE OF secret_key_enabled ON users
+    WHEN NEW.secret_key_enabled = 1
+      AND OLD.secret_key_enabled = 0
+      AND NOT EXISTS (
+        SELECT 1 FROM recovery_keys WHERE user_id = NEW.id
+      )
+    BEGIN
+      SELECT RAISE(ABORT, 'secret_key_enabled requires a recovery_keys row');
+    END;
   `);
 }
 

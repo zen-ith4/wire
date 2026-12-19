@@ -1,9 +1,10 @@
 # Secret Key design (ROADMAP 08b; owner follow-ups 2026-12-17 applied in 08c)
 
 **Status: ROADMAP 13.2a BUILT (scheme 3 is the one live account scheme, clean
-break); the Secret Key feature itself (13.2b/13.3) is DESIGN ONLY.** The Secret
-Key text format (`public/js/crypto/secret-key.js`), the scheme-3 derivation
-(now the canonical `deriveCredentials` / `deriveCredentialsNode` in
+break) and ROADMAP 13.2b BUILT (Secret Key server enforcement + client service
+layer, dark behind `SECRET_KEY_UPGRADE_ENABLED`, default `false`; no UI).**
+The Secret Key text format (`public/js/crypto/secret-key.js`), the scheme-3
+derivation (the canonical `deriveCredentials` / `deriveCredentialsNode` in
 `public/js/crypto/credentials.js` and `utils/credentials.js`), the `WSK1`
 wrong-kind rejection (`public/js/crypto/recovery-key.js`,
 `public/js/crypto/recovery-service.js`) and the frozen known-answer vectors
@@ -13,18 +14,27 @@ wrong-kind rejection (`public/js/crypto/recovery-key.js`,
 account, login, registration, password change, identity wrapper (version 3),
 recovery, kdf-params, seed and admin creation path to scheme 3 with the
 all-zero slot; the schema has the `secret_key_enabled` column and the startup
-guard refuses pre-scheme-3 databases. There is **no Secret Key UI, endpoint,
-event kind or `new_secret_key_created` field**: nothing sets, reads or returns
-`secret_key_enabled` yet (`tests/secret-key-absence.test.mjs`), and the Secret
-Key slot is always zero. §13.2b/§13.3 remain proposals, as does everything
-below outside the built 13.1 primitives and 13.2a scheme-3 switch. The
+guard refuses pre-scheme-3 databases. 13.2b adds the server state machine
+(`services/secretKey.service.js`, flag-gated `POST`/`PUT`/`DELETE
+/api/me/secret-key`), the Secret Key event kinds, recovery `/complete`
+enforcement (`new_secret_key`), the Recovery Key delete guard, and the client
+service layer (`public/js/crypto/secret-key-service.js`, plus real-slot
+threading from `auth.js` through the existing `identity-service.js` slot
+option and forced-new-Secret-Key support in `recovery-service.js`). **There is
+still no Secret Key UI, login/Settings
+wiring, saved-SK storage, `/api/me/reauth`, `GET /api/me/secret-key`,
+security-event labels or flag flip**: with the flag at its default `false` the
+three routes do not exist (404), `tests/secret-key-absence.test.mjs` pins the
+flag-off contract and production allowlists, and the slot stays zero for every
+ordinary flow until 13.3 wires the UI. §13.3 and the UI/storage parts of §7–§12
+remain proposals. The
 2026-12-16 owner decision and the 2026-12-17 follow-up decisions are recorded
 verbatim in `docs/FORWARD_SECRECY_AND_SECRET_KEY_DECISION.md` (§ "Decision
 (2026-12-16)" and § "Follow-up decisions (2026-12-17)"); the follow-ups are
-applied throughout this document (§1.1 maps them). No Secret Key
-SECURITY_CLAIMS entry is added until the Secret Key feature itself ships with
-a user-visible guarantee and a named test in the same commit (per CLAUDE.md);
-the scheme-3 clean-break guarantees are recorded in `docs/SECURITY_CLAIMS.md`.
+applied throughout this document (§1.1 maps them). The 13.2b guarantees are
+recorded in `docs/SECURITY_CLAIMS.md` ("Secret Key server enforcement and
+client service (13.2b, flag off by default)"), each with named tests; the
+scheme-3 clean-break guarantees remain in their own section.
 
 The proposal keeps the existing design of `docs/RECOVERY_KEY_DESIGN.md`
 unchanged: the Recovery Key container (`WRC1`), its labels
@@ -60,7 +70,10 @@ re-argued here.
 These five follow-ups refine the 2026-12-16 decision; where they differ, the
 follow-ups govern. They are recorded verbatim in
 `docs/FORWARD_SECRECY_AND_SECRET_KEY_DECISION.md` and are DESIGN ONLY — no
-code, wire format, crypto, schema or test was changed by them.
+code, wire format, crypto, schema or test was changed by them *at the time*;
+13.2a/13.2b subsequently implemented the scheme-3, server-enforcement and
+client-service parts, while the UI/storage parts remain 13.3 (status at the
+top of this document).
 
 | # | Follow-up (short) | Where this document applies it |
 |---|---|---|
@@ -253,16 +266,18 @@ the clean break (§6).
 
 The server schema has one internal bit, `users.secret_key_enabled` (`INTEGER
 NOT NULL DEFAULT 0 CHECK (secret_key_enabled IN (0, 1))`), added in ROADMAP
-13.2a together with the schema slot for the later feature. In 13.2a **nothing
-sets, reads or returns it**: every new account has 0, and every inspected API
-response omits it (`tests/secret-key-absence.test.mjs`); that test also pins
-that no Secret Key endpoint, event kind or production read/write of the flag
-exists. When the Secret Key feature ships it is **never** returned by any
-endpoint (§9); it exists so recovery `/complete` can enforce the
+13.2a together with the schema slot for the later feature. In 13.2a nothing
+set, read or returned it: every new account had 0, and every inspected API
+response omitted it. 13.2b adds the flag-gated `services/secretKey.service.js`
+and recovery enforcement, which read/CAS the flag; it is **never** returned by
+any endpoint (§9), exists so recovery `/complete` can enforce the
 forced-new-Secret-Key contract and so the upgrade endpoints can CAS the
-expected state. A database dump would then reveal "this account opted in"
-through that column; it is not inferable from the KDF fields (all accounts are
-scheme 3) and is recorded as a residual in §9 and §14.
+expected state, and defaults to 0 for every new account. With the flag at its
+default `false`, `tests/secret-key-absence.test.mjs` pins that no account is
+set to 1, no API response exposes it, and the schema/allowlists are
+unchanged. A database dump would reveal "this account opted in" through that
+column; it is not inferable from the KDF fields (all accounts are scheme 3)
+and is recorded as a residual in §9 and §14.
 
 `auth_scheme` stays in `users`, now `INTEGER NOT NULL DEFAULT 3 CHECK
 (auth_scheme = 3)`; the same column definition is in the fresh schema
@@ -514,8 +529,12 @@ dead scheme-1/2 services, routes, triggers and tests. The concrete results:
   rather than being silently accepted.
 - Client: `login`, `register`, `initializeIdentity`, recovery and password
   change no longer have a scheme-2/raw-password split; `pinScheme2` and
-  `pendingMigration` are removed. In 13.2a the client derives with the zero
-  slot only (no Secret Key UI yet); 13.2b/13.3 add the Secret Key surface.
+  `pendingMigration` are removed. 13.2a made the default client derive with
+  the zero slot only; 13.2b adds the flag-dark client service layer and the
+  real-slot threading from `auth.js` through the existing
+  `identity-service.js` option (no UI;
+  `secret-key-service.js` is imported only by tests), and 13.3 adds the
+  product surface.
   Zero-slot accounts work end to end now, and the opt-in key later needs no
   another scheme change.
 - `token_version` and `must_change_password` semantics are unchanged.
@@ -605,7 +624,7 @@ sent (2026-12-17 follow-up 4c; §7.3).
   This is unsupported self-harm and is documented in §14; the server cannot
   verify the slot.
 
-### 7.2 Endpoints and request shapes
+### 7.2 Endpoints and request shapes (13.2b: three routes shipped behind the flag)
 
 All three endpoints require a normal authenticated session (`Authorization:
 Bearer`), not the restricted password-change token. They are rate-limited by
@@ -613,19 +632,27 @@ a new `secretKeySettingsRateLimiter` modelled on
 `recoveryKeySettingsRateLimiter`: window 10 minutes, max 10, key
 `secret-key-settings:${userOrIpKey(req)}`, message "Too many requests, please
 try again later". A separate limiter keeps the Recovery Key settings budget
-independent.
+independent. **13.2b shipped** `services/secretKey.service.js`, the controller
+handlers and the three routes, mounted only inside
+`if (constants.SECRET_KEY_UPGRADE_ENABLED)`; with the default `false` the
+routes are absent and every method returns an ordinary 404 (also pinned by
+`tests/secret-key-absence.test.mjs`). The `POST /api/me/reauth` and
+`GET /api/me/secret-key` rows below are **13.3 proposals, not shipped**;
+13.2b serves no Secret Key status/reauth endpoint at all.
 
-Proposed routes (new, in `routes/me.routes.js`):
+Routes (in `routes/me.routes.js`; the first three are shipped in 13.2b):
 
 | Method + path | Action |
 |---|---|
-| `POST /api/me/secret-key` | enable (none → new Secret Key) |
-| `PUT /api/me/secret-key` | rotate (old → new Secret Key) |
-| `DELETE /api/me/secret-key` | disable (Secret Key → none); body carries the same re-wrap fields, so it is a body-bearing DELETE |
-| `POST /api/me/reauth` | re-authenticate current password (+TOTP) for "Show Secret Key" (§8.3); no state change |
-| `GET /api/me/secret-key` | **not** proposed; no Secret Key state is served (§9). Settings uses `GET /api/me/recovery-key` for the Recovery Key prerequisite/status. The client's view of "on/off" comes from the slot it used for a successful login in this session, or from the manage flow's re-authentication/`409` outcomes; a device that has neither shows "Not checked on this device" rather than asking the server for a flag. |
+| `POST /api/me/secret-key` | **shipped, flag-gated** — enable (none → new Secret Key) |
+| `PUT /api/me/secret-key` | **shipped, flag-gated** — rotate (old → new Secret Key) |
+| `DELETE /api/me/secret-key` | **shipped, flag-gated** — disable (Secret Key → none); body carries the same re-wrap fields, so it is a body-bearing DELETE (Express `express.json()` parses it; no proxy alias is shipped) |
+| `POST /api/me/reauth` | **not shipped (13.3)** — re-authenticate current password (+TOTP) for "Show Secret Key" (§8.3); no state change |
+| `GET /api/me/secret-key` | **not proposed/shipped** — no Secret Key state is served (§9). Settings uses `GET /api/me/recovery-key` for the Recovery Key prerequisite/status. The client's view of "on/off" comes from the slot it used for a successful login in this session, or from the manage flow's re-authentication/`409` outcomes; a device that has neither shows "Not checked on this device" rather than asking the server for a flag. |
 
-Client-side state inference (no server flag):
+Client-side state inference (no server flag; **13.3 UI design** — 13.2b's
+`secret-key-service.js` does not call a reauth endpoint or infer/persist the
+state):
 
 - After a successful password login, the client knows which slot it used: a
   real Secret Key means "on"; the zero slot means "off" (a zero-slot login on
@@ -681,20 +708,27 @@ Request body (enable, rotate, disable):
   `salt_reuse`). `new_auth_key` must differ from `current_auth_key` (400
   `credentials_unchanged`).
 - `expected_identity_public_key` is the identity public key the client
-  re-wrapped under; the server CASes both `users.password_hash` and
-  `identity_keys.public_key` against it. It must equal the stored
-  `identity_keys.public_key` (409 `conflict` otherwise).
+  re-wrapped under; the server checks it against the stored
+  `identity_keys.public_key` (409 `conflict` otherwise, before any write) and
+  the service CASes `identity_keys.public_key` **and** the old
+  `encrypted_private_key` wrapper (a stale/concurrent re-wrap rolls the whole
+  transaction back and returns 409 `conflict`).
 - `identity.salt` must equal `new_kdf_salt`, `identity.kdfParams.iterations`
   must equal `new_kdf_iterations`, and both must match the account's current
   iteration rules (`isValidIterations`).
 - Raw password fields (`password`, `current_password`, `new_password`) are
   rejected with 400 `{error: "Raw passwords are not accepted. Update the
   app.", code: "raw_password_rejected"}`, matching `changePassword`.
-- On success: `200 { success: true, token }`, where the token is freshly
-  signed with the new `token_version`; all sockets for the user are
-  disconnected via `disconnectUserSockets(userId)`. The caller's client
-  replaces its stored token. A client that loses the response still holds the
-  new Secret Key it generated; it can sign in with the new credentials.
+- On success: `200` with `Cache-Control: no-store`, the same session/user
+  fields as recovery `/complete` (minus `success` there), and
+  `success: true`: exactly `{success, id, username, email, email_verified,
+  is_admin, accent_color, auth_scheme: 3, token}`. `secret_key_enabled` is
+  never included. The token is freshly signed with the new `token_version`;
+  all sockets for the user are disconnected via
+  `disconnectUserSockets(userId)` and the old token is revoked (401). The
+  caller's client replaces its stored token. A client that loses the response
+  still holds the new Secret Key it generated; it can sign in with the new
+  credentials.
 
 Why DELETE carries a body: disabling still needs the old credentials, the new
 zero-slot credentials, and the fresh wrapper; a body-bearing DELETE is valid
@@ -748,33 +782,38 @@ WHERE id = ? AND auth_scheme = 3 AND password_hash = ? AND secret_key_enabled = 
 UPDATE identity_keys
 SET encrypted_private_key = ?, kdf = ?, kdf_params = ?, salt = ?, iv = ?,
     version = 3, updated_at = ?
-WHERE user_id = ? AND public_key = ?
+WHERE user_id = ? AND public_key = ? AND encrypted_private_key = ?
 ```
 
    `changes !== 1` → **throw**, which rolls back step 4 as well (the account
    keeps the old hash, old salt, old flag, old token_version and the old
    wrapper; the transaction leaves no partial state). A concurrent identity
-   rotation wins; the client gets 409 `conflict`.
+   rotation or a stale wrapper wins; the client gets 409 `conflict`. This is
+   shipped in `services/secretKey.service.js` and pinned by
+   `tests/secret-key-service.test.mjs` — test `secret-key service: a stale
+   identity wrapper rolls back the users update, flag and event (CAS
+   atomicity)`.
 6. Record a security event in the same transaction:
    `secret_key_enabled`, `secret_key_rotated`, or `secret_key_disabled`
    (`secret_key_recovery_reset` is recorded by recovery `/complete`, §8.2).
-   13.2 adds all four to `SECURITY_EVENT_KINDS` in
-   `services/securityEvents.service.js`; the current allowlist has seven
-   kinds and none of the `secret_key_*` names. The schema anchor is the
+   **Shipped in 13.2b:** all four names are in `SECURITY_EVENT_KINDS` in
+   `services/securityEvents.service.js` (allowlist now has eleven kinds), the
+   kind CHECK is still shape-only, and the schema triggers that refuse
+   `secret_key_enabled = 1` without a `recovery_keys` row are in
+   `database/credentialSchema.js`. The schema anchor is the
    `user_security_events` table and its kind CHECK in
-   `database/credentialSchema.js`; the CHECK is shape-only (non-empty,
-   `[a-z0-9_]`, at most 40 characters), so the new names already fit it.
-   The 13.2 additive migration adds `users.secret_key_enabled` and the
-   scheme-3 constraints/triggers (and may tighten the kind CHECK to the
-   explicit allowlist); the service allowlist is the gate either way.
+   `database/credentialSchema.js` (shape-only: non-empty, `[a-z0-9_]`, at most
+   40 characters); the service allowlist is the gate.
    `SECURITY_EVENT_CAP_PER_KIND` = 20 applies per user and per kind unchanged
    (pruned in the same transaction); the existing read limit and the labels
-   in `public/js/core/security-events.js` are extended in 13.3. The event
+   in `public/js/core/security-events.js` are extended in 13.3 (not in 13.2b).
+   The event
    never contains the Secret Key or any derived value.
 7. Read back `token_version` for the fresh token.
 
-After commit: `disconnectUserSockets(user.id)`; sign the new token; return
-`{success: true, token}`. There is no window in which `password_hash` and the
+After commit: `disconnectUserSockets(result.userId)`; sign the new token;
+return the session-shape response documented in §7.2 (fresh token, no
+`secret_key_enabled`). There is no window in which `password_hash` and the
 wrapper disagree: both rows commit together or neither does.
 
 What stays unchanged by an upgrade:
@@ -785,15 +824,16 @@ What stays unchanged by an upgrade:
   `wrapKey`, but it is the same key pair. The Recovery Key remains valid after
   enable, rotate and disable (the container wraps the same private key; the
   recovery flow does not use the account password, salt or Secret Key).
-  Recovery completion is a separate flow: under the 13.2 proposal it replaces
-  the record atomically in the same transaction (§8.2, §8.5); the upgrade
-  endpoints never touch the record.
+  Recovery completion is a separate flow: it replaces the record atomically
+  in the same transaction (§8.2, §8.5), and 13.2b requires a new Secret Key
+  when the flag is on; the upgrade endpoints never touch the record.
 - `must_change_password`, `is_admin`, email/2FA settings, `totp_enabled`,
   `token_version` semantics (bumped by 1) and all other account fields.
 - `identity_keys.public_key`; only the wrapper columns and `updated_at`
   change.
 
-Failure/rollback matrix (proposed responses):
+Failure/rollback matrix (13.2b shipped responses; the client validates the
+shape locally first, and the server re-checks every condition):
 
 | Condition | HTTP | Body (code) | Writes | Notes |
 |---|---|---|---|---|
@@ -809,21 +849,25 @@ Failure/rollback matrix (proposed responses):
 | enable, already on | 409 | `already_enabled` | none | after re-auth |
 | rotate/disable, not on | 409 | `not_enabled` | none | after re-auth |
 | no identity row | 409 | `no_identity` | none | after re-auth |
+| identity row is not v3 | 409 | `identity_v1` | none | after re-auth; defensive |
 | `new_kdf_salt` equals current salt | 400 | `salt_reuse` | none | after re-auth |
 | `new_auth_key` equals current | 400 | `credentials_unchanged` | none | after re-auth |
 | identity public key ≠ expected / concurrent change | 409 | `conflict` | none or rolled back | CAS failed |
+| Recovery Key row public key ≠ expected | 409 | `conflict` | none | enable/rotate only; after re-auth |
 | SQLite error after user update | 500 | "Secret Key change failed" | rolled back | transaction rollback |
 | rate limit | 429 | "Too many requests, please try again later" | none | `secretKeySettingsRateLimiter` |
 | enable: app closed before the server commit (key shown and re-type-confirmed, request not sent, or the client dies before the commit) | — | — | none | The new Secret Key never became active; the account still has no Secret Key and the old password/salt/wrapper still work. The next attempt generates a fresh key. |
-| enable: app closed after the commit | 200 | `{success: true, token}` | committed | Secret Key is on; the committed wrapper depends on the key the user saw and re-typed; losing it is recoverable through the Recovery Key (the enable prerequisite). |
+| enable: app closed after the commit | 200 | `{success: true, id, username, email, email_verified, is_admin, accent_color, auth_scheme: 3, token}` | committed | Secret Key is on; the committed wrapper depends on the key the user saw and re-typed; losing it is recoverable through the Recovery Key (the enable prerequisite). The server cannot cryptographically verify the new slot; see §14. |
 | rotate: app closed before the server commit | — | — | none | The old Secret Key, password, salt and wrapper are unchanged and still valid; the new key was never active. |
 | rotate: app closed after the commit | 200 | `{success: true, token}` | committed | The new Secret Key is the only one that works; it was shown and re-type-confirmed before the request; the old key is invalid and other devices are signed out. |
-| success | 200 | `{success: true, token}` | committed | sockets disconnected |
+| success (all three) | 200 | `{success: true, id, username, email, email_verified, is_admin, accent_color, auth_scheme: 3, token}` | committed | sockets disconnected; old token 401 |
 
 The four "app closed" rows are the closed-mid-flow cases of follow-up 4c for
 enable and rotate; the recovery-with-Secret-Key rows are in §8.5.
 
-Client-side round-trip self-check before the request (mandatory in 13.3):
+Client-side round-trip self-check before the request (implemented in
+`public/js/crypto/secret-key-service.js` in 13.2b; the Settings/login UI that
+calls it is 13.3):
 
 1. Generate the new Secret Key (enable/rotate) or use the zero slot (disable);
    generate a fresh salt; derive old credentials (password + old slot) and new
@@ -837,11 +881,13 @@ Client-side round-trip self-check before the request (mandatory in 13.3):
    with the new credentials and compare the recovered public key to
    `expected_identity_public_key`; also check that the new authKey equals a
    fresh re-derivation. Only then send the request.
-4. Hold the new Secret Key (and new token) in memory; on success, commit the
-   local "saved Secret Key" record (bundled, protected backend only) and
-   replace the token. If the server returns an error, keep the old password,
-   old Secret Key and old token; show the mapped message; zero the generated
-   new key bytes unless the user asks to see/retry.
+4. Hold the new Secret Key (and new token) in memory; on success, purge the
+   cached unlock key (`clearLocalUnlockKeyAfterSecretKeyChange`, best effort;
+   the service never persists the Secret Key itself) and replace the token.
+   The 13.3 UI is what commits the local "saved Secret Key" record (bundled,
+   protected backend only). If the server returns an error, keep the old
+   password, old Secret Key and old token; show the mapped message; zero the
+   generated new key bytes unless the user asks to see/retry.
 5. If the request fails ambiguously (network error after send, timeout), the
    outcome is unknown. Keep **both** candidate credentials and the new Secret
    Key in memory for the app session (never written to disk); do not delete
@@ -885,20 +931,23 @@ of the Recovery Key is to get back in when the password and/or Secret Key are
 lost, and the record is bound to the identity key pair, not to the account's
 KDF password/salt/Secret Key.
 
-### 8.2 `/complete`: forced NEW Secret Key (proposed) and atomic new Recovery Key record (shipped 11.4)
+### 8.2 `/complete`: forced NEW Secret Key (shipped 13.2b, flag-gated) and atomic new Recovery Key record (shipped 11.4)
 
-**Update (ROADMAP 11.4, shipped):** the atomic Recovery Key replacement is
-current behaviour for all accounts, with the wire shape
+**Update (ROADMAP 11.4 + 13.2b, shipped):** the atomic Recovery Key
+replacement is current behaviour for all accounts, with the wire shape
 `new_recovery_key: {recovery_auth_key, record: {version, iv, ciphertext},
-identity_public_key}` and no new event kind (see `docs/RECOVERY_KEY_DESIGN.md`).
-The Secret Key field below and the forced-new-Secret-Key step remain the 13.2
-proposal; the 11.4 record shape already ships, so the proposal adds only
-`new_secret_key_created` and the Secret Key semantics.
+identity_public_key}` (see `docs/RECOVERY_KEY_DESIGN.md`). 13.2b adds the
+optional `new_secret_key` boolean (the draft name `new_secret_key_created` was
+never shipped) and the Secret Key enforcement below, in
+`services/recoveryLogin.service.js` (`validateCompletePayload`,
+`completeRecovery`). The whole contract is testable while the feature is dark;
+the client side that drives it is in `public/js/crypto/recovery-service.js`,
+with the forced-new-Secret-Key UI (loss warning, re-type confirmation and
+save-once screen) still 13.3.
 
-Under the 13.2 proposal, `POST /api/auth/recovery/complete` keeps the fields
-it accepts today (`ticket`, `new_auth_key`, `new_kdf_salt`,
-`new_kdf_iterations`, `identity`, `new_recovery_key`;
-`validateCompletePayload`) and would add one:
+`POST /api/auth/recovery/complete` keeps the fields it accepts today
+(`ticket`, `new_auth_key`, `new_kdf_salt`, `new_kdf_iterations`, `identity`,
+`new_recovery_key`; `validateCompletePayload`) and adds one:
 
 ```
 {
@@ -916,13 +965,15 @@ it accepts today (`ticket`, `new_auth_key`, `new_kdf_salt`,
     },
     "identity_public_key": "<base64 32 bytes>"
   },
-  "new_secret_key_created": false | true
+  "new_secret_key": false | true
 }
 ```
 
-`new_secret_key_created` must be a boolean if present; absent is treated as
-`false`; any other value is 400 `invalid_request`. Our client sends the field
-explicitly (`false` on the first attempt).
+`new_secret_key` must be a boolean if present; absent is treated as `false`;
+any other value is 400 `invalid_request`. The shipped client **omits** the
+field on the first (zero-slot) attempt, so the flag-0 flow is byte-compatible
+with 11.4; it sends `true` only on a forced retry after 409
+`secret_key_required`.
 
 `new_recovery_key` is the shipped 11.4 contract: always required on
 `/complete` (a recovery ticket exists only when the account has a
@@ -930,49 +981,54 @@ explicitly (`false` on the first attempt).
 → 400 `invalid_request`); `identity_public_key` must equal the current
 identity public key (409 `public_key_mismatch`, and recovery still cannot
 change the identity); `recovery_auth_key` must hash differently from the
-record being replaced (400 `recovery_key_reuse`). A record-less rotation needs
-no key and may install one (§8.4). `new_secret_key_created` is the only
-addition proposed for 13.2, part of the clean-break wire contract (there are
-no deployed users).
+record being replaced (400 `recovery_key_reuse`).
 
-In the proposed 13.2 transaction (built on the current `completeRecovery`),
-after the existing ticket, user, fresh-salt, record, identity and CAS checks,
-before the ticket is consumed and before any write:
+Inside the `completeRecovery` transaction, after the existing ticket, user,
+fresh-salt, record, identity and CAS checks, before the ticket is consumed and
+before any write (**shipped**):
 
 - If the account's `secret_key_enabled = 1`:
-  - `new_secret_key_created === true` → proceed with the new Secret Key the
+  - `new_secret_key === true` → proceed with the new Secret Key the
     client used to derive `new_auth_key` and the wrapper.
   - otherwise → return 409 `{error: "This account has a Secret Key. Create a
     new one to finish recovering.", code: "secret_key_required"}`. **The
     ticket is not consumed and no state changes** (and the Recovery Key record
     is not replaced); the user can retry with a new Secret Key within the
-    ticket lifetime.
+    ticket lifetime. No event is recorded; the attempt/ticket row, users row,
+    identity row and recovery row stay byte-identical.
 - If the account's `secret_key_enabled = 0`:
-  - `new_secret_key_created === false` → proceed.
-  - `true` → return 409 `{error: "This account does not use a Secret Key.
+  - field absent → proceed with the shipped 11.4 zero-slot flow.
+  - field present at all (even `false`, which the 13.2 draft said should
+    proceed) → return **400** `{error: "This account does not use a Secret Key.
     Leave it off; you can turn one on later in Settings.", code:
-    "secret_key_not_enabled"}`; ticket not consumed, no state changes. Our
-    client never sends `true` after a `false` attempt succeeded. Under
-    decision 8 the new Secret Key is forced only when the account had one; a
-    no-SK account can opt in after recovery in Settings.
+    "secret_key_not_enabled"}`; ticket not consumed, no state changes. This
+    is a deliberate deviation from the draft (which said 409 and allowed
+    `false`): per the owner's 13.2b requirement, any client that sends the
+    field to a flag-0 account is refused. Our client never sends the field on
+    a zero-slot attempt. Under decision 8 the new Secret Key is forced only
+    when the account had one; a no-SK account can opt in after recovery in
+    Settings.
 
-On success, the single transaction commits: new password hash,
-new salt, new iterations, `must_change_password = 0`, `token_version + 1`, the
-identity rewrite with CAS on the old hash and public key, ticket consumed, the
-recovery record **replaced in place** with `new_recovery_key` (CAS on the old
-`recovery_auth_hash` and `public_key`; the old key is consumed and the new one
-installed in the same transaction — never "delete now, create later"), and the
-existing `recovered` security event. No `recovery_key_replaced` event kind was
-added in 11.4 (the per-kind event log already records the `recovered` action;
-the owner's scope forbade new event kinds). For an account with a Secret Key,
-the new `authKey` and
-the wrapper are both derived with the new Secret Key (the client already
+On success, the single transaction commits: new password hash, new salt, new
+iterations, `must_change_password = 0`, `token_version + 1`, the identity
+rewrite (CAS on the old hash and public key), ticket consumed and attempt /
+2FA challenge rows cleared, the recovery record **replaced in place** with
+`new_recovery_key` (CAS on the old `recovery_auth_hash` and `public_key`; the
+old key is consumed and the new one installed in the same transaction — never
+"delete now, create later"), and the existing `recovered` security event. For
+an account with a Secret Key (`new_secret_key === true`), the new `authKey`
+and wrapper are both derived with the new Secret Key (the client already
 derived them with the new slot); the flag stays `1`, and
 `secret_key_recovery_reset` is recorded in the same transaction (so "the old
-Secret Key is no longer valid" is auditable). The response would keep the
-current shape (user + fresh token; `auth_scheme: 3`). The old password, old
-Secret Key and old Recovery Key no longer work; other devices' tokens are
-revoked and they must enter the new Secret Key on next login.
+Secret Key is no longer valid" is auditable). The response is
+`200 {id, username, email, email_verified, is_admin, accent_color,
+auth_scheme: 3, token}` (no `success`, no `secret_key_enabled`; same shape as
+the upgraded session response minus `success`). The old password, old Secret
+Key and old Recovery Key no longer work; other devices' tokens are revoked and
+they must enter the new Secret Key on next login. The server cannot
+cryptographically verify that the wrapper was derived with a non-zero slot;
+`new_secret_key: true` is a client attestation, backed by the new salt,
+wrapper and authKey the server does see (§14).
 
 Recovery never enables a Secret Key on an account that did not have one, and
 never leaves one on without the client having used a new one. The `409` is
@@ -982,41 +1038,50 @@ restarts with nothing changed (the old Recovery Key is still valid, because
 the record was never replaced; the client keeps any pending new keys in
 memory and shows them again only if they are reused; see §8.5 and §11.4).
 
-Client sequence (the Recovery Key record change is shipped in 11.4; the
-forced-new-SK step is 13.3):
+Client sequence (the `recovery-service.js` mechanics are shipped in 13.2b; the
+Recovery Key record change is shipped in 11.4; the forced-new-SK screen is
+13.3):
 
-1. User completes `/start`, `/verify-2fa`, enters a new password. The client
-   derives new credentials with the zero slot (it does not know the account
-   state), generates a **new Recovery Key**, builds `new_recovery_key`, wraps
-   the identity under the new password + new Recovery Key, runs the
-   round-trip self-check, then **shows the new Recovery Key and requires the
-   re-type confirmation before any `/complete` request is sent** (shipped in
-   11.4 as `prepareRecoveryLogin` / `submitRecoveryLogin`; see
-   `docs/RECOVERY_KEY_DESIGN.md`). The old Recovery Key becomes spent only if
-   the commit succeeds.
-2. Sends `/complete` with `new_recovery_key` and
-   `new_secret_key_created: false`.
-3. If 409 `secret_key_required`: generate a new Secret Key, derive new
-   credentials with it, re-wrap again (self-check first), show the
-   forced-new Secret Key screen with the loss warning and **re-type
-   confirmation**, then retry `/complete` with `true` and the **same**
-   `new_recovery_key` (the Recovery Key record wraps the same identity private
-   key and does not depend on the password or the Secret Key, so it remains
-   valid). The ticket from `/start` is reused; no new `/start` is needed. If
-   the retry gets `invalid_ticket`/`stale_ticket`, nothing was changed: tell
-   the user to start recovery again; the client keeps the pending new Secret
-   Key and new Recovery Key in memory and reuses them when the restarted flow
-   reaches the same steps, so the user does not have to save a second key. If
-   the page is reloaded, fresh keys are generated and the old pending ones
-   never become active (they were never committed).
+1. User completes `/start`, `/verify-2fa`, enters a new password.
+   `prepareRecoveryLogin({recoveryKeyText, ticket, newPassword})` derives new
+   credentials with the zero slot (it does not know the account state),
+   generates a **new Recovery Key**, builds `new_recovery_key`, wraps the
+   identity under the new password + new Recovery Key and runs the round-trip
+   self-check. The 11.4 UI shows the new Recovery Key and requires re-type
+   confirmation before `submitRecoveryLogin` sends; the old Recovery Key
+   becomes spent only if the commit succeeds.
+2. `submitRecoveryLogin` sends `/complete` with `new_recovery_key` and
+   **without** `new_secret_key` (the field is omitted on the zero-slot
+   attempt).
+3. If the server answers 409 `secret_key_required`, the client throws
+   `RecoveryLoginError` (`.code`, `.status`); the 13.3 UI then shows the
+   forced-new Secret Key screen. The forced prepare is
+   `prepareRecoveryLogin({recoveryKeyText, ticket, newPassword,
+   secretKeyBytes, reuseRecoveryKey: pending, confirmSecretKey})`: it reuses
+   the pending new Recovery Key, salt and recovery auth key, re-derives
+   `new_auth_key`, re-wraps the identity under the new Secret Key, self-checks
+   again, and calls the service-level `confirmSecretKey({keyText})` callback
+   (13.3 UI implements the re-type check; returning the shown key text is what
+   records `secretKeyConfirmed`). A malformed or cross-account/invalid reuse
+   pending fails `invalid_pending` without mutating the old pending. The retry
+   `submitRecoveryLogin` then sends `new_secret_key: true` with the **same**
+   `new_recovery_key` (the record wraps the same identity private key and
+   does not depend on the password or Secret Key, so it remains valid); the
+   ticket from `/start` is reused. A forced pending submitted with
+   `secretKeyConfirmed !== true` refuses locally with `confirmation_required`
+   and sends nothing. If the retry gets `invalid_ticket`, nothing was changed;
+   tell the user to start recovery again. Pending keys are held only in
+   memory; reloading loses them and nothing was committed.
 4. Other 409/401 outcomes are mapped as today.
 5. On success the session is established and the new Recovery Key record is
    **already installed**; there is no post-recovery "Set up a new Recovery
    Key" dialog and no "I understand I will have no way back" escape (the
-   atomic record replaced the old one; shipped in 11.4, §8.5).
+   atomic record replaced the old one; shipped in 11.4, §8.5). The service
+   returns the user/session fields (no `secret_key_enabled`, no `success`).
 6. The new Secret Key is stored on the bundled app if the backend is protected
-   (§10); the web never stores it. The user's old Secret Key and old Recovery
-   Key are not reused.
+   (§10); the web never stores it. 13.2b's service layer never persists the
+   Secret Key itself; saving is 13.3. The user's old Secret Key and old
+   Recovery Key are not reused.
 7. Ambiguous outcome (network error/timeout after sending): the 11.4 UI keeps
    the pending new Recovery Key in memory, does not auto-retry, and tells the
    user to try signing in with the new password; the new Recovery Key on
@@ -1087,6 +1152,16 @@ message do:
   later" (§8.5); the existing `trg_recovery_keys_public_key_write_once`
   trigger was adjusted to allow that in-transaction move only. A record-less
   rotation still works and an optional `new_recovery_key` is installed.
+  **13.2b shipped:** rotation preserves `secret_key_enabled` (the flag is not
+  touched) and the 11.4 record-replacement rule already covers the 4a
+  requirement without a new Secret-Key-specific gate: an account with the flag
+  on always has a `recovery_keys` row (schema trigger, §7.3; DELETE is refused
+  while on, below), so a rotation on such an account must carry
+  `new_recovery_key` and replaces it atomically; a rotation cannot leave a
+  flag-1 account without a record. Pinned by
+  `tests/secret-key-server.test.mjs` — test `secret-key server: identity
+  rotation while flag=1 atomically replaces identity and Recovery Key,
+  preserving the Secret Key state`.
   **Proposed for 13.3:** after the new identity key pair is generated, the
   client generates the new Recovery Key wrapping the new identity private
   key, shows it and requires the re-type confirmation **before** sending the
@@ -1100,9 +1175,19 @@ message do:
   the current-auth check uses the current Secret Key; the container contents
   and labels are unchanged; `verifyRecoveryKeyActionAuth` still requires the
   current password and TOTP where enrolled (email-2FA-only convention as in
-  §7.1). Removing a Recovery Key while a Secret Key is on leaves the account
-  with no recovery path; the client warns before removing and the server's
-  `recovery_key_removed` event is unchanged.
+  §7.1). **13.2b overrides the earlier "removing while on leaves no path"
+  design:** `DELETE /api/me/recovery-key` returns **409
+  `recovery_key_required`** with message `This account uses a Secret Key.
+  Turn it off before removing the Recovery Key.` while `secret_key_enabled =
+  1` (`deleteRecoveryKey` in `services/recoveryKey.service.js` checks the
+  flag in its transaction before deleting; no `recovery_key_removed` event is
+  recorded and the row is untouched). After disabling, DELETE succeeds and
+  records `recovery_key_removed` as before. Pinned by
+  `tests/secret-key-server.test.mjs` — tests `secret-key server: rotate
+  changes the Secret Key with CAS/event/revocation; disable returns to zero
+  slot; Recovery Key delete is refused while on and allowed after` and
+  `secret-key server: the dedicated limiter allows 10 settings attempts, then
+  429s all three methods without touching the recovery-key budget`.
 - **Upgrade** (enable/rotate/disable): §7.
 - **Other endpoints** that require `current_auth_key`: search the codebase in
   13.2 for `current_auth_key` and update each client caller to supply the
@@ -1121,11 +1206,19 @@ current behaviour for **all** accounts: `/complete` and identity rotation
 atomically replace the `recovery_keys` row via `new_recovery_key:{recovery_auth_key,
 record, identity_public_key}`, the new key is shown and re-type-confirmed
 before `/complete`, and the forced post-recovery step was removed (see
-`docs/RECOVERY_KEY_DESIGN.md` and `docs/SECURITY_CLAIMS.md`). The Secret Key
-parts of this subsection (forced new Secret Key, Secret-Key-gated requirement,
-the new Secret Key event kinds, the 13.3 product surfaces) remain **proposed,
-DESIGN ONLY, NOT BUILT**. The pre-11.4 behaviour below is kept as the problem
-statement.
+`docs/RECOVERY_KEY_DESIGN.md` and `docs/SECURITY_CLAIMS.md`).
+**Update (ROADMAP 13.2b, shipped behind the flag):** the server side of the
+Secret Key parts is built: `/complete` on a flag-1 account requires
+`new_secret_key: true` (409 `secret_key_required`, ticket untouched) and
+records `secret_key_recovery_reset` on success; enable requires a Recovery
+Key and DELETE is refused with 409 `recovery_key_required` while the flag is
+on (so a flag-1 account always has a record); identity rotation preserves the
+flag and replaces an existing record atomically under the 11.4 rule; the
+client service layer implements the re-type confirmation callback for the
+forced new Secret Key and the local self-check. **Still 13.3:** the UI
+screens, saved-Secret-Key storage, the "show again" flow and the full
+closed-mid-flow UI matrix (the server/service states are pinned by the E2E
+test below). The pre-11.4 behaviour below is kept as the problem statement.
 
 #### Pre-11.4 behaviour (historical, replaced by 11.4 for Recovery Keys)
 
@@ -1200,7 +1293,9 @@ statement.
   old Recovery Key is spent only if the rotation commits.
 - **Remaining proposal:** gating the requirement on `secret_key_enabled = 1`
   and the 13.3 rotation UI (the atomic rule itself now applies to all accounts;
-  the 11.4 client helpers exist, no product rotation UI does).
+  the 11.4 client helpers exist, no product rotation UI does). 13.2b needs no
+  extra gate: a flag-1 account always has a record (above), so the 11.4
+  record-bearing rule applies; the rotation UI remains 13.3.
 
 #### Proposed rule 4b — recovery `/complete` carries and installs the new record
 
@@ -1225,7 +1320,11 @@ statement.
   Key, build the record, wrap and self-check, show it and require the re-type
   confirmation before anything is sent) and `submitRecoveryLogin` (the single
   `/complete`). The forced-new-Secret-Key screen remains 13.3 and would also
-  show/re-type-confirm before its retry. The old post-recovery "Set up a new
+  show/re-type-confirm before its retry; 13.2b's `prepareRecoveryLogin`
+  already implements the forced retry and the `confirmSecretKey` callback
+  (`reuseRecoveryKey`, `secretKeyConfirmed`, `confirmation_required`,
+  `invalid_pending`), and `submitRecoveryLogin` sends `new_secret_key: true`
+  only for a confirmed forced pending. The old post-recovery "Set up a new
   Recovery Key" dialog and the "I understand I will have no way back"
   acknowledgement were removed: the old key is replaced in the same
   transaction that spends it.
@@ -1257,7 +1356,14 @@ The 2026-12-17 follow-up 4c rule: in enable, rotate and recovery-with-SK the
 new Secret Key is generated, shown and re-type-confirmed **before** the server
 commit; the design rule is that there must be no state in which the server
 holds a password or wrapper that depends on a Secret Key the user never saw or
-saved. This is a proposed test matrix, not a shipped guarantee.
+saved. 13.2b builds the server/service mechanics (local self-check, re-type
+confirmation callback, forced retry, atomic commit/refusal, purge of cached
+unlock keys); the interactive screens that display the key and enforce
+re-typing are 13.3. The server-side row states are pinned by
+`tests/secret-key-server.test.mjs` (enable/rotate refusals, `/complete` 409
+keeps the ticket and state) and the end-to-end service states by
+`tests/secret-key-e2e.test.mjs` (real server + real client modules). The
+matrix remains the acceptance list for the 13.3 UI.
 
 | Flow | point at which the app closes | server state | what the user holds | next step |
 |---|---|---|---|---|
@@ -1268,17 +1374,18 @@ saved. This is a proposed test matrix, not a shipped guarantee.
 | recovery with SK | before the first `/complete` (new Recovery Key shown/confirmed, nothing committed) | nothing changed; old Recovery Key record, old password and old Secret Key all valid | old Recovery Key; pending new Recovery Key never active | restart or retry the recovery |
 | recovery with SK | after 409 `secret_key_required`, before the retry `/complete` | nothing changed; ticket not consumed; old recovery record intact | old Recovery Key still valid; pending new Secret Key and new Recovery Key never active | retry if the ticket is valid, otherwise restart |
 | recovery with SK | after a successful `/complete` | new password, new Recovery Key record and new Secret Key all active in one transaction | the new Secret Key and new Recovery Key (both shown and re-type-confirmed before the commit) | sign in with the new password + Secret Key; the new Recovery Key is already installed |
-| recovery without SK (all-accounts recommendation) | before the commit | nothing changed; old Recovery Key record and old password valid | old Recovery Key; pending new Recovery Key never active | restart or retry |
-| recovery without SK (all-accounts recommendation) | after the commit | new password and new Recovery Key record active in one transaction | the new Recovery Key (shown and re-type-confirmed) | sign in with the new password; the new Recovery Key is already installed |
+| recovery without SK (shipped one path) | before the commit | nothing changed; old Recovery Key record and old password valid | old Recovery Key; pending new Recovery Key never active | restart or retry |
+| recovery without SK (shipped one path) | after the commit | new password and new Recovery Key record active in one transaction | the new Recovery Key (shown and re-type-confirmed) | sign in with the new password; the new Recovery Key is already installed |
 
-The "closed mid-flow" rows are the test matrix for 13.2/13.3 (§13, §15).
+The "closed mid-flow" rows are the test matrix for 13.3 (§13, §15); the
+server/service states above are asserted by the named 13.2b tests.
 
 Failure responses for the atomic record rule (proposed; all before any write
 unless noted):
 
 | condition | HTTP | code | writes | notes |
 |---|---|---|---|---|
-| `new_recovery_key` absent (rotation with SK on, or `/complete` under the all-accounts proposal) | 400 | `recovery_key_record_required` | none | after the current-credential/ticket checks; ticket remains usable |
+| `new_recovery_key` absent (rotation with an existing record, or `/complete`) | 400 | `recovery_key_record_required` | none | after the current-credential/ticket checks; ticket remains usable |
 | `new_recovery_key` malformed / wrong shape | 400 | `invalid_request` | none | mirrors the existing record validation |
 | `new_recovery_key.recovery_auth_key` hashes to the record being replaced/consumed | 400 | `recovery_key_reuse` | none | spent key cannot be re-enrolled |
 | `new_recovery_key.identity_public_key` is not the account's current identity public key | 409 | `public_key_mismatch` | none | rotation requires the NEW key; `/complete` requires the unchanged one |
@@ -1291,7 +1398,7 @@ unless noted):
 ## 9. Non-enumeration
 
 The server must not let an observer (or a logged-out client) learn whether an
-account has a Secret Key. Concretely, in the 13.2 implementation:
+account has a Secret Key. Concretely, in the 13.2b implementation:
 
 - **No flag is served.** `secret_key_enabled` is never selected into a
   response, never included in `/api/me`, login responses, `/api/auth/kdf-params`,
@@ -1327,28 +1434,36 @@ account has a Secret Key. Concretely, in the 13.2 implementation:
   for accounts with and without a Secret Key; no flag appears in the ticket
   response (`status: "ticket"`, `userId`, `identityPublicKey`, `record`,
   ...). The same generic 401 and rate limits apply.
-- **Recovery `/complete`**: the only state-dependent signal is the 409
-  `secret_key_required` (or `secret_key_not_enabled`) returned **only after**
-  a valid ticket, Recovery Key and second factor are proven. This residual is
-  unavoidable if recovery must force a new Secret Key: the server must tell a
-  valid recovery holder whether a new key is required. It is not an
-  unauthenticated oracle: without a valid ticket the answer is the generic
-  `invalid_ticket`; the ticket is single-use and short-lived; and the holder
-  already knows the account's Recovery Key and 2FA. A `true` sent on a no-SK
-  account also gets `secret_key_not_enabled`, which reveals "no SK" to the
-  same valid ticket holder; our client never sends `true` first. Both checks
-  occur before the ticket is consumed.
-- **Identity rotation while a Secret Key is on**: the rejection
-  `recovery_key_record_required` (or `recovery_key_reuse`) is returned only to
-  an already-authenticated client after the current-credential check; that
-  client already knows the Secret Key state from the login slot. It is not an
+- **Recovery `/complete`**: the state-dependent signals are the 409
+  `secret_key_required` (flag 1 without `new_secret_key: true`) and the 400
+  `secret_key_not_enabled` (flag 0 with the `new_secret_key` property present
+  at all), returned **only after** a valid ticket, Recovery Key and second
+  factor are proven. This residual is unavoidable if recovery must force a new
+  Secret Key: the server must tell a valid recovery holder whether a new key
+  is required. It is not an unauthenticated oracle: without a valid ticket the
+  answer is the generic `invalid_ticket`; the ticket is single-use and
+  short-lived; and the holder already knows the account's Recovery Key and
+  2FA. Our client omits the field on the zero-slot attempt (so the flag-0
+  shipped flow never triggers `secret_key_not_enabled`) and sends `true` only
+  after the 409. Both checks occur before the ticket is consumed. Pinned by
+  `tests/secret-key-server.test.mjs` — tests `secret-key server: /complete on
+  a flag-1 account requires new_secret_key:true, keeps the ticket on 409, then
+  atomically resets credentials and events` and `secret-key server: /complete
+  on a flag-0 account refuses new_secret_key:false/true with 400 and the
+  field-less shipped flow still succeeds`.
+- **Identity rotation while a Secret Key is on**: the existing 11.4
+  `recovery_key_record_required` (or `recovery_key_reuse`) rejection is
+  returned only to an already-authenticated client after the
+  current-credential check; the flag-1 account always has a record (schema and
+  DELETE guard), so the 11.4 rule covers it without a new answer. That client
+  already knows the Secret Key state from the login slot. It is not an
   observer oracle and no flag is served.
-- **Login UI**: the form always shows the optional Secret Key field (bundled
+- **Login UI (13.3, not shipped)**: the form always shows the optional Secret Key field (bundled
   and web), or reveals it after a first failure, rather than asking "does
   this account have a Secret Key?"; the field's presence is not a signal.
   Stored-SK indicators in the bundled app are keyed by the locally typed
   username and are local only.
-- **Bundled saved-SK lookup**: reading a saved record is a local operation
+- **Bundled saved-SK lookup (13.3, not shipped)**: reading a saved record is a local operation
   after the user types a username; the server is not asked whether one
   exists. A failed login never says "no Secret Key saved" or "wrong Secret
   Key"; it is the same generic message.
@@ -1369,30 +1484,37 @@ account has a Secret Key. Concretely, in the 13.2 implementation:
   endpoint); this is not visible to other users. Event labels are added to
   `public/js/core/security-events.js` in 13.3.
 
-Proposed non-enumeration tests (names; 13.2/13.3):
+Non-enumeration and absence tests shipped in 13.2b:
 
-- `tests/secret-key-server.test.mjs`:
-  - `secret key: kdf-params, login and recovery start are byte-identical for accounts with and without a Secret Key`
-  - `secret key: no response in the account API family ever contains secret_key_enabled`
-  - `secret key: wrong password and wrong Secret Key return the same generic 401 body`
-  - `secret key: unknown, inactive, legacy and malformed auth keys share the dummy-bcrypt 401 path`
-  - `secret key: recovery complete refuses a missing new Secret Key before consuming the ticket`
-  - `secret key: recovery complete refuses a new Secret Key for an account that did not have one`
-  - `secret key: recovery complete refuses a missing or re-enrolled new Recovery Key record before consuming the ticket`
-  - `secret key: identity rotation while a Secret Key is on refuses a request without the new Recovery Key record`
-  - `secret key: state errors on the upgrade endpoints only appear after the current password and TOTP are accepted`
-- `tests/secret-key-ui-browser.test.mjs`:
-  - `secret key UI: the login form always offers the optional Secret Key field and shows one generic credential error`
-  - `secret key UI: the web client never writes the Secret Key to local, session or IndexedDB storage`
-  - `secret key UI: Settings shows On/Off only from the session login slot, never from a saved record or a server flag`
-- `tests/secret-key-client.test.mjs`:
-  - `secret key client: a local format error is never sent to the server`
-  - `secret key client: a saved key that fails login is not deleted until the user chooses to forget it`
-  - `secret key client: Settings never calls a Secret Key status endpoint`
+- `tests/secret-key-server.test.mjs` — test `secret-key server: login,
+  kdf-params and recovery start expose no Secret Key state and fail generically
+  for flag-0 and flag-1 accounts`; test `secret-key server: raw password fields
+  are rejected and TOTP is verified before any state check`; test `secret-key
+  server: enable/rotate/disable routes are absent (404) while
+  SECRET_KEY_UPGRADE_ENABLED is false`; test `secret-key server: no_identity,
+  identity_v1 and forced password change refuse Secret Key changes`.
+- `tests/secret-key-absence.test.mjs` — tests `13.2b flag-off Secret Key: new
+  accounts store secret_key_enabled 0 and every API response carries no Secret
+  Key state`, `13.2b Secret Key schema: rejects any non-zero
+  secret_key_enabled, any non-3 scheme, and flag 1 without a recovery row`, and
+  `13.2b flag-off Secret Key: event kinds are the four 13.2b kinds and
+  production mentions stay within their allowlists`.
+- `tests/secret-key-e2e.test.mjs` — test `secret-key e2e: real server + real
+  client service cover enable, login, rotate, forced recovery and disable`.
+- 13.3 UI non-enumeration tests (`tests/secret-key-ui-browser.test.mjs`) are
+  written with the UI; no UI is claimed here.
 
 ---
 
 ## 10. Client behaviour and storage
+
+**Status: 13.3 UI/storage design, not shipped in 13.2b.** 13.2b ships only
+`public/js/crypto/secret-key-service.js` (the operations, local validation,
+round-trip self-check and re-type confirmation callback), real-slot threading
+from `auth.js` through the existing `identity-service.js` option, and
+forced-new-Secret-Key support in
+`recovery-service.js`. Nothing in §10–§12 (login field, Settings controls,
+electron save/forget, `reauth`, show-again) exists in the product yet.
 
 ### 10.1 Login form (bundled and web)
 
@@ -1799,8 +1921,10 @@ Secret Key adds no server-side decryption path and stores no escrow.
 ### No window without a recovery path (2026-12-17; Recovery Key half shipped 11.4)
 
 The Recovery Key half of follow-ups 4a/4b is **shipped for all accounts in
-ROADMAP 11.4**; the Secret Key parts (4c and SK gating) remain **proposed,
-DESIGN ONLY, NOT BUILT**, with proposed tests in §13 and §15.
+ROADMAP 11.4**; 13.2b shipped the server/service parts of 4c (forced new
+Secret Key, enable prerequisite, DELETE guard, rotation preserving the flag,
+event kinds, service-level re-type confirmation callback); the 13.3 UI
+screens and saved-key storage remain. Tests are in §13 and §15.
 
 - **Enable and rotate:** the new Secret Key is generated client-side, shown
   and re-type-confirmed before the request is sent. If the app closes before
@@ -1920,12 +2044,14 @@ behaviour change versus commit 1). The active switch:
   `users` table) and the current schema boot normally.
   `tests/database/scheme3-startup-guard.test.mjs` pins the refusals (legacy
   copy, missing columns, missing CHECKs, non-3 row) and both boot cases.
-- Absent Secret Key feature: 13.2a has **no Secret Key UI, endpoint, event
-  kind or `new_secret_key_created` field**. `secret_key_enabled` is 0 for
-  every new account (register, admin create, seed), never read/set/returned by
-  application code, and absent from the inspected API responses
-  (`tests/secret-key-absence.test.mjs`); `public/js/crypto/secret-key.js`
-  remains unimported (`tests/secret-key-unused-guard.test.mjs`).
+- Absent Secret Key feature in 13.2a: no Secret Key UI, endpoint, event kind
+  or `new_secret_key_created` field; `secret_key_enabled` was 0 for every new
+  account (register, admin create, seed), never read/set/returned by
+  application code, and absent from the inspected API responses. 13.2b adds
+  the flag-gated server/service layer (`tests/secret-key-absence.test.mjs`
+  pins the flag-off production surface; `tests/secret-key-unused-guard.test.mjs`
+  pins that only `recovery-service.js` and tests import `secret-key.js` and
+  that `secret-key-service.js` has no production importer).
 - Stale local unlock state: a scheme-2 unlock key stored in the web
   IndexedDB/remember-me store or in Electron `safeStorage` fails the v3
   unwrap; the failure is ignored/purged and the user signs in again
@@ -1959,36 +2085,60 @@ non-enumeration and fake-salt behaviour, one generic credential error, no
 raw-password acceptance, recovery container/format (`WRC1`), DM/group
 envelopes and the existing recovery-key/settings limiter budgets.
 
-### 13.2b — Secret Key opt-in: server + client surface (NOT BUILT)
+### 13.2b — Secret Key server enforcement + client service layer (BUILT; dark by default, NO UI)
 
-Still design only; 13.2a deliberately ships none of it:
+Built in this PR, behind `SECRET_KEY_UPGRADE_ENABLED` (default `false`):
 
-- Server: `services/secretKey.service.js` and `changeSecretKey` in
-  `services/user.service.js`; enable/rotate/disable endpoints in
-  `routes/me.routes.js` behind `secretKeySettingsRateLimiter`; enforcement of
-  `secret_key_enabled` in recovery `/complete` (409 `secret_key_required` /
-  `secret_key_not_enabled`), `new_secret_key_created` and
-  `secret_key_recovery_reset` fields/events, rotation gating
-  (`recovery_key_record_required` / `recovery_key_reuse`), and the Secret Key
-  kinds added to `SECURITY_EVENT_KINDS` (`tests/security-events-server.test.mjs`
-  and new `tests/secret-key-server.test.mjs`).
-- Client: `public/js/crypto/secret-key-service.js` and the Secret Key field in
-  login (bundled + web), saved-SK storage (bundled protected `safeStorage`
-  only), pass-the-slot threading through all flows, forced new Secret Key
-  recovery, Settings Secret Key section and copy, identity-rotation gating, and
-  the Secret Key UI tests. §7–§12 remain the detailed proposal for this part.
+- **Server:** `services/secretKey.service.js` (`changeSecretKey`), controller
+  handlers and flag-gated `POST`/`PUT`/`DELETE /api/me/secret-key` in
+  `routes/me.routes.js` behind `secretKeySettingsRateLimiter`; schema
+  triggers in `database/credentialSchema.js`; the four event kinds
+  (`secret_key_enabled`, `secret_key_rotated`, `secret_key_disabled`,
+  `secret_key_recovery_reset`) in `SECURITY_EVENT_KINDS` with the existing
+  per-kind cap 20; recovery `/complete` enforcement (`new_secret_key`, 409
+  `secret_key_required`, 400 `secret_key_not_enabled`, ticket untouched on
+  refusals) in `services/recoveryLogin.service.js`; Recovery Key DELETE guard
+  (409 `recovery_key_required` while on) in `services/recoveryKey.service.js`;
+  identity rotation preserving the flag and replacing a record under the 11.4
+  rule. Raw password fields are refused, TOTP is verified before state checks,
+  and the success response is the session shape with `auth_scheme: 3` and no
+  flag.
+- **Client service layer:** `public/js/crypto/secret-key-service.js`
+  (`enableSecretKey`, `rotateSecretKey`, `disableSecretKey`, local format
+  validation, round-trip self-check, re-type confirmation callback,
+  best-effort purge of cached unlock keys after a committed change, no
+  storage/logging, no global auth mutation); real-slot threading from
+  `public/js/core/auth.js` (`login`, `initializeIdentity` now pass
+  `secretKeyBytes` into the existing `public/js/crypto/identity-service.js`
+  slot option); forced-new-Secret-Key support in
+  `public/js/crypto/recovery-service.js` (`secretKeyBytes`,
+  `reuseRecoveryKey`, `confirmSecretKey`, `new_secret_key: true` only on a
+  confirmed forced retry). `secret-key-service.js` is imported only by tests;
+  `secret-key.js` is additionally imported by `recovery-service.js` for the
+  forced flow (pinned by `tests/secret-key-unused-guard.test.mjs`).
+- **Not in 13.2b (13.3):** any UI, login/Settings wiring, saved-SK storage,
+  `/api/me/reauth`, `GET /api/me/secret-key`, "Show Secret Key again",
+  security-event labels, flag flip, or production import of
+  `secret-key-service.js`.
+
+Tests (all green): `tests/secret-key-server.test.mjs` (12),
+`tests/secret-key-service.test.mjs` (3), `tests/secret-key-client.test.mjs`
+(23), `tests/secret-key-e2e.test.mjs` (1), `tests/secret-key-absence.test.mjs`
+(3) and `tests/secret-key-unused-guard.test.mjs` (3); see
+`docs/SECURITY_CLAIMS.md` for the named guarantees.
 
 ### 13.3 — Secret Key product surface (client, storage, recovery forced key, web typed entry)
 
-Scope:
+Scope (the server and the client service layer are already in 13.2b; this is
+the remaining UI/storage/product work):
 
-- Client: new `public/js/crypto/secret-key-service.js` (SK operations:
-  generate, parse/format error mapping, enable/rotate/disable API calls,
-  reauth, show), login form optional SK field (bundled + web), saved-SK UX,
+- Client UI: login form optional SK field (bundled + web), saved-SK UX,
   passing the slot through login → 2FA/email verification → identity init,
   through password change, recovery-key set/replace/remove, identity rotation
-  and recovery; forced new Secret Key in recovery (409 retry, save-once and
-  re-type confirmation before the retry commit); **show + re-type confirmation
+  and recovery (calling the 13.2b service helpers); forced new Secret Key
+  screen in recovery (409 retry, save-once and re-type confirmation before the
+  retry commit, wiring the existing `confirmSecretKey` callback); **show +
+  re-type confirmation
   before the commit in enable, rotate and recovery-with-SK** (follow-up 4c);
   **identity rotation while a Secret Key is on** generates the new Recovery
   Key wrapping the new identity private key, shows it and requires the re-type
@@ -2005,17 +2155,16 @@ Scope:
   is typed every launch/login; `pruneUnprotectedRecords` on load/read; "Forget
   on this device" button; per-origin/per-username records; never on web.
 - Recovery: forced-new-Secret-Key UI and 409 handling (**the new Recovery Key
-  was already shown and re-type-confirmed before `/complete` in 13.2**),
+  was already shown and re-type-confirmed before `/complete` in 11.4**),
   order (new Recovery Key → new Secret Key if forced), old key invalid, other
-  devices need new key; `new_secret_key_created: true` retry; ticket-expiry
+  devices need new key; `new_secret_key: true` retry; ticket-expiry
   copy; no post-recovery forced Recovery Key dialog and no acknowledgement.
 - Web: typed SK for login and credential actions, always field present,
   **visible warning that the server can see the typed key**, every-login
   label, generic errors, never stored (no localStorage/sessionStorage/
   IndexedDB/cookies); no enable/rotate/show in web Settings — status text and
   instructions to use the bundled app only; re-prompt for credential actions.
-- Tests: `tests/secret-key-client.test.mjs`,
-  `tests/secret-key-ui-browser.test.mjs`, `electron-client/tests/
+- Tests: `tests/secret-key-ui-browser.test.mjs`, `electron-client/tests/
   secret-keys.test.mjs`, additions to `electron-client/tests/
   main-wiring.test.mjs`, `trust-model.test.mjs`, `security-policy.test.mjs`
   and the recovery UI/client tests; keep every named test in
@@ -2070,26 +2219,28 @@ Everything in this section is a design choice or a limitation, not an existing
 behaviour. The decisions of 2026-12-17 that settle earlier open points are in
 §14.1. The 08b/08c docs must not be read as claiming these are built:
 
-- **Scheme 3 and the clean break are built (13.2a); the Secret Key feature,
-  upgrade endpoints, flag behaviour and forced-recovery contract are not.**
-  Constants, labels, KDF names and the clean-break shape are live code
-  (§5.4, §6, §13.2a). The Secret Key endpoint paths, error codes, copy, event
-  kinds, `new_secret_key_created`, `secret_key_recovery_reset`, test names
-  and table/column *use* beyond the empty `secret_key_enabled` column are
-  proposals until 13.2b/13.3. Existing anchors include the scheme-3
-  derivation, the Recovery Key format/container, `safeStorage` handling for
-  the unlock key, the generic non-enumeration patterns of
-  `/api/auth/kdf-params`/`/api/auth/login`/recovery, the recovery transaction
-  and identity rotation cited by symbol, and the account/identity/recovery-key
-  endpoints cited in this doc.
+- **Scheme 3 (13.2a), the Secret Key server state machine and client service
+  layer (13.2b) are built; the product UI, stored-key handling and the flag
+  flip are not (13.3).** Constants, labels, KDF names and the clean-break shape
+  are live code (§5.4, §6, §13.2a). 13.2b ships the endpoint paths, error
+  codes, event kinds (`new_secret_key` is the shipped recovery field;
+  `new_secret_key_created` was never built), `secret_key_recovery_reset`,
+  schema triggers and the client service functions while the feature stays
+  dark by default; the wire names below are therefore canon for 13.3, not
+  proposals. Existing anchors include the scheme-3 derivation, the Recovery
+  Key format/container, `safeStorage` handling for the unlock key, the generic
+  non-enumeration patterns of `/api/auth/kdf-params`/`/api/auth/login`/
+  recovery, the recovery transaction and identity rotation cited by symbol,
+  and the account/identity/recovery-key endpoints cited in this doc.
 - **Frozen vector values** (§5.3) and the example Secret Key (§3): the vectors
   were frozen in 13.1 (`tests/fixtures/secret-key-vectors.json`) and pass
   unchanged in 13.2a; the example Secret Key is still illustrative, not a
   fixture.
 - **Server cannot verify the Secret Key, the slot, or the new Recovery Key
   record.** The upgrade's `secret_key_enabled` flag is client-attested; a
-  modified client can enable or rotate without using a key, and recovery's
-  forced-new-key contract is a 409 + client contract. `new_recovery_key` is
+  modified client can enable or rotate without using a key (the server sees
+  only the new salt, wrapper and `authKey`), and recovery's forced-new-key
+  contract is a 409 + `new_secret_key: true` client attestation. `new_recovery_key` is
   client-supplied: the server checks shape, public-key binding, reuse and CAS
   replacement, not that the record actually wraps the identity private key or
   that its key is fresh. There is no cryptographic proof of Secret Key or
@@ -2097,10 +2248,12 @@ behaviour. The decisions of 2026-12-17 that settle earlier open points are in
   client-side round-trip self-check is the check there is.
 - **The 409 `secret_key_required` reveals SK presence to a valid Recovery
   Key + 2FA + ticket holder.** This is unavoidable for forced new keys; it is
-  not an unauthenticated oracle, but it is a residual. The `409
-  secret_key_not_enabled` and the rotation `recovery_key_record_required`
-  errors are similarly visible only to a valid ticket holder or an
-  authenticated client after the current-credential check (§9).
+  not an unauthenticated oracle, but it is a residual. The **400**
+  `secret_key_not_enabled` (flag 0 with `new_secret_key` present at all) is
+  visible only to a valid ticket holder, and the rotation
+  `recovery_key_record_required` error is the pre-existing 11.4 record rule
+  visible only to an authenticated client after the current-credential check
+  (§9). The flag-off flow never sends the field, so it cannot trigger the 400.
 - **A database dump reveals the opt-in flag** (`users.secret_key_enabled`),
   the only SK-specific metadata; scheme 3 is universal, so the KDF fields do
   not distinguish SK from no-SK accounts. It does not reveal the key. The dump
@@ -2119,30 +2272,33 @@ behaviour. The decisions of 2026-12-17 that settle earlier open points are in
   UI cannot always show a definitive state without asking the user for
   credentials. An owner who wants a server-served status for the authenticated
   owner only would relax decision 6's wording; the baseline does not.
-- **Identity rotation with no Secret Key still deletes the Recovery Key**
-  (`rotateIdentityKey`, existing behaviour); the atomic replacement rule
-  applies only while a Secret Key is on (decided scope of follow-up 4a).
-  Extending it to no-SK rotation is a possible later step, not decided.
+- **Identity rotation never deletes a Recovery Key record.** Since 11.4 the
+  atomic replacement rule applies to every record-bearing rotation (with or
+  without a Secret Key): a record-bearing rotation requires
+  `new_recovery_key` and CAS-replaces it in the same transaction; a record-less
+  rotation has nothing to delete and may install one. A flag-1 account always
+  has a record in 13.2b (schema trigger + DELETE guard), so 4a is satisfied by
+  the 11.4 rule without a separate gate.
 - **External review policy/budget** is not specified by the code or repo; the
   gate is a process commitment (before the first real user), not a CI check.
-- **DELETE-with-body / alias endpoint / exact field names**
-  (`expected_identity_public_key`, `new_secret_key_created`,
-  `new_recovery_key`, `recovery_key_record_required`, `recovery_key_reuse`)
-  are proposals; the 13.2 PR may rename before merging as long as the design
-  contract is kept.
-- **Existing test names for the old schemes** will be updated/removed in
-  13.2 because the clean break removes their subject; the docs-claims checks
-  are updated in the same commit. No existing scheme-1/2 test is claimed to
-  keep passing unchanged through 13.2, except the recovery/DM/group guarantees
-  listed in §13. The old forced-new-Recovery-Key recovery tests change with
-  the atomic record rule in 13.2.
+- **DELETE-with-body is shipped as designed.** `DELETE /api/me/secret-key`
+  carries the re-wrap body through the existing `express.json()` parser; there
+  is no method-override or alias route. Field names are canon and pinned by
+  tests (`expected_identity_public_key`, `new_secret_key`,
+  `new_recovery_key`, `recovery_key_record_required`, `recovery_key_reuse`).
+- **Old-scheme tests and docs were cleaned in 13.2a**; no scheme-1/2 test is
+  claimed to keep passing through 13.2. 13.2b updates the 13.2a absence
+  claims and adds named tests; `docs/SECURITY_CLAIMS.md` and the skill change
+  in the same commit.
 
 ### 14.1 Accepted debt and decided limits (2026-12-17)
 
 Decided by the owner's five follow-ups, recorded verbatim in
 `docs/FORWARD_SECRECY_AND_SECRET_KEY_DECISION.md` ("Follow-up decisions
 (2026-12-17)"). These are design decisions for the Secret Key part; 13.2a
-builds only scheme 3 with the zero slot.
+built scheme 3 with the zero slot, 13.2b builds the server enforcement and
+client service layer behind the flag, and the UI/storage items below remain
+13.3.
 
 - **Email-2FA baseline for enable/rotate (accepted debt).** TOTP only; an
   email-2FA-only account relies on its password and authenticated session,
@@ -2170,10 +2326,16 @@ builds only scheme 3 with the zero slot.
   in 11.4 for all accounts** (one path): identity rotation and recovery
   `/complete` atomically replace the Recovery Key record (4a/4b record part),
   the new Recovery Key is shown and re-type-confirmed before the commit, and
-  the post-recovery forced dialog and acknowledgement are gone. **Still
-  proposed:** gating the rotation requirement on `secret_key_enabled`, the new
-  Secret Key being shown and re-type-confirmed before the commit in enable,
-  rotate and recovery-with-SK (4c), and the Secret Key event kinds.
+  the post-recovery forced dialog and acknowledgement are gone. **13.2b
+  shipped:** enable requires a record, DELETE is refused while the flag is on
+  (so a flag-1 account always has one), rotation preserves the flag and
+  replaces the existing record atomically, recovery forces a new Secret Key
+  and records `secret_key_recovery_reset`, and all four Secret Key event kinds
+  are allowlisted/capped. **Still 13.3 (UI):** the screens that show and
+  re-type-confirm the new Secret Key before the commit in enable, rotate and
+  recovery-with-SK (4c) — the service-level confirmation callback and
+  forced-retry mechanics exist in 13.2b; the interactive screens and saved-key
+  store do not.
 - **No delete-and-warn residual remains:** the 11.4 atomic replacement applies
   to a record-bearing rotation whether or not the account has a Secret Key.
 
@@ -2202,12 +2364,13 @@ Before the first real user (not required for dev use), and in parallel with
    - Confirm the Recovery Key is unchanged: vectors, `WRC1`, 55 chars,
      labels, container fields; `tests/recovery-key*.test.mjs` still pass.
 3. **Server and transaction**
-   - Atomic upgrade: forced failure in the identity update rolls back the user
+  - Atomic upgrade: forced failure in the identity update rolls back the user
      row; CAS on old hash, old flag and old public key; fresh salt required;
      token_version bump; sockets disconnected; events in the same
      transaction; no flag served; non-enumeration tests; recovery 409 before
-     ticket consumption and ticket still usable after; recovery `true` on a
-     no-SK account; rate limits; TOTP guard; raw-password rejection;
+     ticket consumption and ticket still usable after; any `new_secret_key`
+     property on a no-SK account (400 `secret_key_not_enabled`); rate limits;
+     TOTP guard; raw-password rejection;
      must-change-password restrictions; clean-break deletions leave no live
      scheme-1/2 route.
    - Atomic Recovery Key replacement: **shipped in 11.4** — `/complete`
@@ -2220,12 +2383,20 @@ Before the first real user (not required for dev use), and in parallel with
      rotation with a record rejects a missing/invalid record after the
      current-credential check, replaces the old record atomically (adjusted
      public-key trigger), and rolls back both identity and record on failure;
-     no-SK rotation uses the same atomic replacement. **Still proposed for
-     13.2:** the Secret Key event kinds, their allowlist/cap/CHECK path, and the
-     Secret-Key-gated rotation requirement.
+     no-SK rotation uses the same atomic replacement. **13.2b shipped:** the
+     four Secret Key event kinds and their allowlist/cap (20 per kind);
+     rotation preserves the flag and needs no separate gate because a flag-1
+     account always has a record; DELETE is refused while on. Pinned by
+     `tests/secret-key-server.test.mjs`, `tests/secret-key-service.test.mjs`
+     and `tests/secret-key-e2e.test.mjs`.
    - Verify no response, log, event or error includes the Secret Key or any
      derived value.
 4. **Client and storage**
+   - **13.2b shipped (service layer):** `tests/secret-key-client.test.mjs`
+     (23) and `tests/secret-key-e2e.test.mjs` pin local validation,
+     round-trip self-check, re-type confirmation callback, forced retry,
+     unlock-key purge and no storage/logging. The bullets below remain the
+     acceptance list for the 13.3 UI/storage work.
    - Both paths (zero slot and key) in login, 2FA/email verification, identity
      init/restore, password change, recovery-key actions, identity rotation
      and recovery.
@@ -2301,9 +2472,11 @@ CLAUDE.md (c).
   `rotateIdentityKey`, `changePassword`, `getOwnKdfParams`).
 - **Account changes and events:** `services/user.service.js`
   (`createUser`, `changeCredentialsV3`); `services/securityEvents.service.js`
-  (`SECURITY_EVENT_KINDS` allowlist currently `recovery_key_set`,
+  (`SECURITY_EVENT_KINDS` allowlist: `recovery_key_set`,
   `recovery_key_replaced`, `recovery_key_removed`, `recovered`,
-  `recovery_2fa_failed`, `password_changed`, `identity_rotated`;
+  `recovery_2fa_failed`, `password_changed`, `identity_rotated`, plus the four
+  13.2b kinds (`secret_key_enabled`, `secret_key_rotated`,
+  `secret_key_disabled`, `secret_key_recovery_reset`);
   `SECURITY_EVENT_CAP_PER_KIND` = 20; `SECURITY_EVENT_READ_LIMIT` = 50);
   `database/credentialSchema.js` `user_security_events` kind CHECK (shape-only:
   length 1–40 and `[a-z0-9_]`); `controllers/me.controller.js`
@@ -2314,6 +2487,31 @@ CLAUDE.md (c).
   events: identity rotation is recorded in its transaction`; `security events:
   the service allowlist rejects unknown and malformed kinds`; `security
   events: the per-kind cap keeps the newest 20 and cannot evict another kind`).
+- **Secret Key server + client service (13.2b):**
+  `services/secretKey.service.js` (`SECRET_KEY_MODES`, `changeSecretKey`);
+  `controllers/me.controller.js` (`readSensitiveActionAccount`,
+  `verifySensitiveActionAuth`, the three Secret Key handlers, Recovery Key
+  DELETE guard); `routes/me.routes.js` (the flag-gated
+  `POST`/`PUT`/`DELETE /api/me/secret-key` block);
+  `config/constants.js` (`SECRET_KEY_UPGRADE_ENABLED`);
+  `middleware/rateLimiter.js` (`secretKeySettingsRateLimiter`);
+  `database/credentialSchema.js` (the insert and update triggers for
+  `secret_key_enabled`); `services/recoveryKey.service.js`
+  (`deleteRecoveryKey` flag guard); `services/recoveryLogin.service.js`
+  (`validateCompletePayload`, `completeRecovery` `new_secret_key`);
+  `public/js/crypto/secret-key-service.js` (`enableSecretKey`,
+  `rotateSecretKey`, `disableSecretKey`,
+  `clearLocalUnlockKeyAfterSecretKeyChange`); `public/js/core/auth.js`
+  (`login`, `initializeIdentity` pass `secretKeyBytes` into the existing
+  `public/js/crypto/identity-service.js` slot option);
+  `public/js/crypto/recovery-service.js`
+  (`beginRecoveryEnrolment`, `removeRecoveryKey`, `prepareRecoveryLogin`,
+  `submitRecoveryLogin` forced retry). Named tests:
+  `tests/secret-key-server.test.mjs`, `tests/secret-key-service.test.mjs`,
+  `tests/secret-key-client.test.mjs`, `tests/secret-key-e2e.test.mjs`,
+  `tests/secret-key-absence.test.mjs`, `tests/secret-key-unused-guard.test.mjs`;
+  the claims are in `docs/SECURITY_CLAIMS.md` ("Secret Key server enforcement
+  and client service (13.2b, flag off by default)").
 - **Recovery Key (unchanged):** `public/js/crypto/recovery-key.js`
   (`RECOVERY_KEY_BYTES`, `RECOVERY_KEY_TEXT_LENGTH`, `RECOVERY_FORMAT_VERSION`,
   `RECOVERY_WRAP_INFO_LABEL`, `RECOVERY_AUTH_INFO_LABEL`,

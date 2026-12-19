@@ -1,13 +1,27 @@
-// ROADMAP 13.2a: scheme 3 is live for every account, but the Secret Key
-// feature itself is 13.2b. This test pins what "no Secret Key yet" means:
-//   1. every new account row has secret_key_enabled = 0 and auth_scheme = 3;
-//   2. no API response inspected here carries a Secret Key field;
-//   3. no Secret Key endpoint or security-event kind exists;
-//   4. production code neither reads, sets nor returns secret_key_enabled
-//      outside the schema/startup guard, and never mentions
-//      new_secret_key_created;
-//   5. the schema CHECK rejects any other secret_key_enabled value and the
-//      auth_scheme CHECK rejects scheme 2.
+// ROADMAP 13.2b: the Secret Key enforcement/server feature is shipped DARK
+// behind SECRET_KEY_UPGRADE_ENABLED (default false; 13.3 flips the default and
+// wires the UI). This test pins the flag-off contract and the source
+// boundaries that keep 13.2b from leaking Secret Key state into ordinary
+// accounts/flows:
+//   1. with the flag off, new accounts have secret_key_enabled = 0 and
+//      auth_scheme = 3, and no ordinary response carries Secret Key state
+//      (new_secret_key, secret_key_required, secret_key_not_enabled, ...);
+//   2. POST/PUT/DELETE /api/me/secret-key (and the admin/auth probes) are 404
+//      while the flag is off; GET /api/me/secret-key stays the generic profile
+//      400, not a Secret Key endpoint;
+//   3. schema invariants hold even when the feature is dark: CHECK rejects any
+//      non-zero secret_key_enabled or non-3 scheme, an INSERT of flag 1 is
+//      refused, and a 0 -> 1 UPDATE needs an existing recovery_keys row;
+//   4. the four Secret Key event kinds exist and are listed;
+//   5. production code stays inside tight allowlists: secret_key_enabled only
+//      in the schema/service/controller files that implement 13.2b,
+//      secret_key_required/secret_key_not_enabled only in
+//      services/recoveryLogin.service.js, the new_secret_key field only in the
+//      server recovery service and the client recovery-service, route-level
+//      Secret Key endpoint mentions only in routes/me.routes.js behind
+//      constants.SECRET_KEY_UPGRADE_ENABLED, no removed design names
+//      (new_secret_key_created / secretKeyCreated / secretKeyEnabled), and no
+//      wildcard SELECT * FROM users.
 
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -33,7 +47,9 @@ const row = (sql, ...args) => {
 before(async () => {
     dir = tmpDir();
     dbPath = path.join(dir, 'absence.db');
-    srv = await bootServer(dbPath, dir, {});
+    // Explicitly flag-off so inherited shell env cannot turn the feature on
+    // for this absence test; 13.3's default flip updates this contract.
+    srv = await bootServer(dbPath, dir, { SECRET_KEY_UPGRADE_ENABLED: 'false' });
 
     const reg = registerPayload('alice', 'alice@x.invalid', 'alice-account-password');
     alice = { ...reg, register: await srv.call('POST', '/api/auth/register', { body: reg.body }) };
@@ -61,7 +77,11 @@ after(async () => {
 /** Every object key and raw JSON text must be free of Secret Key state. */
 function assertNoSecretKeyState(body, where) {
     const text = JSON.stringify(body ?? null);
-    assert.doesNotMatch(text, /secret_key_enabled|secretKeyEnabled|new_secret_key_created|secretKeyCreated|secret_key\b/, `${where} must carry no Secret Key state: ${text.slice(0, 300)}`);
+    assert.doesNotMatch(
+        text,
+        /secret_key_enabled|secretKeyEnabled|new_secret_key_created|secretKeyCreated|new_secret_key|secret_key_required|secret_key_not_enabled|secretKeyText|newSecretKey|secret_key\b/,
+        `${where} must carry no Secret Key state: ${text.slice(0, 300)}`
+    );
     const visit = (value, at) => {
         if (Array.isArray(value)) {
             value.forEach((item, i) => visit(item, `${at}[${i}]`));
@@ -75,12 +95,11 @@ function assertNoSecretKeyState(body, where) {
     visit(body, '');
 }
 
-test('13.2a absent Secret Key: new accounts store secret_key_enabled 0 and every API response carries no Secret Key field', async () => {
-    // Register response is already captured.
+test('13.2b flag-off Secret Key: new accounts store secret_key_enabled 0 and every API response carries no Secret Key state', async () => {
     assert.equal(alice.register.status, 201);
     assertNoSecretKeyState(alice.register.body, 'POST /api/auth/register');
 
-    // New account rows: registration, admin-create and the seeded admin (if any).
+    // New account rows: registration, admin-create and the seeded admin.
     for (const username of ['alice', 'boss']) {
         const r = row('SELECT auth_scheme, secret_key_enabled FROM users WHERE username = ?', username);
         assert.deepEqual({ ...r }, { auth_scheme: 3, secret_key_enabled: 0 }, `${username} must be a scheme-3 account with no Secret Key`);
@@ -118,28 +137,48 @@ test('13.2a absent Secret Key: new accounts store secret_key_enabled 0 and every
         assertNoSecretKeyState(r.body, `${method} ${url}`);
     }
 
-    // No Secret Key endpoint exists yet (any method, authenticated or not).
+    // Ordinary flag-off flows still work (recovery key GET above; identity-key
+    // GET above) and do not reveal the dark feature.
+    assert.equal(login.body.id > 0, true);
+    assert.equal(login.body.auth_scheme, 3);
+
+    // With SECRET_KEY_UPGRADE_ENABLED=false the 13.2b routes are not mounted
+    // at all: POST/PUT/DELETE are ordinary 404s for both anonymous and
+    // authenticated callers. GET /api/me/secret-key falls through to the
+    // generic /api/me/:userId profile route (400 invalid username), exactly
+    // as before 13.2b — it is not a Secret Key endpoint.
+    for (const method of ['POST', 'PUT', 'DELETE']) {
+        for (const useToken of [undefined, token]) {
+            const r = await srv.call(method, '/api/me/secret-key', {
+                token: useToken,
+                body: method === 'DELETE' ? {} : {},
+            });
+            assert.equal(
+                r.status,
+                404,
+                `${method} /api/me/secret-key (${useToken ? 'authed' : 'anonymous'}) must be unmounted while the flag is off (got ${r.status}: ${JSON.stringify(r.body)})`
+            );
+            assertNoSecretKeyState(r.body, `${method} /api/me/secret-key`);
+        }
+    }
     for (const [method, url, useToken] of [
         ['GET', '/api/me/secret-key', token],
-        ['PUT', '/api/me/secret-key', token],
-        ['DELETE', '/api/me/secret-key', token],
         ['POST', '/api/auth/secret-key', undefined],
+        ['PUT', '/api/auth/secret-key', undefined],
         ['GET', '/api/admin/secret-key', bossToken],
         ['PUT', '/api/admin/secret-key', bossToken],
+        ['DELETE', '/api/admin/secret-key', bossToken],
     ]) {
         const r = await srv.call(method, url, { token: useToken, body: method === 'GET' ? undefined : {} });
-        // GET /api/me/secret-key falls through to the generic /api/me/:userId
-        // profile route (400 invalid username); it is still not a Secret Key
-        // endpoint. Every other shape must be an ordinary 404.
         assert.ok(
             r.status === 404 || (method === 'GET' && url === '/api/me/secret-key' && r.status === 400),
-            `${method} ${url} must not exist yet (got ${r.status}: ${JSON.stringify(r.body)})`
+            `${method} ${url} must not exist while the flag is off (got ${r.status}: ${JSON.stringify(r.body)})`
         );
         assertNoSecretKeyState(r.body, `${method} ${url}`);
     }
 });
 
-test('13.2a absent Secret Key: schema rejects any non-zero secret_key_enabled and any scheme other than 3', () => {
+test('13.2b Secret Key schema: rejects any non-zero secret_key_enabled, any non-3 scheme, and flag 1 without a recovery row', () => {
     const d = new Database(dbPath);
     try {
         const info = d.prepare('PRAGMA table_info(users)').all();
@@ -165,6 +204,17 @@ test('13.2a absent Secret Key: schema rejects any non-zero secret_key_enabled an
             () => d.prepare("UPDATE users SET auth_scheme = 2 WHERE username = 'alice'").run(),
             /downgrade refused|CHECK constraint failed/i
         );
+
+        // 13.2b triggers: a Secret Key never exists without its recovery path.
+        assert.throws(
+            () => d.prepare("INSERT INTO users (username, password_hash, auth_scheme, secret_key_enabled) VALUES ('skoninsert', 'x', 3, 1)").run(),
+            /secret_key_enabled cannot be set on insert/i
+        );
+        assert.equal(d.prepare("SELECT COUNT(*) AS n FROM users WHERE username = 'skoninsert'").get().n, 0);
+        assert.throws(
+            () => d.prepare("UPDATE users SET secret_key_enabled = 1 WHERE username = 'alice'").run(),
+            /secret_key_enabled requires a recovery_keys row/i
+        );
         assert.deepEqual(
             { ...d.prepare("SELECT secret_key_enabled, auth_scheme FROM users WHERE username = 'alice'").get() },
             { secret_key_enabled: 0, auth_scheme: 3 }
@@ -174,19 +224,44 @@ test('13.2a absent Secret Key: schema rejects any non-zero secret_key_enabled an
     }
 });
 
-test('13.2a absent Secret Key: no event kind, route or production read/write of the flag exists', () => {
+test('13.2b flag-off Secret Key: event kinds are the four 13.2b kinds and production mentions stay within their allowlists', () => {
     assert.ok(Array.isArray(securityEvents.SECURITY_EVENT_KINDS));
     assert.deepEqual(
-        securityEvents.SECURITY_EVENT_KINDS.filter((kind) => /secret.?key/.test(kind)),
-        [],
-        'no Secret Key security-event kind yet'
+        securityEvents.SECURITY_EVENT_KINDS.filter((kind) => kind.includes('secret_key')).sort(),
+        ['secret_key_disabled', 'secret_key_enabled', 'secret_key_recovery_reset', 'secret_key_rotated'],
+        'exactly the four 13.2b Secret Key event kinds are registered'
+    );
+
+    // The flag default is false in the shipped example env, and the runtime
+    // gate is the exact boolean 'true' check in config/constants.js.
+    assert.match(fs.readFileSync(path.join(ROOT, '.env.example'), 'utf8'), /^SECRET_KEY_UPGRADE_ENABLED=false$/m);
+    assert.match(
+        fs.readFileSync(path.join(ROOT, 'config', 'constants.js'), 'utf8'),
+        /SECRET_KEY_UPGRADE_ENABLED:\s*process\.env\.SECRET_KEY_UPGRADE_ENABLED === 'true'/
     );
 
     const scanRoots = ['public', 'controllers', 'services', 'routes', 'electron-client', 'utils', 'database', 'config'];
+    // secret_key_enabled: only the 13.2b schema/event/service/controller files
+    // may read, set or return it (the flag-off default response omits it).
     const allowedFlagFiles = new Set([
         'database/tables/users.tabels.js',
         'database/migrations.js',
         'database/schemeGuard.js',
+        'database/credentialSchema.js',
+        'services/secretKey.service.js',
+        'services/recoveryKey.service.js',
+        'services/recoveryLogin.service.js',
+        'services/securityEvents.service.js',
+        'controllers/me.controller.js',
+    ]);
+    // The two recovery-login refusal codes are server-side only, in the one
+    // service that returns them.
+    const allowedRecoveryCodeFiles = new Set(['services/recoveryLogin.service.js']);
+    // The optional new_secret_key field exists only on the server recovery
+    // login payload and in the client's forced-recovery retry.
+    const allowedNewSecretKeyFiles = new Set([
+        'services/recoveryLogin.service.js',
+        'public/js/crypto/recovery-service.js',
     ]);
     const offenders = [];
     const walk = (relative) => {
@@ -202,13 +277,25 @@ test('13.2a absent Secret Key: no event kind, route or production read/write of 
             if (!['.js', '.mjs', '.cjs', '.html', '.json'].includes(path.extname(entry.name))) continue;
             const source = fs.readFileSync(path.join(ROOT, child), 'utf8');
             const posix = child.split(path.sep).join('/');
-            if (/new_secret_key_created|secretKeyCreated|secret_key_enabled|secretKeyEnabled/.test(source)) {
-                if (!allowedFlagFiles.has(posix) || /new_secret_key_created|secretKeyCreated|secretKeyEnabled/.test(source)) {
-                    offenders.push({ file: posix, reason: 'mentions Secret Key flag/field' });
-                }
+
+            // Removed 13.2a/design names must never come back anywhere.
+            if (/new_secret_key_created|secretKeyCreated|secretKeyEnabled/.test(source)) {
+                offenders.push({ file: posix, reason: 'mentions a removed Secret Key design name' });
             }
-            if (posix.startsWith('routes/') && /secret[-_]?key/i.test(source)) {
-                offenders.push({ file: posix, reason: 'route mentions a Secret Key endpoint' });
+            if (/secret_key_enabled/.test(source) && !allowedFlagFiles.has(posix)) {
+                offenders.push({ file: posix, reason: 'mentions secret_key_enabled outside the 13.2b allowlist' });
+            }
+            if (/(secret_key_required|secret_key_not_enabled)/.test(source) && !allowedRecoveryCodeFiles.has(posix)) {
+                offenders.push({ file: posix, reason: 'mentions a 13.2b recovery refusal code outside the server recovery service' });
+            }
+            if (/new_secret_key\b/.test(source) && !allowedNewSecretKeyFiles.has(posix)) {
+                offenders.push({ file: posix, reason: 'mentions new_secret_key outside the server/client recovery services' });
+            }
+            if (posix.startsWith('routes/') && /secret[-_]?key/i.test(source) && posix !== 'routes/me.routes.js') {
+                offenders.push({ file: posix, reason: 'route outside routes/me.routes.js mentions a Secret Key endpoint' });
+            }
+            if (posix.startsWith('public/') && /\/api\/me\/secret-key|secret-key-settings/.test(source) && posix !== 'public/js/crypto/secret-key-service.js') {
+                offenders.push({ file: posix, reason: 'production client file outside the service module references the Secret Key endpoint' });
             }
             if (/SELECT\s+\*\s+FROM\s+users\b/i.test(source)) {
                 offenders.push({ file: posix, reason: 'wildcard users select would read secret_key_enabled' });
@@ -216,5 +303,19 @@ test('13.2a absent Secret Key: no event kind, route or production read/write of 
         }
     };
     for (const root of scanRoots) walk(root);
-    assert.deepEqual(offenders, [], `production code must not read/set/return Secret Key state yet: ${JSON.stringify(offenders)}`);
+    assert.deepEqual(offenders, [], `production code escaped its 13.2b Secret Key allowlists: ${JSON.stringify(offenders)}`);
+
+    // routes/me.routes.js mounts the three endpoints ONLY inside the flag
+    // gate; the route file must keep both the constant reference and the
+    // conditional guard. The service module must be the only production
+    // client caller of those endpoints.
+    const meRoutes = fs.readFileSync(path.join(ROOT, 'routes', 'me.routes.js'), 'utf8');
+    assert.match(meRoutes, /SECRET_KEY_UPGRADE_ENABLED/);
+    assert.match(meRoutes, /if\s*\(\s*constants\.SECRET_KEY_UPGRADE_ENABLED\s*\)/);
+    for (const method of ['post', 'put', 'delete']) {
+        assert.match(meRoutes, new RegExp(`\\.${method}\\([\\s\\S]*?['"]\\/secret-key['"]`), `routes/me.routes.js must mount ${method.toUpperCase()} /secret-key behind the flag`);
+    }
+    const clientService = fs.readFileSync(path.join(ROOT, 'public', 'js', 'crypto', 'secret-key-service.js'), 'utf8');
+    assert.match(clientService, /\/api\/me\/secret-key/);
+    assert.doesNotMatch(clientService, /new_secret_key_created|secretKeyCreated/);
 });

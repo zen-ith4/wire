@@ -1,17 +1,19 @@
-// ROADMAP 13.1/13.2a guard: the Secret Key primitives are unused until
-// 13.2b/13.3 wire them into the app. Scheme 3 itself is now live for
-// every account (with the all-zero slot), so only the Secret Key format
-// module remains unwired.
+// ROADMAP 13.2b guard: the Secret Key primitives are now used by the two
+// 13.2b modules only; the app UI is still not wired (13.3).
 //
 // This test scans production code under public/, controllers/, services/,
-// routes/, electron-client/ and utils/ and fails if anything:
-//   1. imports (or script-src loads) public/js/crypto/secret-key.js.
+// routes/, electron-client/ and utils/ and fails if:
+//   1. anything other than public/js/crypto/secret-key-service.js or
+//      public/js/crypto/recovery-service.js imports/loads
+//      public/js/crypto/secret-key.js;
+//   2. any production file imports/loads secret-key-service.js (it is a
+//      service-layer module only; 13.3 wires the UI).
 //
-// The two derivation modules are still scanned, so the browser derivation
-// module can never start importing secret-key.js silently. tests/ is not
-// scanned. The positive control copies the scan input to a temp directory,
-// plants an import in one copied production file, and asserts the
-// scanner catches it.
+// There is no exception for the two allowed importers in rule 1: the clean
+// scan passing proves their imports are recognised and allowed, while a
+// planted import in any other copied production file is caught. tests/ is
+// not scanned. Positive controls copy the scan input to temp directories and
+// assert the scanner catches both kinds of planted import.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -26,15 +28,29 @@ const SCAN_ROOTS = ['public', 'controllers', 'services', 'routes', 'electron-cli
 const TEXT_EXTENSIONS = new Set(['.js', '.mjs', '.cjs', '.html', '.htm', '.json', '.ts', '.tsx', '.jsx']);
 const SKIP_DIRS = new Set(['node_modules', '.git', 'coverage', '.cache']);
 
+const PRIMITIVE_FILE = 'public/js/crypto/secret-key.js';
+const SERVICE_FILE = 'public/js/crypto/secret-key-service.js';
+const ALLOWED_PRIMITIVE_IMPORTERS = new Set([
+    SERVICE_FILE,
+    'public/js/crypto/recovery-service.js',
+]);
+
 // A static/dynamic import, require, re-export, or HTML module script that
-// resolves to secret-key.js. The SW manifest only lists the path as data and
-// does not match any of these forms.
-const SECRET_KEY_IMPORT_PATTERNS = [
-    /\bimport\s+(?:[^'"]*?\s+from\s+)?['"][^'"]*secret-key\.js['"]/s,
-    /\bexport\s+[^'"]*?\s+from\s+['"][^'"]*secret-key\.js['"]/s,
-    /\b(?:require|import)\s*\(\s*['"][^'"]*secret-key\.js['"]\s*\)/s,
-    /\bsrc\s*=\s*['"][^'"]*secret-key\.js['"]/s,
-];
+// resolves to the target module. The SW manifest only lists paths as data and
+// does not match any of these forms. `[^'"]*` allows relative paths such as
+// '../crypto/secret-key-service.js'.
+function importPatterns(filename) {
+    const escaped = filename.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return [
+        new RegExp(`\\bimport\\s+(?:[^'"]*?\\s+from\\s+)?['"][^'"]*${escaped}['"]`, 's'),
+        new RegExp(`\\bexport\\s+[^'"]*?\\s+from\\s+['"][^'"]*${escaped}['"]`, 's'),
+        new RegExp(`\\b(?:require|import)\\s*\\(\\s*['"][^'"]*${escaped}['"]\\s*\\)`, 's'),
+        new RegExp(`\\bsrc\\s*=\\s*['"][^'"]*${escaped}['"]`, 's'),
+    ];
+}
+
+const PRIMITIVE_IMPORT_PATTERNS = importPatterns('secret-key.js');
+const SERVICE_IMPORT_PATTERNS = importPatterns('secret-key-service.js');
 
 function walk(root, relativeDir, out) {
     const absDir = path.join(root, relativeDir);
@@ -61,62 +77,95 @@ function collectProductionFiles(root) {
 
 /**
  * Scan a production tree. Returns a list of {file, kind, detail} violations;
- * an empty list means the unused-until-13.2b/13.3 guard holds.
+ * an empty list means the 13.2b import guard holds.
  */
 function scanProductionCode(root) {
     const violations = [];
     for (const file of collectProductionFiles(root)) {
         const source = fs.readFileSync(path.join(root, ...file.split('/')), 'utf8');
 
-        if (SECRET_KEY_IMPORT_PATTERNS.some((pattern) => pattern.test(source))) {
+        if (!ALLOWED_PRIMITIVE_IMPORTERS.has(file) && PRIMITIVE_IMPORT_PATTERNS.some((pattern) => pattern.test(source))) {
             violations.push({
                 file,
-                kind: 'import',
-                detail: 'imports or loads secret-key.js before ROADMAP 13.2b/13.3',
+                kind: 'primitive-import',
+                detail: 'only secret-key-service.js and recovery-service.js may import secret-key.js in 13.2b',
+            });
+        }
+        if (SERVICE_IMPORT_PATTERNS.some((pattern) => pattern.test(source))) {
+            violations.push({
+                file,
+                kind: 'service-import',
+                detail: 'secret-key-service.js must not be imported by any production file until 13.3 wires the UI',
             });
         }
     }
     return violations;
 }
 
-test('unused guard: production code does not import secret-key.js yet', () => {
+/** Copy the exact scan input into a fresh temp root. */
+function copyProductionTree() {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'wire-secret-key-guard-'));
+    for (const file of collectProductionFiles(ROOT)) {
+        const target = path.join(tempRoot, ...file.split('/'));
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.copyFileSync(path.join(ROOT, ...file.split('/')), target);
+    }
+    return tempRoot;
+}
+
+test('unused guard: only the 13.2b modules import secret-key.js and nothing imports secret-key-service.js', () => {
     const files = collectProductionFiles(ROOT);
     assert.ok(files.length > 100, `expected to scan the production tree, got ${files.length} files`);
-    assert.ok(files.includes('public/js/crypto/secret-key.js'));
+    assert.ok(files.includes(PRIMITIVE_FILE));
+    assert.ok(files.includes(SERVICE_FILE));
     assert.ok(files.includes('public/js/crypto/credentials.js'));
     assert.ok(files.includes('utils/credentials.js'));
     assert.deepEqual(scanProductionCode(ROOT), []);
 });
 
-test('unused guard: the Secret Key primitive module is documented as unused until 13.2b/13.3', () => {
-    const secretKeySource = fs.readFileSync(path.join(ROOT, 'public/js/crypto/secret-key.js'), 'utf8');
+test('unused guard: the Secret Key primitive module is documented as not wired into the app UI before 13.3', () => {
+    const secretKeySource = fs.readFileSync(path.join(ROOT, PRIMITIVE_FILE), 'utf8');
     assert.match(secretKeySource, /NOT WIRED INTO THE APP[\s\S]*13\.2/);
 });
 
-test('unused guard positive control: a planted import in a temp copy is detected', () => {
-    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'wire-secret-key-guard-'));
+test('unused guard positive controls: a planted primitive import and a planted service import are both detected', () => {
+    const tempRoot = copyProductionTree();
     try {
-        // Copy the exact scan input, verify the copy is clean, then plant a
-        // reference in one copied production file.
-        for (const file of collectProductionFiles(ROOT)) {
-            const target = path.join(tempRoot, ...file.split('/'));
-            fs.mkdirSync(path.dirname(target), { recursive: true });
-            fs.copyFileSync(path.join(ROOT, ...file.split('/')), target);
-        }
         assert.deepEqual(scanProductionCode(tempRoot), [], 'the temp copy starts clean');
 
-        const plantedFile = 'public/js/crypto/account-kdf.js';
-        fs.appendFileSync(
-            path.join(tempRoot, ...plantedFile.split('/')),
-            '\n// planted by the guard test\n' +
-            "import { parseSecretKey } from './secret-key.js';\n"
+        // 1. A production file outside the two allowed importers plants a
+        //    direct import of the primitive module.
+        const plantedPrimitiveFile = 'public/js/crypto/account-kdf.js';
+        const primitivePath = path.join(tempRoot, ...plantedPrimitiveFile.split('/'));
+        const originalPrimitive = fs.readFileSync(primitivePath, 'utf8');
+        fs.writeFileSync(
+            primitivePath,
+            `${originalPrimitive}\n// planted by the guard test\nimport { parseSecretKey } from './secret-key.js';\n`
         );
 
-        const violations = scanProductionCode(tempRoot);
+        let violations = scanProductionCode(tempRoot);
         assert.equal(violations.length, 1, JSON.stringify(violations));
-        assert.ok(
-            violations.some((v) => v.file === plantedFile && v.kind === 'import'),
-            'planted import of secret-key.js must be detected'
+        assert.deepEqual(
+            { file: violations[0].file, kind: violations[0].kind },
+            { file: plantedPrimitiveFile, kind: 'primitive-import' }
+        );
+
+        // Restore, then 2. a production file plants an import of the service
+        //    module (UI wiring must not exist until 13.3).
+        fs.writeFileSync(primitivePath, originalPrimitive);
+        const plantedServiceFile = 'public/js/core/auth.js';
+        const servicePath = path.join(tempRoot, ...plantedServiceFile.split('/'));
+        const originalService = fs.readFileSync(servicePath, 'utf8');
+        fs.writeFileSync(
+            servicePath,
+            `${originalService}\n// planted by the guard test\nimport { enableSecretKey } from '../crypto/secret-key-service.js';\n`
+        );
+
+        violations = scanProductionCode(tempRoot);
+        assert.equal(violations.length, 1, JSON.stringify(violations));
+        assert.deepEqual(
+            { file: violations[0].file, kind: violations[0].kind },
+            { file: plantedServiceFile, kind: 'service-import' }
         );
     } finally {
         fs.rmSync(tempRoot, { recursive: true, force: true });

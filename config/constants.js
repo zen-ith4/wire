@@ -263,6 +263,13 @@ const constants = {
   // Set GROUPS_ENABLED=true to turn the feature on.
   GROUPS_ENABLED: process.env.GROUPS_ENABLED === 'true',
 
+  // Roadmap 13.2b: Secret Key upgrade endpoints (POST/PUT/DELETE
+  // /api/me/secret-key). Off by default: while false the routes are not
+  // mounted at all, so every method answers 404. The client service ships in
+  // 13.2b; the UI that generates, shows and re-type-confirms the new Secret
+  // Key lands in 13.3, which flips this default after the UI exists.
+  SECRET_KEY_UPGRADE_ENABLED: process.env.SECRET_KEY_UPGRADE_ENABLED === 'true',
+
   GROUP_UPLOAD_DIR:
     process.env.GROUP_UPLOAD_DIR ||
     path.join(__dirname, '..', 'group-uploads'),

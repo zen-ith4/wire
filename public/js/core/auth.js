@@ -530,7 +530,7 @@ export async function attemptAutoUnlock(
 export async function initializeIdentity(
   password,
   onSuccess = null,
-  { rememberMe = undefined } = {}
+  { rememberMe = undefined, secretKeyBytes = null } = {}
 ) {
   if (!token) {
     throw new Error(
@@ -579,7 +579,8 @@ export async function initializeIdentity(
 
     result = await createIdentity(
       password,
-      token
+      token,
+      secretKeyBytes
     );
 
     firstIdentityCreated = true;
@@ -595,7 +596,8 @@ export async function initializeIdentity(
 
     result = await restoreIdentity(
       password,
-      token
+      token,
+      secretKeyBytes
     );
 
     console.log(
@@ -736,11 +738,14 @@ async function initializeIdentityWithRetries(
 
 export async function login(
   username,
-  password
+  password,
+  options = {}
 ) {
-  // Scheme 3 only: derive in the browser (zero Secret Key slot in 13.2a) and
-  // send only the authKey. Unknown usernames get a deterministic fake salt of
-  // the same shape, so the parameters reveal nothing.
+  const { secretKeyBytes = null } = options;
+  // Scheme 3 only: derive in the browser with the optional Secret Key slot
+  // (zero slot when none is supplied, exactly as in 13.2a) and send only the
+  // authKey. Unknown usernames get a deterministic fake salt of the same
+  // shape, so the parameters reveal nothing.
   const kdf =
     await fetchPublicKdfParams(
       username
@@ -750,7 +755,8 @@ export async function login(
     await deriveCredentials(
       password,
       kdf.salt,
-      kdf.iterations
+      kdf.iterations,
+      secretKeyBytes
     );
 
   wrapKeyBytes.fill(0);

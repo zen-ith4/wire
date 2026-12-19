@@ -144,7 +144,11 @@ forget vs erase (erased markers gone, another origin's markers survive). The
 whole suite runs under one `xvfb-run -a` so the relaunched app never touches
 the real display, and it checks for leftover processes. Last run: 2026-12-14
 on Electron 45.4.1, 94/94 checks passed. Needs `openssl` and `certutil` for
-the CA-trust scenario.
+the CA-trust scenario. `npm run test:e2e:pinning` loads `../tests/test.env`
+(the same committed test secrets the root `npm test` uses) because the invite
+scenario starts the real root server through the acceptance harness; running
+`node e2e/run-spki-pinning-test.js` without that env file fails on a clean
+checkout where no root `.env` exists.
 
 ## Building
 

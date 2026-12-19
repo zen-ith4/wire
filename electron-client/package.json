@@ -16,7 +16,7 @@
     "build:public": "node scripts/copy-public.js",
     "test": "node --test \"tests/*.test.mjs\"",
     "test:e2e": "node e2e/run-e2e-test.js",
-    "test:e2e:pinning": "node e2e/run-spki-pinning-test.js"
+    "test:e2e:pinning": "node --env-file=../tests/test.env e2e/run-spki-pinning-test.js"
   },
   "devDependencies": {
     "electron": "^45.4.1",

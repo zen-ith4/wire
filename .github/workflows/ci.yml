@@ -412,7 +412,10 @@ jobs:
         working-directory: electron-client
         run: |
           set -euo pipefail
-          env -u APPIMAGE xvfb-run -a npm run test:e2e:pinning 2>&1 | tee ../artifacts/electron-pinning.log
+          # The suite re-executes itself under one throwaway `xvfb-run -a`;
+          # `npm run` loads ../tests/test.env for the real root server the
+          # invite scenario starts.
+          env -u APPIMAGE npm run test:e2e:pinning 2>&1 | tee ../artifacts/electron-pinning.log
 
       - name: Write failing test names to job summary
         if: failure()

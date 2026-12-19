@@ -26,7 +26,10 @@
 // openssl/certutil for the CA-trust scenario).
 // The whole suite re-executes itself under `xvfb-run -a` (never the user's
 // display) because app.relaunch() must keep the same throwaway X server alive.
-// Run with:  cd electron-client && node e2e/run-spki-pinning-test.js
+// Run with:  cd electron-client && npm run test:e2e:pinning
+//            (loads ../tests/test.env; the invite scenario starts the real
+//            root server via the acceptance harness, whose secret checks
+//            need KDF_FAKE_SALT_SECRET and TOTP_ENC_KEY at module load)
 // Exit:      0 = every assertion passed, 1 = at least one failed.
 //
 // Last run: 2026-12-14 on Electron 45.4.1 (xvfb-run -a, Linux). See

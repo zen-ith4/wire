@@ -107,9 +107,9 @@ jobs:
       - name: Audit dev dependencies (non-blocking, visible accepted debt)
         run: |
           set -euo pipefail
-          # 18 known dev-only findings are accepted debt and must stay visible;
-          # this step never fails the job. The blocking production audit above
-          # is the gate.
+          # Known dev-only findings (19 at the time of writing) are accepted
+          # debt and must stay visible; this step never fails the job. The
+          # blocking production audit above is the gate.
           npm audit --audit-level=high 2>&1 | tee artifacts/fast-audit-dev.log || true
 
       - name: Write failing test names to job summary

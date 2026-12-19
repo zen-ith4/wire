@@ -74,9 +74,10 @@ use floating major tags.
    only moderate `semver`; that is below this gate and is not ignored in the
    log.
 8. A separate **non-blocking** `npm audit --audit-level=high` step prints the
-   full audit. The 18 known dev-only findings are accepted debt; the step keeps
-   them visible and never hides them, but does not fail CI. The blocking
-   production audit above is the gate.
+   full audit. The known dev-only findings (19 on 2026-12-20: 11 moderate,
+   6 high, 2 critical) are accepted debt; the step keeps them visible and never
+   hides them, but does not fail CI. The blocking production audit above is the
+   gate.
 
 ### `server`
 

@@ -560,6 +560,34 @@
         "docs/CRYPTO_CONSTANTS.md",
         "docs/SECRET_KEY_DESIGN.md"
       ]
+    },
+    {
+      "fact": "SECURITY_EVENT_CAP_PER_KIND",
+      "code": "services/securityEvents.service.js",
+      "regex": "SECURITY_EVENT_CAP_PER_KIND = (\\d+);",
+      "docs": [
+        "docs/SECURITY_CLAIMS.md",
+        "docs/SECRET_KEY_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "secretKeySettingsRateLimiter max",
+      "code": "middleware/rateLimiter.js",
+      "regex": "secretKeySettingsRateLimiter =[\\s\\S]*?max: (\\d+),",
+      "docs": [
+        "docs/SECURITY_CLAIMS.md",
+        "docs/SECRET_KEY_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "SECRET_KEY_UPGRADE_ENABLED default",
+      "code": ".env.example",
+      "regex": "SECRET_KEY_UPGRADE_ENABLED=(false)",
+      "docs": [
+        "docs/SECURITY_CLAIMS.md",
+        "docs/SECRET_KEY_DESIGN.md",
+        "docs/RECOVERY_KEY_DESIGN.md"
+      ]
     }
   ]
 }

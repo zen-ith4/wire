@@ -658,6 +658,19 @@ const recoveryKeySettingsRateLimiter =
     message: 'Too many requests, please try again later'
   });
 
+// Roadmap 13.2b: Secret Key enable/rotate/disable. Its own counter namespace
+// (same window/max as recovery-key settings per SECRET_KEY_DESIGN §7.2) so
+// harmonising the Secret Key does not consume the recovery-key budget;
+// code-failure lockout is the shared guard in services/totp.service.js
+// (verifyTotpOrRecovery), exactly like PUT/DELETE /api/me/recovery-key.
+const secretKeySettingsRateLimiter =
+  createRateLimiter({
+    windowMs: 10 * 60 * 1000,
+    max: 10,
+    keyFn: req => `secret-key-settings:${userOrIpKey(req)}`,
+    message: 'Too many requests, please try again later'
+  });
+
 
 // ============================================================
 // Roadmap 11.3: Recovery Key recovery login (unauthenticated)
@@ -762,6 +775,7 @@ module.exports = {
   authConfigRateLimiter,
   totpSettingsRateLimiter,
   recoveryKeySettingsRateLimiter,
+  secretKeySettingsRateLimiter,
   recoveryStartRateLimiter,
   recoveryStartUserRateLimiter,
   recoveryVerifyRateLimiter,

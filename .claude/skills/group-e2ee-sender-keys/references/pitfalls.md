@@ -30,6 +30,7 @@ Test files are in `tests/groups/` of the Wire repo. IDs (F-x, MD-x, C-x) come fr
 | F2 | KDM wrap key identical to the DM session key | Own HKDF info `Wire-E2EE-Group-KDM-v2` | group-hardening-wire |
 | F8 | Root key used directly and its id derived from the same material | Root -> independent HKDF enc/id subkeys | group-senderkeyid |
 | F12 | Raw password sent to the server, which could then unwrap the identity | Scheme 3 only: PBKDF2 -> Secret Key slot mix -> HKDF authKey (sent) / wrapKey (kept); raw password login/registration refused; clean break (no scheme-1/2 migration) | tests/credentials |
+| F13 | Server accepts a Secret Key state it cannot verify, or a client sends an extra key field on flag-off recovery | 13.2b flag-gated schema triggers/service CAS; forced `/complete` requires `new_secret_key:true` only for flag-1; flag-0 with the property present is 400 `secret_key_not_enabled`; zero-slot client omits the field; server treats the flag as client attestation and documents the debt | tests/secret-key-server, tests/secret-key-e2e |
 
 ## Signing and trust (Phase C, R1)
 | Bug / attack | Fix | Test |

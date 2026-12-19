@@ -4,7 +4,15 @@ const router = express.Router();
 const { authenticate, authenticatePasswordChange } = require('../middleware/authenticate');
 const { avatarMediaAuth } = require('../middleware/mediaAuth');
 const { asyncHandler } = require('../middleware/asyncHandler');
-const { pushTokenLimiter, identityRotateRateLimiter, identityHistoryRateLimiter, recoveryKeySettingsRateLimiter, securityEventsRateLimiter } = require('../middleware/rateLimiter');
+const {
+    pushTokenLimiter,
+    identityRotateRateLimiter,
+    identityHistoryRateLimiter,
+    recoveryKeySettingsRateLimiter,
+    secretKeySettingsRateLimiter,
+    securityEventsRateLimiter
+} = require('../middleware/rateLimiter');
+const constants = require('../config/constants');
 
 const {
     getIdentityKey,
@@ -14,6 +22,9 @@ const {
     getRecoveryKey,
     setRecoveryKey,
     removeRecoveryKey,
+    enableSecretKey,
+    rotateSecretKey,
+    disableSecretKey,
     getSecurityEvents
 } = require('../controllers/me.controller');
 
@@ -166,6 +177,37 @@ router.delete(
     recoveryKeySettingsRateLimiter,
     asyncHandler(removeRecoveryKey)
 );
+
+// Roadmap 13.2b: Secret Key enable/rotate/disable. Mounted ONLY when
+// SECRET_KEY_UPGRADE_ENABLED is true (default false; 13.3 flips the default
+// once the UI that shows and re-type-confirms the new Secret Key exists).
+// While false these routes do not exist at all and every method answers 404.
+// They use the normal session `authenticate` (never the restricted password-
+// change token), the dedicated secretKeySettingsRateLimiter namespace, and
+// the handlers re-prove current_auth_key (+ TOTP code where enrolled) before
+// any state check. Literal segment before the generic /:userId below.
+if (constants.SECRET_KEY_UPGRADE_ENABLED) {
+    router.post(
+        '/secret-key',
+        authenticate,
+        secretKeySettingsRateLimiter,
+        asyncHandler(enableSecretKey)
+    );
+
+    router.put(
+        '/secret-key',
+        authenticate,
+        secretKeySettingsRateLimiter,
+        asyncHandler(rotateSecretKey)
+    );
+
+    router.delete(
+        '/secret-key',
+        authenticate,
+        secretKeySettingsRateLimiter,
+        asyncHandler(disableSecretKey)
+    );
+}
 
 // Roadmap 11.3: the caller's own security-event log (newest first). Read-only,
 // authenticated, own rows only — see getSecurityEvents in me.controller.js.

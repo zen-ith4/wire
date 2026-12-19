@@ -71,6 +71,11 @@ import {
 } from './recovery-key.js';
 
 import {
+    formatSecretKey,
+    SECRET_KEY_BYTES,
+} from './secret-key.js';
+
+import {
     bytesToBase64,
     base64ToBytes,
     zero,
@@ -107,6 +112,34 @@ function bytesEqual(a, b) {
     let diff = 0;
     for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
     return diff === 0;
+}
+
+function isAllZero(bytes) {
+    if (!(bytes instanceof Uint8Array)) return false;
+    for (const byte of bytes) {
+        if (byte !== 0) return false;
+    }
+    return true;
+}
+
+/** Normalise typed Secret Key text the same way the parser does: strip ASCII
+ * whitespace and hyphens, then ASCII-uppercase. */
+function normaliseSecretKeyText(text) {
+    return String(text || '')
+        .replace(/[- \t\n\r\f\v]/g, '')
+        .replace(/[a-z]/g, (c) => c.toUpperCase());
+}
+
+/** Normalise the value a confirmation callback resolved to: the typed string,
+ * or the `typed` property of an object result. Returns null when the result
+ * is not a usable string (e.g. `true`, a number, or missing). */
+function normaliseConfirmationValue(value) {
+    if (value === null || value === undefined) return null;
+    if (typeof value === 'string') return value;
+    if (typeof value === 'object' && value !== null && typeof value.typed === 'string') {
+        return value.typed;
+    }
+    return null;
 }
 
 // Authenticated JSON call. Error messages come only from the server's
@@ -572,7 +605,7 @@ export async function verifyRecoverySecondFactor({ challengeId, code }) {
  * disposeRecoveryLogin(pending) once recovery has succeeded (or the page is
  * closing — JS strings cannot be zeroed).
  */
-export async function prepareRecoveryLogin({ recoveryKeyText, ticket, newPassword, secretKeyBytes = null }) {
+export async function prepareRecoveryLogin({ recoveryKeyText, ticket, newPassword, secretKeyBytes = null, reuseRecoveryKey = null, confirmSecretKey = null }) {
     if (!ticket || typeof ticket !== 'object' || typeof ticket.ticket !== 'string'
         || !Number.isInteger(ticket.userId) || typeof ticket.identityPublicKey !== 'string'
         || !ticket.record || typeof ticket.record !== 'object') {
@@ -583,6 +616,60 @@ export async function prepareRecoveryLogin({ recoveryKeyText, ticket, newPasswor
     }
     const keyError = recoveryKeyTextError(recoveryKeyText);
     if (keyError) loginFail('invalid_key_text', keyError);
+
+    // Forced new Secret Key flow (13.2b/13.3): validate the slot up front.
+    let forcedSecretKey = null;
+    if (secretKeyBytes !== null && secretKeyBytes !== undefined) {
+        if (
+            !(secretKeyBytes instanceof Uint8Array) ||
+            secretKeyBytes.length !== SECRET_KEY_BYTES
+        ) {
+            loginFail('invalid_secret_key', 'Secret Key must be 16 bytes.');
+        }
+        if (isAllZero(secretKeyBytes)) {
+            loginFail('invalid_secret_key', 'That is not a valid Secret Key.');
+        }
+        forcedSecretKey = new Uint8Array(secretKeyBytes);
+    }
+
+    // Reuse from a previous attempt: keep the same new Recovery Key/salt so a
+    // retry sends the same new_recovery_key (§8.2).
+    let reuseValid = false;
+    let reuseKeyText = null;
+    let reuseRecoveryKeyPayload = null;
+    let reuseNewSalt = null;
+    let reuseKdfIterations = null;
+    if (reuseRecoveryKey && typeof reuseRecoveryKey === 'object') {
+        const r = reuseRecoveryKey;
+        const record = r.newRecoveryKey && typeof r.newRecoveryKey === 'object'
+            ? r.newRecoveryKey.record
+            : null;
+        if (
+            typeof r.keyText === 'string' && r.keyText.length > 0 &&
+            Number.isInteger(r.userId) && r.userId === ticket.userId &&
+            typeof r.identityPublicKeyB64 === 'string' &&
+            r.identityPublicKeyB64 === ticket.identityPublicKey &&
+            r.newRecoveryKey && typeof r.newRecoveryKey === 'object' &&
+            typeof r.newRecoveryKey.recovery_auth_key === 'string' &&
+            r.newRecoveryKey.recovery_auth_key.length > 0 &&
+            r.newRecoveryKey.identity_public_key === ticket.identityPublicKey &&
+            record && typeof record === 'object' &&
+            record.version === 1 &&
+            typeof record.iv === 'string' && record.iv.length > 0 &&
+            typeof record.ciphertext === 'string' && record.ciphertext.length > 0 &&
+            typeof r.newSalt === 'string' && r.newSalt.length > 0 &&
+            Number.isInteger(r.kdfIterations) && r.kdfIterations >= KDF_ITERATIONS
+        ) {
+            reuseValid = true;
+            reuseKeyText = r.keyText;
+            reuseRecoveryKeyPayload = r.newRecoveryKey;
+            reuseNewSalt = r.newSalt;
+            reuseKdfIterations = r.kdfIterations;
+        }
+    }
+    if (reuseRecoveryKey !== null && reuseRecoveryKey !== undefined && !reuseValid) {
+        loginFail('invalid_pending', 'The recovery attempt cannot be reused. Start again.');
+    }
 
     let keyBytes = null;
     let opened = null;
@@ -614,11 +701,11 @@ export async function prepareRecoveryLogin({ recoveryKeyText, ticket, newPasswor
         }
         pkcs8 = opened.identityPrivateKeyPkcs8;
 
-        const newSalt = generateKdfSalt();
+        const newSalt = reuseValid ? reuseNewSalt : generateKdfSalt();
         wrapper = await encryptIdentityPkcs8(pkcs8, newPassword, {
             salt: newSalt,
             iterations: KDF_ITERATIONS,
-        }, secretKeyBytes);
+        }, forcedSecretKey);
 
         // Round-trip self-check before anything is sent: the wrapper that
         // travels must open under the new password to exactly this PKCS#8.
@@ -629,7 +716,7 @@ export async function prepareRecoveryLogin({ recoveryKeyText, ticket, newPasswor
             wrapper.iv,
             wrapper.kdfParams,
             wrapper.version,
-            secretKeyBytes
+            forcedSecretKey
         ));
         if (!bytesEqual(check, pkcs8)) {
             loginFail('self_check_failed', 'Recovery failed its self-check. Nothing was changed.');
@@ -637,50 +724,95 @@ export async function prepareRecoveryLogin({ recoveryKeyText, ticket, newPasswor
         zero(check);
         check = null;
 
-        const derived = await deriveCredentials(newPassword, newSalt, KDF_ITERATIONS, secretKeyBytes);
+        const derived = await deriveCredentials(newPassword, newSalt, KDF_ITERATIONS, forcedSecretKey);
         derivedNew = derived;
         zero(derived.wrapKeyBytes);
+
+        // When forcing a new Secret Key, confirm before anything is sent:
+        // show the new key text and require a matching re-type.
+        let secretKeyText = null;
+        let secretKeyConfirmed = false;
+        if (forcedSecretKey !== null) {
+            if (typeof confirmSecretKey !== 'function') {
+                loginFail('confirmation_required', 'Confirm the Secret Key before finishing recovery.');
+            }
+            secretKeyText = formatSecretKey(forcedSecretKey);
+            const typedRaw = await confirmSecretKey({ keyText: secretKeyText });
+            const typed = normaliseConfirmationValue(typedRaw);
+            if (typedRaw === null || typedRaw === undefined) {
+                loginFail('confirmation_required', 'Confirm the Secret Key before finishing recovery.');
+            }
+            if (typed === null) {
+                // Provided but not a usable string (e.g. `true`) is not a
+                // valid re-type confirmation.
+                loginFail('confirmation_mismatch', 'The Secret Key you entered does not match. Nothing was sent.');
+            }
+            if (normaliseSecretKeyText(typed) !== normaliseSecretKeyText(secretKeyText)) {
+                loginFail('confirmation_mismatch', 'The Secret Key you entered does not match. Nothing was sent.');
+            }
+            secretKeyConfirmed = true;
+        }
 
         // The stale key is spent on the server, so the SAME /complete request
         // installs a fresh record: generate the new key, wrap the same PKCS#8
         // under it (AAD still binds the identity public key, which recovery
         // does not change), and round-trip it locally.
-        newKeyBytes = generateRecoveryKeyBytes();
-        const keyText = formatRecoveryKeyText(newKeyBytes);
-        const record = await wrapRecoveryContainer({
-            recoveryKeyBytes: newKeyBytes,
-            userId: ticket.userId,
-            identityPublicKey: ticket.identityPublicKey,
-            identityPrivateKeyPkcs8: pkcs8,
-        });
-        try {
-            newOpened = await unwrapRecoveryKey({
-                recoveryKey: newKeyBytes,
+        let keyText;
+        let record;
+        let newRecoveryKey;
+        let recoveryAuthKeyB64;
+        if (reuseValid) {
+            keyText = reuseKeyText;
+            record = { version: reuseRecoveryKeyPayload.record.version,
+                iv: reuseRecoveryKeyPayload.record.iv,
+                ciphertext: reuseRecoveryKeyPayload.record.ciphertext };
+            newRecoveryKey = {
+                recovery_auth_key: reuseRecoveryKeyPayload.recovery_auth_key,
                 record,
+                identity_public_key: ticket.identityPublicKey,
+            };
+            recoveryAuthKeyB64 = reuseRecoveryKeyPayload.recovery_auth_key;
+            // Do NOT touch newKeyBytes/newDerived/newOpened (they stay null);
+            // nothing was generated here.
+        } else {
+            newKeyBytes = generateRecoveryKeyBytes();
+            keyText = formatRecoveryKeyText(newKeyBytes);
+            record = await wrapRecoveryContainer({
+                recoveryKeyBytes: newKeyBytes,
                 userId: ticket.userId,
                 identityPublicKey: ticket.identityPublicKey,
+                identityPrivateKeyPkcs8: pkcs8,
             });
-        } catch {
-            loginFail('self_check_failed', 'Recovery failed its self-check. Nothing was changed.');
-        }
-        if (!bytesEqual(newOpened.identityPrivateKeyPkcs8, pkcs8)) {
-            loginFail('self_check_failed', 'Recovery failed its self-check. Nothing was changed.');
-        }
-        newDerived = await deriveRecoveryKeys(newKeyBytes);
-        const recoveryAuthKeyB64 = bytesToBase64(newDerived.recoveryAuthKeyBytes);
+            try {
+                newOpened = await unwrapRecoveryKey({
+                    recoveryKey: newKeyBytes,
+                    record,
+                    userId: ticket.userId,
+                    identityPublicKey: ticket.identityPublicKey,
+                });
+            } catch {
+                loginFail('self_check_failed', 'Recovery failed its self-check. Nothing was changed.');
+            }
+            if (!bytesEqual(newOpened.identityPrivateKeyPkcs8, pkcs8)) {
+                loginFail('self_check_failed', 'Recovery failed its self-check. Nothing was changed.');
+            }
+            newDerived = await deriveRecoveryKeys(newKeyBytes);
+            recoveryAuthKeyB64 = bytesToBase64(newDerived.recoveryAuthKeyBytes);
 
-        const recordPayload = {
-            version: record.version,
-            iv: record.iv,
-            ciphertext: record.ciphertext,
-        };
-        const newRecoveryKey = {
-            recovery_auth_key: recoveryAuthKeyB64,
-            record: recordPayload,
-            identity_public_key: ticket.identityPublicKey,
-        };
+            const recordPayload = {
+                version: record.version,
+                iv: record.iv,
+                ciphertext: record.ciphertext,
+            };
+            record = recordPayload;
+            newRecoveryKey = {
+                recovery_auth_key: recoveryAuthKeyB64,
+                record,
+                identity_public_key: ticket.identityPublicKey,
+            };
+        }
 
-        return {
+        const pending = {
             ticketToken: ticket.ticket,
             userId: ticket.userId,
             identityPublicKeyB64: ticket.identityPublicKey,
@@ -698,10 +830,16 @@ export async function prepareRecoveryLogin({ recoveryKeyText, ticket, newPasswor
             },
             keyText,
             groups: recoveryKeyGroups(keyText),
-            record: recordPayload,
+            record,
             recoveryAuthKeyB64,
             newRecoveryKey,
         };
+        if (forcedSecretKey !== null) {
+            pending.newSecretKey = true;
+            pending.secretKeyText = secretKeyText;
+            pending.secretKeyConfirmed = true;
+        }
+        return pending;
     } finally {
         if (check) zero(check);
         if (derivedNew) zero(derivedNew.wrapKeyBytes);
@@ -713,7 +851,12 @@ export async function prepareRecoveryLogin({ recoveryKeyText, ticket, newPasswor
             zero(newOpened.identityPrivateKeyPkcs8);
             for (const entry of newOpened.entries || []) zero(entry.data);
         }
-        if (newKeyBytes) zero(newKeyBytes);
+        // newKeyBytes is the generated Recovery Key (module-owned); zero it
+        // unless we reused a previous attempt's (it was never generated here).
+        // forcedSecretKey is a module-owned copy of the caller's Secret Key;
+        // the caller's original buffer is NOT zeroed here (caller owns it).
+        if (!reuseValid && newKeyBytes) zero(newKeyBytes);
+        if (forcedSecretKey) zero(forcedSecretKey);
         if (pkcs8) zero(pkcs8);
         if (opened) {
             zero(opened.identityPrivateKeyPkcs8);
@@ -739,15 +882,26 @@ export async function submitRecoveryLogin(pending, { ticketToken } = {}) {
         || typeof pending.newSalt !== 'string' || !pending.newSalt) {
         loginFail('invalid_pending', 'This recovery has expired or was already completed. Start again.');
     }
+    // Defensively require confirmation when a new Secret Key is being forced:
+    // nothing is sent unless the re-type confirmation succeeded.
+    if (pending.newSecretKey === true && pending.secretKeyConfirmed !== true) {
+        loginFail('confirmation_required', 'The Secret Key must be confirmed before finishing recovery.');
+    }
     const wireTicket = typeof ticketToken === 'string' && ticketToken ? ticketToken : pending.ticketToken;
-    const data = await callPublicApi('POST', RECOVERY_LOGIN_COMPLETE_ENDPOINT, {
+    const body = {
         ticket: wireTicket,
         new_auth_key: pending.newAuthKey,
         new_kdf_salt: pending.newSalt,
         new_kdf_iterations: pending.kdfIterations,
         identity: pending.identityWrapper,
         new_recovery_key: pending.newRecoveryKey,
-    });
+    };
+    // Only accounts that had a Secret Key send new_secret_key: true; zero-slot
+    // initial attempts MUST omit it entirely (server: SK OFF + present => 400).
+    if (pending.newSecretKey === true) {
+        body.new_secret_key = true;
+    }
+    const data = await callPublicApi('POST', RECOVERY_LOGIN_COMPLETE_ENDPOINT, body);
     if (!data || typeof data.token !== 'string' || !data.token
         || data.id == null || !data.username) {
         loginFail('invalid_response', 'Unexpected response from the server');
@@ -769,6 +923,9 @@ export function disposeRecoveryLogin(pending) {
     pending.record = null;
     pending.recoveryAuthKeyB64 = null;
     pending.newRecoveryKey = null;
+    pending.secretKeyText = null;
+    pending.newSecretKey = null;
+    pending.secretKeyConfirmed = null;
 }
 
 /* =========================================================

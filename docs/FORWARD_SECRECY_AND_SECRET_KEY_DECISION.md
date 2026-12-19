@@ -1,6 +1,6 @@
 # Forward Secrecy and Secret Key: decision document
 
-**Status: DECIDED 2026-12-16; follow-up decisions 2026-12-17 — stage 13 = option A (Secret Key); option B (forward secrecy) = "not now", not "no". Design: docs/SECRET_KEY_DESIGN.md (DESIGN ONLY, NOT BUILT).**
+**Status: DECIDED 2026-12-16; follow-up decisions 2026-12-17 — stage 13 = option A (Secret Key); option B (forward secrecy) = "not now", not "no". Design: docs/SECRET_KEY_DESIGN.md. Implementation status (2026-12-19): 13.1 primitives, 13.2a scheme-3 clean break, and 13.2b Secret Key server enforcement + client service layer are built (13.2b dark behind `SECRET_KEY_UPGRADE_ENABLED`, default `false`, no UI); the 13.3 product UI/storage remains.**
 
 This document is the roadmap 08 decision gate. It sets out the choice between four
 options for stage 13: **(A) Secret Key**, **(B) forward secrecy through a rotating
@@ -133,7 +133,7 @@ The owner recorded five follow-up decisions on 2026-12-17. They refine the 2026-
 | 4 | No window without a recovery path | §7.3, §8.2, §8.4, §8.5, §12, §13.2, §13.3, §14.1, §15 |
 | 5 | Web login by typing the Secret Key at every login | §10.1, §11.3, §13.3, §14.1 |
 
-These follow-ups change nothing by themselves: everything in docs/SECRET_KEY_DESIGN.md remains **proposed / DESIGN ONLY, NOT BUILT**; no code, wire format, crypto, schema or test is changed by this record. **Update: ROADMAP 11.4 later shipped the Recovery Key half of follow-up 4 for all accounts** (atomic `new_recovery_key` replacement on recovery `/complete` and rotation, shown/re-typed before the commit); see `docs/RECOVERY_KEY_DESIGN.md` and `docs/SECURITY_CLAIMS.md`. The Secret Key parts remain proposed.
+These follow-ups change nothing by themselves: everything in docs/SECRET_KEY_DESIGN.md remains **proposed / DESIGN ONLY, NOT BUILT** at the 2026-12-17 design stage; no code, wire format, crypto, schema or test was changed by this record. **Update: ROADMAP 11.4 later shipped the Recovery Key half of follow-up 4 for all accounts** (atomic `new_recovery_key` replacement on recovery `/complete` and rotation, shown/re-typed before the commit); see `docs/RECOVERY_KEY_DESIGN.md` and `docs/SECURITY_CLAIMS.md`. **Update: ROADMAP 13.2b shipped the Secret Key server enforcement and client service layer** behind `SECRET_KEY_UPGRADE_ENABLED` (default `false`, no UI): `POST|PUT|DELETE /api/me/secret-key` with the state machine, schema triggers, the Recovery Key prerequisite and DELETE guard, recovery `/complete` `new_secret_key` enforcement with ticket untouched on refusal, four lifecycle events, and the client service layer (local self-check, re-type confirmation callback, forced recovery retry); pinned by `tests/secret-key-server.test.mjs`, `tests/secret-key-service.test.mjs`, `tests/secret-key-client.test.mjs`, `tests/secret-key-e2e.test.mjs`, `tests/secret-key-absence.test.mjs` and `tests/secret-key-unused-guard.test.mjs`. The visible show/re-type screens, saved-key storage, web typed entry, `/api/me/reauth`, status endpoint and the flag flip are the 13.3 product surface; see `docs/SECRET_KEY_DESIGN.md` §13.2b/§13.3 and `docs/SECURITY_CLAIMS.md` ("Secret Key server enforcement and client service (13.2b, flag off by default)").
 
 ---
 

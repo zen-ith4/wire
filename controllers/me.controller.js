@@ -52,6 +52,7 @@ const {
 } = require('../services/recoveryKey.service');
 const totpService = require('../services/totp.service');
 const { recordSecurityEvent, listSecurityEvents } = require('../services/securityEvents.service');
+const { changeSecretKey } = require('../services/secretKey.service');
 
 
 // GET /me
@@ -1238,17 +1239,26 @@ function deregisterPushToken(req, res) {
 // actions). 11.2 therefore writes no audit row; options for 11.3 are
 // listed in docs/RECOVERY_KEY_DESIGN.md.
 
-// Reads and shape-checks the account for a recovery-key write. Sends
-// the error response and returns null on failure.
-function readRecoveryKeyAccount(req, res) {
+// Shared sensitive-action account reader for the Recovery Key write
+// endpoints (roadmap 11.2) and the Secret Key upgrade endpoints (13.2b).
+// Sends the error response and returns null on failure.
+//
+// Raw password fields are refused for every sensitive action: the client
+// must derive the current authKey locally and send only that (or, for
+// disable/rotate, the Secret Key-derived one). "password"/"new_password" are
+// rejected too, not just "current_password", so an older/modified client
+// cannot sneak a raw password past the scheme-3 contract.
+function readSensitiveActionAccount(req, res) {
   const body = req.body || {};
 
-  if ('current_password' in body) {
-    res.status(400).json({
-      error: 'Raw passwords are not accepted. Update the app.',
-      code: 'raw_password_rejected'
-    });
-    return null;
+  for (const field of ['current_password', 'password', 'new_password']) {
+    if (field in body) {
+      res.status(400).json({
+        error: 'Raw passwords are not accepted. Update the app.',
+        code: 'raw_password_rejected'
+      });
+      return null;
+    }
   }
 
   if (!isValidAuthKey(body.current_auth_key)) {
@@ -1260,7 +1270,10 @@ function readRecoveryKeyAccount(req, res) {
 
   const user = getDb()
     .prepare(`
-      SELECT id, password_hash, auth_scheme, totp_enabled, must_change_password
+      SELECT
+        id, username, email, email_verified, is_admin, accent_color,
+        password_hash, auth_scheme, totp_enabled, must_change_password,
+        kdf_salt, kdf_iterations, secret_key_enabled, is_active
       FROM users
       WHERE id = ?
     `)
@@ -1290,9 +1303,13 @@ function readRecoveryKeyAccount(req, res) {
   return { user, body };
 }
 
-// Re-proves password (+ TOTP code when enabled) for a recovery-key
-// write. Sends the error response and returns false on failure.
-async function verifyRecoveryKeyActionAuth(req, res, user, body) {
+// Re-proves the current authKey (+ TOTP/recovery code when TOTP is enabled)
+// for a sensitive action (Recovery Key PUT/DELETE and Secret Key
+// enable/rotate/disable). Sends the error response and returns false on
+// failure. The 401 message is deliberately the same generic wording for
+// both password-only and Secret Key accounts: a caller who does not already
+// know the credential cannot learn which one was wrong.
+async function verifySensitiveActionAuth(req, res, user, body) {
   const valid = await comparePassword(body.current_auth_key, user.password_hash);
 
   if (!valid) {
@@ -1329,7 +1346,7 @@ function getRecoveryKey(req, res) {
 // Body: {current_auth_key, code?, recovery_auth_key,
 //        record: {version, iv, ciphertext}, identity_public_key}
 async function setRecoveryKey(req, res) {
-  const account = readRecoveryKeyAccount(req, res);
+  const account = readSensitiveActionAccount(req, res);
   if (!account) return;
   const { user, body } = account;
 
@@ -1387,7 +1404,7 @@ async function setRecoveryKey(req, res) {
     });
   }
 
-  if (!(await verifyRecoveryKeyActionAuth(req, res, user, body))) {
+  if (!(await verifySensitiveActionAuth(req, res, user, body))) {
     return;
   }
 
@@ -1427,17 +1444,268 @@ async function setRecoveryKey(req, res) {
 // DELETE /me/recovery-key  (idempotent: removing a missing record is a
 // successful no-op, after the same password/2FA proof as PUT)
 async function removeRecoveryKey(req, res) {
-  const account = readRecoveryKeyAccount(req, res);
+  const account = readSensitiveActionAccount(req, res);
   if (!account) return;
   const { user, body } = account;
 
-  if (!(await verifyRecoveryKeyActionAuth(req, res, user, body))) {
+  if (!(await verifySensitiveActionAuth(req, res, user, body))) {
     return;
   }
 
-  deleteRecoveryKey(req.user.id);
+  // Roadmap 13.2b: services/recoveryKey.service.js decides INSIDE the delete
+  // transaction whether the account still has a Secret Key. A Secret Key
+  // depends on the Recovery Key as its only recovery path, so removal is
+  // refused (409 recovery_key_required) until the Secret Key is turned off;
+  // no delete and no recovery_key_removed event happens on refusal.
+  const result = deleteRecoveryKey(req.user.id);
+  if (!result || result.ok === false) {
+    return res.status(409).json({
+      error: 'This account uses a Secret Key. Turn it off before removing the Recovery Key.',
+      code: 'recovery_key_required'
+    });
+  }
 
   return res.json({ success: true, enabled: false });
+}
+
+
+// ============================================================
+// Secret Key enable / rotate / disable (roadmap 13.2b)
+//
+// POST   /api/me/secret-key  -> enable  (flag 0 -> 1)
+// PUT    /api/me/secret-key  -> rotate  (flag 1 -> 1, new authKey/salt/wrapper)
+// DELETE /api/me/secret-key  -> disable (flag 1 -> 0)
+//
+// Mounted ONLY when SECRET_KEY_UPGRADE_ENABLED is true (routes/me.routes.js);
+// while the flag is off these routes do not exist (404). The server never
+// sees the password, the Secret Key or either KDF slot: the client derives
+// the current authKey (zero slot for enable, Secret Key slot for rotate/
+// disable), generates the new Secret Key / salt locally, re-wraps the
+// identity container under the NEW slot and sends only the new authKey, new
+// KDF parameters and the wrapped container.
+//
+// Security properties enforced here, in order:
+//   1. Raw password fields are rejected; current_auth_key must be a valid
+//      scheme-3 authKey and the session must be scheme 3 / not forced-change.
+//   2. Password (+ TOTP/recovery code when enrolled) is verified through the
+//      SAME shared helper and shared totp_login_guard as PUT/DELETE
+//      /api/me/recovery-key, before any state check, so state errors
+//      (already_enabled / not_enabled / no_identity / recovery_key_required)
+//      are never an unauthenticated oracle.
+//   3. State prechecks run after re-auth: enable needs flag 0 + recovery row
+//      bound to the identity public key; rotate/disable need flag 1; all
+//      need a v3 identity; salt reuse, unchanged credentials, wrapper shape
+//      and public key mismatch are refused before any write.
+//   4. services/secretKey.service.js performs the ONE atomic CAS-guarded
+//      transaction (users CAS + identity CAS on public_key AND old wrapper +
+//      event), rolling everything back on any failure; the controller hashes
+//      nothing and writes nothing itself.
+//   5. Success disconnects the user's live sockets, sets Cache-Control:
+//      no-store and returns a fresh session token (old token_version is
+//      revoked by the bump) with the same session fields as recovery
+//      /complete. secret_key_enabled is NEVER included in any response.
+// Raw request material (auth keys, password, Secret Key, wrapper) is never
+// logged; an unexpected failure logs only the error class name.
+// ============================================================
+
+function validateSecretKeyBodyShape(body) {
+  if (
+    !isValidAuthKey(body.new_auth_key) ||
+    !isValidKdfSalt(body.new_kdf_salt) ||
+    !isValidIterations(body.new_kdf_iterations) ||
+    typeof body.expected_identity_public_key !== 'string' ||
+    !strictBase64ToBuffer(body.expected_identity_public_key, 32) ||
+    !body.identity ||
+    typeof body.identity !== 'object' ||
+    Array.isArray(body.identity)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+async function handleSecretKeyChange(req, res, mode) {
+  if (!constants.SECRET_KEY_UPGRADE_ENABLED) {
+    return res.status(404).json({ error: 'Not found' });
+  }
+  res.set('Cache-Control', 'no-store');
+
+  const account = readSensitiveActionAccount(req, res);
+  if (!account) return;
+  const { user, body } = account;
+
+  if (!validateSecretKeyBodyShape(body)) {
+    return res.status(400).json({
+      error: 'Invalid Secret Key request',
+      code: 'invalid_request'
+    });
+  }
+
+  if (!(await verifySensitiveActionAuth(req, res, user, body))) {
+    return;
+  }
+
+  // State checks come AFTER credentials/TOTP: they must not reveal whether
+  // an account has a Secret Key or an identity to someone without the
+  // current credential.
+  const enabled = user.secret_key_enabled === 1;
+  if (mode === 'enable' && enabled) {
+    return res.status(409).json({
+      error: 'This account already has a Secret Key. Enter it to change or turn it off.',
+      code: 'already_enabled'
+    });
+  }
+  if (mode !== 'enable' && !enabled) {
+    return res.status(409).json({
+      error: 'This account has no Secret Key. Turn one on instead.',
+      code: 'not_enabled'
+    });
+  }
+
+  const db = getDb();
+  const identityRow = db.prepare(`
+    SELECT public_key, encrypted_private_key, version
+    FROM identity_keys
+    WHERE user_id = ?
+  `).get(req.user.id);
+
+  if (!identityRow) {
+    return res.status(409).json({
+      error: 'Identity key does not exist',
+      code: 'no_identity'
+    });
+  }
+  if (identityRow.version !== 3) {
+    return res.status(409).json({
+      error: 'Log in again to upgrade this account first',
+      code: 'identity_v1'
+    });
+  }
+
+  const suppliedPublicKey = strictBase64ToBuffer(body.expected_identity_public_key, 32);
+  const storedPublicKey = strictBase64ToBuffer(identityRow.public_key, 32);
+  if (
+    !suppliedPublicKey ||
+    !storedPublicKey ||
+    suppliedPublicKey.length !== storedPublicKey.length ||
+    !crypto.timingSafeEqual(suppliedPublicKey, storedPublicKey)
+  ) {
+    return res.status(409).json({
+      error: 'Identity key changed. Reload and try again.',
+      code: 'conflict'
+    });
+  }
+
+  if (mode === 'enable' || mode === 'rotate') {
+    const recoveryRow = db
+      .prepare('SELECT public_key FROM recovery_keys WHERE user_id = ?')
+      .get(req.user.id);
+    if (!recoveryRow) {
+      return res.status(409).json({
+        error: 'Set up a Recovery Key before turning on or changing a Secret Key.',
+        code: 'recovery_key_required'
+      });
+    }
+    const recoveryPublicKey = strictBase64ToBuffer(recoveryRow.public_key, 32);
+    if (
+      !recoveryPublicKey ||
+      recoveryPublicKey.length !== suppliedPublicKey.length ||
+      !crypto.timingSafeEqual(recoveryPublicKey, suppliedPublicKey)
+    ) {
+      return res.status(409).json({
+        error: 'Identity key changed. Reload and try again.',
+        code: 'conflict'
+      });
+    }
+  }
+
+  if (body.new_kdf_salt === user.kdf_salt) {
+    return res.status(400).json({
+      error: 'A fresh salt is required',
+      code: 'salt_reuse'
+    });
+  }
+  if (body.new_auth_key === body.current_auth_key) {
+    return res.status(400).json({
+      error: 'The new credentials must differ from the current ones',
+      code: 'credentials_unchanged'
+    });
+  }
+
+  const identity = validateIdentityV3(
+    body.identity,
+    body.new_kdf_salt,
+    body.new_kdf_iterations
+  );
+  if (!identity.ok) {
+    return res.status(400).json({
+      error: identity.error,
+      code: 'invalid_request'
+    });
+  }
+
+  let result;
+  try {
+    result = await changeSecretKey(req.user.id, {
+      mode,
+      currentAuthKey: body.current_auth_key,
+      currentAuthKeyHash: user.password_hash,
+      newAuthKey: body.new_auth_key,
+      newKdfSalt: body.new_kdf_salt,
+      newKdfIterations: body.new_kdf_iterations,
+      identity: identity.value,
+      expectedIdentityPublicKey: body.expected_identity_public_key,
+      currentIdentityEncryptedPrivateKey: identityRow.encrypted_private_key
+    });
+  } catch (err) {
+    // Never log request material or error messages that could echo it.
+    console.error('[SecretKey] change failed:', err && err.name ? err.name : 'Error');
+    return res.status(500).json({ error: 'Secret Key change failed' });
+  }
+
+  if (!result.ok) {
+    return res.status(result.status).json({
+      error: result.error,
+      ...(result.code ? { code: result.code } : {})
+    });
+  }
+
+  // The token_version bump revoked every existing session, including this
+  // device's old token: disconnect live sockets and hand back a fresh one
+  // (same session shape as recovery /complete).
+  disconnectUserSockets(result.userId);
+
+  return res.json({
+    success: true,
+    id: result.userId,
+    username: result.username,
+    email: result.email,
+    email_verified: result.email_verified,
+    is_admin: result.is_admin,
+    accent_color: result.accent_color,
+    auth_scheme: 3,
+    token: signToken({
+      id: result.userId,
+      username: result.username,
+      is_admin: result.is_admin,
+      token_version: result.tokenVersion
+    })
+  });
+}
+
+// POST /me/secret-key
+async function enableSecretKey(req, res) {
+  return handleSecretKeyChange(req, res, 'enable');
+}
+
+// PUT /me/secret-key
+async function rotateSecretKey(req, res) {
+  return handleSecretKeyChange(req, res, 'rotate');
+}
+
+// DELETE /me/secret-key
+async function disableSecretKey(req, res) {
+  return handleSecretKeyChange(req, res, 'disable');
 }
 
 
@@ -1484,5 +1752,8 @@ module.exports = {
   getRecoveryKey,
   setRecoveryKey,
   removeRecoveryKey,
+  enableSecretKey,
+  rotateSecretKey,
+  disableSecretKey,
   getSecurityEvents
 };

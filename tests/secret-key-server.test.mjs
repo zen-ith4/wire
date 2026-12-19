@@ -1,12 +1,18 @@
 // tests/secret-key-server.test.mjs
 //
-// ROADMAP 13.2b server side: Secret Key enable/rotate/disable and the
+// ROADMAP 13.2b/13.2c server side: Secret Key enable/rotate/disable and the
 // recovery `/complete` enforcement, exercised through the REAL server on a
 // fresh throwaway database (flag SECRET_KEY_UPGRADE_ENABLED=true except for
-// the flag-off route test).
+// the flag-off and flag-toggle tests).
 //
 // Coverage:
-//   * flag off: POST/PUT/DELETE /api/me/secret-key are not mounted (404);
+//   * flag off (13.2c kill switch for new exposure only): POST/PUT are not
+//     mounted (404) while DELETE stays mounted (401 anonymous, post-auth 409
+//     not_enabled for an account without a Secret Key);
+//   * flag toggle on the same database: enable under true, restart false ->
+//     Secret Key login still works, no-key login is generic 401, recovery
+//     with a new Secret Key works, Recovery Key DELETE is 409 until disable,
+//     disable returns a zero-slot session, and POST/PUT stay 404;
 //   * raw-SQL schema triggers, account-deletion cascade, event kind CHECK;
 //   * no Secret Key state in anonymous/authenticated responses (login, kdf
 //     params, recovery start, /me, admin list), identical generic failures
@@ -23,8 +29,16 @@
 //     `secret_key_not_enabled`; OFF absent -> shipped flow still works;
 //   * identity rotation while the flag is on atomically replaces identity +
 //     Recovery Key in one transaction;
+//   * ordering state machine (13.2c): six account orderings of Recovery Key
+//     setup/replace/remove, recovery /complete, identity rotation,
+//     enable/rotate/disable and admin account deletion; after every step raw
+//     SQL asserts flag=1 => recovery row and successful tracked row equality;
+//     every refused step leaves users/identity_keys/recovery_keys byte-equal
+//     and events/attempts/tracked state unchanged;
 //   * the four lifecycle security-event kinds and no key material in events
-//     or server logs.
+//     or server logs. There is deliberately no concurrent delete/enable race
+//     test: single synchronous better-sqlite3 connection + check/write in one
+//     transaction is documented in docs/SECRET_KEY_DESIGN.md §7.3/§14.1.
 //
 // Docs: docs/SECRET_KEY_DESIGN.md §7-§8, docs/RECOVERY_KEY_DESIGN.md.
 
@@ -365,7 +379,7 @@ async function enableTotp(s) {
 
 /* ------------------------------------------------------------ flag off */
 
-test('secret-key server: enable/rotate/disable routes are absent (404) while SECRET_KEY_UPGRADE_ENABLED is false', async () => {
+test('secret-key server: flag off mounts only DELETE /secret-key (POST/PUT 404; 401 anonymous; post-auth 409 not_enabled without a key)', async () => {
     const offDir = tmpDir();
     const offDb = path.join(offDir, 'off.db');
     const off = await bootServer(offDb, offDir, { SECRET_KEY_UPGRADE_ENABLED: 'false' });
@@ -386,11 +400,12 @@ test('secret-key server: enable/rotate/disable routes are absent (404) while SEC
         });
         assert.equal(login.status, 200, JSON.stringify(login.body));
         const token = login.body.token;
+        const offAuthKey = c.authKey;
 
-        for (const method of ['POST', 'PUT', 'DELETE']) {
-            const body = method === 'POST'
-                ? { current_auth_key: c.authKey, new_auth_key: c.authKey, new_kdf_salt: c.salt }
-                : { current_auth_key: c.authKey };
+        // New exposure is unmounted: POST (enable) and PUT (rotate) are plain
+        // 404s for both anonymous and authenticated callers.
+        for (const method of ['POST', 'PUT']) {
+            const body = { current_auth_key: offAuthKey };
             const unauth = await off.call(method, '/api/me/secret-key', { body });
             assert.equal(unauth.status, 404, `unauthenticated ${method} must 404 while flag is off`);
             assertNoSkState(unauth.body, `${method} flag-off unauthenticated`);
@@ -400,11 +415,327 @@ test('secret-key server: enable/rotate/disable routes are absent (404) while SEC
             assertNoSkState(authed.body, `${method} flag-off authenticated`);
         }
 
+        // DELETE (disable) stays mounted behind the same authenticate +
+        // limiter chain: anonymous is 401, and a valid-shaped request from an
+        // authenticated account without a Secret Key reaches the post-auth
+        // state refusal 409 not_enabled.
+        const anonDelete = await off.call('DELETE', '/api/me/secret-key', { body: {} });
+        assert.equal(anonDelete.status, 401, JSON.stringify(anonDelete.body));
+        assertNoSkState(anonDelete.body, 'DELETE flag-off anonymous');
+
+        const validDisableShape = {
+            current_auth_key: offAuthKey,
+            new_auth_key: offAuthKey,
+            new_kdf_salt: newKdfSalt(),
+            new_kdf_iterations: KDF_ITERATIONS,
+            expected_identity_public_key: crypto.randomBytes(32).toString('base64'),
+            identity: {},
+        };
+        const authedDelete = await off.call('DELETE', '/api/me/secret-key', { token, body: validDisableShape });
+        assert.equal(authedDelete.status, 409, JSON.stringify(authedDelete.body));
+        assert.equal(authedDelete.body.code, 'not_enabled');
+        const rawOff = new Database(offDb, { readonly: true });
+        let offFlag;
+        try {
+            offFlag = rawOff.prepare("SELECT secret_key_enabled FROM users WHERE username = 'offflag'").get().secret_key_enabled;
+        } finally {
+            rawOff.close();
+        }
+        assert.equal(offFlag, 0);
+
         // Control: the server is up and normal settings routes exist.
         assert.equal((await off.call('GET', '/api/me/recovery-key', { token })).status, 200);
         assert.equal((await off.call('GET', '/api/me', { token })).status, 200);
     } finally {
         await off.stop();
+    }
+});
+
+/* ------------------------------------------------------------ flag toggle */
+
+test('secret-key server: toggling the flag off on an existing database keeps Secret Key login/recovery/disable working; POST/PUT stay 404', async () => {
+    const toggleDir = tmpDir();
+    const toggleDb = path.join(toggleDir, 'toggle.db');
+    const on = await bootServer(toggleDb, toggleDir, { SECRET_KEY_UPGRADE_ENABLED: 'true' });
+    let off = null;
+    try {
+        const raw = (sql, ...params) => {
+            const d = new Database(toggleDb, { readonly: true });
+            try { return d.prepare(sql).get(...params); } finally { d.close(); }
+        };
+        const loginAt = async (server, username, password, skBytes = null) => {
+            const kp = await server.call('GET', `/api/auth/kdf-params?username=${encodeURIComponent(username)}`);
+            assert.equal(kp.status, 200, JSON.stringify(kp.body));
+            const { authKey } = scheme3Credentials(password, kp.body.salt, kp.body.iterations, skBytes);
+            return server.call('POST', '/api/auth/login', { body: { username, auth_key: authKey } });
+        };
+
+        // 1) Flag true: register two accounts, give the first identity +
+        //    Recovery Key + Secret Key, leave the second without any Secret Key
+        //    state (to exercise the always-mounted DELETE not_enabled path).
+        const username = 'toggle-sk';
+        const password = 'toggle-password-1';
+        const creds = scheme3Credentials(password);
+        const reg = await on.call('POST', '/api/auth/register', {
+            body: {
+                username,
+                email: `${username}@x.invalid`,
+                auth_key: creds.authKey,
+                kdf_salt: creds.salt,
+                kdf_iterations: KDF_ITERATIONS,
+            },
+        });
+        assert.equal(reg.status, 201, JSON.stringify(reg.body));
+        const login = await on.call('POST', '/api/auth/login', { body: { username, auth_key: creds.authKey } });
+        assert.equal(login.status, 200, JSON.stringify(login.body));
+
+        const material = await makeIdentityMaterial();
+        const wrapped = scheme3Identity(
+            material.pkcs8B64,
+            material.publicKeyB64,
+            password,
+            IDENTITY_KDF_NAME,
+            null,
+            creds.salt
+        );
+        const idPut = await on.call('PUT', '/api/me/identity-key', { token: login.body.token, body: wrapped });
+        assert.equal(idPut.status, 200, JSON.stringify(idPut.body));
+        const rk = newRecoveryKeyFor(material.publicKeyB64);
+        const rkPut = await on.call('PUT', '/api/me/recovery-key', {
+            token: login.body.token,
+            body: { current_auth_key: creds.authKey, ...rk.body },
+        });
+        assert.equal(rkPut.status, 200, JSON.stringify(rkPut.body));
+
+        const s = {
+            username,
+            password,
+            userId: login.body.id,
+            salt: creds.salt,
+            authKey: creds.authKey,
+            skBytes: null,
+            token: login.body.token,
+            pkcs8B64: material.pkcs8B64,
+            publicKeyB64: material.publicKeyB64,
+            recoveryAuthKey: rk.recoveryAuthKey,
+            recoveryRecord: rk.body.record,
+        };
+        const enablePayload = buildChangePayload(s, 'enable');
+        const enabled = await on.call('POST', '/api/me/secret-key', {
+            token: s.token,
+            body: enablePayload.body,
+        });
+        assert.equal(enabled.status, 200, JSON.stringify(enabled.body));
+        assert.deepEqual(Object.keys(enabled.body).sort(), SK_SUCCESS_KEYS);
+        applyChange(s, 'enable', enablePayload.body, enablePayload.newSk, enabled.body.token);
+        const enabledSk = s.skBytes;
+        assert.equal(raw('SELECT secret_key_enabled FROM users WHERE username = ?', username).secret_key_enabled, 1);
+
+        const nkUsername = 'toggle-nokey';
+        const nkPassword = 'toggle-nokey-password-1';
+        const nkCreds = scheme3Credentials(nkPassword);
+        const nkReg = await on.call('POST', '/api/auth/register', {
+            body: {
+                username: nkUsername,
+                email: `${nkUsername}@x.invalid`,
+                auth_key: nkCreds.authKey,
+                kdf_salt: nkCreds.salt,
+                kdf_iterations: KDF_ITERATIONS,
+            },
+        });
+        assert.equal(nkReg.status, 201, JSON.stringify(nkReg.body));
+
+        const beforeToggle = snapshot(s.userId);
+        await on.stop();
+
+        // 2) Restart the SAME database with the flag false.
+        off = await bootServer(toggleDb, toggleDir, { SECRET_KEY_UPGRADE_ENABLED: 'false' });
+        assertUnchanged(beforeToggle, snapshot(s.userId), 'restart with the flag off');
+
+        // Existing Secret Key login works; the same login without the key is
+        // the one generic 401 (no state leak).
+        const skLogin = await loginAt(off, username, password, enabledSk);
+        assert.equal(skLogin.status, 200, JSON.stringify(skLogin.body));
+        assertNoSkState(skLogin.body, 'flag-off toggled SK login');
+        const noKeyLogin = await loginAt(off, username, password, null);
+        assert.equal(noKeyLogin.status, 401, JSON.stringify(noKeyLogin.body));
+        assert.deepEqual(noKeyLogin.body, GENERIC_LOGIN_FAILURE);
+
+        // Recovery with a new Secret Key still works while the flag is false.
+        const start = await off.call('POST', '/api/auth/recovery/start', {
+            body: { username: s.username, recovery_auth_key: s.recoveryAuthKey },
+        });
+        assert.equal(start.status, 200, JSON.stringify(start.body));
+        const newPassword = 'toggle-recovered-password-1';
+        const completePayload = buildCompletePayload(s, {
+            ticket: start.body.ticket,
+            newPassword,
+            includeNewSecretKey: true,
+            newSecretKey: true,
+        });
+        const complete = await off.call('POST', '/api/auth/recovery/complete', {
+            body: completePayload.body,
+        });
+        assert.equal(complete.status, 200, JSON.stringify(complete.body));
+        assertNoSkState(complete.body, 'flag-off toggled recovery complete');
+        assert.equal(raw('SELECT secret_key_enabled FROM users WHERE id = ?', s.userId).secret_key_enabled, 1);
+        assert.equal(raw('SELECT COUNT(*) AS n FROM recovery_keys WHERE user_id = ?', s.userId).n, 1);
+        s.password = newPassword;
+        s.salt = completePayload.body.new_kdf_salt;
+        s.authKey = completePayload.body.new_auth_key;
+        s.skBytes = completePayload.newSk;
+        s.token = complete.body.token;
+        s.recoveryAuthKey = completePayload.newRecoveryKey.recoveryAuthKey;
+        s.recoveryRecord = completePayload.newRecoveryKey.body.record;
+
+        const recoveredLogin = await loginAt(off, username, newPassword, s.skBytes);
+        assert.equal(recoveredLogin.status, 200, JSON.stringify(recoveredLogin.body));
+        assert.deepEqual(
+            await loginAt(off, username, newPassword, null).then((r) => ({ status: r.status, body: r.body })),
+            { status: 401, body: GENERIC_LOGIN_FAILURE },
+            'recovered account still requires its Secret Key'
+        );
+
+        // Identity rotation also works while the flag is false: because the
+        // account's Secret Key is still on, the rotation atomically replaces
+        // the identity wrapper and its Recovery Key record bound to the new
+        // public key, keeps the flag on, and records the rotation event.
+        const freshIdentity = await makeIdentityMaterial();
+        const rotatedWrapper = scheme3Identity(
+            freshIdentity.pkcs8B64,
+            freshIdentity.publicKeyB64,
+            newPassword,
+            IDENTITY_KDF_NAME,
+            s.skBytes,
+            s.salt
+        );
+        const identBefore = await off.call('GET', '/api/me/identity-key', { token: s.token });
+        assert.equal(identBefore.status, 200, JSON.stringify(identBefore.body));
+        const rotatedRk = newRecoveryKeyFor(freshIdentity.publicKeyB64);
+        const rotated = await off.call('POST', '/api/me/identity-key/rotate', {
+            token: s.token,
+            body: {
+                current_auth_key: s.authKey,
+                expected_public_key: identBefore.body.publicKey,
+                expected_updated_at: identBefore.body.updatedAt,
+                identity: rotatedWrapper,
+                new_recovery_key: rotatedRk.body,
+            },
+        });
+        assert.equal(rotated.status, 200, JSON.stringify(rotated.body));
+        assert.equal(raw('SELECT secret_key_enabled FROM users WHERE id = ?', s.userId).secret_key_enabled, 1);
+        assert.equal(raw('SELECT public_key FROM identity_keys WHERE user_id = ?', s.userId).public_key, freshIdentity.publicKeyB64);
+        assert.equal(raw('SELECT public_key FROM recovery_keys WHERE user_id = ?', s.userId).public_key, freshIdentity.publicKeyB64);
+        assert.equal(raw('SELECT COUNT(*) AS n FROM recovery_keys WHERE user_id = ?', s.userId).n, 1);
+        s.pkcs8B64 = freshIdentity.pkcs8B64;
+        s.publicKeyB64 = freshIdentity.publicKeyB64;
+        s.recoveryAuthKey = rotatedRk.recoveryAuthKey;
+        s.recoveryRecord = rotatedRk.body.record;
+
+        const eventsWhileOn = await off.call('GET', '/api/me/security-events', { token: s.token });
+        assert.equal(eventsWhileOn.status, 200, JSON.stringify(eventsWhileOn.body));
+        const kindsWhileOn = eventsWhileOn.body.events.map((e) => e.kind);
+        for (const kind of ['secret_key_enabled', 'secret_key_recovery_reset', 'identity_rotated']) {
+            assert.ok(kindsWhileOn.includes(kind), `flag-off events must include ${kind}: ${kindsWhileOn.join(',')}`);
+        }
+        for (const ev of eventsWhileOn.body.events) {
+            assert.deepEqual(Object.keys(ev).sort(), ['createdAt', 'kind']);
+        }
+
+        // Recovery Key DELETE is refused while the Secret Key is still on.
+        const rkDeleteOn = await off.call('DELETE', '/api/me/recovery-key', {
+            token: s.token,
+            body: { current_auth_key: s.authKey },
+        });
+        assert.equal(rkDeleteOn.status, 409, JSON.stringify(rkDeleteOn.body));
+        assert.equal(rkDeleteOn.body.code, 'recovery_key_required');
+        assert.equal(raw('SELECT COUNT(*) AS n FROM recovery_keys WHERE user_id = ?', s.userId).n, 1);
+
+        // POST/PUT stay unmounted (404) even with a valid session and while
+        // DELETE is mounted with the same auth chain.
+        for (const method of ['POST', 'PUT']) {
+            const anonymous = await off.call(method, '/api/me/secret-key', { body: {} });
+            assert.equal(anonymous.status, 404, `${method} anonymous must 404 while flag is off`);
+            const authed = await off.call(method, '/api/me/secret-key', {
+                token: s.token,
+                body: buildChangePayload(s, 'rotate').body,
+            });
+            assert.equal(authed.status, 404, `${method} authed must 404 while flag is off`);
+        }
+
+        // 3) DELETE (disable) stays mounted and returns a zero-slot session.
+        const disablePayload = buildChangePayload(s, 'disable');
+        const recoveredSk = s.skBytes;
+        const disabled = await off.call('DELETE', '/api/me/secret-key', {
+            token: s.token,
+            body: disablePayload.body,
+        });
+        assert.equal(disabled.status, 200, JSON.stringify(disabled.body));
+        assert.deepEqual(Object.keys(disabled.body).sort(), SK_SUCCESS_KEYS);
+        assertNoSkState(disabled.body, 'flag-off disable');
+        const beforeDisableToken = s.token;
+        applyChange(s, 'disable', disablePayload.body, null, disabled.body.token);
+        assert.equal(raw('SELECT secret_key_enabled FROM users WHERE id = ?', s.userId).secret_key_enabled, 0);
+        assert.equal((await off.call('GET', '/api/me', { token: beforeDisableToken })).status, 401, 'disable revokes the old session');
+        assert.equal((await off.call('GET', '/api/me', { token: s.token })).status, 200);
+
+        const zeroSlotLogin = await loginAt(off, username, newPassword, null);
+        assert.equal(zeroSlotLogin.status, 200, JSON.stringify(zeroSlotLogin.body));
+        assert.deepEqual(
+            await loginAt(off, username, newPassword, recoveredSk).then((r) => r.status),
+            401,
+            'the old Secret Key slot no longer logs in after zero-slot disable'
+        );
+        const identityAfterDisable = await off.call('GET', '/api/me/identity-key', { token: s.token });
+        assert.equal(identityAfterDisable.status, 200, JSON.stringify(identityAfterDisable.body));
+        const zeroWrapper = {
+            encryptedPrivateKey: raw('SELECT encrypted_private_key FROM identity_keys WHERE user_id = ?', s.userId).encrypted_private_key,
+            kdfParams: JSON.parse(raw('SELECT kdf_params FROM identity_keys WHERE user_id = ?', s.userId).kdf_params),
+            salt: raw('SELECT salt FROM identity_keys WHERE user_id = ?', s.userId).salt,
+            iv: raw('SELECT iv FROM identity_keys WHERE user_id = ?', s.userId).iv,
+        };
+        assert.equal(unwrapScheme3Identity(zeroWrapper, newPassword, null), s.pkcs8B64);
+
+        // Once disabled, Recovery Key DELETE succeeds.
+        const rkDeleteOff = await off.call('DELETE', '/api/me/recovery-key', {
+            token: s.token,
+            body: { current_auth_key: s.authKey },
+        });
+        assert.equal(rkDeleteOff.status, 200, JSON.stringify(rkDeleteOff.body));
+        assert.equal(raw('SELECT COUNT(*) AS n FROM recovery_keys WHERE user_id = ?', s.userId).n, 0);
+        const eventsAfterOff = await off.call('GET', '/api/me/security-events', { token: s.token });
+        assert.equal(eventsAfterOff.status, 200, JSON.stringify(eventsAfterOff.body));
+        const kindsAfterOff = eventsAfterOff.body.events.map((e) => e.kind);
+        for (const kind of ['secret_key_disabled', 'recovery_key_removed']) {
+            assert.ok(kindsAfterOff.includes(kind), `flag-off events must include ${kind}: ${kindsAfterOff.join(',')}`);
+        }
+
+        // DELETE remains mounted for an account without a Secret Key: valid
+        // shape + authentication reaches the post-auth 409 not_enabled (not
+        // an unmounted 404), and the same account can still log in normally.
+        const nkLogin = await loginAt(off, nkUsername, nkPassword, null);
+        assert.equal(nkLogin.status, 200, JSON.stringify(nkLogin.body));
+        const nkDelete = await off.call('DELETE', '/api/me/secret-key', {
+            token: nkLogin.body.token,
+            body: {
+                current_auth_key: nkCreds.authKey,
+                new_auth_key: nkCreds.authKey,
+                new_kdf_salt: newKdfSalt(),
+                new_kdf_iterations: KDF_ITERATIONS,
+                expected_identity_public_key: crypto.randomBytes(32).toString('base64'),
+                identity: {},
+            },
+        });
+        assert.equal(nkDelete.status, 409, JSON.stringify(nkDelete.body));
+        assert.equal(nkDelete.body.code, 'not_enabled');
+        assert.equal(raw('SELECT secret_key_enabled FROM users WHERE username = ?', nkUsername).secret_key_enabled, 0);
+
+        // The flag-off POST/PUT remain 404 even after disable.
+        assert.equal((await off.call('POST', '/api/me/secret-key', { token: s.token, body: disablePayload.body })).status, 404);
+        assert.equal((await off.call('PUT', '/api/me/secret-key', { token: s.token, body: disablePayload.body })).status, 404);
+    } finally {
+        if (off) await off.stop();
+        else await on.stop();
     }
 });
 
@@ -1389,4 +1720,511 @@ test('secret-key server: identity rotation while flag=1 atomically replaces iden
     const login = await loginAs(s.username, s.password, s.skBytes);
     assert.equal(login.status, 200, JSON.stringify(login.body));
     assertNoSkState(login.body, 'login after identity rotation');
+});
+
+/* ------------------------------------------------------------ state machine */
+
+function rawAccountRows(userId) {
+    return {
+        user: dbRead('SELECT * FROM users WHERE id = ?', userId) ?? null,
+        identity: dbRead('SELECT * FROM identity_keys WHERE user_id = ?', userId) ?? null,
+        recovery: dbRead('SELECT * FROM recovery_keys WHERE user_id = ?', userId) ?? null,
+    };
+}
+
+function trackedState(s) {
+    return {
+        username: s.username,
+        userId: s.userId,
+        password: s.password,
+        salt: s.salt,
+        iterations: s.iterations,
+        authKey: s.authKey,
+        skBytes: s.skBytes ? Buffer.from(s.skBytes).toString('base64') : null,
+        token: s.token,
+        pkcs8B64: s.pkcs8B64,
+        publicKeyB64: s.publicKeyB64,
+        recoveryAuthKey: s.recoveryAuthKey,
+        recoveryRecord: s.recoveryRecord,
+    };
+}
+
+async function opSetRecovery(ctx, { mismatchedPublicKey = false } = {}) {
+    const rk = newRecoveryKeyFor(ctx.s.publicKeyB64);
+    const recordBody = mismatchedPublicKey
+        ? { ...rk.body, identity_public_key: crypto.randomBytes(32).toString('base64') }
+        : rk.body;
+    const res = await srv.call('PUT', '/api/me/recovery-key', {
+        token: ctx.s.token,
+        body: { current_auth_key: ctx.s.authKey, ...recordBody },
+    });
+    if (res.status === 200) {
+        ctx.s.recoveryAuthKey = rk.recoveryAuthKey;
+        ctx.s.recoveryRecord = rk.body.record;
+    }
+    return res;
+}
+
+async function opRemoveRecovery(ctx) {
+    const res = await srv.call('DELETE', '/api/me/recovery-key', {
+        token: ctx.s.token,
+        body: { current_auth_key: ctx.s.authKey },
+    });
+    if (res.status === 200) {
+        ctx.s.recoveryAuthKey = null;
+        ctx.s.recoveryRecord = null;
+    }
+    return res;
+}
+
+async function opEnableSk(ctx) {
+    const payload = buildChangePayload(ctx.s, 'enable');
+    const res = await srv.call('POST', '/api/me/secret-key', {
+        token: ctx.s.token,
+        body: payload.body,
+    });
+    if (res.status === 200) {
+        assert.deepEqual(Object.keys(res.body).sort(), SK_SUCCESS_KEYS);
+        applyChange(ctx.s, 'enable', payload.body, payload.newSk, res.body.token);
+    }
+    return res;
+}
+
+async function opRotateSk(ctx) {
+    const payload = buildChangePayload(ctx.s, 'rotate');
+    const res = await srv.call('PUT', '/api/me/secret-key', {
+        token: ctx.s.token,
+        body: payload.body,
+    });
+    if (res.status === 200) {
+        assert.deepEqual(Object.keys(res.body).sort(), SK_SUCCESS_KEYS);
+        applyChange(ctx.s, 'rotate', payload.body, payload.newSk, res.body.token);
+    }
+    return res;
+}
+
+async function opDisableSk(ctx) {
+    const payload = buildChangePayload(ctx.s, 'disable');
+    const res = await srv.call('DELETE', '/api/me/secret-key', {
+        token: ctx.s.token,
+        body: payload.body,
+    });
+    if (res.status === 200) {
+        assert.deepEqual(Object.keys(res.body).sort(), SK_SUCCESS_KEYS);
+        applyChange(ctx.s, 'disable', payload.body, null, res.body.token);
+    }
+    return res;
+}
+
+async function opRotateIdentity(ctx, { withRecoveryKey = true, recoveryPublicKey = null } = {}) {
+    const fresh = await makeIdentityMaterial();
+    const wrapper = scheme3Identity(
+        fresh.pkcs8B64,
+        fresh.publicKeyB64,
+        ctx.s.password,
+        IDENTITY_KDF_NAME,
+        ctx.s.skBytes,
+        ctx.s.salt
+    );
+    const identityRow = dbRead(
+        'SELECT public_key, updated_at FROM identity_keys WHERE user_id = ?',
+        ctx.s.userId
+    );
+    assert.ok(identityRow, 'identity row required for rotation');
+    const newRk = newRecoveryKeyFor(fresh.publicKeyB64);
+    const body = {
+        current_auth_key: ctx.s.authKey,
+        expected_public_key: ctx.s.publicKeyB64,
+        expected_updated_at: identityRow.updated_at,
+        identity: wrapper,
+    };
+    if (withRecoveryKey) {
+        body.new_recovery_key = recoveryPublicKey
+            ? { ...newRk.body, identity_public_key: recoveryPublicKey }
+            : newRk.body;
+    }
+    const res = await srv.call('POST', '/api/me/identity-key/rotate', {
+        token: ctx.s.token,
+        body,
+    });
+    if (res.status === 200) {
+        ctx.s.pkcs8B64 = fresh.pkcs8B64;
+        ctx.s.publicKeyB64 = fresh.publicKeyB64;
+        if (withRecoveryKey) {
+            ctx.s.recoveryAuthKey = newRk.recoveryAuthKey;
+            ctx.s.recoveryRecord = newRk.body.record;
+        }
+    }
+    return res;
+}
+
+async function opStartRecovery(ctx) {
+    assert.ok(ctx.s.recoveryAuthKey, 'recovery start requires a tracked Recovery Key');
+    const res = await srv.call('POST', '/api/auth/recovery/start', {
+        body: {
+            username: ctx.s.username,
+            recovery_auth_key: ctx.s.recoveryAuthKey,
+        },
+    });
+    if (res.status === 200) {
+        assert.ok(typeof res.body.ticket === 'string' && res.body.ticket.length > 0);
+        ctx.ticket = res.body.ticket;
+    }
+    return res;
+}
+
+async function opCompleteRecovery(ctx, {
+    includeNewSecretKey = false,
+    newSecretKey = false,
+    newSk = undefined,
+} = {}) {
+    assert.ok(ctx.ticket, 'recovery complete requires a ticket from start');
+    const flagBefore = dbRead(
+        'SELECT secret_key_enabled FROM users WHERE id = ?',
+        ctx.s.userId
+    ).secret_key_enabled;
+    const newPassword = `sm-${ctx.name}-pw-${++ctx.passwordSeq}`;
+    const options = { ticket: ctx.ticket, newPassword };
+    if (newSk !== undefined) options.newSk = newSk;
+    if (includeNewSecretKey) {
+        options.includeNewSecretKey = true;
+        options.newSecretKey = newSecretKey;
+    }
+    const payload = buildCompletePayload(ctx.s, options);
+    const res = await srv.call('POST', '/api/auth/recovery/complete', {
+        body: payload.body,
+    });
+    if (res.status === 200) {
+        ctx.s.password = newPassword;
+        ctx.s.salt = payload.body.new_kdf_salt;
+        ctx.s.authKey = payload.body.new_auth_key;
+        ctx.s.skBytes = flagBefore === 1 ? payload.newSk : null;
+        ctx.s.token = res.body.token;
+        ctx.s.recoveryAuthKey = payload.newRecoveryKey.recoveryAuthKey;
+        ctx.s.recoveryRecord = payload.newRecoveryKey.body.record;
+        ctx.ticket = null;
+    }
+    return res;
+}
+
+async function opDeleteAccount(ctx, { as = 'admin', wrongAdminAuthKey = null } = {}) {
+    const token = as === 'target' ? ctx.s.token : ctx.admin.token;
+    const currentAuthKey = as === 'target'
+        ? ctx.s.authKey
+        : (wrongAdminAuthKey ?? ctx.admin.authKey);
+    const res = await srv.call('DELETE', `/api/admin/users/${ctx.s.userId}`, {
+        token,
+        body: { current_auth_key: currentAuthKey },
+    });
+    if (res.status === 200) ctx.deleted = true;
+    return res;
+}
+
+/**
+ * Execute one state-machine step and check the postconditions that must hold
+ * after EVERY step:
+ *   - raw-SQL global invariant: no users.secret_key_enabled = 1 without a
+ *     matching recovery_keys row;
+ *   - for a successful step: the tracked account/identity/recovery state
+ *     matches the raw rows that were just read (or all three rows are gone
+ *     after account deletion);
+ *   - for a refused step: account, identity_keys and recovery_keys rows are
+ *     byte-unchanged (full `SELECT *` equality), as are the security-event and
+ *     recovery-attempt rows, and the tracked state was not mutated.
+ */
+async function stateStep(ctx, label, op, { expect = 'success', status = 200, code = null, error = null } = {}) {
+    const beforeSnap = snapshot(ctx.s.userId);
+    const beforeRows = rawAccountRows(ctx.s.userId);
+    const beforeTracked = trackedState(ctx.s);
+    const res = await op(ctx);
+
+    if (expect === 'success') {
+        assert.equal(res.status, status, `${label}: expected ${status}, got ${res.status}: ${JSON.stringify(res.body)}`);
+        if (code !== null) assert.equal(res.body?.code, code, `${label}: ${JSON.stringify(res.body)}`);
+        if (error !== null) assert.match(String(res.body?.error ?? ''), error, `${label}: ${JSON.stringify(res.body)}`);
+
+        const afterRows = rawAccountRows(ctx.s.userId);
+        if (ctx.deleted) {
+            assert.equal(afterRows.user, null, `${label}: deleted users row must be gone`);
+            assert.equal(afterRows.identity, null, `${label}: deleted identity_keys row must be gone`);
+            assert.equal(afterRows.recovery, null, `${label}: deleted recovery_keys row must be gone`);
+        } else {
+            assert.ok(afterRows.user, `${label}: users row must exist`);
+            assert.equal(afterRows.user.secret_key_enabled, ctx.s.skBytes ? 1 : 0, `${label}: tracked secret_key_enabled`);
+            assert.equal(afterRows.user.kdf_salt, ctx.s.salt, `${label}: tracked kdf_salt`);
+            assert.equal(afterRows.user.kdf_iterations, ctx.s.iterations, `${label}: tracked kdf_iterations`);
+            assert.ok(afterRows.identity, `${label}: identity_keys row must exist`);
+            assert.equal(afterRows.identity.version, 3, `${label}: identity must stay v3`);
+            assert.equal(afterRows.identity.public_key, ctx.s.publicKeyB64, `${label}: tracked identity public key`);
+            if (ctx.s.recoveryAuthKey) {
+                assert.ok(afterRows.recovery, `${label}: tracked Recovery Key must have a recovery_keys row`);
+                assert.equal(afterRows.recovery.public_key, ctx.s.publicKeyB64, `${label}: Recovery Key must bind the current identity`);
+                assert.equal(
+                    afterRows.recovery.recovery_auth_hash,
+                    crypto.createHash('sha256').update(Buffer.from(ctx.s.recoveryAuthKey, 'base64')).digest('hex'),
+                    `${label}: tracked Recovery Key auth key must match the row`
+                );
+            } else {
+                assert.equal(afterRows.recovery, null, `${label}: no tracked Recovery Key means no recovery_keys row`);
+            }
+        }
+        assertInvariant(label);
+    } else {
+        assert.equal(res.status, status, `${label}: expected refusal ${status}, got ${res.status}: ${JSON.stringify(res.body)}`);
+        if (code !== null) assert.equal(res.body?.code, code, `${label}: ${JSON.stringify(res.body)}`);
+        if (error !== null) assert.match(String(res.body?.error ?? ''), error, `${label}: ${JSON.stringify(res.body)}`);
+        assertUnchanged(beforeSnap, snapshot(ctx.s.userId), label);
+        assert.deepEqual(
+            rawAccountRows(ctx.s.userId),
+            beforeRows,
+            `${label}: refused step must leave users/identity_keys/recovery_keys rows byte-unchanged`
+        );
+        assert.deepEqual(trackedState(ctx.s), beforeTracked, `${label}: refused step must not mutate tracked state`);
+        assertInvariant(label);
+    }
+    return res;
+}
+
+test('secret-key state machine: many orderings of recovery setup/replace/remove, /complete, identity rotation, enable/rotate/disable, and account deletion preserve the flag=>recovery invariant and leave refusals byte-unchanged', async () => {
+    await rebootMain();
+    // The site allows exactly one admin (idx_users_one_admin). Earlier tests
+    // in this file leave their own admin behind; hand the role to this test's
+    // admin fixture (this test never inspects the earlier account).
+    dbWrite((d) => d.prepare('UPDATE users SET is_admin = 0 WHERE is_admin = 1').run());
+    const adminUser = await makeUser('sm-admin', { identity: false, recovery: false });
+    dbWrite((d) => d.prepare('UPDATE users SET is_admin = 1 WHERE id = ?').run(adminUser.userId));
+    const adminLogin = await loginAs(adminUser.username, adminUser.password, null);
+    assert.equal(adminLogin.status, 200, JSON.stringify(adminLogin.body));
+    const admin = {
+        ...adminUser,
+        token: adminLogin.body.token,
+        authKey: adminUser.authKey,
+        wrongAuthKey: scheme3Credentials('wrong-sm-admin-password', adminUser.salt, adminUser.iterations).authKey,
+    };
+
+    const sequences = [
+        // Ordering 1: setup -> identity rotation -> enable -> refused rotation
+        // without a replacement -> rotate Secret Key -> replace recovery ->
+        // identity rotation while enabled -> refused removal -> disable ->
+        // remove recovery -> refused enable without recovery -> delete.
+        async () => {
+            const name = 'sm-flow-1';
+            const s = await makeUser(name, { recovery: false });
+            const ctx = { name, s, admin, deleted: false, ticket: null, passwordSeq: 0 };
+            await stateStep(ctx, 'flow-1 setup recovery', (c) => opSetRecovery(c));
+            await stateStep(ctx, 'flow-1 identity rotate off with new recovery', (c) => opRotateIdentity(c));
+            await stateStep(ctx, 'flow-1 enable Secret Key', (c) => opEnableSk(c));
+            await stateStep(
+                ctx,
+                'flow-1 refused identity rotate while enabled without new recovery',
+                (c) => opRotateIdentity(c, { withRecoveryKey: false }),
+                { expect: 'refused', status: 400, code: 'recovery_key_record_required' }
+            );
+            await stateStep(ctx, 'flow-1 rotate Secret Key', (c) => opRotateSk(c));
+            await stateStep(ctx, 'flow-1 replace recovery while enabled', (c) => opSetRecovery(c));
+            await stateStep(ctx, 'flow-1 identity rotate while enabled with new recovery', (c) => opRotateIdentity(c));
+            await stateStep(
+                ctx,
+                'flow-1 refused remove recovery while enabled',
+                (c) => opRemoveRecovery(c),
+                { expect: 'refused', status: 409, code: 'recovery_key_required' }
+            );
+            await stateStep(ctx, 'flow-1 disable Secret Key', (c) => opDisableSk(c));
+            await stateStep(ctx, 'flow-1 remove recovery', (c) => opRemoveRecovery(c));
+            await stateStep(
+                ctx,
+                'flow-1 refused enable without recovery',
+                (c) => opEnableSk(c),
+                { expect: 'refused', status: 409, code: 'recovery_key_required' }
+            );
+            await stateStep(ctx, 'flow-1 delete account', (c) => opDeleteAccount(c));
+            assert.equal(ctx.deleted, true);
+        },
+
+        // Ordering 2: refusal-first at flag 0, then setup, refused rotation
+        // without a replacement, refused mismatched recovery key, recovery
+        // /complete at flag 0 (refused with new_secret_key, then shipped
+        // success), enable, refused removal, disable, remove, delete.
+        async () => {
+            const name = 'sm-flow-2';
+            const s = await makeUser(name, { recovery: false });
+            const ctx = { name, s, admin, deleted: false, ticket: null, passwordSeq: 0 };
+            await stateStep(
+                ctx,
+                'flow-2 refused enable without recovery',
+                (c) => opEnableSk(c),
+                { expect: 'refused', status: 409, code: 'recovery_key_required' }
+            );
+            await stateStep(
+                ctx,
+                'flow-2 refused rotate while off',
+                (c) => opRotateSk(c),
+                { expect: 'refused', status: 409, code: 'not_enabled' }
+            );
+            await stateStep(
+                ctx,
+                'flow-2 refused disable while off',
+                (c) => opDisableSk(c),
+                { expect: 'refused', status: 409, code: 'not_enabled' }
+            );
+            await stateStep(ctx, 'flow-2 setup recovery', (c) => opSetRecovery(c));
+            await stateStep(
+                ctx,
+                'flow-2 refused identity rotate without new recovery',
+                (c) => opRotateIdentity(c, { withRecoveryKey: false }),
+                { expect: 'refused', status: 400, code: 'recovery_key_record_required' }
+            );
+            await stateStep(
+                ctx,
+                'flow-2 refused recovery set with mismatched public key',
+                (c) => opSetRecovery(c, { mismatchedPublicKey: true }),
+                { expect: 'refused', status: 409, code: 'public_key_mismatch' }
+            );
+            await stateStep(ctx, 'flow-2 start recovery', (c) => opStartRecovery(c));
+            await stateStep(
+                ctx,
+                'flow-2 refused complete at flag 0 requesting new_secret_key',
+                (c) => opCompleteRecovery(c, { includeNewSecretKey: true, newSecretKey: true, newSk: null }),
+                { expect: 'refused', status: 400, code: 'secret_key_not_enabled' }
+            );
+            await stateStep(
+                ctx,
+                'flow-2 complete recovery at flag 0 without new_secret_key',
+                (c) => opCompleteRecovery(c, { newSk: null })
+            );
+            await stateStep(ctx, 'flow-2 enable Secret Key after recovery', (c) => opEnableSk(c));
+            await stateStep(
+                ctx,
+                'flow-2 refused remove recovery while enabled',
+                (c) => opRemoveRecovery(c),
+                { expect: 'refused', status: 409, code: 'recovery_key_required' }
+            );
+            await stateStep(ctx, 'flow-2 disable Secret Key', (c) => opDisableSk(c));
+            await stateStep(ctx, 'flow-2 remove recovery', (c) => opRemoveRecovery(c));
+            await stateStep(ctx, 'flow-2 delete account', (c) => opDeleteAccount(c));
+            assert.equal(ctx.deleted, true);
+        },
+
+        // Ordering 3: enable first, refused rotation while on without new
+        // recovery, recovery /complete at flag 1 (refused without
+        // new_secret_key, then forced-new-key success), rotate the new Secret
+        // Key, refused double enable, disable, identity rotation off, remove
+        // recovery, delete.
+        async () => {
+            const name = 'sm-flow-3';
+            const s = await makeUser(name, { recovery: false });
+            const ctx = { name, s, admin, deleted: false, ticket: null, passwordSeq: 0 };
+            await stateStep(ctx, 'flow-3 setup recovery', (c) => opSetRecovery(c));
+            await stateStep(ctx, 'flow-3 enable Secret Key', (c) => opEnableSk(c));
+            await stateStep(
+                ctx,
+                'flow-3 refused identity rotate while enabled without new recovery',
+                (c) => opRotateIdentity(c, { withRecoveryKey: false }),
+                { expect: 'refused', status: 400, code: 'recovery_key_record_required' }
+            );
+            await stateStep(ctx, 'flow-3 start recovery while enabled', (c) => opStartRecovery(c));
+            await stateStep(
+                ctx,
+                'flow-3 refused complete while enabled without new_secret_key',
+                (c) => opCompleteRecovery(c, { newSk: null }),
+                { expect: 'refused', status: 409, code: 'secret_key_required' }
+            );
+            await stateStep(
+                ctx,
+                'flow-3 complete recovery at flag 1 with new_secret_key:true',
+                (c) => opCompleteRecovery(c, { includeNewSecretKey: true, newSecretKey: true })
+            );
+            await stateStep(ctx, 'flow-3 rotate Secret Key after recovery', (c) => opRotateSk(c));
+            await stateStep(
+                ctx,
+                'flow-3 refused enable while already enabled',
+                (c) => opEnableSk(c),
+                { expect: 'refused', status: 409, code: 'already_enabled' }
+            );
+            await stateStep(ctx, 'flow-3 disable Secret Key', (c) => opDisableSk(c));
+            await stateStep(ctx, 'flow-3 identity rotate off with new recovery', (c) => opRotateIdentity(c));
+            await stateStep(ctx, 'flow-3 remove recovery', (c) => opRemoveRecovery(c));
+            await stateStep(ctx, 'flow-3 delete account', (c) => opDeleteAccount(c));
+            assert.equal(ctx.deleted, true);
+        },
+
+        // Ordering 4: recovery replace + rejected mismatched replace, identity
+        // rotation off, recovery /complete at flag 0, remove recovery twice
+        // (second is an idempotent no-op), delete.
+        async () => {
+            const name = 'sm-flow-4';
+            const s = await makeUser(name, { recovery: false });
+            const ctx = { name, s, admin, deleted: false, ticket: null, passwordSeq: 0 };
+            await stateStep(ctx, 'flow-4 setup recovery', (c) => opSetRecovery(c));
+            await stateStep(
+                ctx,
+                'flow-4 refused recovery replace with mismatched public key',
+                (c) => opSetRecovery(c, { mismatchedPublicKey: true }),
+                { expect: 'refused', status: 409, code: 'public_key_mismatch' }
+            );
+            await stateStep(ctx, 'flow-4 replace recovery', (c) => opSetRecovery(c));
+            await stateStep(ctx, 'flow-4 identity rotate off with new recovery', (c) => opRotateIdentity(c));
+            await stateStep(ctx, 'flow-4 start recovery', (c) => opStartRecovery(c));
+            await stateStep(
+                ctx,
+                'flow-4 complete recovery at flag 0',
+                (c) => opCompleteRecovery(c, { newSk: null })
+            );
+            await stateStep(ctx, 'flow-4 remove recovery', (c) => opRemoveRecovery(c));
+            await stateStep(ctx, 'flow-4 remove missing recovery is idempotent', (c) => opRemoveRecovery(c));
+            await stateStep(ctx, 'flow-4 delete account', (c) => opDeleteAccount(c));
+            assert.equal(ctx.deleted, true);
+        },
+
+        // Ordering 5: delete while enabled. Refused deletions (non-admin
+        // caller, wrong admin account credential) leave the target untouched;
+        // the real admin deletion removes user/identity/recovery together.
+        async () => {
+            const name = 'sm-flow-5';
+            const s = await makeUser(name, { recovery: false });
+            const ctx = { name, s, admin, deleted: false, ticket: null, passwordSeq: 0 };
+            await stateStep(ctx, 'flow-5 setup recovery', (c) => opSetRecovery(c));
+            await stateStep(ctx, 'flow-5 enable Secret Key', (c) => opEnableSk(c));
+            await stateStep(ctx, 'flow-5 rotate Secret Key', (c) => opRotateSk(c));
+            await stateStep(
+                ctx,
+                'flow-5 refused account deletion by non-admin caller',
+                (c) => opDeleteAccount(c, { as: 'target' }),
+                { expect: 'refused', status: 403, error: /Admin access required/ }
+            );
+            await stateStep(
+                ctx,
+                'flow-5 refused account deletion with wrong admin current_auth_key',
+                (c) => opDeleteAccount(c, { wrongAdminAuthKey: admin.wrongAuthKey }),
+                { expect: 'refused', status: 403, error: /Current password or Secret Key is incorrect/ }
+            );
+            await stateStep(ctx, 'flow-5 delete enabled account', (c) => opDeleteAccount(c));
+            assert.equal(ctx.deleted, true);
+        },
+
+        // Ordering 6: identity rotation installing the first recovery record
+        // while flag=0, then enable, disable, remove, delete.
+        async () => {
+            const name = 'sm-flow-6';
+            const s = await makeUser(name, { recovery: false });
+            const ctx = { name, s, admin, deleted: false, ticket: null, passwordSeq: 0 };
+            await stateStep(
+                ctx,
+                'flow-6 identity rotate installs first recovery while flag 0',
+                (c) => opRotateIdentity(c)
+            );
+            await stateStep(ctx, 'flow-6 enable Secret Key', (c) => opEnableSk(c));
+            await stateStep(ctx, 'flow-6 disable Secret Key', (c) => opDisableSk(c));
+            await stateStep(ctx, 'flow-6 remove recovery', (c) => opRemoveRecovery(c));
+            await stateStep(ctx, 'flow-6 delete account', (c) => opDeleteAccount(c));
+            assert.equal(ctx.deleted, true);
+        },
+    ];
+
+    for (const runSequence of sequences) {
+        // Fresh in-memory limiter counters per ordering on the SAME DB; tokens
+        // survive the reboot because JWT_SECRET is unchanged.
+        await rebootMain();
+        await runSequence();
+    }
 });

@@ -2,8 +2,10 @@
 
 Status: **13.2a (all accounts use login scheme 3, identity wrapper v3 and the
 scheme-3 KDF; recovery enrolment/login/rotation follow the same scheme) and
-13.2b (Secret Key server enforcement + client service layer behind
-`SECRET_KEY_UPGRADE_ENABLED`, default `false`; no UI) are implemented,
+13.2b (Secret Key server enforcement + client service layer) and 13.2c (the
+`SECRET_KEY_UPGRADE_ENABLED` kill switch for new exposure only, default
+`false`; enable/rotate 404 while off, disable and existing-account login/
+recovery/rotation always available; no UI) are implemented,
 following 11.1 (format + crypto module), 11.2 (enrolment: server table,
 authenticated status/set/replace/remove endpoints, client service, and
 Settings UI) and 11.3 (recovery start / verify-2fa / complete endpoints,
@@ -54,9 +56,10 @@ key`.
   password reset at all).
 - **No Secret Key UI yet (13.3).** ROADMAP 13.1 built the Secret Key format and
   scheme-3 derivation primitives (`docs/SECRET_KEY_DESIGN.md`), 13.2a made
-  scheme 3 the only live account/login/recovery scheme, and 13.2b built the
-  flag-gated server state machine, recovery enforcement, Recovery Key DELETE
-  guard and client service layer. What is still missing is the product UI
+  scheme 3 the only live account/login/recovery scheme, and 13.2b/13.2c built
+  the server state machine (the env flag gates only new enable/rotate;
+  disable is always mounted), recovery enforcement, Recovery Key DELETE guard
+  and client service layer. What is still missing is the product UI
   (login/Settings/forced-new-SK screen, saved-key storage, `/api/me/reauth`,
   `GET /api/me/secret-key`, event labels, flag flip). The recovery container
   deliberately has no Secret Key entry (it wraps the identity independently).
@@ -409,23 +412,23 @@ response):
 | 429 | limiter message | 20 starts / 20 verifies / 20 completions per IP per 10 minutes, 100 starts per username per hour |
 | 503 | `email_2fa_unavailable` | the mail send itself failed |
 
-### Secret Key interaction on `/complete` (13.2b, flag-gated)
+### Secret Key interaction on `/complete` (13.2b; account state, not the env switch)
 
 `new_secret_key` is optional and must be a boolean if present (else 400
 `invalid_request`); absent means `false`. The check runs inside the
 completion transaction, before the ticket is consumed and before any write:
 
-- flag on + `new_secret_key !== true` → 409 `secret_key_required` (`This
+- account `secret_key_enabled = 1` + `new_secret_key !== true` → 409 `secret_key_required` (`This
   account has a Secret Key. Create a new one to finish recovering.`). The
   ticket, attempts, users row, identity row, recovery record and event log
   stay byte-identical; the client may retry with `new_secret_key: true` and
   a new Secret Key within the ticket lifetime.
-- flag off + **any** presence of the property (including `false`) → 400
+- account `secret_key_enabled = 0` + **any** presence of the property (including `false`) → 400
   `secret_key_not_enabled` (`This account does not use a Secret Key. Leave it
   off; you can turn it on later in Settings.`); also no writes and no ticket
   consumption. The shipped client omits the field on the zero-slot attempt,
   so the ordinary 11.4 flow is unchanged.
-- flag on + `new_secret_key: true` → the completion commits the new
+- account `secret_key_enabled = 1` + `new_secret_key: true` → the completion commits the new
   password/salt, re-wrapped identity, replacement Recovery Key record, ticket
   consumption and both `recovered` and `secret_key_recovery_reset` events in
   one transaction; the old password, old Secret Key and old Recovery Key stop
@@ -438,7 +441,7 @@ on 409, then atomically resets credentials and events` and `secret-key server:
 the field-less shipped flow still succeeds`, and by
 `tests/secret-key-e2e.test.mjs` — test `secret-key e2e: real server + real
 client service cover enable, login, rotate, forced recovery and disable`.
-The `new_secret_key` flag is a client attestation; the server cannot
+The `new_secret_key` field is a client attestation; the server cannot
 cryptographically verify that the wrapper was derived with a non-zero slot
 (`docs/SECRET_KEY_DESIGN.md` §8.2, §14).
 

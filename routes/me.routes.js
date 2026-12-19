@@ -178,14 +178,15 @@ router.delete(
     asyncHandler(removeRecoveryKey)
 );
 
-// Roadmap 13.2b: Secret Key enable/rotate/disable. Mounted ONLY when
-// SECRET_KEY_UPGRADE_ENABLED is true (default false; 13.3 flips the default
-// once the UI that shows and re-type-confirms the new Secret Key exists).
-// While false these routes do not exist at all and every method answers 404.
-// They use the normal session `authenticate` (never the restricted password-
-// change token), the dedicated secretKeySettingsRateLimiter namespace, and
-// the handlers re-prove current_auth_key (+ TOTP code where enrolled) before
-// any state check. Literal segment before the generic /:userId below.
+// Roadmap 13.2c: SECRET_KEY_UPGRADE_ENABLED is a kill switch for NEW
+// exposure only. While false, POST (enable) and PUT (rotate) are not mounted
+// (404); DELETE (disable) stays mounted with the same authenticate +
+// secretKeySettingsRateLimiter + handler re-auth/TOTP rules so an account
+// that enabled a Secret Key before the switch was turned off can always turn
+// it off. They use the normal session `authenticate` (never the restricted
+// password-change token), the dedicated secretKeySettingsRateLimiter
+// namespace, and the handlers re-prove current_auth_key (+ TOTP code where
+// enrolled) before any state check. Literal segment before /:userId below.
 if (constants.SECRET_KEY_UPGRADE_ENABLED) {
     router.post(
         '/secret-key',
@@ -200,14 +201,15 @@ if (constants.SECRET_KEY_UPGRADE_ENABLED) {
         secretKeySettingsRateLimiter,
         asyncHandler(rotateSecretKey)
     );
-
-    router.delete(
-        '/secret-key',
-        authenticate,
-        secretKeySettingsRateLimiter,
-        asyncHandler(disableSecretKey)
-    );
 }
+
+// Always mounted: disable is the escape hatch when the flag is off.
+router.delete(
+    '/secret-key',
+    authenticate,
+    secretKeySettingsRateLimiter,
+    asyncHandler(disableSecretKey)
+);
 
 // Roadmap 11.3: the caller's own security-event log (newest first). Read-only,
 // authenticated, own rows only — see getSecurityEvents in me.controller.js.

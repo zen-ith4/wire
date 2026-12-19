@@ -6,9 +6,11 @@
 //   1. with the flag off, new accounts have secret_key_enabled = 0 and
 //      auth_scheme = 3, and no ordinary response carries Secret Key state
 //      (new_secret_key, secret_key_required, secret_key_not_enabled, ...);
-//   2. POST/PUT/DELETE /api/me/secret-key (and the admin/auth probes) are 404
-//      while the flag is off; GET /api/me/secret-key stays the generic profile
-//      400, not a Secret Key endpoint;
+//   2. while the flag is off POST/PUT /api/me/secret-key (and the admin/auth
+//      probes) are 404, while DELETE /api/me/secret-key stays mounted: 401
+//      anonymous and post-auth 409 not_enabled for an account without a
+//      Secret Key; GET /api/me/secret-key stays the generic profile 400, not
+//      a Secret Key endpoint;
 //   3. schema invariants hold even when the feature is dark: CHECK rejects any
 //      non-zero secret_key_enabled or non-3 scheme, an INSERT of flag 1 is
 //      refused, and a 0 -> 1 UPDATE needs an existing recovery_keys row;
@@ -18,13 +20,15 @@
 //      secret_key_required/secret_key_not_enabled only in
 //      services/recoveryLogin.service.js, the new_secret_key field only in the
 //      server recovery service and the client recovery-service, route-level
-//      Secret Key endpoint mentions only in routes/me.routes.js behind
-//      constants.SECRET_KEY_UPGRADE_ENABLED, no removed design names
+//      Secret Key endpoint mentions only in routes/me.routes.js (POST/PUT
+//      behind constants.SECRET_KEY_UPGRADE_ENABLED, DELETE always mounted),
+//      no removed design names
 //      (new_secret_key_created / secretKeyCreated / secretKeyEnabled), and no
 //      wildcard SELECT * FROM users.
 
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -142,12 +146,14 @@ test('13.2b flag-off Secret Key: new accounts store secret_key_enabled 0 and eve
     assert.equal(login.body.id > 0, true);
     assert.equal(login.body.auth_scheme, 3);
 
-    // With SECRET_KEY_UPGRADE_ENABLED=false the 13.2b routes are not mounted
-    // at all: POST/PUT/DELETE are ordinary 404s for both anonymous and
-    // authenticated callers. GET /api/me/secret-key falls through to the
-    // generic /api/me/:userId profile route (400 invalid username), exactly
-    // as before 13.2b — it is not a Secret Key endpoint.
-    for (const method of ['POST', 'PUT', 'DELETE']) {
+    // With SECRET_KEY_UPGRADE_ENABLED=false NEW exposure is off: POST/PUT are
+    // not mounted at all and are ordinary 404s for both anonymous and
+    // authenticated callers. DELETE (disable) stays mounted: anonymous is
+    // 401, and an authenticated account without a Secret Key reaches the
+    // post-auth 409 not_enabled state check. GET /api/me/secret-key falls
+    // through to the generic /api/me/:userId profile route (400 invalid
+    // username), exactly as before 13.2b — it is not a Secret Key endpoint.
+    for (const method of ['POST', 'PUT']) {
         for (const useToken of [undefined, token]) {
             const r = await srv.call(method, '/api/me/secret-key', {
                 token: useToken,
@@ -161,6 +167,27 @@ test('13.2b flag-off Secret Key: new accounts store secret_key_enabled 0 and eve
             assertNoSecretKeyState(r.body, `${method} /api/me/secret-key`);
         }
     }
+    const anonDelete = await srv.call('DELETE', '/api/me/secret-key', { body: {} });
+    assert.equal(anonDelete.status, 401, JSON.stringify(anonDelete.body));
+    assertNoSecretKeyState(anonDelete.body, 'DELETE /api/me/secret-key anonymous');
+
+    // Valid body shape so the mounted DELETE reaches the auth + state checks
+    // (the account has no Secret Key, so the refusal is post-auth not_enabled).
+    const testAuthKey = scheme3Credentials('alice-account-password', alice.salt, KDF_ITERATIONS).authKey;
+    const disableBody = {
+        current_auth_key: testAuthKey,
+        new_auth_key: testAuthKey,
+        new_kdf_salt: crypto.randomBytes(16).toString('base64'),
+        new_kdf_iterations: KDF_ITERATIONS,
+        expected_identity_public_key: crypto.randomBytes(32).toString('base64'),
+        identity: {},
+    };
+    const disabled = await srv.call('DELETE', '/api/me/secret-key', { token, body: disableBody });
+    assert.equal(disabled.status, 409, JSON.stringify(disabled.body));
+    assert.equal(disabled.body.code, 'not_enabled');
+    assert.equal(row("SELECT secret_key_enabled FROM users WHERE username = 'alice'").secret_key_enabled, 0);
+    // Control: the same account's ordinary routes still work.
+    assert.equal((await srv.call('GET', '/api/me/recovery-key', { token })).status, 200);
     for (const [method, url, useToken] of [
         ['GET', '/api/me/secret-key', token],
         ['POST', '/api/auth/secret-key', undefined],
@@ -233,12 +260,12 @@ test('13.2b flag-off Secret Key: event kinds are the four 13.2b kinds and produc
     );
 
     // The flag default is false in the shipped example env, and the runtime
-    // gate is the exact boolean 'true' check in config/constants.js.
+    // gate is the strict envFlags parser in config/constants.js (13.2c).
     assert.match(fs.readFileSync(path.join(ROOT, '.env.example'), 'utf8'), /^SECRET_KEY_UPGRADE_ENABLED=false$/m);
-    assert.match(
-        fs.readFileSync(path.join(ROOT, 'config', 'constants.js'), 'utf8'),
-        /SECRET_KEY_UPGRADE_ENABLED:\s*process\.env\.SECRET_KEY_UPGRADE_ENABLED === 'true'/
-    );
+    const constantsSource = fs.readFileSync(path.join(ROOT, 'config', 'constants.js'), 'utf8');
+    assert.match(constantsSource, /readSecretKeyUpgradeEnabled\(\)/);
+    assert.match(constantsSource, /SECRET_KEY_UPGRADE_ENABLED:\s*secretKeyUpgradeEnabled/);
+    assert.doesNotMatch(constantsSource, /process\.env\.SECRET_KEY_UPGRADE_ENABLED\s*===\s*'true'/);
 
     const scanRoots = ['public', 'controllers', 'services', 'routes', 'electron-client', 'utils', 'database', 'config'];
     // secret_key_enabled: only the 13.2b schema/event/service/controller files
@@ -305,16 +332,21 @@ test('13.2b flag-off Secret Key: event kinds are the four 13.2b kinds and produc
     for (const root of scanRoots) walk(root);
     assert.deepEqual(offenders, [], `production code escaped its 13.2b Secret Key allowlists: ${JSON.stringify(offenders)}`);
 
-    // routes/me.routes.js mounts the three endpoints ONLY inside the flag
-    // gate; the route file must keep both the constant reference and the
-    // conditional guard. The service module must be the only production
-    // client caller of those endpoints.
+    // routes/me.routes.js mounts POST/PUT ONLY inside the flag gate; DELETE
+    // stays mounted unconditionally with the same auth + limiter chain (the
+    // 13.2c kill-switch-for-new-exposure contract). The service module must
+    // be the only production client caller of those endpoints.
     const meRoutes = fs.readFileSync(path.join(ROOT, 'routes', 'me.routes.js'), 'utf8');
     assert.match(meRoutes, /SECRET_KEY_UPGRADE_ENABLED/);
-    assert.match(meRoutes, /if\s*\(\s*constants\.SECRET_KEY_UPGRADE_ENABLED\s*\)/);
-    for (const method of ['post', 'put', 'delete']) {
-        assert.match(meRoutes, new RegExp(`\\.${method}\\([\\s\\S]*?['"]\\/secret-key['"]`), `routes/me.routes.js must mount ${method.toUpperCase()} /secret-key behind the flag`);
+    const flagBlock = meRoutes.match(/if\s*\(\s*constants\.SECRET_KEY_UPGRADE_ENABLED\s*\)\s*\{([\s\S]*?)\n\}/);
+    assert.ok(flagBlock, 'routes/me.routes.js must keep the SECRET_KEY_UPGRADE_ENABLED gate');
+    for (const method of ['post', 'put']) {
+        assert.match(flagBlock[1], new RegExp(`\\.${method}\\([\\s\\S]*?['"]\\/secret-key['"]`), `routes/me.routes.js must mount ${method.toUpperCase()} /secret-key behind the flag`);
     }
+    assert.doesNotMatch(flagBlock[1], /\.delete\(/, 'DELETE /secret-key must stay unmounted-independent of the flag');
+    const deleteRoute = meRoutes.match(/router\.delete\(\s*['"]\/secret-key['"],\s*authenticate,\s*secretKeySettingsRateLimiter,\s*asyncHandler\(disableSecretKey\)/);
+    assert.ok(deleteRoute, 'DELETE /secret-key must be mounted unconditionally with authenticate + secretKeySettingsRateLimiter');
+    assert.ok(meRoutes.indexOf(deleteRoute[0]) > flagBlock.index + flagBlock[0].length, 'DELETE /secret-key must be mounted outside the flag gate');
     const clientService = fs.readFileSync(path.join(ROOT, 'public', 'js', 'crypto', 'secret-key-service.js'), 'utf8');
     assert.match(clientService, /\/api\/me\/secret-key/);
     assert.doesNotMatch(clientService, /new_secret_key_created|secretKeyCreated/);

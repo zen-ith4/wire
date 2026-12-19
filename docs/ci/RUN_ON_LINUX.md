@@ -134,11 +134,13 @@ just lower concurrency and retry. Re-run that file ALONE three times and record
 whether it reproduces every time / sometimes / never, and name the test it stops
 at. Paste the three results in the report.
 
-## (b) GitHub Codespaces, or the workflow in `docs/ci/linux-tests.yml`
+## (b) GitHub Codespaces, or the superseded draft in `docs/ci/linux-tests.yml`
 
-`docs/ci/linux-tests.yml` is a GitHub Actions workflow for `ubuntu-latest`. It is
-**documentation only** — it is not under `.github/` and is not activated. Copy it
-to `.github/workflows/linux-tests.yml` to use it. It runs:
+`docs/ci/linux-tests.yml` is a GitHub Actions workflow draft for `ubuntu-latest`.
+It is **documentation only** and is **superseded (2026-12-20)** by
+`.github/workflows/ci.yml` (see `docs/CI.md`). The old draft stays as history
+only; do not activate or copy it. The commands below remain a local/Codespaces
+reference. The old draft ran:
 
 1. `npm ci`
 2. Chrome for Testing (`npx puppeteer browsers install chrome`) and `CHROMIUM_DIR`

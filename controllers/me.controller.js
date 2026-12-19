@@ -1470,19 +1470,21 @@ async function removeRecoveryKey(req, res) {
 
 
 // ============================================================
-// Secret Key enable / rotate / disable (roadmap 13.2b)
+// Secret Key enable / rotate / disable (roadmap 13.2b, flag semantics 13.2c)
 //
 // POST   /api/me/secret-key  -> enable  (flag 0 -> 1)
 // PUT    /api/me/secret-key  -> rotate  (flag 1 -> 1, new authKey/salt/wrapper)
 // DELETE /api/me/secret-key  -> disable (flag 1 -> 0)
 //
-// Mounted ONLY when SECRET_KEY_UPGRADE_ENABLED is true (routes/me.routes.js);
-// while the flag is off these routes do not exist (404). The server never
-// sees the password, the Secret Key or either KDF slot: the client derives
-// the current authKey (zero slot for enable, Secret Key slot for rotate/
-// disable), generates the new Secret Key / salt locally, re-wraps the
-// identity container under the NEW slot and sends only the new authKey, new
-// KDF parameters and the wrapped container.
+// SECRET_KEY_UPGRADE_ENABLED gates NEW exposure only (routes/me.routes.js):
+// while false, POST (enable) and PUT (rotate) are not mounted and the
+// controller refuses them with 404 as defence in depth; DELETE (disable)
+// stays mounted so an existing Secret Key can always be turned off. The
+// server never sees the password, the Secret Key or either KDF slot: the
+// client derives the current authKey (zero slot for enable, Secret Key slot
+// for rotate/disable), generates the new Secret Key / salt locally, re-wraps
+// the identity container under the NEW slot and sends only the new authKey,
+// new KDF parameters and the wrapped container.
 //
 // Security properties enforced here, in order:
 //   1. Raw password fields are rejected; current_auth_key must be a valid
@@ -1525,7 +1527,10 @@ function validateSecretKeyBodyShape(body) {
 }
 
 async function handleSecretKeyChange(req, res, mode) {
-  if (!constants.SECRET_KEY_UPGRADE_ENABLED) {
+  // Kill switch for NEW exposure only: enable/rotate are unavailable while
+  // the flag is off, but disable is always allowed so existing Secret Key
+  // accounts are never locked out.
+  if (!constants.SECRET_KEY_UPGRADE_ENABLED && mode !== 'disable') {
     return res.status(404).json({ error: 'Not found' });
   }
   res.set('Cache-Control', 'no-store');

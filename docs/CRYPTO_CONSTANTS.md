@@ -34,8 +34,9 @@ derives with) and `Wire-E2EE-Group-KDM-v2`
 The live login scheme is scheme 3
 (`public/js/crypto/credentials.js`, `public/js/crypto/secret-key.js`): every
 account derives with `KDF_NAME`, mixes the 16-byte Secret Key slot (all zero
-by default; 13.2b ships the server enforcement and client service layer
-behind `SECRET_KEY_UPGRADE_ENABLED`, default `false`, with no UI yet), and
+by default; 13.2b ships the server enforcement and client service layer,
+13.2c makes `SECRET_KEY_UPGRADE_ENABLED`, default `false`, a kill switch for
+new enable/rotate only while disable stays available; no UI yet), and
 wraps the identity with
 `Wire-Identity-Wrap-v3`. The scheme-1/2 labels `Wire-Auth-v1` and
 `Wire-Identity-Wrap-v1` were removed with the other scheme-1/2 code in the

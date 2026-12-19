@@ -69,7 +69,7 @@ recorded in `docs/PROD_CHECKS.md` §8.
 - `tests/database/secure-delete-wal.test.mjs` — test `config: config/database.js opens connections with secure_delete = ON`
 - `tests/database/secure-delete-wal.test.mjs` — test `secure_delete ON scrubs the deleted row after checkpoint; the OFF control still finds it`
 
-## Scheme 3 only: one live account scheme and clean break (13.2a); Secret Key dark by default (13.2b)
+## Scheme 3 only: one live account scheme and clean break (13.2a); Secret Key dark by default (13.2b/13.2c)
 
 Every account is scheme 3 (`auth_scheme = 3`, schema CHECK; v3 identity wrappers
 and `PBKDF2-SHA-256+HKDF-SHA-256+SK-v1`), deriving `authKey`/`wrapKey` with the
@@ -80,10 +80,13 @@ only; a raw password is refused (`raw_password_rejected` on registration,
 generic 401 on login), and a pre-scheme-3 database is refused at startup,
 untouched, with `this database predates scheme 3; copy it, then reset it` (no
 automatic migration or repair). The schema carries `secret_key_enabled` with
-DEFAULT 0/CHECK; **13.2b adds the server state machine, flag-gated routes and
-client service layer behind `SECRET_KEY_UPGRADE_ENABLED` (default `false`)**,
-with no UI, no production client wiring and no flag in any response: when the
-flag is off the three routes are 404 and nothing sets the column (see the
+DEFAULT 0/CHECK; **13.2b adds the server state machine and client service
+layer; 13.2c makes `SECRET_KEY_UPGRADE_ENABLED` (default `false`, parsed
+strictly) a kill switch for new exposure only**, with no UI, no production
+client wiring and no flag in any response: when the kill switch is off,
+`POST`/`PUT /api/me/secret-key` are 404 and no account can be newly set to 1,
+while `DELETE` (disable), Secret Key login, recovery, identity rotation and
+sessions remain available so existing accounts are not locked out (see the
 Secret Key section below). 13.2a alone had no Secret Key endpoint, event kind
 or `new_secret_key_created` field (the draft name was never shipped; 13.2b
 uses `new_secret_key`).
@@ -854,18 +857,104 @@ with the method above — microsecond-level differences are not excluded.
 
 ## Secret Key server enforcement and client service (13.2b, flag off by default)
 
-ROADMAP 13.2b ships the Secret Key state machine and the client service layer,
-not the product UI. `SECRET_KEY_UPGRADE_ENABLED` is `false` in `.env.example`;
-with the flag off, `routes/me.routes.js` mounts none of
-`POST`/`PUT`/`DELETE /api/me/secret-key` (an ordinary 404 for every method),
-no route or production code sets `secret_key_enabled` to 1, no response
-returns it, and no Secret Key event is written. The flag-off contract is pinned by
-`tests/secret-key-absence.test.mjs`, including the event-kind set and the
-production-mention allowlists. The flag is read once from
-`config/constants.js` (`SECRET_KEY_UPGRADE_ENABLED`, exact string `'true'`);
-`tests/secret-key-absence.test.mjs` — test `13.2b flag-off Secret Key: event
-kinds are the four 13.2b kinds and production mentions stay within their
-allowlists` pins that shape.
+ROADMAP 13.2b ships the Secret Key state machine and the client service layer;
+13.2c makes `SECRET_KEY_UPGRADE_ENABLED` a kill switch for new exposure only
+and adds strict flag parsing plus ordering/writer guards. No product UI ships.
+`SECRET_KEY_UPGRADE_ENABLED` is `false` in `.env.example`; with the flag off,
+`POST` (enable) and `PUT` (rotate) `/api/me/secret-key` are not mounted and
+return an ordinary 404, while `DELETE` (disable) stays mounted. No new account
+can be set to 1 while the flag is off, no response returns `secret_key_enabled`,
+and new accounts stay at 0; production allowlists, the event-kind set and the
+response-non-disclosure shape are pinned by
+`tests/secret-key-absence.test.mjs` and by the flag-off/flag-toggle tests
+below.
+
+- **The kill switch for new exposure cannot lock an existing Secret Key
+  account out.** `SECRET_KEY_UPGRADE_ENABLED=false` gates only `POST` (enable)
+  and `PUT` (rotate) in `routes/me.routes.js` (both 404 for anonymous and
+  authenticated callers); `controllers/me.controller.js`
+  `handleSecretKeyChange` also returns 404 for non-disable modes as defence in
+  depth. `DELETE /api/me/secret-key` (disable) is always mounted with the same
+  `authenticate`, `secretKeySettingsRateLimiter`, current-password/TOTP proof
+  and atomic transaction in both flag states: anonymous is 401, an
+  authenticated no-Secret-Key account gets the post-auth 409 `not_enabled`,
+  and an existing Secret Key account disables successfully to the zero-slot
+  credentials, receiving a fresh token with the old token revoked. With the
+  flag off, an existing `secret_key_enabled = 1` account still logs in with its
+  Secret Key (zero-slot login stays a generic 401), still reads the same
+  `kdf-params`, still runs recovery `/start` and `/complete` under the
+  two-sided `new_secret_key` rule (flag-1 account requires `true`; flag-0
+  account refuses any presence with 400 `secret_key_not_enabled`), still gets
+  409 `recovery_key_required` on `DELETE /api/me/recovery-key` while enabled,
+  and still rotates its identity with the flag preserved. Toggling the flag on
+  the same database never rewrites account/identity/recovery rows.
+  Pinned by:
+
+- `tests/secret-key-server.test.mjs` — test `secret-key server: flag off mounts only DELETE /secret-key (POST/PUT 404; 401 anonymous; post-auth 409 not_enabled without a key)`
+- `tests/secret-key-server.test.mjs` — test `secret-key server: toggling the flag off on an existing database keeps Secret Key login/recovery/disable working; POST/PUT stay 404`
+- `tests/secret-key-server.test.mjs` — test `secret-key server: login, kdf-params and recovery start expose no Secret Key state and fail generically for flag-0 and flag-1 accounts`
+- `tests/secret-key-server.test.mjs` — test `secret-key server: /complete on a flag-1 account requires new_secret_key:true, keeps the ticket on 409, then atomically resets credentials and events`
+- `tests/secret-key-server.test.mjs` — test `secret-key server: /complete on a flag-0 account refuses new_secret_key:false/true with 400 and the field-less shipped flow still succeeds`
+- `tests/secret-key-server.test.mjs` — test `secret-key server: identity rotation while flag=1 atomically replaces identity and Recovery Key, preserving the Secret Key state`
+- `tests/secret-key-absence.test.mjs` — test `13.2b flag-off Secret Key: new accounts store secret_key_enabled 0 and every API response carries no Secret Key state`
+
+- **Strict startup parsing of the kill switch.** `utils/envFlags.js`
+  (`parseStrictBooleanEnv`, `nearMissSecretKeyUpgradeEnvNames`,
+  `readSecretKeyUpgradeEnabled`) is dependency-free and runs in `server.js`
+  after `dotenv`/`prepareFirstRunSecrets()` and before
+  `require('./config/constants.js')` (which re-reads the same helper). Unset,
+  empty or whitespace-only means `false`; exactly `true` or `false` after
+  trimming means that boolean; every other value (for example `TRUE`, `False`,
+  `1`, `yes`, `on`, `off`, `ture`) is a FATAL exit naming
+  `SECRET_KEY_UPGRADE_ENABLED` and its accepted values, never echoing the
+  value and never falling back. Any environment variable whose uppercased name
+  with non-alphanumerics removed starts with `SECRETKEYUPGRADE` but is not the
+  exact canonical name is FATAL naming the offending variable and the correct
+  name; unrelated variables are ignored. Pinned by:
+
+- `utils/envFlags.js` — symbol `parseStrictBooleanEnv`
+- `utils/envFlags.js` — symbol `nearMissSecretKeyUpgradeEnvNames`
+- `utils/envFlags.js` — symbol `readSecretKeyUpgradeEnabled`
+- `server.js` — symbol `readSecretKeyUpgradeEnabled`
+- `tests/secret-key-flag-parsing.test.mjs` — test `flag parsing: unset/empty/whitespace and exact true/false after trim load with the expected boolean`
+- `tests/secret-key-flag-parsing.test.mjs` — test `flag parsing: every non-boolean value is FATAL naming the variable and accepted values, never echoing the value`
+- `tests/secret-key-flag-parsing.test.mjs` — test `flag parsing: near-miss environment names are FATAL naming the offending name and the correct name`
+- `tests/secret-key-flag-parsing.test.mjs` — test `flag parsing: unrelated environment variables are ignored (values never validated by the flag parser)`
+- `tests/secret-key-flag-parsing.test.mjs` — test `flag parsing: server.js validates the flag before requiring config/constants.js, and the helper is dependency-free`
+
+- **State-machine invariant after every step, refused steps byte-unchanged.**
+  The ordering test drives six account orderings covering Recovery Key
+  setup/replace/remove, recovery `/start`+`/complete` in both flag states
+  (including refused flag-0 `new_secret_key` and refused flag-1 missing key),
+  identity rotation, enable/rotate/disable, idempotent Recovery Key removal
+  and admin account deletion (including refused non-admin and wrong-admin-key
+  attempts). After every step raw SQL asserts the global invariant
+  `secret_key_enabled = 1` implies a matching `recovery_keys` row, and
+  successful steps are checked against raw user/identity/recovery rows. Every
+  refused step asserts the account/identity/recovery rows byte-identical via
+  `SELECT *`, the event/attempt snapshot unchanged and tracked state
+  unmutated. Pinned by:
+
+- `tests/secret-key-server.test.mjs` — test `secret-key state machine: many orderings of recovery setup/replace/remove, /complete, identity rotation, enable/rotate/disable, and account deletion preserve the flag=>recovery invariant and leave refusals byte-unchanged`
+- `tests/secret-key-server.test.mjs` — test `secret-key server: raw SQL triggers refuse 0->1 without a Recovery Key, allow it with a row, and never block account deletion`
+
+- **All production writers to the Secret Key state and Recovery Key rows are
+  inventory-gated.** The static guard scans production JavaScript for
+  `INSERT`/`UPDATE`/`DELETE` on `recovery_keys` and for writes to
+  `users.secret_key_enabled`, and requires every hit to match an explicit
+  allowlist entry (file + function + operation + expected count + reason):
+  `controllers/me.controller.js` `rotateIdentityKey` (UPDATE and INSERT
+  `recovery_keys`), `services/recoveryKey.service.js` `upsertRecoveryKey`
+  (INSERT) and `deleteRecoveryKeyRow` (DELETE),
+  `services/recoveryLogin.service.js` `completeRecovery` (UPDATE), and
+  `services/secretKey.service.js` `changeSecretKey` (UPDATE
+  `users.secret_key_enabled`). A new writer or an extra writer in an allowed
+  function fails; the positive control plants writers and a count change in a
+  temporary copy and requires both failures. Pinned by:
+
+- `tests/secret-key-writer-guard.test.mjs` — test `secret-key writer guard: allowlist entries are explicit (file + function + operation + count + reason)`
+- `tests/secret-key-writer-guard.test.mjs` — test `secret-key writer guard: production writer inventory matches the allowlist exactly`
+- `tests/secret-key-writer-guard.test.mjs` — test `secret-key writer guard: positive control — a planted writer fails the allowlist and a count change inside an allowed function fails too`
 
 - **Schema invariant:** the flag cannot be turned on by direct SQL on insert
 (`secret_key_enabled cannot be set on insert`), and a direct `0 -> 1` update
@@ -1012,10 +1101,21 @@ new `authKey`/wrapper were derived with a non-zero Secret Key slot; enable,
 rotate and the forced recovery reset are client-attested, backed by the new
 salt, wrapper and `authKey` the server does see (the client self-check is the
 only check available). The flag is off by default; there is no UI, no saved-key
-storage, no `POST /api/me/reauth` and no `GET /api/me/secret-key` in 13.2b
-(13.3). Email-2FA-only accounts follow the existing password-only convention
-for enable/rotate (accepted debt); TOTP accounts are verified before state
-checks. `docs/SECRET_KEY_DESIGN.md` §14 records these deviations.
+storage, no `POST /api/me/reauth` and no `GET /api/me/secret-key` in 13.2b/13.2c
+(13.3). 13.2c's kill switch gates only new exposure: turning it off does not
+revoke, disable or lock out existing Secret Key accounts, does not erase or
+rewrite their rows, and does not block login, recovery, identity rotation or
+disable. Strict parsing covers only `SECRET_KEY_UPGRADE_ENABLED`; other boolean
+environment flags keep their older loose parsers (silent-default debt) and were
+not changed here. There is no concurrent delete-vs-enable race test: the
+state-machine test covers sequential orderings, while the concurrent case
+relies on better-sqlite3's single synchronous connection and check/write in one
+transaction (§7.3 of `docs/SECRET_KEY_DESIGN.md`); multi-process writers are
+not tested. The writer guard is a static regex allowlist, not a SQL sandbox;
+the schema triggers remain the database backstop. Email-2FA-only accounts
+follow the existing password-only convention for enable/rotate (accepted
+debt); TOTP accounts are verified before state checks.
+`docs/SECRET_KEY_DESIGN.md` §14 records these deviations.
 
 ## Security events (11.3)
 
@@ -1064,9 +1164,10 @@ first contact, deletion/omission/reordering, post-compromise security and
 per-message forward secrecy are out of scope, as is any mobile
 (Capacitor/APK) pinning claim. The historical document records the longer
 argument; `docs/TLS_PINNING_DESIGN.md` tabulates, per adversary, exactly what
-a pin does and does not change. The 13.2b Secret Key feature is dark by
-default and has no UI; the server cannot verify that a client actually used a
-non-zero Secret Key slot, and the 409 `secret_key_required` reveals that state
-only to a holder of a valid recovery ticket + Recovery Key + second factor
-(§ "Secret Key server enforcement and client service"). Those are limits, not
-additional protection.
+a pin does and does not change. The 13.2b/13.2c Secret Key feature is dark by
+default and has no UI; the kill switch gates only new exposure and does not
+revoke or lock out existing Secret Key accounts when turned off. The server
+cannot verify that a client actually used a non-zero Secret Key slot, and the
+409 `secret_key_required` reveals that state only to a holder of a valid
+recovery ticket + Recovery Key + second factor (§ "Secret Key server
+enforcement and client service"). Those are limits, not additional protection.

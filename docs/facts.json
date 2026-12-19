@@ -588,6 +588,24 @@
         "docs/SECRET_KEY_DESIGN.md",
         "docs/RECOVERY_KEY_DESIGN.md"
       ]
+    },
+    {
+      "fact": "SECRET_KEY_UPGRADE_FLAG",
+      "code": "utils/envFlags.js",
+      "regex": "const SECRET_KEY_UPGRADE_FLAG = '([^']+)';",
+      "docs": [
+        "docs/SECURITY_CLAIMS.md",
+        "docs/SECRET_KEY_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "SECRET_KEY_UPGRADE_FLAG_PREFIX",
+      "code": "utils/envFlags.js",
+      "regex": "const SECRET_KEY_UPGRADE_FLAG_PREFIX = '([^']+)';",
+      "docs": [
+        "docs/SECURITY_CLAIMS.md",
+        "docs/SECRET_KEY_DESIGN.md"
+      ]
     }
   ]
 }

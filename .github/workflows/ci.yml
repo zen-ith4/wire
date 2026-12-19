@@ -366,7 +366,9 @@ jobs:
             libcups2t64 libdrm2 libgbm1 libxkbcommon0 libxcomposite1 libxdamage1 \
             libxfixes3 libxrandr2 libx11-xcb1 libxcb-dri3-0 \
             libpango-1.0-0 libcairo2 libasound2t64 fonts-liberation \
-            libgtk-3-0t64 libnotify4 xdg-utils libxss1 libxtst6
+            libgtk-3-0t64 libnotify4 xdg-utils libxss1 libxtst6 \
+            gnome-keyring dbus-x11 dbus-daemon libsecret-1-0 \
+            openssl libnss3-tools
 
       - name: Install root dependencies
         run: npm ci
@@ -397,11 +399,14 @@ jobs:
           mkdir -p ../artifacts
           xvfb-run -a npm test 2>&1 | tee ../artifacts/electron-unit.log
 
-      - name: Run Electron end-to-end tests
+      - name: Run Electron end-to-end tests under throwaway gnome-keyring
         working-directory: electron-client
         run: |
           set -euo pipefail
-          xvfb-run -a npm run test:e2e 2>&1 | tee ../artifacts/electron-e2e.log
+          # Without a keyring the identity/keyring sessions fail by design;
+          # run-with-keyring.sh creates a private HOME, dbus session and
+          # unlocked gnome-keyring, runs sessions A-F, and cleans all of it.
+          bash e2e/run-with-keyring.sh 1 2>&1 | tee ../artifacts/electron-e2e.log
 
       - name: Run Electron SPKI pinning end-to-end tests
         working-directory: electron-client

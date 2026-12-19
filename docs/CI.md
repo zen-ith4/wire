@@ -121,7 +121,10 @@ Runs in a separate fresh checkout with no root test run:
    `better-sqlite3`, `socket.io`, `selfsigned`, etc.) and
    `cd electron-client && npm ci`.
 2. `xvfb-run -a npm test` (unit tests).
-3. `xvfb-run -a npm run test:e2e`.
+3. `bash e2e/run-with-keyring.sh 1` — the real-Electron e2e suite under a
+   throwaway `gnome-keyring`. Do not run raw `npm run test:e2e` without a
+   keyring: the identity/keyring sessions fail by design
+   (`electron-client/README.md` "Testing").
 4. `env -u APPIMAGE xvfb-run -a npm run test:e2e:pinning`.
 
 Because each workflow job has its own checkout, `electron-client/public`
@@ -138,7 +141,9 @@ running root tests.
   plus `puppeteer-core` and `@sparticuz/chromium` pinned in the workflow. This
   step runs in both `server` (for blackout) and `browser`.
 - Runtime libraries are installed with `apt-get` on the runner; the Electron job
-  also installs `xvfb` and the GTK/Electron libraries.
+  also installs `xvfb`, the GTK/Electron libraries, `gnome-keyring`, dbus and
+  `libsecret` for the throwaway keyring, and `openssl`/`libnss3-tools` for the
+  pinning suite's generated certificates.
 - Every job that installs root dependencies checks the `better-sqlite3` native
   module is non-empty, rebuilds it once if it is 0 bytes, and loads it with
   `require('better-sqlite3')(':memory:')`. See `docs/ci/RUN_ON_LINUX.md` for the
@@ -196,7 +201,7 @@ node --test tests/run-tests-sharding.test.mjs
 # Electron job (after root npm ci)
 cd electron-client && npm ci
 xvfb-run -a npm test
-xvfb-run -a npm run test:e2e
+bash e2e/run-with-keyring.sh 1
 env -u APPIMAGE xvfb-run -a npm run test:e2e:pinning
 ```
 

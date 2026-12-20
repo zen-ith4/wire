@@ -1,0 +1,40 @@
+name: Dependency Review
+
+# Roadmap 14.2: review dependencies added or changed by a pull request.
+# pull_request only. Read-only token; results go to the job summary, no PR
+# comment, so pull-requests: write is not needed. Policy and the license allow
+# list with reasons: docs/DEPENDENCY_POLICY.md.
+#
+# fail-on-scopes covers the runtime and development scopes; vulnerabilities
+# reported with an unknown scope are not gated by this action (documented in
+# docs/SECURITY_TOOLING.md).
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependency-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  dependency-review:
+    name: Dependency Review
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Dependency Review
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
+          fail-on-scopes: runtime, development
+          allow-licenses: 0BSD, Apache-2.0, BSD-2-Clause, BSD-3-Clause, BlueOak-1.0.0, CC0-1.0, ISC, MIT, MIT-0, MPL-2.0, Python-2.0, Unlicense, WTFPL
+          comment-summary-in-pr: never

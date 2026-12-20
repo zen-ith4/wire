@@ -86,7 +86,7 @@ jobs:
           set -euo pipefail
           node scripts/build-sw-manifest.mjs --check 2>&1 | tee artifacts/fast-sw-manifest.log
 
-      - name: Run fast guards (XSS sinks, Secret Key guards, scheme-3 startup)
+      - name: Run fast guards (XSS sinks, Secret Key guards, scheme-3 startup, Actions hardening)
         run: |
           set -euo pipefail
           node --experimental-test-module-mocks \
@@ -97,6 +97,7 @@ jobs:
             tests/secret-key-unused-guard.test.mjs \
             tests/secret-key-writer-guard.test.mjs \
             tests/database/scheme3-startup-guard.test.mjs \
+            tests/ci-workflow-guard.test.mjs \
             2>&1 | tee artifacts/fast-guards.log
 
       - name: Audit production dependencies (blocking on high and above)

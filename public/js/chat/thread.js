@@ -39,6 +39,7 @@ import { ICONS } from '../icons.js';
 // the api/crypto/send stack (see forward-marker.js).
 import { splitForwardedText } from './forward-marker.js';
 import { splitPreviewMarker } from './link-preview.js';
+import { splitPollMarker, parseVoteMarker, aggregatePolls, pollCardHtml, buildVoteContent } from './poll.js';
 import { avatarHtml } from '../ui/avatar.js';
 import { showConfirm } from '../ui/confirm.js';
 // R6.3: countdown label for messages under a disappearing-message
@@ -320,6 +321,22 @@ export function createMessageThread(config) {
         return document.getElementById(containerId);
     }
 
+    // R6.8: poll state for this thread, recomputed from the cache
+    // before every paint / live insert. Poll rows read it through
+    // buildMessageEl; vote rows are cache-only (no DOM row).
+    let pollState = new Map();
+    function refreshPollState() {
+        pollState = aggregatePolls(cache.messages);
+    }
+
+    /** Sends a vote for a poll (normal encrypted message, see poll.js). */
+    function sendVote(pollId, optionIndex) {
+        const composer = getComposer();
+        if (!composer) return;
+        composer.setInputText(buildVoteContent(pollId, optionIndex));
+        composer.send();
+    }
+
     // R3.2: the shared auto-load observer (moved from dm.js) and the
     // scroll-position tracker both hang off this thread; see
     // createLoadMoreAutoLoader's doc above for the IntersectionObserver
@@ -368,6 +385,16 @@ export function createMessageThread(config) {
         // messages (audit F-D).
         if (msg.__placeholder) return placeholderEl(msg.id, msg.__placeholderHtml);
 
+        // R6.8: a vote message is cache-only — it updates the poll card
+        // (via refreshPollState) and never paints a row.
+        if (typeof msg.content === 'string' && parseVoteMarker(msg.content)) {
+            const voteEl = document.createElement('div');
+            voteEl.className = 'chat-poll-vote';
+            voteEl.dataset.msgId = msg.id;
+            voteEl.hidden = true;
+            return voteEl;
+        }
+
         const currentUser = getCurrentUser();
         const senderId = getSenderId(msg);
         const senderName = getSenderName(msg);
@@ -388,6 +415,9 @@ export function createMessageThread(config) {
         // bubble and rendered as a card below it.
         const { forwarded: isForwarded, text: withPreview } = splitForwardedText(msg.content);
         const { text: messageText, preview: messagePreview } = splitPreviewMarker(withPreview);
+        // R6.8: a poll marker (suffix) likewise — stripped for the bubble
+        // and rendered as an interactive card below it.
+        const { text: pollText, poll: messagePoll } = splitPollMarker(messageText);
         const sc = escapeHtml(scope);
         const id = Number(msg.id);
         const ts = escapeHtml(msg.timestamp || '');
@@ -420,7 +450,11 @@ export function createMessageThread(config) {
                 </div>
                 ${buildReplyQuoteHtml(msg, scope)}
                 ${isForwarded ? `<div class="chat-msg-forwarded">${t('chat.messages.forwarded')}</div>` : ''}
-                ${messageText ? messageBodyHtml(messageText, { memberIndex: msg.__mentionIndex, preview: messagePreview }) : ''}
+                ${pollText ? messageBodyHtml(pollText, { memberIndex: msg.__mentionIndex, preview: messagePreview }) : ''}
+                ${messagePoll ? pollCardHtml(
+                    pollState.get(Number(msg.id)) ?? { question: pollText, options: messagePoll.options, votes: new Map() },
+                    { pollId: Number(msg.id), myId: currentUser?.id ?? null, scope }
+                ) : ''}
                 ${msg.has_attachment ? (msg.__groupAttachmentHtml || unsupportedAttachmentHtml(msg)) : ''}
                 <div class="chat-msg-actions" role="toolbar" aria-label="${t('chat.messages.actions_aria')}">
                     <div class="chat-msg-actions-bar">
@@ -543,6 +577,7 @@ export function createMessageThread(config) {
             return;
         }
 
+        refreshPollState();
         const frag = document.createDocumentFragment();
         const built = [];
 
@@ -689,6 +724,7 @@ export function createMessageThread(config) {
             }
 
             cache.messages = [...fresh, ...cache.messages];
+            refreshPollState();
 
             if (el && isMounted()) {
                 if (built.length > 0) el.querySelector('.empty-state')?.remove();
@@ -945,6 +981,7 @@ export function createMessageThread(config) {
         const emptyEl = el.querySelector('.empty-state');
         if (emptyEl) el.innerHTML = '';
 
+        refreshPollState();
         const node = buildMessageEl(finalMsg);
         node.classList.add('msg-enter');
         if (
@@ -962,6 +999,15 @@ export function createMessageThread(config) {
         }
         relayout();
         notifyRendered([[finalMsg, node]]);
+
+        // R6.8: a vote updates its poll card in place — re-render the
+        // poll row with the refreshed state.
+        const liveVote = typeof finalMsg.content === 'string' ? parseVoteMarker(finalMsg.content) : null;
+        if (liveVote) {
+            const pollMsg = cache.byId.get(liveVote.pollId);
+            const old = el.querySelector(`:scope > .chat-msg[data-msg-id="${liveVote.pollId}"]`);
+            if (pollMsg && old) { old.replaceWith(buildMessageEl(pollMsg)); relayout(); }
+        }
 
         const currentUser = getCurrentUser();
         const isOwn = decorated && Number(getSenderId(decorated)) === Number(currentUser?.id);
@@ -1158,6 +1204,11 @@ export function createMessageThread(config) {
             composer.setReplyTo(buildReplyPreview(msg));
         },
 
+        // R6.8: send a vote for a poll (normal encrypted message).
+        sendVote(pollId, optionIndex) {
+            sendVote(pollId, optionIndex);
+        },
+
         // Copies the decrypted plain text of one message (never ids, names
         // or timestamps), same behaviour as the DM copy button.
         async copyMessageText(id, btn = null) {
@@ -1166,7 +1217,7 @@ export function createMessageThread(config) {
             // exactly what the bubble shows (see forward-marker.js); the
             // preview marker (R6.6) goes too.
             const text = msg && msg.content != null
-                ? splitPreviewMarker(splitForwardedText(msg.content).text).text
+                ? splitPollMarker(splitPreviewMarker(splitForwardedText(msg.content).text).text).text
                 : '';
             if (!text) {
                 showToast(t('chat.messages.nothing_to_copy'), 'info');
@@ -1281,10 +1332,12 @@ window.threadDelete = function (scope, id) {
 // be inert in a real browser (audit CSP finding). Delegated instead,
 // like dm.js/reactions.js/reply.js.
 if (typeof document !== 'undefined') document.addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-action="thread-reply"], [data-action="thread-delete"], [data-action="thread-copy"], [data-action="thread-forward"]');
+    const btn = e.target.closest('[data-action="thread-reply"], [data-action="thread-delete"], [data-action="thread-copy"], [data-action="thread-forward"], [data-action="poll-vote"]');
     if (!btn) return;
     const { action, scope, msgId } = btn.dataset;
-    if (action === 'thread-reply') window.threadReply(scope, Number(msgId));
+    if (action === 'poll-vote') {
+        registry.get(scope)?.sendVote(Number(btn.dataset.pollId), Number(btn.dataset.optionIndex));
+    } else if (action === 'thread-reply') window.threadReply(scope, Number(msgId));
     else if (action === 'thread-copy') void registry.get(scope)?.copyMessageText(Number(msgId), btn);
     else if (action === 'thread-forward') window.threadForward?.(scope, Number(msgId));
     else window.threadDelete(scope, Number(msgId));

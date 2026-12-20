@@ -2316,6 +2316,113 @@ input.conv-search-input:focus{
   font-size:calc(11.5px * var(--wire-font-scale));
 }
 
+/* R6.8: poll card below a bubble. Options are radio-style buttons;
+   the current user's vote is highlighted. */
+.chat-poll-card{
+  margin-top:calc(6px * var(--wire-density-scale));
+  max-width:320px;
+  padding:calc(8px * var(--wire-density-scale)) calc(12px * var(--wire-density-scale));
+  border:1px solid var(--border);
+  border-radius:10px;
+  background:rgba(var(--ink-rgb),.04);
+  font-size:calc(13px * var(--wire-font-scale));
+  line-height:1.45;
+}
+
+.chat-poll-question{
+  font-weight:600;
+  margin-bottom:6px;
+}
+
+.chat-poll-options{
+  display:flex;
+  flex-direction:column;
+  gap:4px;
+}
+
+.chat-poll-option{
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  gap:8px;
+  padding:calc(4px * var(--wire-density-scale)) calc(8px * var(--wire-density-scale));
+  border:1px solid var(--border);
+  border-radius:8px;
+  background:transparent;
+  color:var(--text);
+  font:inherit;
+  cursor:pointer;
+  text-align:start;
+}
+
+.chat-poll-option.is-mine{
+  border-color:var(--accent);
+  background:rgba(var(--ink-rgb),.08);
+}
+
+.chat-poll-option-count{
+  color:var(--muted);
+  font-variant-numeric:tabular-nums;
+}
+
+.chat-poll-total{
+  margin-top:6px;
+  color:var(--muted);
+  font-size:calc(11.5px * var(--wire-font-scale));
+}
+
+/* Poll creation dialog */
+.poll-dialog-backdrop{
+  position:fixed;
+  inset:0;
+  background:rgba(0,0,0,.45);
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  z-index:1000;
+}
+
+.poll-dialog{
+  background:var(--surface);
+  border-radius:12px;
+  padding:16px;
+  width:min(92vw, 420px);
+  display:flex;
+  flex-direction:column;
+  gap:8px;
+}
+
+.poll-dialog input[type="text"]{
+  padding:8px;
+  border:1px solid var(--border);
+  border-radius:8px;
+  background:transparent;
+  color:var(--text);
+  font:inherit;
+}
+
+.poll-option-row{
+  display:flex;
+  gap:6px;
+  align-items:center;
+}
+
+.poll-option-row input{
+  flex:1;
+}
+
+.poll-dialog-actions{
+  display:flex;
+  justify-content:flex-end;
+  gap:8px;
+  margin-top:4px;
+}
+
+.poll-dialog-error{
+  color:var(--danger, #c0392b);
+  font-size:calc(12px * var(--wire-font-scale));
+}
+
 /* The wrapper a group text-preview card renders into. The group row's
    lazy placeholder (.chat-attachment) carries its own chrome —
    background, border, 280px cap — which would double-box the card, so

@@ -49,7 +49,9 @@ import {
 // R3.3: the forwarded-copy marker convention (search must index the
 // text the bubble shows, marker stripped).
 import { splitForwardedText } from './forward-marker.js';
+import { openPollDialog } from './poll-dialog.js';
 import { splitPreviewMarker, attachPreviewMarker } from './link-preview.js';
+import { parseVoteMarker } from './poll.js';
 import { openDialog } from '../files/dialog.js';
 import {
     openGroupSettings as openGroupSettingsDialog,
@@ -606,7 +608,9 @@ function searchableGroupMessages(groupId) {
         .filter((m) => !m.__placeholder && !m.undecryptable && !isBlocked(m.sender_id) && !isMessageExpired(m))
         .map((m) => ({
             id: m.id,
-            text: splitPreviewMarker(splitForwardedText(m.content ?? '').text).text,
+            // Vote messages carry no searchable text.
+            text: parseVoteMarker(m.content ?? '') ? '' :
+                splitPollMarker(splitPreviewMarker(splitForwardedText(m.content ?? '').text).text).text,
         }));
 }
 
@@ -1092,6 +1096,7 @@ function renderActiveGroupShell(group) {
                 ${groupAttachmentsEnabled ? `<input type="file" id="group-file-input" class="hidden" multiple>
                 <button class="btn btn-ghost btn-icon" title="${t('chat.composer.attach')}" data-action="group-attach">${ICONS.paperclip}</button>` : ''}
                 <button class="btn btn-ghost btn-icon emoji-trigger" title="${t('chat.composer.emoji')}" data-action="group-emoji">${ICONS.emoji}</button>
+                <button class="btn btn-ghost btn-icon" title="${t('chat.composer.poll')}" aria-label="${t('chat.composer.poll')}" data-action="group-poll">${ICONS.barChart}</button>
                 <textarea id="group-input" rows="1" placeholder="${t('chat.composer.message_placeholder', { target: escapeHtml(group?.name || t('chat.group.fallback_name')) })}"></textarea>
                 ${groupAttachmentsEnabled ? `<button class="composer-mic-btn" id="group-mic-btn" aria-label="${t('chat.composer.record_voice_aria')}">${ICONS.mic}</button>` : ''}
                 <button type="button" data-action="group-send" class="btn-send" title="${t('chat.composer.send_title')}">${ICONS.send}</button>
@@ -1714,6 +1719,9 @@ if (typeof document !== 'undefined') document.addEventListener('click', async (e
             break;
         case 'group-emoji':
             window.openGroupEmojiPicker(btn);
+            break;
+        case 'group-poll':
+            openPollDialog(groupComposer);
             break;
         case 'group-settings':
             window.openGroupSettings(Number(btn.dataset.groupId));

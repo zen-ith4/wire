@@ -28,7 +28,9 @@ import { t } from '../core/i18n.js';
 // convention (label + content strip) is the import-free forward-marker.js.
 import { openForwardPicker } from './forward.js';
 import { splitForwardedText } from './forward-marker.js';
+import { openPollDialog } from './poll-dialog.js';
 import { splitPreviewMarker, attachPreviewMarker } from './link-preview.js';
+import { splitPollMarker, parseVoteMarker, aggregatePolls, pollCardHtml, buildVoteContent } from './poll.js';
 // R4.2: report dialog (D4: reason + optional free text only, no
 // message content — see the module header).
 import { openReportUserDialog } from './report-user.js';
@@ -177,6 +179,13 @@ import { registerActions } from '../ui/actions.js';
 
 // ---------- Per-conversation message cache ----------
 const dmCache = new Map();
+
+// R6.8: poll state for the open conversation, recomputed from the
+// entry's messages before every render / live insert.
+let dmPollState = new Map();
+function refreshDmPollState(entry, messages) {
+  dmPollState = aggregatePolls(messages ?? entry?.messages ?? []);
+}
 let dmActivePeer = null;
 let dmEntry = null;
 // STEP 1B: reply_to_id of the row being edited, so the re-encrypted envelope
@@ -331,7 +340,9 @@ function searchableDmMessages() {
     .filter((m) => !m.undecryptable)
     .map((m) => ({
       id: m.id,
-      text: splitPreviewMarker(splitForwardedText(m.content ?? '').text).text
+      // Vote messages carry no searchable text.
+      text: parseVoteMarker(m.content ?? '') ? '' :
+        splitPollMarker(splitPreviewMarker(splitForwardedText(m.content ?? '').text).text).text
     }));
 }
 
@@ -2254,6 +2265,7 @@ thread.innerHTML = `
         <input type="file" id="dm-file-input" class="hidden" multiple>
         <button class="btn btn-ghost btn-icon" title="${t('chat.composer.attach')}" data-action="dm-attach">${ICONS.paperclip}</button>
         <button class="btn btn-ghost btn-icon emoji-trigger" title="${t('chat.composer.emoji')}" data-action="dm-open-emoji-picker">${ICONS.emoji}</button>
+        <button class="btn btn-ghost btn-icon" title="${t('chat.composer.poll')}" aria-label="${t('chat.composer.poll')}" data-action="dm-poll">${ICONS.barChart}</button>
         <textarea id="dm-input" rows="1" placeholder="${t('chat.composer.message_placeholder', { target: escapeHtml(isSelfConv ? savedMessagesLabel() : username) })}"></textarea>
         <button class="composer-mic-btn" id="dm-mic-btn" aria-label="${t('chat.composer.record_voice_aria')}">${ICONS.mic}</button>
         <button data-action="dm-send" class="btn-send" title="${t('chat.composer.send_title')}">${ICONS.send}</button>
@@ -2537,6 +2549,14 @@ thread.innerHTML = `
   // strip belongs to swipe-back, so it is not started here.
   bindDmMessageActions(container);
 
+  // R6.8: poll option clicks send a vote through the normal send path.
+  container.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-action="poll-vote"]');
+    if (!btn || !dmComposer) return;
+    dmComposer.setInputText(buildVoteContent(Number(btn.dataset.pollId), Number(btn.dataset.optionIndex)));
+    dmComposer.send();
+  });
+
   // Send button: delegated, no inline onclick (CSP). The input area is
   // rebuilt for every conversation, so listeners never accumulate.
   document.getElementById('dm-input-area')?.addEventListener('click', (e) => {
@@ -2646,6 +2666,7 @@ function renderDmMessagesFromCache() {
     return;
   }
 
+  refreshDmPollState(dmEntry);
   const currentUser = getCurrentUser();
   const frag = document.createDocumentFragment();
 
@@ -2975,6 +2996,9 @@ async function loadOlderDm() {
       boundaryId: entry.unreadFromId,
       myId: currentUserId()
     });
+    // Rows are built before entry.messages is updated below, so the
+    // poll state is computed over the union.
+    refreshDmPollState(entry, [...decryptedMessages, ...entry.messages]);
     let lastNewEl = null;
     let lastRenderedMsg = null;
     for (const msg of decryptedMessages) {
@@ -3092,6 +3116,16 @@ function dmSideStatusHtml(msg, own) {
 }
 
 function buildDmMessageEl(msg, currentUser) {
+  // R6.8: a vote message is cache-only — it updates the poll card and
+  // never paints a row.
+  if (typeof msg.content === 'string' && parseVoteMarker(msg.content)) {
+    const voteEl = document.createElement('div');
+    voteEl.className = 'chat-poll-vote';
+    voteEl.dataset.msgId = msg.id;
+    voteEl.hidden = true;
+    return voteEl;
+  }
+
   const own =
     currentUser && Number(msg.sender_id) === Number(currentUser.id);
   const canDelete = own || (currentUser && currentUser.is_admin);
@@ -3108,6 +3142,9 @@ function buildDmMessageEl(msg, currentUser) {
   // renders as a card below the bubble.
   const { forwarded: isForwarded, text: withPreview } = splitForwardedText(msg.content);
   const { text: messageText, preview: messagePreview } = splitPreviewMarker(withPreview);
+  // R6.8: a poll marker (suffix) likewise — stripped for the bubble
+  // and rendered as an interactive card below it.
+  const { text: pollText, poll: messagePoll } = splitPollMarker(messageText);
 
   // Edit is only ever offered for the sender's own plain-text
   // messages — never for something received, and never for an
@@ -3147,10 +3184,14 @@ function buildDmMessageEl(msg, currentUser) {
       ${undecryptable ? '' : buildReplyQuoteHtml(msg, 'dm')}
       ${isForwarded ? `<div class="chat-msg-forwarded">${t('chat.messages.forwarded')}</div>` : ''}
       ${
-        messageText
-          ? messageBodyHtml(messageText, { undecryptable, preview: messagePreview })
+        pollText
+          ? messageBodyHtml(pollText, { undecryptable, preview: messagePreview })
           : ''
       }
+      ${messagePoll ? pollCardHtml(
+        dmPollState.get(Number(msg.id)) ?? { question: pollText, options: messagePoll.options, votes: new Map() },
+        { pollId: Number(msg.id), myId: currentUser?.id ?? null, scope: 'dm' }
+      ) : ''}
       ${msg.has_attachment ? renderAttachment(msg, 'dm') : ''}
       ${msg.not_encrypted ? notEncryptedMarkHtml() : ''}
       <div class="chat-msg-actions" role="toolbar" aria-label="${t('chat.messages.actions_aria')}">
@@ -3232,7 +3273,7 @@ async function copyDmMessageText(btn) {
   // names or timestamps. A forwarded copy's marker is stripped: the
   // clipboard gets exactly what the bubble shows (preview markers too).
   const text = msg && msg.content != null
-    ? splitPreviewMarker(splitForwardedText(msg.content).text).text
+    ? splitPollMarker(splitPreviewMarker(splitForwardedText(msg.content).text).text).text
     : '';
   if (!text) {
     showToast(t('chat.messages.nothing_to_copy'), 'info');
@@ -3605,6 +3646,7 @@ export async function addDmMessage(msg, opts = {}) {
       return;
     }
 
+    refreshDmPollState(entry);
     const el = buildDmMessageEl(decrypted, currentUser);
     // New-message entrance — only for a message arriving/sent live
     // here, never the initial history load, so scrollback never
@@ -3657,6 +3699,14 @@ export async function addDmMessage(msg, opts = {}) {
         boundaryId: null,
         myId: currentUserId()
       }).add(decrypted, el);
+    }
+
+    // R6.8: a vote updates its poll card in place.
+    const liveVote = typeof decrypted.content === 'string' ? parseVoteMarker(decrypted.content) : null;
+    if (liveVote) {
+      const pollMsg = entry.byId.get(liveVote.pollId);
+      const old = container.querySelector(`:scope > .chat-msg[data-msg-id="${liveVote.pollId}"]`);
+      if (pollMsg && old) old.replaceWith(buildDmMessageEl(pollMsg, currentUser));
     }
 
     const isOwnMessage = Number(msg.sender_id) === Number(currentUser.id);
@@ -4189,6 +4239,9 @@ registerActions({
   },
   'dm-open-emoji-picker': (el) => {
     window.openDmEmojiPicker(el);
+  },
+  'dm-poll': () => {
+    openPollDialog(dmComposer);
   },
   'dm-reply-to': (el) => {
     const id = Number(el.dataset.msgId);

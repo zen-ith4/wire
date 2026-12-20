@@ -178,6 +178,11 @@ a byte-identical copy (classic script, no module loader), pinned by
 | Enclosing function | Sink | Class | Evidence |
 |---|---|---|---|
 | previewCardHtml | string concat (returned as innerHTML by message-body.js) | escaped | href re-validated http(s) then escapeHtml'd; title/description via escapeHtml; hostname from the parsed URL |
+## public/js/chat/poll.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| pollCardHtml | string concat (returned as innerHTML by thread.js / dm.js) | escaped | question and option text via escapeHtml; poll id and option index are numeric coercions; scope via escapeHtml |
 ## public/js/chat/swipe-reply.js
 
 | Enclosing function | Sink | Class | Evidence |

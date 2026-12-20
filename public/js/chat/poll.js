@@ -118,7 +118,7 @@ export function pollCounts(entry) {
  * vote; `pollId` is the creation message id, used for data-poll-id so
  * click handlers can send a vote. All text is escaped.
  */
-export function pollCardHtml(entry, { pollId, myId = null } = {}) {
+export function pollCardHtml(entry, { pollId, myId = null, scope = '' } = {}) {
     if (!entry || !Array.isArray(entry.options)) return '';
     const counts = pollCounts(entry);
     const total = counts.reduce((a, b) => a + b, 0);
@@ -126,6 +126,7 @@ export function pollCardHtml(entry, { pollId, myId = null } = {}) {
     const optionsHtml = entry.options.map((opt, i) => `
         <button type="button" class="chat-poll-option${mine === i ? ' is-mine' : ''}"
           role="radio" aria-checked="${mine === i ? 'true' : 'false'}"
+          data-action="poll-vote" data-scope="${escapeHtml(scope)}"
           data-poll-id="${pollId}" data-option-index="${i}">
           <span class="chat-poll-option-text">${escapeHtml(opt)}</span>
           <span class="chat-poll-option-count">${counts[i]}</span>

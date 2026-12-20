@@ -390,6 +390,37 @@ function fillProfile(user) {
 }
 
 
+// Roadmap R7.5: re-fetch /api/me on tab focus / visibility and rebuild
+// the nav when is_admin (or groups_enabled) changed — e.g. an admin
+// action on another device. Cheap guard: only rebuild on a real diff.
+let navRefreshInFlight = false;
+async function refreshNavFromServer() {
+  if (navRefreshInFlight) return;
+  const current = getCurrentUser();
+  if (!current) return;
+  navRefreshInFlight = true;
+  try {
+    const me = await api('/api/me');
+    if (!getCurrentUser() || getCurrentUser().id !== me.id) return;
+    if (!!me.is_admin !== !!current.is_admin ||
+        !!me.groups_enabled !== !!current.groups_enabled) {
+      setCurrentUser({ ...current, is_admin: !!me.is_admin, groups_enabled: !!me.groups_enabled });
+      buildNav(getCurrentUser());
+    }
+  } catch {
+    // best-effort: a failed refresh leaves the current nav in place
+  } finally {
+    navRefreshInFlight = false;
+  }
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('focus', () => { void refreshNavFromServer(); });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) void refreshNavFromServer();
+  });
+}
+
 function showApp(user) {
 
   const loginWrap =

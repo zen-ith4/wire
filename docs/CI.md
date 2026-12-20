@@ -6,9 +6,12 @@ into `main`, every push to `main`, and manual `workflow_dispatch` runs. It
 replaces the never-executed draft in `docs/ci/linux-tests.yml`; that file is
 kept only as history and marked superseded.
 
-**Scope:** CI only. Deployment, release builds, and CodeQL/security scanning are
-deliberately not part of this workflow (see "What 14.2 and 14.3 add" below).
-No secrets are used anywhere in the workflow.
+**Scope:** CI only. Deployment and release builds are deliberately not part of
+this workflow. Roadmap 14.2 adds **separate** CodeQL, Dependency Review and
+Dependabot configuration in other files; they are documented in
+`docs/SECURITY_TOOLING.md` and are not jobs in this workflow or in the `CI`
+aggregate gate (see "What 14.2 added and what 14.3 adds" below). No secrets are
+used anywhere in the workflow.
 
 ## Required check and job names
 
@@ -16,7 +19,7 @@ The stable job names are the contract with branch protection:
 
 | job id | display name | what it proves |
 |---|---|---|
-| `fast` | `fast` | docs tests, service-worker manifest, fast security guards, production audit, absence of generated `electron-client/public` |
+| `fast` | `fast` | docs tests, service-worker manifest, five fast security guards (including the Actions workflow guard), production audit, absence of generated `electron-client/public` |
 | `server` | `server` | all non-browser root tests serially, then the blackout set |
 | `browser` | `browser (1/4)` ... `browser (4/4)` | the browser root tests, split into four deterministic shards |
 | `electron` | `electron` | Electron unit tests, real-Electron e2e, and the SPKI-pinning e2e |
@@ -65,10 +68,19 @@ use floating major tags.
    it and the suite's own rule forbids it).
 4. `npm run test:docs`.
 5. `node scripts/build-sw-manifest.mjs --check`.
-6. The four fast guards: `tests/xss-sink-guard.test.mjs`,
+6. The five fast guards: `tests/xss-sink-guard.test.mjs`,
    `tests/secret-key-unused-guard.test.mjs`,
-   `tests/secret-key-writer-guard.test.mjs`, and
-   `tests/database/scheme3-startup-guard.test.mjs`.
+   `tests/secret-key-writer-guard.test.mjs`,
+   `tests/database/scheme3-startup-guard.test.mjs`, and
+   `tests/ci-workflow-guard.test.mjs`. The last one scans every file under
+   `.github/workflows` for unpinned actions, `pull_request_target`, excess
+   permissions, secrets references, untrusted `run:` expressions, missing
+   checkout `persist-credentials: false`, and missing job timeouts; its two
+   tests are `Actions hardening guard: every workflow under .github/workflows
+   passes` and `Actions hardening guard: positive controls detect each
+   violation in a temp copy`. The same non-browser file also runs in `server`
+   with the rest of the root suite; it is listed explicitly here so `fast`
+   alone gates it.
 7. Blocking `npm audit --omit=dev --audit-level=high`. A finding at high or
    critical fails the job. The production dependency tree currently reports
    only moderate `semver`; that is below this gate and is not ignored in the
@@ -220,7 +232,8 @@ node --experimental-test-module-mocks --env-file=tests/test.env \
   tests/xss-sink-guard.test.mjs \
   tests/secret-key-unused-guard.test.mjs \
   tests/secret-key-writer-guard.test.mjs \
-  tests/database/scheme3-startup-guard.test.mjs
+  tests/database/scheme3-startup-guard.test.mjs \
+  tests/ci-workflow-guard.test.mjs
 npm audit --omit=dev --audit-level=high
 
 # server job
@@ -270,22 +283,37 @@ remove it (it is gitignored output) and rerun.
 - If a required root test belongs in `fast`, add it to the fast job's explicit
   file list; otherwise `server`/`browser` will run it.
 
-## What 14.2 and 14.3 add
+## What 14.2 added and what 14.3 adds
 
-Roadmap 14.2 and 14.3 are **not** implemented by this change. This workflow is
-the CI base they extend; the deliberately excluded follow-ons are deployment,
-release/package builds, and CodeQL/security scanning. When those jobs are added:
+Roadmap 14.2 is **implemented as separate security-tooling files**, not by
+changing the CI job graph:
 
-- pin any new `uses:` to a full commit SHA (or use a local script) and keep the
-  top-level read-only permissions, adding per-job permissions only when a job
-  truly needs them;
-- add each new required job to the `CI` gate's `needs` and document its stable
-  display name here and in branch protection;
-- keep artifacts for failure evidence only and never add secrets or automatic
-  retries.
+- `.github/workflows/codeql.yml` runs CodeQL advanced setup
+  (`javascript-typescript`, `security-extended`) on pull requests to `main`,
+  pushes to `main`, a weekly schedule and `workflow_dispatch`;
+- `.github/workflows/dependency-review.yml` runs Dependency Review on pull
+  requests to `main` with the license allow list and high-severity gate in
+  `docs/DEPENDENCY_POLICY.md`;
+- `.github/dependabot.yml` configures weekly version updates and grouped
+  security updates for the two npm manifests and GitHub Actions;
+- `tests/ci-workflow-guard.test.mjs` is added to the `fast` guards above and
+  guards every file under `.github/workflows`.
 
-This document makes no claim that those later steps exist; it describes where
-they plug in.
+Those workflows are independent checks, not `needs:` entries of the `CI`
+aggregate gate, and no existing CI job name changed. Their current verification
+state, the repository settings they need (some are still disabled and must be
+enabled manually), exact UI steps, triage procedure and cloud evidence are in
+`docs/SECURITY_TOOLING.md`; the license policy is in
+`docs/DEPENDENCY_POLICY.md`; `docs/CODEQL_TRIAGE_2026-12.md` records every
+CodeQL alert. Adding a new `uses:` anywhere still requires a full commit SHA;
+the workflow guard enforces it for `.github/workflows` and `actionlint` checks
+syntax.
+
+Roadmap 14.3 (deployment and release/package builds) is **not** implemented by
+this change. When it lands, keep the top-level read-only permissions, add
+per-job permissions only when needed, pin new actions, add any new **required**
+job to `CI`'s `needs` and to branch protection, keep artifacts for failure
+evidence only, and never add secrets or automatic retries.
 
 ## Repository settings that are manual (not changed by this PR)
 
@@ -305,4 +333,9 @@ workflow or this commit:
 
 The workflow's own permissions and pinning are enforced in code; the three
 settings above are the owner's manual clicks. The live behavior and timings are
-recorded in `docs/TEST_BASELINE_2026-12.md`.
+recorded in `docs/TEST_BASELINE_2026-12.md`. The additional repository settings
+needed by roadmap 14.2's separate workflows (Dependency graph, Dependabot
+alerts/security updates, secret scanning and push protection, private
+vulnerability reporting, CodeQL default setup) are **also manual**; their
+observed state on 2026-12-20 is disabled/unconfigured and the exact runbook is
+in `docs/SECURITY_TOOLING.md`.

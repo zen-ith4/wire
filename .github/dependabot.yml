@@ -1,0 +1,114 @@
+version: 2
+
+# Roadmap 14.2: weekly Dependabot version and security update configuration.
+#
+# Only documented dependabot.yml keys are used; see
+# https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference
+#
+# - Minor and patch updates are grouped per ecosystem and dependency type.
+# - Major updates are NOT grouped: every major bump gets its own pull request.
+# - Security updates are grouped separately (groups.<id>.applies-to
+#   security-updates).
+# - There is NO auto-merge workflow and no auto-merge setting: a human reviews
+#   and merges only after the CI gate is green.
+# - Known blocker: package.json "overrides": {"ws": "8.23.1"} stops Dependabot
+#   from moving ws until the override is removed after 2026-12-23 (see
+#   docs/SECURITY_TOOLING.md, "ws override").
+
+updates:
+  - package-ecosystem: npm
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "03:30"
+      timezone: Etc/UTC
+    labels:
+      - dependencies
+    commit-message:
+      prefix: deps
+      prefix-development: deps-dev
+      include: scope
+    open-pull-requests-limit: 10
+    cooldown:
+      default-days: 7
+      semver-major-days: 14
+      semver-minor-days: 7
+      semver-patch-days: 3
+    groups:
+      npm-production-minor-patch:
+        dependency-type: production
+        update-types:
+          - minor
+          - patch
+      npm-development-minor-patch:
+        dependency-type: development
+        update-types:
+          - minor
+          - patch
+      npm-production-security:
+        applies-to: security-updates
+        dependency-type: production
+      npm-development-security:
+        applies-to: security-updates
+        dependency-type: development
+
+  - package-ecosystem: npm
+    directory: "/electron-client"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "03:30"
+      timezone: Etc/UTC
+    labels:
+      - dependencies
+    commit-message:
+      prefix: deps-electron
+      prefix-development: deps-electron-dev
+      include: scope
+    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
+      semver-major-days: 14
+      semver-minor-days: 7
+      semver-patch-days: 3
+    groups:
+      electron-production-minor-patch:
+        dependency-type: production
+        update-types:
+          - minor
+          - patch
+      electron-development-minor-patch:
+        dependency-type: development
+        update-types:
+          - minor
+          - patch
+      electron-production-security:
+        applies-to: security-updates
+        dependency-type: production
+      electron-development-security:
+        applies-to: security-updates
+        dependency-type: development
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "03:30"
+      timezone: Etc/UTC
+    labels:
+      - dependencies
+    commit-message:
+      prefix: ci
+      include: scope
+    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
+    groups:
+      actions-minor-patch:
+        update-types:
+          - minor
+          - patch
+      actions-security:
+        applies-to: security-updates

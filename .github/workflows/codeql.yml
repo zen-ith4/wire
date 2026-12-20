@@ -1,0 +1,57 @@
+name: CodeQL
+
+# Roadmap 14.2: CodeQL code scanning (advanced setup) for the whole repository
+# (root server, tests, public assets and electron-client). This workflow is
+# separate from ci.yml and is NOT part of the aggregate CI gate; see
+# docs/SECURITY_TOOLING.md and docs/CODEQL_TRIAGE_2026-12.md.
+#
+# Pinned actions must be updated as a reviewable commit. No repository secrets
+# are referenced. Node modules are not installed: javascript-typescript uses
+# build-mode none and CodeQL excludes node_modules by default.
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  schedule:
+    # Weekly, Monday 03:23 UTC (odd, off-peak minute).
+    - cron: '23 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codeql-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  analyze:
+    name: CodeQL (javascript-typescript)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # The CodeQL Action README (v4.39.7) requires security-events: write for
+    # every advanced-setup workflow and contents: read in private repositories;
+    # this repository is public and checkout needs contents: read. The README
+    # does not require actions: read for this repository type.
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: javascript-typescript
+          build-mode: none
+          queries: security-extended
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: "/language:javascript-typescript"

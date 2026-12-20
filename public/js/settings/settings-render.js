@@ -1428,6 +1428,16 @@ function renderSecurity(security, privacy, blocks) {
 
         </button>
 
+        <button
+          type="button"
+          class="btn btn-ghost btn-sm settings-self-start"
+          data-action="settings-logout-all"
+         >
+
+          ${t('settings.security.logout_all')}
+
+        </button>
+
       </div>
 
 

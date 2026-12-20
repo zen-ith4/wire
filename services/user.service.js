@@ -782,6 +782,27 @@ async function changeCredentialsV2(
 }
 
 
+/**
+ * Roadmap R7.1: "Sign out of all devices". Bumps `token_version`, which
+ * revokes every session token minted before it (see verifyToken's
+ * token-version check); the caller hands the current device a fresh
+ * token so it stays signed in. Recorded as a security event in the
+ * same transaction.
+ */
+function bumpTokenVersion(userId) {
+  const db = getDb();
+  const transaction = db.transaction(() => {
+    const r = db.prepare(
+      'UPDATE users SET token_version = token_version + 1, updated_at = ? WHERE id = ?'
+    ).run(effectiveSqlTimestamp(), userId);
+    if (r.changes !== 1) return null;
+    recordSecurityEvent(db, userId, 'logout_all');
+    const row = db.prepare('SELECT token_version FROM users WHERE id = ?').get(userId);
+    return row ? row.token_version : null;
+  });
+  return transaction();
+}
+
 // Best-effort disk cleanup helper — mirrors the fire-and-forget
 // fs.unlink(path, err => {...}) pattern already used elsewhere in
 // this codebase (e.g. me.controller.js's old-avatar/banner cleanup)
@@ -1092,6 +1113,7 @@ module.exports = {
   updateAvatar,
   updateBanner,
   changeCredentialsV2,
+  bumpTokenVersion,
 
   getStorageUsage,
 

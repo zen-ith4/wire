@@ -27,6 +27,7 @@ const {
   updateBio,
   updateAccentColor,
   changePassword,
+  logoutAll,
   getOwnKdfParams,
   uploadAvatar,
   removeAvatar,
@@ -59,6 +60,13 @@ router.put(
   '/password',
   authenticatePasswordChange,
   asyncHandler(changePassword)
+);
+
+// Roadmap R7.1: sign out of all devices (this device gets a fresh token).
+router.post(
+  '/logout-all',
+  authenticate,
+  asyncHandler(logoutAll)
 );
 
 router.post(

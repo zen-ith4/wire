@@ -18,6 +18,7 @@ const {
   updateAvatar: updateUserAvatar,
   updateBanner: updateUserBanner,
   changeCredentialsV2,
+  bumpTokenVersion,
   getStorageUsage,
   isShowLastSeenEnabled,
 } = require('../services/user.service');
@@ -1502,6 +1503,22 @@ async function removeRecoveryKey(req, res) {
 
 
 // ============================================================
+// Roadmap R7.1: sign out of all devices. Bumps token_version (every
+// session token minted before it is revoked), then mints a fresh token
+// for THIS device so it stays signed in — the same contract as
+// changePassword.
+async function logoutAll(req, res) {
+  const newVersion = bumpTokenVersion(req.user.id);
+  if (newVersion == null) {
+    return res.status(404).json({ error: 'User not found' });
+  }
+  const user = findUserById(req.user.id);
+  if (!user) {
+    return res.status(404).json({ error: 'User not found' });
+  }
+  res.json({ success: true, token: signToken(user) });
+}
+
 // Security events (roadmap 11.3)
 //
 // GET /me/security-events -> { events: [{kind, createdAt}] } newest
@@ -1525,6 +1542,7 @@ module.exports = {
   updateBio,
   updateAccentColor,
   changePassword,
+  logoutAll,
   getOwnKdfParams,
   uploadAvatar,
   removeAvatar,

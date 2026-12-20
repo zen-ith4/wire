@@ -41,6 +41,7 @@ const SECURITY_EVENT_KINDS = Object.freeze([
   'recovery_2fa_failed',
   'password_changed',
   'identity_rotated',
+  'logout_all',
 ]);
 
 const SECURITY_EVENT_KINDS_SET = new Set(SECURITY_EVENT_KINDS);

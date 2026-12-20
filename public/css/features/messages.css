@@ -568,6 +568,11 @@ input.conv-search-input:focus{
   gap:calc(10px * var(--wire-density-scale));
   max-width:75%;
   align-items:flex-start;
+  /* Roadmap R7.2 (step 1): skip layout/paint for off-screen rows in
+     long threads. The intrinsic size approximates a wrapped bubble so
+     scrollbar position stays stable while scrolling. */
+  content-visibility:auto;
+  contain-intrinsic-size:auto 64px;
 }
 
 .chat-msg.msg-enter{

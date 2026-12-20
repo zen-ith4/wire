@@ -482,6 +482,24 @@ const uploadLimiter =
   });
 
 
+// Link previews (R6.6): a fetch proxy, so tighter than chat writes —
+// a broken or hostile client must not turn it into a scraping relay.
+const previewLimiter =
+  createRateLimiter({
+    windowMs:
+      60 * 1000,
+
+    max:
+      30,
+
+    keyFn:
+      userOrIpKey,
+
+    message:
+      'Too many preview requests, please slow down'
+  });
+
+
 // ---------------------------------------------------------------
 // Email verification
 // ---------------------------------------------------------------
@@ -807,6 +825,7 @@ module.exports = {
   chatWriteLimiter,
   reportLimiter,
   uploadLimiter,
+  previewLimiter,
   shareLinkLimiter,
   pushTokenLimiter
 };

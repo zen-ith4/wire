@@ -120,6 +120,7 @@ export async function startRealApp({ csp: withCsp = true } = {}) {
     app.use('/api/settings', require('../../routes/settings.routes'));
     app.use('/api/files', require('../../routes/files.routes'));
     app.use('/api/dm', require('../../routes/dm.routes'));
+    app.use('/api/previews', require('../../routes/preview.routes'));
     app.use('/api/groups', require('../../routes/groups.routes'));
     app.use('/api/share', require('../../routes/share.routes'));
     app.use('/api/admin', require('../../routes/admin.routes'));

@@ -143,6 +143,8 @@ async function startServer() {
     // R4.2: report filing (POST /api/reports — any signed-in user);
     // listing/resolving are admin-only inside routes/admin.routes.js.
     app.use('/api/reports', require('./routes/reports.routes'));
+    // R6.6: link-preview fetch proxy (allowlisted hosts only).
+    app.use('/api/previews', require('./routes/preview.routes'));
     app.use('/api/groups', require('./routes/groups.routes'));
     app.use('/api/share', require('./routes/share.routes'));
     app.use('/api/admin', require('./routes/admin.routes'));

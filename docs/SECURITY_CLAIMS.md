@@ -333,6 +333,25 @@ text.
 - `tests/ui/link-previews.playwright.mjs` — test `card` (acceptance step: a preview renders on both clients)
 - `tests/ui/link-previews.playwright.mjs` — test `off` (acceptance step: previews off means plain text only)
 
+## Polls: votes are messages, aggregation is per-client (R6.8)
+
+A poll is a marker inside the encrypted content of the creation
+message; a vote is a whole-content encrypted message through the
+normal send path. Nothing about polls touches the envelope, key
+material, AAD, or signatures, and the server never sees poll
+content. Aggregation is client-side and per-sender latest-wins, so
+two clients that have seen different vote sets show different
+counts — inherent to "votes are messages". Vote messages paint no
+row; only the poll card updates. A malformed marker is stripped
+silently and renders no card.
+
+- `public/js/chat/poll.js` — symbol `aggregatePolls`
+- `public/js/chat/poll.js` — symbol `splitPollMarker`
+- `tests/polls.test.mjs` — test `aggregatePolls: latest vote per sender wins, unknown polls dropped`
+- `tests/polls.test.mjs` — test `splitPollMarker: malformed markers are stripped silently`
+- `tests/ui/polls.playwright.mjs` — test `create-vote` (acceptance step: votes and vote changes update both clients)
+- `tests/ui/polls.playwright.mjs` — test `dm-poll` (acceptance step: a DM poll works the same way)
+
 ## Group notifications: announce only verified messages
 
 A group message produces a system notification (web, Electron or the

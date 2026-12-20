@@ -1012,6 +1012,46 @@ Receive-side only — no composer change needed. Send plain text with markers an
 
 ---
 
+## 39. Polls (R6.8)
+
+### Creation
+
+| Step | Expected |
+|------|----------|
+| Tap the poll button in a DM or group | A dialog opens: question field + two option fields |
+| Add / remove options (2–10) | Rows add/remove; submit refuses <2 options, duplicates, or an empty question |
+| Create a poll | The message posts with the question as text and a card below it listing the options with zero counts |
+
+### Voting
+
+| Step | Expected |
+|------|----------|
+| Click an option | Your vote lands; the count increments on both clients; your option is highlighted |
+| Click a different option | The count moves (latest vote wins) |
+| Another member votes | Their count increments on your client without a reload |
+| Vote on a poll in a group you are not looking at | It is only counted when the group is opened (aggregation is per-client) |
+
+### Edge cases
+
+| Step | Expected |
+|------|----------|
+| Forward a poll message | The card renders with fresh results (votes reference the original message id) |
+| 390px phone viewport: open a card | Fits without sideways scroll; options are tappable |
+| Keyboard-only: Tab to an option, Enter | Vote lands; `aria-checked` announces the selected option |
+| System reduced-motion | No animation anywhere (the card appears instantly) |
+
+### Automated
+
+| Check | Result |
+|-------|--------|
+| `node --env-file=tests/test.env --test tests/polls.test.mjs` | 6 tests pass |
+| `CHROMIUM_DIR=... PW_USE_BUNDLED=1 node --env-file=tests/test.env tests/ui/polls.playwright.mjs` | create-vote / dm-poll / phone all pass |
+| `npm run test:docs` | claims + facts citations resolve |
+
+☐ Chrome ☐ Firefox ☐ Safari ☐ APK ☐ Electron
+
+---
+
 ## Sign-off
 
 | Platform | Tester | Date | All checks passed? |

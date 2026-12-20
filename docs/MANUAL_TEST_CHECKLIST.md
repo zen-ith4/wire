@@ -967,6 +967,51 @@ Receive-side only — no composer change needed. Send plain text with markers an
 
 ---
 
+## 38. Link previews (R6.6)
+
+### Setting
+
+| Step | Expected |
+|------|----------|
+| Settings → Notifications → Link previews (default off) | Toggling on enables previews for messages you send; off leaves plain links |
+
+### Previews on
+
+| Step | Expected |
+|------|----------|
+| Send a message with a trusted-site URL (e.g. wikipedia.org, github.com) | A card appears below the bubble with the page title, description, and hostname; the recipient's client shows the same card |
+| Send a message with a non-allowlisted URL | Plain link only, no card, send is not delayed or failed |
+| Send a message with a URL whose page is slow or errors | Message still sends; no card |
+| Open a preview card's title | Opens the URL in a new tab (the recipient's browser never fetched it before this click) |
+| Send a message with two URLs | Only the first URL gets a card |
+
+### Previews off
+
+| Step | Expected |
+|------|----------|
+| Send a message with a trusted-site URL | Plain link only (hostname chip per R6.5 still applies) |
+
+### Viewports / a11y / motion
+
+| Step | Expected |
+|------|----------|
+| 390px phone viewport: open a card | Fits the bubble width, no sideways scroll |
+| Keyboard-only: Tab to the card title, Enter | Opens the link; the card is a normal link in tab order |
+| System reduced-motion | No animation anywhere (the card appears instantly) |
+
+### Automated
+
+| Check | Result |
+|-------|--------|
+| `node --env-file=tests/test.env --test tests/previews/preview.service.test.mjs` | 9 tests pass |
+| `node --experimental-test-module-mocks --env-file=tests/test.env --test tests/link-preview.test.mjs` | 9 tests pass |
+| `CHROMIUM_DIR=... PW_USE_BUNDLED=1 node --env-file=tests/test.env tests/ui/link-previews.playwright.mjs` | card / off / phone all pass |
+| `npm run test:docs` | claims + facts citations resolve |
+
+☐ Chrome ☐ Firefox ☐ Safari ☐ APK ☐ Electron
+
+---
+
 ## Sign-off
 
 | Platform | Tester | Date | All checks passed? |

@@ -309,6 +309,30 @@ truncated.
 - `tests/ui/group-mentions.playwright.mjs` — test `chip` (acceptance step: mention chips render on both clients)
 - `tests/ui/group-mentions.playwright.mjs` — test `mute-bypass` (acceptance step: a verified mention notifies despite the mute, web dispatch)
 
+## Link previews: sender-built, allowlisted, recipients never fetch (R6.6)
+
+A link preview is metadata the sender's client fetches through an
+authenticated, rate-limited server proxy and embeds as a marker inside
+the encrypted message. The recipient renders the card from the marker
+alone and never contacts the target site. The proxy only fetches
+allowlisted hosts over http(s), refuses any host resolving to a private
+or reserved address, re-validates every redirect hop, and caps the
+response at 5s / 512 KB / `text/html` — title and description only, no
+images. The marker is presentation data, not provenance: the card
+renders only when the marker's URL is the first URL in the text, and the
+href is re-validated at render time. Previews are off by default
+(opt-in), and the send is never blocked by a failed fetch. The server
+learns only that a preview was fetched for a URL — never the message
+text.
+
+- `services/preview.service.js` — symbol `fetchPreview`
+- `public/js/chat/link-preview.js` — symbol `attachPreviewMarker`
+- `tests/previews/preview.service.test.mjs` — test `fetchPreview: a host resolving to ANY private address is refused`
+- `tests/previews/preview.service.test.mjs` — test `fetchPreview: redirects are followed and re-validated per hop`
+- `tests/link-preview.test.mjs` — test `splitPreviewMarker: marker for a different URL is stripped, no card`
+- `tests/ui/link-previews.playwright.mjs` — test `card` (acceptance step: a preview renders on both clients)
+- `tests/ui/link-previews.playwright.mjs` — test `off` (acceptance step: previews off means plain text only)
+
 ## Group notifications: announce only verified messages
 
 A group message produces a system notification (web, Electron or the

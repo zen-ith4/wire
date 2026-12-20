@@ -15,11 +15,17 @@ import { encryptBytes, decryptBytes } from './aead.js';
 import { base64ToBytes, bytesToBase64, encodeFields } from './codec.js';
 import { reserveNextCounter, getNoncePrefix } from './nonce-lock.js';
 import { getMySenderKey, loadSenderKeyBundle } from './sender-key.js';
-import { signMessage, verifyMessage, SIGNATURE_LENGTH, buildAttachmentSlot } from './signing.js';
+import { signMessage, verifyMessage, SIGNATURE_LENGTH, buildAttachmentSlot, normalizeMentions } from './signing.js';
 import { claimNonce } from './sender-key-store.js';
 
 const ENVELOPE_VERSION = 2;
 const IV_LENGTH = 12;
+
+// R6.2: a message may mention at most this many distinct members. Past the
+// cap the send is refused (never silently truncated) so the user sees the
+// failure and can remove mentions. Send-time policy only; the signing
+// primitive accepts any well-formed list.
+export const GROUP_MENTION_MAX = 32;
 
 /**
  * 12-byte AES-GCM nonce = 4-byte per-process random prefix (nonce-lock.js,
@@ -85,13 +91,25 @@ export function attachmentAad(groupId, senderKeyId, counter, iv) {
  * @returns {Promise<string>} JSON string ready to send as
  *   group_messages.content
  */
-export async function encryptGroupMessage(identity, groupId, plaintext, { replyToId = null, attachment = null } = {}) {
+export async function encryptGroupMessage(identity, groupId, plaintext, { replyToId = null, attachment = null, mentions = null } = {}) {
     if (typeof plaintext !== 'string' || !plaintext.length) {
         throw new Error('Message cannot be empty');
     }
 
     if (replyToId !== null && !(Number.isSafeInteger(replyToId) && replyToId > 0)) {
         throw new Error('Invalid reply_to_id');
+    }
+
+    // R6.2: mentions are signed, so they must be well-formed before anything
+    // is signed; the normalised list is also what the envelope carries.
+    let mentionIds = null;
+    try {
+        mentionIds = normalizeMentions(mentions);
+    } catch {
+        throw new Error('Invalid mentions');
+    }
+    if (mentionIds && mentionIds.length > GROUP_MENTION_MAX) {
+        throw new Error('Too many mentions');
     }
 
     const mine = await getMySenderKey(identity, groupId);
@@ -157,6 +175,7 @@ export async function encryptGroupMessage(identity, groupId, plaintext, { replyT
         ciphertext: base64ToBytes(ciphertext),
         replyToId,
         attachment: attachmentSlot,
+        mentions: mentionIds,
     });
 
     return JSON.stringify({
@@ -169,6 +188,9 @@ export async function encryptGroupMessage(identity, groupId, plaintext, { replyT
         reply_to_id: replyToId,
         sig: bytesToBase64(signature),
         ...(attIv !== undefined ? { att_iv: attIv, att_ct_hash: attCtHash, att_len: attLen } : {}),
+        // R6.2: only when someone is actually mentioned — an empty list is
+        // the absence of the key, keeping non-mention envelopes byte-identical.
+        ...(mentionIds ? { mentions: mentionIds } : {}),
     });
 }
 
@@ -346,6 +368,21 @@ export async function decryptGroupMessageDetailed(identity, groupId, envelopeJso
         throw new UnverifiedMessageError('bad-reply-id');
     }
 
+    // R6.2: mentions, when present, are part of the signed bytes. Parse
+    // leniently: anything that is not a well-formed array of positive
+    // integers is treated as "no mentions" (null) — verification below
+    // still binds whatever valid value was signed, so a tampered array
+    // fails the signature, while a malformed value never fails an
+    // otherwise-valid message.
+    let mentions = null;
+    if (Object.hasOwn(envelope, 'mentions')) {
+        try {
+            mentions = normalizeMentions(envelope.mentions);
+        } catch {
+            mentions = null;
+        }
+    }
+
     // STEP 3B: parse the attachment binding fields (att_iv, att_ct_hash, att_len).
     // C3: all-or-none - either all three are present or none (text message).
     // Anything else is structurally malformed and dropped per message (K-2).
@@ -405,6 +442,7 @@ export async function decryptGroupMessageDetailed(identity, groupId, envelopeJso
         ciphertext: ciphertextBytes,
         replyToId: signedReplyToId,
         attachment: attachmentSlot,
+        mentions,
     });
 
     if (!valid) {
@@ -444,5 +482,8 @@ export async function decryptGroupMessageDetailed(identity, groupId, envelopeJso
         ownerUserId,
         replyToId: signedReplyToId,
         attachmentBinding,
+        // R6.2: the verified mention list (normalised, or null when the
+        // envelope carried none — including when it carried a malformed one).
+        mentions,
     };
 }

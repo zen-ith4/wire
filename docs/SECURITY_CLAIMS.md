@@ -286,6 +286,27 @@ sender, recipient, epoch and version.
 - `tests/groups/group-signing-adversarial.test.mjs` — test `C4-3: the server swaps, reorders, duplicates or relabels KDM rows: ownership follows the pairwise unwrap, never the row's claims`
 - `tests/groups/group-signing-adversarial.test.mjs` — test `C4-8: a valid signed envelope replayed into another group the same sender belongs to, or into one he does not belong to, fails (groupId and senderKeyId are signed) and claims nothing`
 
+## Group mentions: a signed extension, never a server claim (R6.2)
+
+A group message that mentions members carries a `mentions` array of user ids
+inside the envelope and one conditionally-appended field in the signed bytes
+(present only when the array is non-empty). The mention list is authenticated
+by the same ECDSA signature as the message itself: tampering with it fails
+verification, and a receiver that does not know the extension fails
+verification on mention messages rather than rendering them. A message
+without mentions keeps byte-identical signed bytes and an envelope without
+the key. The server never sees mention ids (the envelope is opaque), and the
+signed claim is what gates the mention notification bypass. A message may
+mention at most 32 distinct members; past the cap the send is refused, never
+truncated.
+
+- `public/js/crypto/groups/signing.js` — symbol `normalizeMentions`
+- `public/js/crypto/groups/message-crypto.js` — symbol `encryptGroupMessage`
+- `tests/groups/group-mentions.test.mjs` — test `encodeSignedBytes: mentions field is conditional — no mentions keeps byte-identical bytes`
+- `tests/groups/group-mentions.test.mjs` — test `mention round-trip: envelope carries sorted mentions, decrypt returns them`
+- `tests/groups/group-mentions.test.mjs` — test `tampered mentions in the stored envelope fail verification`
+- `tests/groups/group-mentions.test.mjs` — test `encrypt rejects invalid mentions and enforces the cap`
+
 ## Group notifications: announce only verified messages
 
 A group message produces a system notification (web, Electron or the

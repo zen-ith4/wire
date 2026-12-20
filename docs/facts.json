@@ -169,6 +169,15 @@
       ]
     },
     {
+      "fact": "GROUP_MENTION_MAX",
+      "code": "public/js/crypto/groups/message-crypto.js",
+      "regex": "GROUP_MENTION_MAX = (\\d+);",
+      "docs": [
+        "docs/GROUP_MENTIONS_DESIGN.md",
+        "docs/SECURITY_CLAIMS.md"
+      ]
+    },
+    {
       "fact": "INVITE_LABEL_MAX",
       "code": "services/invite.service.js",
       "regex": "INVITE_LABEL_MAX = (\\d+);",

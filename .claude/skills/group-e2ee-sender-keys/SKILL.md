@@ -83,6 +83,7 @@ The server is assumed to be an **active adversary** against confidentiality and 
 - **Reconnect gap**: socket events are not replayed. On reconnect: drain KDMs, reload groups (fresh `key_epoch`), re-run ensure-key for open groups, retry placeholders, sync missed messages.
 - **Message that arrives before its KDM**: "waiting for key" placeholder, background drain, `retryPlaceholders()` when something was consumed.
 - **Attachments (flagged off for sending)**: encrypt with the same encKey and a fresh counter-derived nonce, bind iv + ciphertext hash + plaintext length into the signature, fetch lazily with a signed-size bound, 20 MB auto-load budget per view.
+- **Mentions (R6.2)**: an optional `mentions` array of user ids rides the v:2 envelope and one conditionally-appended signed field (present only when non-empty — no mentions means byte-identical signed bytes, so old clients keep working on plain traffic). The mention list is authenticated by the signature; a receiver without the extension fails verification on mention messages and shows the unverified placeholder, never misrenders. The server never sees mention ids. Cap 32 distinct ids; refuse, never truncate. Design of record: `docs/GROUP_MENTIONS_DESIGN.md`; tests: `tests/groups/group-mentions.test.mjs`.
 
 ## Known limits to disclose, not hide
 

@@ -252,6 +252,24 @@ async function waitForPageReady(target, timeoutMs) {
   }, timeoutMs, 'page ready');
 }
 
+// The connect screen attaches its submit listener synchronously, then resolves
+// clientMode (bundled + pinning) asynchronously in init(). Submitting before
+// that IPC reply lands would be judged against the default non-pinning mode
+// and locally refused without ever calling the main process.
+async function waitForConnectInit(target, timeoutMs) {
+  return waitFor(async () => {
+    try {
+      return (await evaluateOnTarget(
+        target,
+        "document.documentElement.dataset.connectReady === '1'",
+        5000
+      )) === true;
+    } catch {
+      return false;
+    }
+  }, timeoutMs, 'connect screen init');
+}
+
 // ---------------------------------------------------------------------------
 // Electron process
 // ---------------------------------------------------------------------------
@@ -408,6 +426,7 @@ async function waitForConnectScreen(cdpPort, timeoutMs = 20000) {
     'connect screen'
   );
   await waitForPageReady(target, timeoutMs);
+  await waitForConnectInit(target, timeoutMs);
   return target;
 }
 
@@ -514,12 +533,54 @@ async function fetchApiStatus(appTarget, origin) {
   );
 }
 
+// Extra evidence when the one-time restart does not happen: what the connect
+// screen shows (without echoing the address/connection string, which can carry
+// an invite code) and the main-process [e2e] log lines (origins, pin decisions).
+async function restartTimeoutDetail(app) {
+  const parts = [];
+  try {
+    const targets = await cdpTargets(app.cdpPort);
+    parts.push('pages=' + JSON.stringify(
+      targets.filter((t) => t.type === 'page').map((t) => t.url)
+    ));
+    const connectTarget = targets.find(
+      (t) => t.type === 'page' && t.url.includes('/renderer/connect.html')
+    );
+    if (connectTarget) {
+      const raw = await readConnectState(connectTarget).catch(
+        (err) => ({ readError: String(err && err.message) })
+      );
+      const safe = { ...raw };
+      delete safe.addressValue; // can contain an invite code
+      delete safe.bodyText;
+      parts.push('connectState=' + JSON.stringify(safe));
+    }
+  } catch (err) {
+    parts.push('cdpError=' + (err && err.message));
+  }
+  if (app && app.out) {
+    try {
+      app.out.flush();
+      const e2eLines = app.out.text().split('\n')
+        .filter((line) => line.startsWith('[e2e] '))
+        .slice(-20);
+      parts.push('e2eLog=' + JSON.stringify(e2eLines));
+    } catch (err) {
+      parts.push('e2eLogError=' + (err && err.message));
+    }
+  }
+  return parts.join(' ');
+}
+
 // Wait for the one-time restart that applies a saved/removed fingerprint, then
 // for the relaunched connect screen (no server configured / forgotten).
 async function waitForRestartAndConnect(app, { timeoutMs = 60000 } = {}) {
   if (app.child.exitCode === null && app.child.signalCode === null) {
     const exit = await waitForExit(app.child, 30000);
-    if (exit.timedOut) throw new Error('app did not exit for the pin-change restart');
+    if (exit.timedOut) {
+      throw new Error('app did not exit for the pin-change restart: ' +
+        await restartTimeoutDetail(app));
+    }
   }
   return waitForConnectScreen(app.cdpPort, timeoutMs);
 }
@@ -531,7 +592,10 @@ async function waitForRestartAndConnect(app, { timeoutMs = 60000 } = {}) {
 async function waitForRestartAndApp(app, { timeoutMs = 60000 } = {}) {
   if (app.child.exitCode === null && app.child.signalCode === null) {
     const exit = await waitForExit(app.child, 30000);
-    if (exit.timedOut) throw new Error('app did not exit for the pin-change restart');
+    if (exit.timedOut) {
+      throw new Error('app did not exit for the pin-change restart: ' +
+        await restartTimeoutDetail(app));
+    }
   }
   const target = await waitForTarget(
     app.cdpPort,
@@ -556,6 +620,7 @@ async function waitForFreshConnectScreen(cdpPort, timeoutMs = 60000) {
     'fresh connect screen after relaunch'
   );
   await waitForPageReady(target, 20000).catch(() => {});
+  await waitForConnectInit(target, timeoutMs);
   return target;
 }
 

@@ -447,6 +447,17 @@ eraseConfirmBtn.addEventListener('click', async () => {
 
 async function init() {
   try {
+    await initConnectScreen();
+  } finally {
+    // Automation marker: set only after client mode and saved server have been
+    // applied, so a pasted connection string cannot race the async init and be
+    // judged against the default (non-pinning) client mode.
+    document.documentElement.dataset.connectReady = '1';
+  }
+}
+
+async function initConnectScreen() {
+  try {
     const m = await window.wireClient.getClientMode();
     if (m && typeof m === 'object') clientMode = m;
   } catch {

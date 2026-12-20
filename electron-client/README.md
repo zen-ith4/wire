@@ -123,6 +123,12 @@ npm run test:e2e          # full real-Electron E2E suite (forced xvfb)
 npm run test:e2e:pinning  # SPKI-pinning acceptance suite (forced xvfb)
 ```
 
+`npm test` includes `tests/copy-public.test.mjs`, which runs
+`scripts/copy-public.js` and materializes the generated, gitignored
+`public/` directory. The e2e and pinning suites launch the bundled app and
+need it: on a clean checkout run `npm run build:public` (or `npm test` first)
+before `npm run test:e2e` / `npm run test:e2e:pinning`.
+
 `npm run test:e2e` and `npm run test:e2e:pinning` always run Electron under
 `xvfb-run -a`; they never open a window on the real display (the only opt-out
 is `WIRE_E2E_USE_REAL_DISPLAY=1`, which must not be used). For the full suite

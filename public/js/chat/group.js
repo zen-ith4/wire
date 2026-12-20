@@ -49,6 +49,7 @@ import {
 // R3.3: the forwarded-copy marker convention (search must index the
 // text the bubble shows, marker stripped).
 import { splitForwardedText } from './forward-marker.js';
+import { splitPreviewMarker, attachPreviewMarker } from './link-preview.js';
 import { openDialog } from '../files/dialog.js';
 import {
     openGroupSettings as openGroupSettingsDialog,
@@ -605,7 +606,7 @@ function searchableGroupMessages(groupId) {
         .filter((m) => !m.__placeholder && !m.undecryptable && !isBlocked(m.sender_id) && !isMessageExpired(m))
         .map((m) => ({
             id: m.id,
-            text: splitForwardedText(m.content ?? '').text,
+            text: splitPreviewMarker(splitForwardedText(m.content ?? '').text).text,
         }));
 }
 
@@ -1177,8 +1178,12 @@ function renderActiveGroupShell(group) {
             // mention list into the envelope (empty roster => plain send).
             const mentions = resolveMentions(content, membersByGroupId.get(group.id));
 
+            // R6.6: opt-in link previews — a marker inside the plaintext,
+            // never blocks the send.
+            const withPreview = await attachPreviewMarker(content);
+
             return {
-                content: await encryptOutgoingGroupMessage(group.id, content, { replyToId: replyTo, mentions }),
+                content: await encryptOutgoingGroupMessage(group.id, withPreview, { replyToId: replyTo, mentions }),
             };
         },
         // ---------- Optimistic sending ----------

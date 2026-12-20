@@ -2281,6 +2281,41 @@ input.conv-search-input:focus{
   background:rgba(var(--ink-rgb),.08);
 }
 
+/* R6.6: link preview card below a bubble. Rendered only from data the
+   sender embedded in the encrypted message (never fetched by the
+   recipient), so it carries the bubble's surface and no extra chrome
+   beyond a bordered inset. */
+.chat-preview-card{
+  margin-top:calc(6px * var(--wire-density-scale));
+  max-width:320px;
+  padding:calc(8px * var(--wire-density-scale)) calc(12px * var(--wire-density-scale));
+  border:1px solid var(--border);
+  border-radius:10px;
+  background:rgba(var(--ink-rgb),.04);
+  font-size:calc(13px * var(--wire-font-scale));
+  line-height:1.45;
+}
+
+.chat-preview-title{
+  display:block;
+  font-weight:600;
+  color:var(--text);
+  text-decoration:none;
+  overflow-wrap:anywhere;
+}
+
+.chat-preview-desc{
+  margin-top:2px;
+  color:var(--muted);
+  overflow-wrap:anywhere;
+}
+
+.chat-preview-host{
+  margin-top:2px;
+  color:var(--muted);
+  font-size:calc(11.5px * var(--wire-font-scale));
+}
+
 /* The wrapper a group text-preview card renders into. The group row's
    lazy placeholder (.chat-attachment) carries its own chrome —
    background, border, 280px cap — which would double-box the card, so

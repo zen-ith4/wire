@@ -165,6 +165,8 @@
   "settings.appearance.dm_notifications_hint": "وقتی مشغول همان گفتگو نیستید، از پیام‌های مستقیم جدید باخبر شوید",
   "settings.appearance.group_notifications": "اعلان پیام‌های گروهی",
   "settings.appearance.group_notifications_hint": "وقتی مشغول همان گروه نیستید، از پیام‌های گروهی جدید باخبر شوید",
+  "settings.appearance.link_previews": "پیش‌نمایش پیوند",
+  "settings.appearance.link_previews_hint": "نمایش عنوان و توضیح برای پیوندهای سایت‌های معتبر. هنگام ارسال توسط شما دریافت می‌شود تا گیرنده‌ها هرگز به سایت مراجعه نکنند",
   "settings.appearance.surfaces.sidebar_topbar": "نوار کناری و نوار بالا",
   "settings.appearance.surfaces.sidebar_topbar_hint": "نوار ناوبری کناری و نوار بالای صفحه",
   "settings.appearance.surfaces.side_panels": "پنل‌های کناری",

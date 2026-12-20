@@ -38,6 +38,7 @@ import { ICONS } from '../icons.js';
 // Import-free on purpose: renderers and their tests must not pull in
 // the api/crypto/send stack (see forward-marker.js).
 import { splitForwardedText } from './forward-marker.js';
+import { splitPreviewMarker } from './link-preview.js';
 import { avatarHtml } from '../ui/avatar.js';
 import { showConfirm } from '../ui/confirm.js';
 // R6.3: countdown label for messages under a disappearing-message
@@ -383,7 +384,10 @@ export function createMessageThread(config) {
 
         // R3.3: a forwarded copy carries a marker inside the encrypted
         // content; strip it for the bubble and render the label instead.
-        const { forwarded: isForwarded, text: messageText } = splitForwardedText(msg.content);
+        // R6.6: a preview marker (suffix) likewise — stripped for the
+        // bubble and rendered as a card below it.
+        const { forwarded: isForwarded, text: withPreview } = splitForwardedText(msg.content);
+        const { text: messageText, preview: messagePreview } = splitPreviewMarker(withPreview);
         const sc = escapeHtml(scope);
         const id = Number(msg.id);
         const ts = escapeHtml(msg.timestamp || '');
@@ -416,7 +420,7 @@ export function createMessageThread(config) {
                 </div>
                 ${buildReplyQuoteHtml(msg, scope)}
                 ${isForwarded ? `<div class="chat-msg-forwarded">${t('chat.messages.forwarded')}</div>` : ''}
-                ${messageText ? messageBodyHtml(messageText, { memberIndex: msg.__mentionIndex }) : ''}
+                ${messageText ? messageBodyHtml(messageText, { memberIndex: msg.__mentionIndex, preview: messagePreview }) : ''}
                 ${msg.has_attachment ? (msg.__groupAttachmentHtml || unsupportedAttachmentHtml(msg)) : ''}
                 <div class="chat-msg-actions" role="toolbar" aria-label="${t('chat.messages.actions_aria')}">
                     <div class="chat-msg-actions-bar">
@@ -1159,8 +1163,11 @@ export function createMessageThread(config) {
         async copyMessageText(id, btn = null) {
             const msg = cache.byId.get(id);
             // A forwarded copy's marker is stripped: the clipboard gets
-            // exactly what the bubble shows (see forward-marker.js).
-            const text = msg && msg.content != null ? splitForwardedText(msg.content).text : '';
+            // exactly what the bubble shows (see forward-marker.js); the
+            // preview marker (R6.6) goes too.
+            const text = msg && msg.content != null
+                ? splitPreviewMarker(splitForwardedText(msg.content).text).text
+                : '';
             if (!text) {
                 showToast(t('chat.messages.nothing_to_copy'), 'info');
                 return;

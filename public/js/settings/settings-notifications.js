@@ -19,6 +19,10 @@ import {
 } from '../notifications/notification-manager.js';
 import { messageSoundManager } from '../notifications/message-sounds.js';
 import {
+  getLinkPreviewsEnabled,
+  setLinkPreviewsEnabled,
+} from '../chat/link-preview.js';
+import {
   isWebNotificationSupported,
   requestWebNotificationPermission,
 } from '../notifications/web-notifications.js';
@@ -130,4 +134,18 @@ export function bindNotificationSettings() {
     getGroupNotificationsEnabled,
     setGroupNotificationsEnabled
   );
+
+  // R6.6: link previews are a plain localStorage preference (no
+  // platform permission is involved), so it gets its own binder.
+  const linkPreviewsToggle = document.getElementById('link-previews-toggle');
+  if (linkPreviewsToggle) {
+    const paint = (enabled) => {
+      linkPreviewsToggle.classList.toggle('on', enabled);
+      linkPreviewsToggle.setAttribute('aria-checked', String(enabled));
+    };
+    paint(getLinkPreviewsEnabled());
+    linkPreviewsToggle.addEventListener('click', () => {
+      paint(setLinkPreviewsEnabled(!getLinkPreviewsEnabled()));
+    });
+  }
 }

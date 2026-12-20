@@ -28,6 +28,7 @@ import { t } from '../core/i18n.js';
 // convention (label + content strip) is the import-free forward-marker.js.
 import { openForwardPicker } from './forward.js';
 import { splitForwardedText } from './forward-marker.js';
+import { splitPreviewMarker, attachPreviewMarker } from './link-preview.js';
 // R4.2: report dialog (D4: reason + optional free text only, no
 // message content — see the module header).
 import { openReportUserDialog } from './report-user.js';
@@ -330,7 +331,7 @@ function searchableDmMessages() {
     .filter((m) => !m.undecryptable)
     .map((m) => ({
       id: m.id,
-      text: splitForwardedText(m.content ?? '').text
+      text: splitPreviewMarker(splitForwardedText(m.content ?? '').text).text
     }));
 }
 
@@ -2313,11 +2314,14 @@ thread.innerHTML = `
     uploadUrl: '/api/dm/upload',
     buildTextBody: async (content, replyToId) => {
       const recipientId = Number(dmActivePeer.id);
+      // R6.6: opt-in link previews — a marker inside the plaintext,
+      // never blocks the send.
+      const withPreview = await attachPreviewMarker(content);
       return {
         recipient_id: recipientId,
         content: await withKeyChangeBanner(
           recipientId,
-          () => encryptForActivePeer(content, replyToId)
+          () => encryptForActivePeer(withPreview, replyToId)
         ),
       };
     },
@@ -3100,7 +3104,10 @@ function buildDmMessageEl(msg, currentUser) {
   // R3.3: a forwarded copy carries a marker inside the encrypted
   // content. Strip it for the bubble and render the label instead;
   // copy uses the same split so the clipboard holds what is shown.
-  const { forwarded: isForwarded, text: messageText } = splitForwardedText(msg.content);
+  // R6.6: a preview marker (suffix) is stripped the same way and
+  // renders as a card below the bubble.
+  const { forwarded: isForwarded, text: withPreview } = splitForwardedText(msg.content);
+  const { text: messageText, preview: messagePreview } = splitPreviewMarker(withPreview);
 
   // Edit is only ever offered for the sender's own plain-text
   // messages — never for something received, and never for an
@@ -3141,7 +3148,7 @@ function buildDmMessageEl(msg, currentUser) {
       ${isForwarded ? `<div class="chat-msg-forwarded">${t('chat.messages.forwarded')}</div>` : ''}
       ${
         messageText
-          ? messageBodyHtml(messageText, { undecryptable })
+          ? messageBodyHtml(messageText, { undecryptable, preview: messagePreview })
           : ''
       }
       ${msg.has_attachment ? renderAttachment(msg, 'dm') : ''}
@@ -3223,8 +3230,10 @@ async function copyDmMessageText(btn) {
   const msg = row ? dmEntry?.byId.get(Number(row.dataset.msgId)) : null;
   // The decrypted plain text as sent — never the rendered HTML, ids,
   // names or timestamps. A forwarded copy's marker is stripped: the
-  // clipboard gets exactly what the bubble shows.
-  const text = msg && msg.content != null ? splitForwardedText(msg.content).text : '';
+  // clipboard gets exactly what the bubble shows (preview markers too).
+  const text = msg && msg.content != null
+    ? splitPreviewMarker(splitForwardedText(msg.content).text).text
+    : '';
   if (!text) {
     showToast(t('chat.messages.nothing_to_copy'), 'info');
     return;

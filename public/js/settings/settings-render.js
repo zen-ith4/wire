@@ -48,6 +48,7 @@ import {
   getDmNotificationsEnabled,
   getGroupNotificationsEnabled
 } from '../notifications/notification-manager.js';
+import { getLinkPreviewsEnabled } from '../chat/link-preview.js';
 import { renderMessageSounds } from './settings-message-sounds.js';
 import { renderShortcuts } from './settings-shortcuts.js';
 import { renderLanguageSettings } from './settings-language.js';
@@ -1021,6 +1022,8 @@ function renderNotifications() {
     getDmNotificationsEnabled();
   const groupNotificationsEnabled =
     getGroupNotificationsEnabled();
+  const linkPreviewsEnabled =
+    getLinkPreviewsEnabled();
 
   return `
     <div class="settings-section">
@@ -1087,6 +1090,38 @@ function renderNotifications() {
           role="switch"
           aria-checked="${groupNotificationsEnabled}"
           aria-label="${t('settings.appearance.group_notifications')}">
+
+          <span class="switch-thumb"></span>
+
+        </button>
+
+      </div>
+
+      <!-- Link previews (R6.6): opt-in; sender-side proxy fetch -->
+
+      <div class="settings-row">
+
+        <div>
+          <div class="settings-row-label">
+            ${t('settings.appearance.link_previews')}
+          </div>
+
+          <div class="settings-row-sublabel">
+            ${t('settings.appearance.link_previews_hint')}
+          </div>
+        </div>
+
+        <button
+          type="button"
+          class="switch${
+            linkPreviewsEnabled
+              ? ' on'
+              : ''
+          }"
+          id="link-previews-toggle"
+          role="switch"
+          aria-checked="${linkPreviewsEnabled}"
+          aria-label="${t('settings.appearance.link_previews')}">
 
           <span class="switch-thumb"></span>
 

@@ -165,6 +165,8 @@
   "settings.appearance.dm_notifications_hint": "Get notified about new direct messages when you're not already looking at that conversation",
   "settings.appearance.group_notifications": "Group Notifications",
   "settings.appearance.group_notifications_hint": "Get notified about new group messages when you're not already looking at that group",
+  "settings.appearance.link_previews": "Link previews",
+  "settings.appearance.link_previews_hint": "Show a title and description for links to trusted sites. Fetched by you when you send, so recipients never visit the site",
   "settings.appearance.surfaces.sidebar_topbar": "Sidebar & top bar",
   "settings.appearance.surfaces.sidebar_topbar_hint": "The navigation sidebar and the bar across the top",
   "settings.appearance.surfaces.side_panels": "Side panels",

@@ -18,6 +18,7 @@
 
 import { t } from '../core/i18n.js';
 import { escapeHtml, formatBytes } from '../core/utils.js';
+import { previewCardHtml } from './link-preview.js';
 // R6.1: receive-side formatting (**bold**, _italic_, `code`, fenced
 // blocks) on top of the linkify pipeline — marker-free text renders
 // exactly as before, and undecryptable rows stay plain-escaped.
@@ -91,20 +92,23 @@ export function textCardHtml({
  *   bubbles: never cards, never linkified.
  * @param {Map|null} [opts.memberIndex] R6.2: group member index for
  *   @mention chips; absent for DMs and for undecryptable rows.
+ * @param {object|null} [opts.preview] R6.6: {url, title, description};
+ *   renders a preview card below the bubble/card.
  */
-export function messageBodyHtml(text, { undecryptable = false, memberIndex = null } = {}) {
+export function messageBodyHtml(text, { undecryptable = false, memberIndex = null, preview = null } = {}) {
   const raw = text == null ? '' : String(text);
+  const card = preview ? previewCardHtml(preview) : '';
 
   if (!raw || undecryptable || raw.length <= LONG_MESSAGE_THRESHOLD) {
     return `<div class="chat-bubble" dir="auto">${
       undecryptable ? escapeHtml(raw) : formatMessageHtml(raw, { memberIndex })
-    }</div>`;
+    }</div>${card}`;
   }
 
   const bytes = new TextEncoder().encode(raw).length;
   const lines = raw.split(/\r\n|\n|\r/).length;
 
-  return textCardHtml({
+  return `${textCardHtml({
     name: 'message.txt',
     metaHtml: `${formatBytes(bytes)} · ${lines} ${lines === 1 ? 'line' : 'lines'}`,
     bodyId: `msg-card-${++textCardSeq}`,
@@ -126,7 +130,7 @@ export function messageBodyHtml(text, { undecryptable = false, memberIndex = nul
         data-action="text-card-download"
         data-filename="message.txt"
       >${ICONS.download}</button>`,
-  });
+  })}${card}`;
 }
 
 /**

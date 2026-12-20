@@ -428,6 +428,24 @@ gets the R0.2 explanation instead of a generic failure.
 - `tests/groups/group-forward.test.mjs` — test `a group text forwarded to a DM arrives decrypted, labelled, marker-stripped`
 - `tests/chat-forward.test.mjs` — test `a recipient without a key gets the R0.2 explanation, not a generic failure`
 
+Attachment forwarding extends the same contract: the source file is
+downloaded and decrypted once, then re-uploaded per target through
+the normal send path (`prepareDmAttachmentUpload` /
+`prepareGroupAttachmentUpload`), so every target gets fresh key
+material and its own size gate — source key material and ciphertext
+are never reused. The caption carries the FORWARD_MARKER prefix;
+an empty caption forwards as the marker alone. Per-target failures
+(over the target's upload limit, attachments disabled, no key,
+network errors) skip only that target. Unreadable attachments and
+polls have no Forward button.
+
+- `public/js/chat/forward-attachment.js` — symbol `describeForwardableAttachment`
+- `public/js/chat/forward-attachment.js` — symbol `forwardAttachmentToTarget`
+- `tests/forward-attachment.test.mjs` — test `unreadable and undecryptable attachments are not forwardable`
+- `tests/ui/forward-attachments.playwright.mjs` — test `image-dm` (acceptance step: image forwarded to a DM)
+- `tests/ui/forward-attachments.playwright.mjs` — test `file-group` (acceptance step: file forwarded into a group)
+- `tests/ui/forward-attachments.playwright.mjs` — test `over-limit` (acceptance step: over-limit DM target fails, group target succeeds)
+
 ## Search indexes decrypted text only, on the device (R3.4)
 
 In-conversation search (`chat/search.js`) matches against the

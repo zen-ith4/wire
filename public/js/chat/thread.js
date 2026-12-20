@@ -461,7 +461,9 @@ export function createMessageThread(config) {
                     <div class="chat-msg-actions-bar">
                         ${getComposer() ? `<button type="button" class="chat-msg-reply" title="${t('chat.messages.reply')}" aria-label="${t('chat.messages.reply')}" data-action="thread-reply" data-scope="${sc}" data-msg-id="${id}">${ICONS.reply}</button>` : ''}
                         ${
-                            messageText && !msg.has_attachment
+                            // Forward: text or attachments (R3.3 extension);
+                            // never polls (decision 1) or undecryptable rows.
+                            (messageText || msg.has_attachment) && !messagePoll && !msg.undecryptable
                                 ? `<button type="button" class="chat-msg-forward" title="${t('chat.messages.forward')}" aria-label="${t('chat.messages.forward')}" data-action="thread-forward" data-scope="${sc}" data-msg-id="${id}">${ICONS.share}</button>`
                                 : ''
                         }

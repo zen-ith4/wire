@@ -3199,7 +3199,9 @@ function buildDmMessageEl(msg, currentUser) {
         <div class="chat-msg-actions-bar">
         ${undecryptable ? '' : `<button type="button" class="chat-msg-reply" title="${t('chat.messages.reply')}" aria-label="${t('chat.messages.reply')}" data-action="dm-reply-to" data-msg-id="${msg.id}">${ICONS.reply}</button>`}
         ${
-          messageText && !undecryptable && !msg.has_attachment
+          // Forward: text or attachments (R3.3 extension); never polls,
+          // undecryptable or unreadable-attachment rows (decision 5).
+          (messageText || msg.has_attachment) && !undecryptable && !msg.attachment_unreadable && !messagePoll
             ? `<button type="button" class="chat-msg-forward" title="${t('chat.messages.forward')}" aria-label="${t('chat.messages.forward')}" data-action="dm-forward" data-msg-id="${msg.id}">${ICONS.share}</button>`
             : ''
         }

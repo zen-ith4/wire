@@ -41,6 +41,11 @@ import {
     ensureSenderKeyForGroup,
 } from '../crypto/messages/group-message-crypto.js';
 import { FORWARD_MARKER } from './forward-marker.js';
+import {
+    describeForwardableAttachment,
+    downloadSourceAttachment,
+    forwardAttachmentToTarget,
+} from './forward-attachment.js';
 
 // ---------- Picker ----------
 
@@ -107,6 +112,7 @@ function toggleForwardTarget(kind, id) {
 }
 
 function closeForwardPicker() {
+    pickerState?.abortController?.abort();
     pickerOpen = false;
     pickerState = null;
     document.getElementById('forward-picker-modal')?.remove();
@@ -148,7 +154,26 @@ async function sendForwards() {
     state.sending = true;
     updateForwardSendButton();
 
-    const results = await Promise.allSettled(targets.map((t) => forwardOne(t, state.sourceText)));
+    let results;
+    if (state.sourceAttachment) {
+        // Download + decrypt the source once, then re-upload per target
+        // through the normal send path (fresh key per recipient).
+        const controller = new AbortController();
+        state.abortController = controller;
+        let file;
+        try {
+            file = await downloadSourceAttachment(state.sourceAttachment, { signal: controller.signal });
+        } catch (e) {
+            showToast(t('chat.forward.download_failed'), 'error');
+            state.sending = false;
+            return;
+        }
+        results = await Promise.allSettled(targets.map((t) =>
+            forwardAttachmentToTarget(t, file, state.sourceAttachment, { signal: controller.signal })
+        ));
+    } else {
+        results = await Promise.allSettled(targets.map((t) => forwardOne(t, state.sourceText)));
+    }
 
     state.sending = false;
 
@@ -263,16 +288,21 @@ export async function openForwardPicker(msg, scope = 'dm') {
     if (pickerOpen) closeForwardPicker();
 
     const raw = msg && msg.content != null ? String(msg.content) : '';
-    if (!raw) return;
+    const sourceAttachment = describeForwardableAttachment(msg, scope);
+    // An attachment with an empty caption still forwards (the caption
+    // becomes the marker alone); a text message needs non-empty text.
+    if (!sourceAttachment && !raw) return;
 
     pickerState = {
         sourceText: raw,
+        sourceAttachment,
         scope,
         users: [],
         groups: [],
         selected: new Set(),
         filter: '',
         sending: false,
+        abortController: null,
     };
 
     const modal = document.createElement('div');

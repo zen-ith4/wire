@@ -107,6 +107,11 @@ a byte-identical copy (classic script, no module loader), pinned by
 |---|---|---|---|
 | openForwardPicker | .innerHTML = | constant | literal modal shell; ICONS constants only, no user data interpolated |
 | renderForwardPickerList | .innerHTML = | escaped | rows: name via escapeHtml, ids numeric, kind enum, ICONS.check; empty state escapes the search filter |
+## public/js/chat/forward-attachment.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| (none) | — | — | pure logic: describes forwardable attachments and re-uploads through the normal send paths; no DOM writes, no innerHTML. File names/captions are re-encrypted, never interpolated. |
 
 ## public/js/chat/group-attachments.js
 

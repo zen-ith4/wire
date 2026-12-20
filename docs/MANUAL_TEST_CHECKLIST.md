@@ -1052,6 +1052,31 @@ Receive-side only — no composer change needed. Send plain text with markers an
 
 ---
 
+## 40. Forwarding attachments (R3.3 extension)
+
+| Step | Expected |
+|------|----------|
+| Send an image to a contact, then forward it to another contact | The recipient sees the image and the Forwarded label; name, mime and dimensions preserved |
+| Forward a generic file (e.g. .txt) from a DM into a group | The group sees the file and the Forwarded label |
+| Forward an attachment with a caption | The caption carries the Forwarded label; an empty caption shows the label with no empty text line |
+| Forward a voice message | The voice flag is preserved (plays as a voice message) |
+| Forward from a timed conversation | The forwarded copy follows the TARGET conversation's timer, not the source's |
+| Forward an attachment to a target over the upload limit, plus a group | The group succeeds; the over-limit target is reported in the result; the picker does not abort the whole forward |
+| Forward to a group with attachments disabled | That target is skipped with a clear error |
+| Poll rows | No Forward button on poll messages |
+
+### Automated
+
+| Check | Result |
+|-------|--------|
+| `node --env-file=tests/test.env --test tests/forward-attachment.test.mjs` | 4 tests pass |
+| `CHROMIUM_DIR=... PW_USE_BUNDLED=1 node --env-file=tests/test.env tests/ui/forward-attachments.playwright.mjs` | image-dm / file-group / text-group / over-limit / poll-hidden all pass |
+| `npm run test:docs` | claims + facts citations resolve |
+
+☐ Chrome ☐ Firefox ☐ Safari ☐ APK ☐ Electron
+
+---
+
 ## Sign-off
 
 | Platform | Tester | Date | All checks passed? |

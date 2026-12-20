@@ -656,6 +656,9 @@
   "chat.composer.voice_recording_failed": "ضبط ناموفق",
   "chat.composer.voice_send_failed": "ارسال پیام صوتی ناموفق",
   "chat.forward.button": "ارسال به",
+  "chat.forward.download_failed": "دانلود پیوست برای ارسال انجام نشد.",
+  "chat.forward.cancelled": "ارسال لغو شد.",
+  "chat.forward.attachments_disabled": "پیوست‌ها برای {name} غیرفعال است.",
   "chat.forward.forwarding": "در حال ارسال…",
   "chat.forward.button_count": "ارسال به {count}",
   "chat.forward.forwarded_many": {

@@ -656,6 +656,9 @@
   "chat.composer.voice_recording_failed": "Recording failed",
   "chat.composer.voice_send_failed": "Failed to send voice message",
   "chat.forward.button": "Forward",
+  "chat.forward.download_failed": "Could not download the attachment to forward.",
+  "chat.forward.cancelled": "Forward cancelled.",
+  "chat.forward.attachments_disabled": "Attachments are disabled for {name}.",
   "chat.forward.forwarding": "Forwarding…",
   "chat.forward.button_count": "Forward to {count}",
   "chat.forward.forwarded_many": {

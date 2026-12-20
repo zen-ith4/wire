@@ -1056,6 +1056,11 @@ export function stageGroupAttachment({ id, groupId, raw, binding, senderKeyId, m
     staged.set(String(id), { id: String(id), groupId, raw, binding, senderKeyId, meta, size });
 }
 
+/** The staged info for a group attachment (used by forward.js). */
+export function getStagedGroupAttachment(id) {
+    return staged.get(String(id)) || null;
+}
+
 /**
  * Registers a RENDERED row so the loader can pick it up: the row is watched
  * for visibility, and a re-render replaces the element (the old one is

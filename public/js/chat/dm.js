@@ -3202,7 +3202,7 @@ function buildDmMessageEl(msg, currentUser) {
           // Forward: text or attachments (R3.3 extension); never polls,
           // undecryptable or unreadable-attachment rows (decision 5).
           (messageText || msg.has_attachment) && !undecryptable && !msg.attachment_unreadable && !messagePoll
-            ? `<button type="button" class="chat-msg-forward" title="${t('chat.messages.forward')}" aria-label="${t('chat.messages.forward')}" data-action="dm-forward" data-msg-id="${msg.id}">${ICONS.share}</button>`
+            ? `<button type="button" class="chat-msg-forward" title="${t('chat.messages.forward')}" aria-label="${t('chat.messages.forward')}" data-action="dm-forward" data-msg-id="${msg.id}">${ICONS.forward}</button>`
             : ''
         }
         ${

@@ -464,7 +464,7 @@ export function createMessageThread(config) {
                             // Forward: text or attachments (R3.3 extension);
                             // never polls (decision 1) or undecryptable rows.
                             (messageText || msg.has_attachment) && !messagePoll && !msg.undecryptable
-                                ? `<button type="button" class="chat-msg-forward" title="${t('chat.messages.forward')}" aria-label="${t('chat.messages.forward')}" data-action="thread-forward" data-scope="${sc}" data-msg-id="${id}">${ICONS.share}</button>`
+                                ? `<button type="button" class="chat-msg-forward" title="${t('chat.messages.forward')}" aria-label="${t('chat.messages.forward')}" data-action="thread-forward" data-scope="${sc}" data-msg-id="${id}">${ICONS.forward}</button>`
                                 : ''
                         }
                         ${reactButtonHtml(msg, scope)}

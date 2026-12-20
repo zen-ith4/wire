@@ -314,7 +314,7 @@ export async function openForwardPicker(msg, scope = 'dm') {
     modal.innerHTML = `
         <div class="modal-content forward-picker-content">
             <div class="forward-picker-header">
-                <span class="card-title u-m0" id="forward-picker-title">${ICONS.share} ${t('chat.messages.forward')}</span>
+                <span class="card-title u-m0" id="forward-picker-title">${ICONS.forward} ${t('chat.messages.forward')}</span>
                 <button type="button" class="icon-btn forward-picker-close" title="${t('files.close')}" aria-label="${t('files.close')}" data-action="forward-picker-close">${ICONS.close}</button>
             </div>
             <div class="conv-search-wrap forward-picker-search">

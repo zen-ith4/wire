@@ -200,6 +200,13 @@ flake (`l. sealed rows`, 81s); the failed-job rerun passed 76/76 in 6m16s.
 That flake and its evidence are classified in `docs/TEST_BASELINE_2026-12.md`;
 no automatic retry or allowlist is added here.
 
+The roadmap 14.2 security-tooling PR #42 run (`50573937562` on
+`cab15ccd72a50f5d8391e9631f6fa8c2440a8910`, head `cab15cc`) is measured in
+`docs/TEST_BASELINE_2026-12.md`. Its `fast` job ran the new fifth guard
+(18/18); the `electron` transient fail-closed pinning failure, failed-job
+rerun, CodeQL result and Dependency Review setting blocker are recorded in
+`docs/SECURITY_TOOLING.md` and `docs/CODEQL_TRIAGE_2026-12.md`.
+
 ## Caching and artifacts
 
 Allowed cache: only `actions/setup-node`'s `cache: npm`, keyed on the two

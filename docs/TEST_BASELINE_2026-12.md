@@ -438,3 +438,90 @@ EXIT 0
   timings are recorded in PR #41. Manual GitHub settings that are not changed
   by the workflow (branch protection requiring the `CI` check, Actions
   permissions, no secrets) are listed in `docs/CI.md`.
+
+## Roadmap 14.2 security tooling cloud run (2026-12-20)
+
+This section appends the first cloud run of PR #42
+(`roadmap/14-2-security-tooling`, head
+`cab15ccd72a50f5d8391e9631f6fa8c2440a8910`, base
+`292cafea6cf1f14f4b0596e91f44879fa07b47fa`, merge commit
+`aec9859be6943644d26afee438596321b7decd6e`). It does not replace the 14.1
+measurements above. Raw evidence is in
+`/home/arman/kossher/ci-evidence/pr42-cloud-evidence-2026-12-20.txt` and the
+`pr42-*-job.log` files.
+
+- **CI run `50573937562` (attempt 1, `03:08:00Z`–`03:19:22Z`) failed only
+  `electron`; attempt 2 (`03:19:46Z`–`03:24:58Z`, one human failed-job rerun)
+  was green.** At `03:19:22Z` the aggregate `CI` job correctly failed because
+  `electron` failed. `gh run rerun 50573937562 --failed` reran `electron` and
+  the aggregate `CI` job; `electron` passed and `CI` passed in 5s. Final
+  `gh pr checks 42`: `CI`, `CodeQL`, `CodeQL (javascript-typescript)`,
+  `fast`, `server`, all four `browser` shards and `electron` pass;
+  `Dependency Review` is red for the separate dependency-graph setting
+  blocker recorded in `docs/SECURITY_TOOLING.md` (outside the `CI` gate).
+- **Per-job measurements (attempt 1 unless noted; same harness and runner as
+  14.1):**
+
+  | job | checks/tests | wall time |
+  |---|---|---|
+  | `fast` | docs 3/3; `sw-manifest.js is current (version 7108da58b563, 191 files)`; five fast guards 18/18 (new guard file 2/2); production audit high gate passed with 1 moderate `semver` advisory shown below the high threshold; non-blocking dev audit 19 visible findings (11 moderate, 6 high, 2 critical) | 34s |
+  | `server` | 1599 non-browser tests: 1586 pass, 0 fail, 13 todo (up 2 tests/pass from the new guard file); blackout 10/10 | 10m56s |
+  | `browser (1/4)` | 76/76 pass | 8m0s |
+  | `browser (2/4)` | 31 pass, 1 skip, 1 todo of 33 | 3m47s |
+  | `browser (3/4)` | 60/60 pass | 8m3s |
+  | `browser (4/4)` | 31/31 pass | 6m28s |
+  | `electron` attempt 1 | unit 191/191; e2e 112 passed / 114 total, 2 skipped; SPKI pinning **91 passed / 92 total, 1 failed** | 4m27s (failed) |
+  | `electron` attempt 2 | unit 191/191; e2e 112 passed / 114 total, 2 skipped; SPKI pinning **94/94**; 0 leftover Electron pids in both process checks | 4m34s (passed) |
+  | `CI` aggregate | attempt 1 failed in 3s because `electron` failed; attempt 2 passed in 5s | 3s / 5s |
+
+  The wall span from run creation (`03:08:00Z`) to the green attempt-2 finish
+  (`03:24:58Z`) was 16m58s including the failed-job rerun; the first attempt's
+  jobs finished by `03:19:22Z`. As in 14.1, the `server` job dominates the
+  critical path. The production audit difference from the 14.1 baseline
+  ("production audit clean") is a single moderate `semver` advisory
+  (GHSA-rfgr-cjwv-66j6) under the blocking `--audit-level=high` threshold;
+  this PR changes no dependency manifest or lockfile. The dev-only 19
+  findings are unchanged accepted debt and are kept visible.
+- **CodeQL:** run `50573937614` passed in 1m26s; analysis `2445344376`,
+  `results_count: 0`, `rules_count: 103`, CodeQL 2.27.7, ref
+  `refs/pull/42/merge`; alerts API returned `[]`; `CodeQL` check passed.
+  Details and the first-run triage table are in
+  `docs/CODEQL_TRIAGE_2026-12.md`.
+- **Dependency Review:** run `50573937639` failed in 7s with
+  `Forbidden - .../dependency-review#get-a-diff-of-the-dependencies-between-commits`;
+  read-only probes show the repository dependency graph is disabled
+  (`dependency-graph/sbom` 404, compare 403, GraphQL manifests 0). This is a
+  classified infrastructure block, not a dependency/license finding; control
+  PR #44 failed the same way. It is not in the `CI` aggregate gate. Enable the
+  dependency graph and rerun as documented in `docs/SECURITY_TOOLING.md`.
+- **Control PRs (all closed unmerged, branches left in place):**
+  PR #43 (`roadmap/14-2-control-1`) produced 5 CodeQL alerts on the throwaway
+  sink file and a red `CodeQL` check; PR #44
+  (`roadmap/14-2-control-2`, `lodash@4.17.20`) hit the same Dependency
+  Review 403 without reaching the diff; PR #45
+  (`roadmap/14-2-control-3`, unpinned `pull_request_target` workflow) failed
+  the `fast` guard with 4 findings (guards 17/18) and cancelled CI. Full
+  details are in `docs/SECURITY_TOOLING.md`.
+- **Electron attempt-1 failure classification (fail-closed transient).**
+  Attempt 1's SPKI-pinning step failed one assertion:
+  `bundled valid cert: pinned key accepted` returned the CA-trusted refusal
+  (`PIN_NOT_NEEDED` / "This server's certificate is already trusted by a
+  public CA, so a fingerprint is not needed..."), while all other pinning
+  cases passed. The security-relevant assertion failed on a refusal of the
+  supplied pin, not on a pin being accepted; the later CA-trusted
+  `pin not needed` cases (including `pin not needed: no pin stored`) passed in
+  the same run, but the failed case's post-refusal assertions were not
+  reached. PR #42 touches no Electron product code, harness or existing test
+  (its files are the security workflows, docs and the new
+  `tests/ci-workflow-guard.test.mjs`). The failure did not reproduce:
+  after `gh run rerun 50573937562 --failed`, the `electron` job passed in 4m34s
+  with pinning 94/94 and both process checks at 0, as recorded above. No test
+  was edited, skipped, or automatically retried; there is no retry or
+  allowlist. The original failure stays in run `50573937562` history and its
+  logs are saved at `/home/arman/kossher/ci-evidence/pr42-electron-job.log`,
+  `pr42-electron-job-summary.json` and
+  `/home/arman/kossher/ci-evidence/pr42-electron-artifact/`
+  (`electron-pinning.log`, `electron-e2e.log`, `electron-unit.log`). If it
+  recurs, capture the full pinning/e2e logs and page/console diagnostics;
+  do not change tests or product code to hide it. No security finding is
+  associated with it.

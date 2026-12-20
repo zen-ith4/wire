@@ -1,9 +1,13 @@
 # Security tooling (roadmap 14.2)
 
-Status: **2026-12-20**. This document records what roadmap 14.2 adds for
-repository security tooling, what each capability requires in repository
-settings, and what is actually verified versus still awaiting a cloud run or a
-manual setting. It is not a claim that a disabled setting is active.
+Status: **2026-12-20 (first cloud run complete)**. This document records what
+roadmap 14.2 adds for repository security tooling, what each capability
+requires in repository settings, and what is actually verified versus still
+blocked by a disabled setting. The first PR #42 cloud run is recorded below:
+CodeQL passed with 0 alerts, the CI workflow finished green after rerunning one
+transient Electron failure, and Dependency Review is red because the
+repository's dependency graph is disabled. It is not a claim that a disabled
+setting is active.
 
 Constraints kept in this change: no product code, crypto, protocol, AAD or
 schema change; no edits to existing tests; no secrets; no `pull_request_target`;
@@ -25,6 +29,7 @@ remain manual owner actions.
 | `docs/SECURITY_TOOLING.md` | new | This verification record and manual settings runbook |
 | `SECURITY.md` | new | Private vulnerability reporting instructions and supported versions |
 | `docs/CI.md` | modified | Points at 14.2 tooling and the updated `fast` guard list |
+| `docs/TEST_BASELINE_2026-12.md` | modified | Appends the measured PR #42 cloud run; keeps earlier 14.1 measurements |
 | `docs/facts.json` | modified | Locks pinned SHAs, CodeQL schedule and Dependency Review constants to code |
 
 `docs/SECURITY_CLAIMS.md`, `docs/DEPENDENCY_AUDIT_2026-12.md`,
@@ -45,18 +50,41 @@ Status terms:
 
 | Capability | Repository files | Required repository setting (state on 2026-12-20) | Verification method and evidence | Status |
 |---|---|---|---|---|
-| CodeQL code scanning (advanced setup) | `.github/workflows/codeql.yml` | Actions enabled; CodeQL default setup must be off (`GET code-scanning/default-setup` = `not-configured`). No GitHub Advanced Security licence is needed for a public repository. | First PR run of `CodeQL (javascript-typescript)`; `gh pr checks`; `gh api repos/zen-ith4/wire/code-scanning/alerts?ref=refs/pull/<N>/merge&per_page=100`; every alert listed in `docs/CODEQL_TRIAGE_2026-12.md`. | **PENDING-FIRST-RUN** |
-| Dependency Review | `.github/workflows/dependency-review.yml` | **Dependency graph must be enabled.** No direct setting field was exposed: `GET dependency-graph/sbom` = 404, `GET dependency-graph/compare/main...main` = 403, GraphQL `dependencyGraphManifests.totalCount` = 0 at `02:57Z`; this indicates it is disabled or unpopulated and needs manual confirmation. Also `pull_request` workflow access. | First PR run; `gh pr checks`; job summary; control PR `roadmap/14-2-control-2` adding a known high-severity vulnerable dependency. | **PENDING-FIRST-RUN / setting unverified** |
-| Dependabot version updates | `.github/dependabot.yml` | Config is read from the **default branch** (`main`), so it cannot run from an unmerged PR branch. Actions enabled. No auto-merge. | Local YAML parse and semantic key review against the official options reference; after merge, first scheduled check at Monday 2026-12-21 03:30 UTC, or earlier via the Dependabot page; inspect PRs for labels, commit prefixes, groups and limits. | **CONFIG REVIEWED; NOT VERIFIED LIVE** |
+| CodeQL code scanning (advanced setup) | `.github/workflows/codeql.yml` | Actions enabled; CodeQL default setup must be off (`GET code-scanning/default-setup` = `not-configured`). No GitHub Advanced Security licence is needed for a public repository. | PR #42 run `50573937614` (`CodeQL`, `pull_request`); `CodeQL (javascript-typescript)` job `156051937627` passed in 1m26s; analysis `2445344376`, `results_count: 0`, `rules_count: 103`, ref `refs/pull/42/merge`; alert API returned `[]`; `gh pr checks` showed `CodeQL` pass. Every alert is listed in `docs/CODEQL_TRIAGE_2026-12.md`. | **VERIFIED 2026-12-20** |
+| Dependency Review | `.github/workflows/dependency-review.yml` | **Dependency graph must be enabled.** No direct setting field was exposed: `GET dependency-graph/sbom` = 404, `GET dependency-graph/compare/main...main` = 403, GraphQL `dependencyGraphManifests.totalCount` = 0 at `02:57Z` and `03:08:36Z`; a public control repo returns 9 manifests for the same query. This confirms the graph is disabled/unpopulated and needs manual enablement. Also `pull_request` workflow access. | PR #42 run `50573937639` failed in 7s with `Forbidden` on the dependency-review API; control PR #44 run `50574254789` failed the same way. The action never reached the dependency diff, so neither license nor vulnerability detection was exercised. Manual step 1 below is required, then rerun. Evidence: `dependency-graph-probe-2026-12-20.txt`, `dep-review-run-50573937639.log`, `control-2-dep-review.log`. | **BLOCKED 2026-12-20 — dependency graph disabled; not verified** |
+| Dependabot version updates | `.github/dependabot.yml` | Config is read from the **default branch** (`main`), so it cannot run from an unmerged PR branch. Actions enabled. No auto-merge. | Local YAML parse and semantic key review against the official options reference (`dependabot-validation-2026-12-20.txt`); after merge, first scheduled check at Monday 2026-12-21 03:30 UTC, or earlier via the Dependabot page; inspect PRs for labels, commit prefixes, groups and limits. | **CONFIG REVIEWED; NOT VERIFIED LIVE** |
 | Dependabot security updates | `.github/dependabot.yml` (`applies-to: security-updates` groups) | Dependabot alerts + Dependabot security updates + Dependency graph must be enabled. Current: `GET vulnerability-alerts` = 404 "Vulnerability alerts are disabled"; `GET automated-security-fixes` = `{enabled:false}`; `GET -/wire` `security_and_analysis.dependabot_security_updates.status` = `disabled`. | Enable the settings below; after a vulnerability affects a default-branch dependency, verify the Dependabot alert and security-update PR. Not testable by a PR-only change. `package.json` `overrides.ws` blocks updates for `ws` until removed after 2026-12-23. | **NOT VERIFIED YET — setting disabled** |
-| Actions hardening guard | `tests/ci-workflow-guard.test.mjs`, `.github/workflows/ci.yml` | None beyond the `fast` job running. | `node --test tests/ci-workflow-guard.test.mjs` → 2/2 pass; `actionlint` 1.7.12 on all three workflows → exit 0; cloud `fast` job evidence below. | **VERIFIED locally; cloud fast PENDING** |
+| Actions hardening guard | `tests/ci-workflow-guard.test.mjs`, `.github/workflows/ci.yml` | None beyond the `fast` job running. | Local `node --test tests/ci-workflow-guard.test.mjs` → 2/2 pass; `actionlint` 1.7.12 on all three workflows → exit 0; cloud `fast` job `156051937770` (run `50573937562`) passed in 34s with the five guard files 18/18; positive-control PR #45 fast job `156053096378` failed as expected with four findings on `control-unpinned.yml`. Evidence below. | **VERIFIED locally and cloud 2026-12-20** |
 | Secret scanning | no repository file (GitHub setting only); `ci-workflow-guard` forbids secrets in workflows | Current: `secret_scanning.status` = `disabled`; `GET secret-scanning/alerts` = 404 "Secret scanning is disabled on this repository." Enable under Settings → Security and quality → Advanced Security → Secret Protection. | After enabling: Settings state/API reports `enabled` and alerts endpoint returns HTTP 200 with no alerts; do not commit a test secret. | **NOT VERIFIED YET — setting disabled** |
 | Push protection | no repository file (GitHub setting only) | Current: `secret_scanning_push_protection.status` = `disabled`. Requires Secret scanning/Secret Protection; then enable Push protection on the same settings page. | After enabling: `GET repos/zen-ith4/wire` reports `secret_scanning_push_protection.status = enabled`; do not push a test secret to verify (read-only state check). | **NOT VERIFIED YET — setting disabled** |
 | Private vulnerability reporting | `SECURITY.md` | Current: `GET private-vulnerability-reporting` = `{enabled:false}`. Enable under Settings → Security and quality → Advanced Security → Private vulnerability reporting. | After enabling: GET reports `{enabled:true}`; the repository Security tab shows **Report a vulnerability**; no fake report is submitted. | **NOT VERIFIED YET — setting disabled** |
-| Pinned action provenance | all three workflow files | None. | `git ls-remote` against every upstream tag; all six `uses:` match today's tag commit (details below; output saved at `/home/arman/kossher/ci-evidence/action-pins-2026-12-20.txt`). | **VERIFIED 2026-12-20T02:53:55Z** |
-| License allow list and full-tree derivation | `.github/workflows/dependency-review.yml`, `docs/DEPENDENCY_POLICY.md` | Dependency graph for the live action. | Derivation from both lockfiles and installed metadata: union of allowed SPDX tokens is exactly the 13 allow-list entries; four missing metadata fields and two `SEE LICENSE` values recorded in the policy (`/home/arman/kossher/ci-evidence/license-derivation-2026-12-20.txt`). | **VERIFIED statically; live enforcement PENDING** |
+| Pinned action provenance | all three workflow files | None. | `git ls-remote` against every upstream tag; all six `uses:` match today's tag commit (details below; output saved at `/home/arman/kossher/ci-evidence/action-pins-2026-12-20.txt`). All three workflows' checkout/setup steps also passed in the 2026-12-20 cloud runs using these pins. | **VERIFIED 2026-12-20T02:53:55Z** |
+| License allow list and full-tree derivation | `.github/workflows/dependency-review.yml`, `docs/DEPENDENCY_POLICY.md` | Dependency graph for the live action. | Derivation from both lockfiles and installed metadata: union of allowed SPDX tokens is exactly the 13 allow-list entries; four missing metadata fields and two `SEE LICENSE` values recorded in the policy (`/home/arman/kossher/ci-evidence/license-derivation-2026-12-20.txt`). Static derivation verified; the live Dependency Review action is blocked by the disabled graph (row above), so enforcement did not run. | **VERIFIED statically; live enforcement BLOCKED** |
 | Existing workflow audit | `.github/workflows/*.yml`, `docs/ci/linux-tests.yml` (inactive) | None. | Guard + actionlint + manual review below. `zizmor` is not installed, so it was not run. | **VERIFIED with stated tool gap** |
 | Auto-merge / token baseline | no change | Current: `allow_auto_merge=false`, `delete_branch_on_merge=false`, default workflow permissions `read`, `can_approve_pull_request_reviews=false`. | Read-only GET; manual owner checks below. No auto-merge workflow or action exists. | **VERIFIED current state; keep manually** |
+
+### Dependency graph blocker (observed 2026-12-20)
+
+The `Dependency Review` check is red on PR #42 and on control PR #44 for an
+infrastructure reason, not because a dependency was approved or rejected:
+
+- At `2026-12-20T03:08:36Z`, `GET repos/zen-ith4/wire/dependency-graph/sbom`
+  returned HTTP 404, `GET repos/zen-ith4/wire/dependency-graph/compare/main...main`
+  returned HTTP 403 `Forbidden`, and GraphQL
+  `repository.dependencyGraphManifests.totalCount` returned `0` (same query on
+  `actions/checkout` returned `9`). The `02:57Z` probe had the same result.
+  Evidence: `/home/arman/kossher/ci-evidence/dependency-graph-probe-2026-12-20.txt`.
+- PR #42's `Dependency Review` workflow run `50573937639` (job `156051937861`)
+  failed after 7s at `2026-12-20T03:08:14Z` with
+  `##[error]Forbidden - https://docs.github.com/rest/dependency-graph/dependency-review#get-a-diff-of-the-dependencies-between-commits`.
+  Evidence: `/home/arman/kossher/ci-evidence/dep-review-run-50573937639.log`.
+- Control PR #44's run `50574254789` failed identically; log at
+  `/home/arman/kossher/ci-evidence/control-2-dep-review.log`.
+
+Do not bypass, ignore, or fake this check. The owner must enable **Dependency
+graph** (manual step 1 below), then rerun the workflows so the action can
+actually evaluate the diff and license set. Until then the status remains
+**BLOCKED — not verified**.
 
 ## Read-only repository state (2026-12-20T02:48:20Z)
 
@@ -76,7 +104,7 @@ Evidence file: `/home/arman/kossher/ci-evidence/security-settings-2026-12-20.txt
 | Secret scanning non-provider patterns / validity checks | `disabled` (not part of this task; note for later) |
 | Code scanning default setup | `{"state":"not-configured", ...}` — no conflict with the advanced-setup workflow |
 | Private vulnerability reporting | `{enabled:false}` |
-| Dependency graph | not directly exposed; `dependency-graph/sbom` 404, `dependency-graph/compare/main...main` 403, GraphQL `dependencyGraphManifests.totalCount=0` at 02:57Z |
+| Dependency graph | not directly exposed; `dependency-graph/sbom` 404, `dependency-graph/compare/main...main` 403, GraphQL `dependencyGraphManifests.totalCount=0` at 02:57Z and 03:08:36Z |
 
 No setting was changed. The disabled Dependabot, secret-scanning,
 private-reporting and dependency-graph states are real blockers, not something
@@ -97,7 +125,8 @@ GitHub UI wording is from the docs fetched 2026-12-20: Settings sidebar
 1. **Dependency graph** — Repository → **Settings** → **Security and quality**
    (or Security) → **Advanced Security** → **Dependency Graph** → **Enable**
    if not already enabled. This is a prerequisite for Dependabot and
-   Dependency Review.
+   Dependency Review; it is disabled today and is the sole reason PR #42's
+   Dependency Review check is red with a 403.
 2. **Dependabot alerts** — same page, under **Dependabot** → **Dependabot
    alerts** → **Enable**.
 3. **Dependabot security updates** — same page → **Dependabot security
@@ -154,6 +183,18 @@ GitHub UI wording is from the docs fetched 2026-12-20: Settings sidebar
 - This workflow is separate from `ci.yml` and is not in the aggregate `CI`
   gate. Its check name is `CodeQL (javascript-typescript)`. Branch protection
   is an owner decision after triage.
+- **Observed cloud run (PR #42, 2026-12-20):** run `50573937614` (`pull_request`
+  on `cab15ccd72a50f5d8391e9631f6fa8c2440a8910`, merge commit
+  `aec9859be6943644d26afee438596321b7decd6e`) completed success at
+  `2026-12-20T03:09:33Z`. Job `156051937627` (`CodeQL (javascript-typescript)`)
+  passed in 1m26s with CodeQL CLI 2.27.7. Analysis `2445344376` reports
+  `results_count: 0`, `rules_count: 103`, `ref: refs/pull/42/merge`, commit
+  `aec9859be6943644d26afee438596321b7decd6e`, workflow
+  `.github/workflows/codeql.yml:analyze`. The alert API returned `[]` and the
+  `CodeQL` check passed. Evidence:
+  `/home/arman/kossher/ci-evidence/codeql-pr42-2026-12-20.txt`,
+  `codeql-pr42-job.log`, `pr42-cloud-evidence-2026-12-20.txt`. Positive
+  control PR #43 produced 5 alerts (see table below).
 
 ### Dependency Review (`dependency-review.yml`)
 
@@ -172,6 +213,20 @@ GitHub UI wording is from the docs fetched 2026-12-20: Settings sidebar
 - Fails closed on unresolved/invalid license strings and on forbidden licenses.
   No `allow-ghsas`, `allow-dependencies-licenses`, ignore or exception entries
   exist or should be added to get green.
+- **Observed cloud run (PR #42, 2026-12-20): BLOCKED.** Run `50573937639`
+  (`pull_request` on `cab15ccd...`) failed in 7s at `03:08:14Z`; job
+  `156051937861` logged
+  `##[error]Forbidden - https://docs.github.com/rest/dependency-graph/dependency-review#get-a-diff-of-the-dependencies-between-commits`.
+  Read-only probes at `03:08:36Z` confirmed the dependency graph is disabled:
+  `dependency-graph/sbom` 404, `dependency-graph/compare/main...main` 403
+  `Forbidden`, GraphQL `dependencyGraphManifests.totalCount: 0` (a public
+  control repo returned 9 for the same query). The action never reached the
+  dependency diff, so this red does **not** verify or refute the license list
+  or high-severity policy. Control PR #44 failed with the same 403. Enable the
+  dependency graph manually (runbook step 1), then rerun; do not fake green.
+  Evidence: `dep-review-run-50573937639.log`,
+  `dependency-graph-probe-2026-12-20.txt`, `control-2-dep-review.log`,
+  `control-prs-evidence-2026-12-20.txt`.
 
 ### Dependabot (`.github/dependabot.yml`)
 
@@ -276,6 +331,18 @@ every key checked against the documented option set; output saved at
 `/home/arman/kossher/ci-evidence/dependabot-validation-2026-12-20.txt`
 (timestamp `2026-12-20T03:07:07Z`). GitHub's own config parser is the only
 authority for live Dependabot validation; there is no local test for it.
+
+Cloud verification (2026-12-20): in PR #42's CI run `50573937562`, the `fast`
+job `156051937770` passed in 34s with docs tests 3/3, the service-worker
+manifest current, and all five guard files 18/18 (`ci-workflow-guard.test.mjs`
+2/2). Its blocking `npm audit --omit=dev --audit-level=high` step exited 0;
+the log shows 1 moderate `semver` advisory below that high threshold, and the
+non-blocking dev audit shows 19 visible findings (11 moderate, 6 high, 2
+critical), unchanged accepted debt. Evidence: `pr42-fast-job.log`. In positive
+control PR #45's CI run `50574303734`, `fast` job `156053096378` failed at
+`2026-12-20T03:12:46Z` with `not ok 1` and the four expected findings; the
+positive-control test `ok 2` and the other guard files passed (17/18), and CI
+was cancelled after. Evidence: `control-3-fast-job.log`.
 
 Limits of the guard: it is an indentation-aware plain-text scanner, not a
 general YAML/AST validator; it does not inspect `.github/dependabot.yml` or
@@ -383,15 +450,74 @@ a comment, and its branch is left in place. None is merged.
 
 | Control | Change | Expected detection | Observed result |
 |---|---|---|---|
-| `roadmap/14-2-control-1` | throwaway reflected/command sink | CodeQL alert appears; alert API/annotations captured | PENDING-CONTROL-1 |
-| `roadmap/14-2-control-2` | add dependency with known high-severity advisory | Dependency Review fails; job summary captured | PENDING-CONTROL-2 |
-| `roadmap/14-2-control-3` | workflow with unpinned `uses:` and `pull_request_target` | `fast` guard fails on the workflow test | PENDING-CONTROL-3 |
+| `roadmap/14-2-control-1` (PR #43, head `4afe8fc`, opened `03:10:27Z`) | throwaway `roadmap-14-2-control-sink.js` with reflected/command sink | CodeQL alerts appear; alert API captures them; `CodeQL` check fails | Run `50574160456` completed success at `03:12:29Z` (CodeQL job `156052642323`, 1m51s); `CodeQL` check failed. Five alerts on `roadmap-14-2-control-sink.js`: #1 `js/code-injection` error (security severity critical), #2 `js/path-injection` error (high), #3/#4 `js/missing-rate-limiting` warning (high), #5 `js/command-line-injection` error (critical). PR closed unmerged at `03:13:40Z`; alerts left open on the throwaway file, not dismissed. Evidence: `control-1-pr43-alerts.json`. |
+| `roadmap/14-2-control-2` (PR #44, head `ecac1c6`, opened `03:11:30Z`) | runtime `lodash@4.17.20` (GHSA-35jh-r3h4-6jhm, high, CVE-2021-23337, affected `<4.17.21`) | Dependency Review fails on the high advisory; job summary captured | Run `50574254789` failed in 7s at `03:11:45Z` with `##[error]Forbidden - ...dependency-review#get-a-diff...`; **the action never reached the dependency diff**, so advisory detection was not exercised (same dependency-graph blocker as PR #42). CI cancelled. PR closed unmerged at `03:13:43Z`. Evidence: `control-2-dep-review.log`. |
+| `roadmap/14-2-control-3` (PR #45, head `8ed3040`, opened `03:12:02Z`) | new `.github/workflows/control-unpinned.yml` with `pull_request_target`, unpinned `actions/checkout@v7`, no version comment, no `persist-credentials: false` | `fast` guard fails on the workflow test | CI run `50574303734` cancelled after `fast` job `156053096378` failed at `03:12:46Z`. `not ok 1 - Actions hardening guard: every workflow under .github/workflows passes` reported `[pull-request-target]`, `[uses-unpinned]` (`actions/checkout@v7`), `[uses-version-comment]` and `[checkout-persist-credentials]` on `control-unpinned.yml`. The positive-control test passed (`ok 2`); guards 17/18, docs 3/3. PR closed unmerged at `03:13:45Z`. Evidence: `control-3-fast-job.log`. |
+
+All three control PRs were closed with comments recording the observed result;
+branches `roadmap/14-2-control-1/2/3` were left in place, and none was merged.
+Control-1's alerts are intentionally on throwaway control code, not product
+findings, and are not dismissed.
 
 ## Cloud run evidence
 
-Main PR: **PENDING-FIRST-RUN**. Cloud checks on this PR (CI jobs, CodeQL,
-Dependency Review) and the classification of any red result are recorded in
-this section after the first run.
+Main PR #42: branch `roadmap/14-2-security-tooling`, head
+`cab15ccd72a50f5d8391e9631f6fa8c2440a8910`, base `main`
+`292cafea6cf1f14f4b0596e91f44879fa07b47fa`, merge commit
+`aec9859be6943644d26afee438596321b7decd6e`, created `03:07:56Z`.
+Saved raw evidence: `/home/arman/kossher/ci-evidence/pr42-cloud-evidence-2026-12-20.txt`,
+job logs `pr42-*-job.log`, `pr42-electron-rerun-job.log`, and CodeQL evidence
+above.
+
+**CI run `50573937562`** (`github-workflow` `CI` attempt 1; `pull_request`):
+
+| job | attempt 1 | attempt 2 after rerun |
+|---|---|---|
+| `fast` | pass, 34s (job `156051937770`) | unchanged pass |
+| `server` | pass, 10m56s (job `156051937623`): 1599 tests, 1586 pass, 0 fail, 13 todo; blackout 10/10 | unchanged pass |
+| `browser (1/4)` | pass, 8m0s (job `156051938766`): 76/76 | unchanged pass |
+| `browser (2/4)` | pass, 3m47s (job `156051937814`): 31 pass, 1 skip, 1 todo of 33 | unchanged pass |
+| `browser (3/4)` | pass, 8m3s (job `156051937771`): 60/60 | unchanged pass |
+| `browser (4/4)` | pass, 6m28s (job `156051937777`): 31/31 | unchanged pass |
+| `electron` | **fail**, 4m27s (job `156051937822`) | **pass**, 4m34s (job `156055261661`) |
+| `CI` aggregate | fail, 3s (job `156055105357`) because `electron` failed | **pass**, 5s (job `156056632105`) |
+
+Run attempt 2 concluded **success** at `2026-12-20T03:24:58Z`;
+`gh pr checks 42` reports `CI` pass, `electron` pass, `fast`/`server`/all four
+`browser` jobs pass, plus `CodeQL` pass and `CodeQL (javascript-typescript)`
+pass. `Dependency Review` remains red with the classified 403 blocker above
+(outside the `CI` aggregate gate).
+
+**CodeQL run `50573937614`** passed (1m26s); 0 alerts, 103 rules, analysis
+`2445344376`; see `docs/CODEQL_TRIAGE_2026-12.md`.
+**Dependency Review run `50573937639`** failed in 7s with the 403 dependency
+graph blocker; classified **BLOCKED / not verified** above.
+
+**Classification of the attempt-1 `electron` failure (2026-12-20):**
+attempt 1's unit tests passed 191/191 and e2e passed 112/114 with 2 skipped and
+0 failed. The SPKI-pinning step failed one check of 92:
+`bundled valid cert: pinned key accepted` — the app refused the supplied
+correct pin with the CA-trusted refusal (`This server’s certificate is already
+trusted by a public CA, so a fingerprint is not needed...`), reporting
+`PIN_NOT_NEEDED`; all later pinning cases (expired/not-yet-valid/wrong
+address, wrong key, self-signed refusal, CA-trusted controls) passed. Raw
+evidence: `/home/arman/kossher/ci-evidence/pr42-electron-job.log`,
+`/home/arman/kossher/ci-evidence/pr42-electron-job-summary.json` and the
+`ci-logs-electron` artifact (copied to `/tmp/wire14b-electron-artifact/`).
+PR #42 changes only security-tooling workflows, docs and
+`tests/ci-workflow-guard.test.mjs`; it touches no Electron product code,
+pinning harness or existing test. The security-relevant assertion failed on
+a refusal of the supplied pin, not on a pin being accepted; the later
+CA-trusted `pin not needed` cases (including `pin not needed: no pin stored`)
+passed in the same run, though the failed case's post-refusal assertions were
+not reached. The failure did not reproduce: the human rerun
+(`gh run rerun 50573937562 --failed`, started `03:19:46Z`) passed job
+`156055261661` in 4m34s with unit 191/191, e2e 112/114 (2 skipped), pinning
+94/94, and 0 leftover Electron processes by both process checks. No test was
+edited, skipped or retried automatically; this transient red stays in the run
+history and is recorded here as an unexplained fail-closed Electron
+verification/timing flake, not a security finding. Evidence:
+`pr42-electron-rerun-job.log`.
 
 ## Follow-ups (not done in 14.2)
 

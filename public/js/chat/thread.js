@@ -40,6 +40,7 @@ import { ICONS } from '../icons.js';
 import { splitForwardedText } from './forward-marker.js';
 import { splitPreviewMarker } from './link-preview.js';
 import { splitPollMarker, parseVoteMarker, aggregatePolls, pollCardHtml, buildVoteContent } from './poll.js';
+import { announceIncoming } from './announce.js';
 import { avatarHtml } from '../ui/avatar.js';
 import { showConfirm } from '../ui/confirm.js';
 // R6.3: countdown label for messages under a disappearing-message
@@ -970,6 +971,13 @@ export function createMessageThread(config) {
         if (!opts.silent && onDecrypted) {
             onDecrypted(finalMsg);
         }
+
+        // R7.3: announce incoming messages to assistive tech (never own).
+        announceIncoming({
+            senderName: getSenderName(finalMsg),
+            text: typeof finalMsg.content === 'string' ? finalMsg.content : '',
+            own: Number(getSenderId(finalMsg)) === Number(getCurrentUser()?.id),
+        });
 
         // Only draw if this thread is the one on screen; otherwise it is
         // repainted from cache when the user opens it (audit F-E).

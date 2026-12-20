@@ -13,6 +13,7 @@ import {
     POLL_MIN_OPTIONS, POLL_MAX_OPTIONS, POLL_MAX_QUESTION, POLL_MAX_OPTION,
     buildPollContent,
 } from './poll.js';
+import { trapFocus } from '../ui/focus-trap.js';
 
 let dialogEl = null;
 
@@ -46,7 +47,9 @@ export function openPollDialog(composer) {
     const questionInput = dialogEl.querySelector('.poll-question-input');
     const optionsEl = dialogEl.querySelector('.poll-options');
     const errorEl = dialogEl.querySelector('.poll-dialog-error');
-    const close = () => { dialogEl?.remove(); dialogEl = null; };
+    let releaseTrap = null;
+    const close = () => { releaseTrap?.(); dialogEl?.remove(); dialogEl = null; };
+    releaseTrap = trapFocus(dialogEl, { onEscape: close });
 
     const showError = (msg) => { errorEl.textContent = msg; errorEl.hidden = false; };
 

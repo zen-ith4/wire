@@ -31,6 +31,7 @@ import { splitForwardedText } from './forward-marker.js';
 import { openPollDialog } from './poll-dialog.js';
 import { splitPreviewMarker, attachPreviewMarker } from './link-preview.js';
 import { splitPollMarker, parseVoteMarker, aggregatePolls, pollCardHtml, buildVoteContent } from './poll.js';
+import { announceIncoming } from './announce.js';
 // R4.2: report dialog (D4: reason + optional free text only, no
 // message content — see the module header).
 import { openReportUserDialog } from './report-user.js';
@@ -3600,6 +3601,13 @@ export async function addDmMessage(msg, opts = {}) {
       // the socket" flag through — the composer's own optimistic-add
       // path lands here too, and is simply a no-op for that module.
       maybeNotifyDM(decrypted, isActiveConversation);
+
+      // R7.3: announce incoming messages (never own).
+      announceIncoming({
+        senderName: decrypted.sender_username,
+        text: typeof decrypted.content === 'string' ? decrypted.content : '',
+        own: Number(decrypted.sender_id) === Number(currentUser.id),
+      });
 
       // In-app "message received" sound. addDmMessage() is only reached
       // for live messages (the Socket.IO 'new-dm-message' event and the

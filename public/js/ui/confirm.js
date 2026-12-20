@@ -9,8 +9,10 @@
 // ============================================================
 
 import { t } from '../core/i18n.js';
+import { trapFocus } from './focus-trap.js';
 
 let resolvePending = null;
+let releaseFocus = null;
 
 let bound = false;
 
@@ -63,6 +65,11 @@ export function showConfirm(message, opts = {}) {
 
   modal.classList.add('active');
 
+  // Roadmap R7.3: keep Tab inside the dialog; focus returns to the
+  // opener when it settles.
+  releaseFocus?.();
+  releaseFocus = trapFocus(modal, { onEscape: () => settle(false) });
+
   return new Promise((resolve) => {
     resolvePending = resolve;
   });
@@ -71,6 +78,8 @@ export function showConfirm(message, opts = {}) {
 function settle(result) {
   const modal = document.getElementById('confirm-modal');
   if (modal) modal.classList.remove('active');
+  releaseFocus?.();
+  releaseFocus = null;
   if (resolvePending) {
     resolvePending(result);
     resolvePending = null;

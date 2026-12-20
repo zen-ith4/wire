@@ -306,6 +306,8 @@ truncated.
 - `tests/groups/group-mentions.test.mjs` — test `mention round-trip: envelope carries sorted mentions, decrypt returns them`
 - `tests/groups/group-mentions.test.mjs` — test `tampered mentions in the stored envelope fail verification`
 - `tests/groups/group-mentions.test.mjs` — test `encrypt rejects invalid mentions and enforces the cap`
+- `tests/ui/group-mentions.playwright.mjs` — test `chip` (acceptance step: mention chips render on both clients)
+- `tests/ui/group-mentions.playwright.mjs` — test `mute-bypass` (acceptance step: a verified mention notifies despite the mute, web dispatch)
 
 ## Group notifications: announce only verified messages
 

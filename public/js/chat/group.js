@@ -128,7 +128,7 @@ import {
     ReplayedMessageError,
     UnverifiedMessageError,
 } from '../crypto/messages/group-message-crypto.js';
-import { maybeNotifyGroup } from '../notifications/notification-manager.js';
+import { maybeNotifyGroup, mentionBypassesMute } from '../notifications/notification-manager.js';
 import { messageSoundManager } from '../notifications/message-sounds.js';
 import {
     buildMentionIndex,
@@ -584,8 +584,9 @@ function onGroupMessageArrived(msg, groupId) {
     if (Number(msg.sender_id) === me) return;
 
     maybeNotifyGroup(msg, groupId, activeGroupId === Number(groupId));
-    // R2.2: a muted group is silent, sound included.
-    if (!isMuted('group', groupId)) {
+    // R2.2: a muted group is silent, sound included — except a verified
+    // mention of the current user (R6.2, web/Electron only).
+    if (!isMuted('group', groupId) || mentionBypassesMute(msg)) {
         messageSoundManager.playReceived(msg.id);
     }
 }
@@ -1781,7 +1782,7 @@ async function maybeNotifyForClosedGroup(raw) {
     if (Number(raw.sender_id) === me) return;
 
     try {
-        const { plaintext } = await decryptIncomingGroupMessageDetailed(
+        const { plaintext, mentions } = await decryptIncomingGroupMessageDetailed(
             groupId,
             raw.content,
             raw.id,
@@ -1802,6 +1803,9 @@ async function maybeNotifyForClosedGroup(raw) {
             attachment_mime: raw.attachment_mime || '',
             is_voice_message: !!raw.is_voice_message,
             content: fileLike ? '' : plaintext,
+            // R6.2: the verified mention list, so a muted closed group
+            // still notifies about a mention (web/Electron only).
+            mentions,
         }, groupId);
     } catch (e) {
         // No sender key yet, wrong key, tampered envelope: drop

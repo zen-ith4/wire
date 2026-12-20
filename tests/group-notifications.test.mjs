@@ -112,6 +112,31 @@ test('a muted conversation never notifies, whatever the global setting says (R2.
     assert.equal(shown.length, 1, 'unmuting did not restore notifications');
 });
 
+test('a verified mention bypasses a muted group on web; never on native (R6.2)', async () => {
+    setGroupNotificationsEnabled(true);
+    muteState.muted = true;
+
+    // Web: a mention of me (id 1) notifies despite the mute.
+    assert.equal(shouldNotifyGroup(groupMessage({ id: 2101, mentions: [1] }), 11, false), true,
+        'a mention of the current user must bypass the mute on web');
+    maybeNotifyGroup(groupMessage({ id: 2102, mentions: [1] }), 11, false);
+    await flush();
+    assert.equal(shown.length, 1, 'a mention must notify in a muted group on web');
+
+    // A mention of someone else does not bypass.
+    assert.equal(shouldNotifyGroup(groupMessage({ id: 2103, mentions: [2] }), 11, false), false,
+        'a mention of another user must not bypass');
+
+    // Native: an absolute mute — no bypass even for a mention of me.
+    platform.native = true;
+    try {
+        assert.equal(shouldNotifyGroup(groupMessage({ id: 2104, mentions: [1] }), 11, false), false,
+            'a native build must not bypass a mute');
+    } finally {
+        platform.native = false;
+    }
+});
+
 test('the group setting defaults on and persists independently of the DM one', () => {
     assert.equal(getGroupNotificationsEnabled(), true,
         'no stored preference => group notifications on');

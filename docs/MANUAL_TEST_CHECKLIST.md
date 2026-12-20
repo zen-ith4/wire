@@ -916,6 +916,57 @@ Receive-side only — no composer change needed. Send plain text with markers an
 
 ---
 
+## 37. Group @mentions (R6.2)
+
+### Composer autocomplete
+
+| Step | Expected |
+|------|----------|
+| In a group, type `@` + the first letters of a member's username | A suggestion popup appears listing prefix matches (keyboard focus stays in the input; self never appears) |
+| Press ArrowDown / ArrowUp, then Enter | The active row moves; Enter inserts `@username ` and moves the caret after the space |
+| Press Escape with the popup open | The popup closes and the typed fragment is left untouched |
+| Click a suggestion row with the mouse | The same insertion happens; focus returns to the input |
+| Type `@` + a fragment with no matches, or `@` mid-token | No popup |
+
+### Chips
+
+| Step | Expected |
+|------|----------|
+| Send `@bob hello` in a group | Your bubble shows a chip for @bob; the recipient's client shows the same chip |
+| Send `@nobody` (not a member) | Plain text, no chip |
+| Send `**hi @bob**` | The chip renders inside the bold span |
+| Send a message with `@bob` inside a code span | The token stays literal inside the code styling |
+| A member changes their username; view an old message | The old `@name` renders as plain text (documented limit) |
+
+### Mute bypass
+
+| Step | Expected |
+|------|----------|
+| Mute a group (header mute control), then another member sends a plain message | No notification / sound |
+| The other member sends `@you check this` while the group is muted | A notification (and sound) still arrives on web/Electron |
+| Same flow on the Android APK | No notification — mute stays absolute on native builds |
+| A message mentioning someone else while muted | No notification |
+
+### Viewports / a11y / motion
+
+| Step | Expected |
+|------|----------|
+| 390px phone viewport: open the popup | Visible above the input, no sideways scroll |
+| Keyboard-only: Tab to the input, type, navigate, accept | All operable without a mouse; aria-expanded / aria-activedescendant announced |
+| System reduced-motion | No animation anywhere (the popup appears instantly) |
+
+### Automated
+
+| Check | Result |
+|-------|--------|
+| `node --experimental-test-module-mocks --env-file=tests/test.env --test tests/groups/group-mentions.test.mjs tests/mentions.test.mjs` | 10 + 10 tests pass |
+| `CHROMIUM_DIR=... PW_USE_BUNDLED=1 node --env-file=tests/test.env tests/ui/group-mentions.playwright.mjs` | chip / autocomplete / mute-bypass / phone all pass |
+| `npm run test:docs` | claims + facts citations resolve |
+
+☐ Chrome ☐ Firefox ☐ Safari ☐ APK ☐ Electron
+
+---
+
 ## Sign-off
 
 | Platform | Tester | Date | All checks passed? |

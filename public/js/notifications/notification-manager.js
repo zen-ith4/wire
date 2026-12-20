@@ -427,6 +427,21 @@ export function maybeNotifyDM(
 // part of this item).
 // ------------------------------------------------------------
 
+/**
+ * R6.2: a message whose verified envelope mentions the current user
+ * bypasses the R2.2 mute — on web/Electron only. Native builds keep an
+ * absolute mute: a sender-set mention visible to the server for push
+ * would be a privacy tradeoff, and the roadmap defers that decision.
+ * `message.mentions` is the signed, verified list (null/absent = none).
+ */
+export function mentionBypassesMute(message) {
+  const currentUser = getCurrentUser();
+  if (!currentUser || !Array.isArray(message?.mentions)) {
+    return false;
+  }
+  return message.mentions.includes(Number(currentUser.id)) && !isNativeApp();
+}
+
 export function shouldNotifyGroup(
   message,
   groupId,
@@ -451,8 +466,9 @@ export function shouldNotifyGroup(
     return false;
   }
 
-  // R2.2: the group-level mute outranks the global setting here too.
-  if (isMuted('group', groupId)) {
+  // R2.2: the group-level mute outranks the global setting here too —
+  // except a verified mention of the current user (R6.2).
+  if (isMuted('group', groupId) && !mentionBypassesMute(message)) {
     return false;
   }
 

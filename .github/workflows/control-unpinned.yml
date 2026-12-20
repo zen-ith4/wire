@@ -1,0 +1,20 @@
+name: Control unpinned pull_request_target
+
+# THROWAWAY CONTROL for roadmap 14.2 — never merge.
+# Deliberately violates the Actions hardening guard: pull_request_target and
+# an unpinned third-party action. It exists only so the fast guard fails on
+# this control PR.
+on:
+  pull_request_target:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  control:
+    name: control
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7

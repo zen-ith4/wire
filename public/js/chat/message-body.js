@@ -89,13 +89,15 @@ export function textCardHtml({
  * @param {object} [opts]
  * @param {boolean} [opts.undecryptable] undecryptable rows stay plain
  *   bubbles: never cards, never linkified.
+ * @param {Map|null} [opts.memberIndex] R6.2: group member index for
+ *   @mention chips; absent for DMs and for undecryptable rows.
  */
-export function messageBodyHtml(text, { undecryptable = false } = {}) {
+export function messageBodyHtml(text, { undecryptable = false, memberIndex = null } = {}) {
   const raw = text == null ? '' : String(text);
 
   if (!raw || undecryptable || raw.length <= LONG_MESSAGE_THRESHOLD) {
     return `<div class="chat-bubble" dir="auto">${
-      undecryptable ? escapeHtml(raw) : formatMessageHtml(raw)
+      undecryptable ? escapeHtml(raw) : formatMessageHtml(raw, { memberIndex })
     }</div>`;
   }
 
@@ -108,7 +110,7 @@ export function messageBodyHtml(text, { undecryptable = false } = {}) {
     bodyId: `msg-card-${++textCardSeq}`,
     // Same formatting pipeline the bubble uses (R6.1), so URLs stay
     // clickable, markers render, and everything else stays escaped.
-    bodyHtml: formatMessageHtml(raw),
+    bodyHtml: formatMessageHtml(raw, { memberIndex }),
     // The card's body IS the message text: a download button that
     // saves what is on screen as message.txt. The formatting tags
     // never add text characters, so the handler ('text-card-download'

@@ -130,6 +130,11 @@ import {
 } from '../crypto/messages/group-message-crypto.js';
 import { maybeNotifyGroup } from '../notifications/notification-manager.js';
 import { messageSoundManager } from '../notifications/message-sounds.js';
+import {
+    buildMentionIndex,
+    resolveMentions,
+    initMentionAutocomplete,
+} from './mentions.js';
 
 // F7: the server answered 426 update_required (see core/api.js): this build is
 // older than the group E2EE protocol the server requires. Say so once instead
@@ -193,6 +198,7 @@ let groupsLoaded = false;
 let activeGroupId = null;
 let activeGroupMembers = []; // members of the currently-open group
 let groupComposer = null;
+let mentionAutocomplete = null;
 
 // ---------- Drafts (roadmap R3.1) ----------
 // Unsent text for the currently open group, parked in chat/drafts.js
@@ -220,6 +226,11 @@ const groupThreads = new Map();
 // list is fetched — canDelete and the member-management UI both
 // need "what's MY role in THIS group", not just "am I a member".
 const membershipByGroupId = new Map();
+
+// R6.2: full member roster per group, refreshed on every loadMembers —
+// the render-time @mention index comes from here, not from
+// activeGroupMembers (which only tracks the OPEN group).
+const membersByGroupId = new Map();
 
 window.addEventListener('wire:logout', () => {
     groupsList = [];
@@ -397,7 +408,10 @@ function unverifiedPlaceholder(raw) {
     };
 }
 
-export async function decorateGroupMessages(groupId, rawMessages, { live = false } = {}) {
+export async function decorateGroupMessages(groupId, rawMessages, { live = false, members } = {}) {
+    // R6.2: chip rendering resolves @tokens against this group's roster.
+    // Built once per batch; null when the roster has not loaded yet.
+    const mentionIndex = Array.isArray(members) ? buildMentionIndex(members) : null;
     const out = [];
     const unverified = new Map();
     for (const raw of rawMessages) {
@@ -406,7 +420,7 @@ export async function decorateGroupMessages(groupId, rawMessages, { live = false
             // key which authenticated this envelope (not a second parse).
             // The server's claims (author, reply target) are checked against the
             // VERIFIED envelope before anything is decrypted or rendered.
-            const { plaintext, senderKeyId, ownerUserId, replyToId, attachmentBinding } = await decryptIncomingGroupMessageDetailed(
+            const { plaintext, senderKeyId, ownerUserId, replyToId, attachmentBinding, mentions } = await decryptIncomingGroupMessageDetailed(
                 groupId, raw.content, raw.id,
                 { expectedSenderId: raw.sender_id, serverReplyToId: raw.reply_to_id ?? null }
             );
@@ -471,6 +485,10 @@ export async function decorateGroupMessages(groupId, rawMessages, { live = false
                 senderKeyId,
                 reply_to_id: replyToId,
                 reply_to: quoted,
+                // R6.2: the verified mention list (or null) gates the mute
+                // bypass in notification-manager; __mentionIndex renders chips.
+                mentions,
+                __mentionIndex: mentionIndex,
                 ...(attachmentHtml ? { __groupAttachmentHtml: attachmentHtml } : {}),
                 // Group voice: the flag lives only in the encrypted plaintext meta
                 // (file.voice). The server column is always 0 for group files, so
@@ -607,7 +625,7 @@ function getOrCreateThread(groupId) {
             api(`/api/groups/${groupId}/messages/before?before=${encodeURIComponent(before)}&limit=${limit}`),
         fetchSince: (since, limit) =>
             api(`/api/groups/${groupId}/messages/since?since=${encodeURIComponent(since)}&limit=${limit}`),
-        decorate: (raw, opts) => decorateGroupMessages(groupId, raw, opts),
+        decorate: (raw, opts) => decorateGroupMessages(groupId, raw, { ...opts, members: membersByGroupId.get(groupId) }),
         // STEP 3D item 2: the row is rendered, so the lazy loader can watch
         // it for visibility. The hook runs AFTER the element is in the DOM.
         afterRender: (msg, node) => registerGroupAttachmentRow(msg, node),
@@ -792,6 +810,7 @@ function paintGroupList() {
 
 async function loadMembers(groupId) {
     const members = await api(`/api/groups/${groupId}/members`);
+    membersByGroupId.set(groupId, members);
     // Only the OPEN group's list feeds the member bar / key fan-out. A
     // membership event for some other group must not overwrite it.
     //
@@ -1088,6 +1107,7 @@ function renderActiveGroupShell(group) {
     // flooding group member cannot spend the budget of the next view.
     resetGroupAttachmentAutoLoadBudget();
 
+    if (mentionAutocomplete) mentionAutocomplete.destroy();
     if (groupComposer) groupComposer.destroy();
 
     groupComposer = createComposer({
@@ -1152,8 +1172,12 @@ function renderActiveGroupShell(group) {
             await ensureSenderKeyReady(group.id);
             refreshGroupKeyTrustBanner(group.id);
 
+            // R6.2: resolve @tokens against the live roster and sign the
+            // mention list into the envelope (empty roster => plain send).
+            const mentions = resolveMentions(content, membersByGroupId.get(group.id));
+
             return {
-                content: await encryptOutgoingGroupMessage(group.id, content, { replyToId: replyTo }),
+                content: await encryptOutgoingGroupMessage(group.id, content, { replyToId: replyTo, mentions }),
             };
         },
         // ---------- Optimistic sending ----------
@@ -1213,6 +1237,15 @@ function renderActiveGroupShell(group) {
 
     wirePasteImage('group-input', () => {}); // no-op: pasted images aren't supported without an upload path yet
     wireTypingInput('group-input', groupTypingEmitter);
+
+    // R6.2: @mention autocomplete from the live member roster. Resolution
+    // happens at send time in buildTextBody below, so this only edits text.
+    mentionAutocomplete = initMentionAutocomplete({
+        inputId: 'group-input',
+        areaId: 'group-input-area',
+        getMembers: () => membersByGroupId.get(group?.id) || [],
+        selfId: Number(getCurrentUser()?.id) || null,
+    });
 
     // R3.1: restore this group's session draft. Text goes back
     // immediately (setInputText dispatches no 'input' event, so the

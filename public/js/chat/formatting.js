@@ -74,11 +74,29 @@ const RE_BOLD3 = /(?<bold3>\*\*\*(?=\S)(?<bold3Text>[\s\S]*?\S)\*\*\*(?!\*))/;
 const RE_BOLD = /(?<bold>\*\*(?=\S)(?<boldText>[\s\S]*?\S)\*\*(?!\*))/;
 const RE_URL = /(?<url>\b(?:https?:\/\/|www\.)[^\s<>"']+)/;
 const RE_ITALIC = /(?<italic>(?:^|[^\w])_(?<italicText>[^_\n]+)_(?:$|[^\w]))/;
+// R6.2: @username tokens (left context char captured, re-emitted escaped —
+// same no-lookbehind style as italic). Only present in the regex when a
+// member index is supplied; the name must resolve to a member to become a
+// chip, otherwise the token stays plain escaped text.
+const RE_MENTION = /(?<mention>(?:^|[^\w])@(?<mentionName>[a-zA-Z0-9_]+))/;
 
 const MASTER_RE = new RegExp(
   [RE_CODE.source, RE_BOLD3.source, RE_BOLD.source, RE_URL.source, RE_ITALIC.source].join('|'),
   'g'
 );
+
+/**
+ * The mention-aware variant of MASTER_RE, built per render when a member
+ * index is present. Mention sits after url (a URL swallows any @ inside it)
+ * and before italic. The index is not part of the regex itself — it only
+ * decides whether a matched token becomes a chip.
+ */
+function mentionRegex() {
+  return new RegExp(
+    [RE_CODE.source, RE_BOLD3.source, RE_BOLD.source, RE_URL.source, RE_MENTION.source, RE_ITALIC.source].join('|'),
+    'g'
+  );
+}
 
 /**
  * The next ``` that starts a line, or -1.
@@ -141,9 +159,11 @@ function renderFence(text, fenceStart) {
 
 /**
  * Tokenize one fence-free chunk of prose (depth 0 at the top level).
- * Plain spans keep the exact historical pipeline (linkifyHtml).
+ * Plain spans keep the exact historical pipeline (linkifyHtml). `re` is
+ * MASTER_RE or its mention-aware variant; `memberIndex` (Map of lowercase
+ * username -> {id, username}) decides whether a matched @token is a chip.
  */
-function formatProse(text, depth) {
+function formatProse(text, depth, memberIndex, re) {
   if (!text) return '';
   if (depth >= MAX_EMPHASIS_DEPTH) return linkifyHtml(text, LINK_OPTS);
 
@@ -151,8 +171,8 @@ function formatProse(text, depth) {
   let cursor = 0;
   let match;
 
-  MASTER_RE.lastIndex = 0;
-  while ((match = MASTER_RE.exec(text)) !== null) {
+  re.lastIndex = 0;
+  while ((match = re.exec(text)) !== null) {
     if (match.index > cursor) out += linkifyHtml(text.slice(cursor, match.index), LINK_OPTS);
 
     const groups = match.groups;
@@ -160,11 +180,21 @@ function formatProse(text, depth) {
       // The backticks are markers, not content: emit the inside only.
       out += `<code class="chat-code">${escapeHtml(groups.code.slice(1, -1))}</code>`;
     } else if (groups.bold3 !== undefined) {
-      out += `<strong><em>${formatProse(groups.bold3Text, depth + 1)}</em></strong>`;
+      out += `<strong><em>${formatProse(groups.bold3Text, depth + 1, memberIndex, re)}</em></strong>`;
     } else if (groups.bold !== undefined) {
-      out += `<strong>${formatProse(groups.boldText, depth + 1)}</strong>`;
+      out += `<strong>${formatProse(groups.boldText, depth + 1, memberIndex, re)}</strong>`;
     } else if (groups.url !== undefined) {
       out += linkifyHtml(match[0], LINK_OPTS);
+    } else if (groups.mention !== undefined) {
+      // Mention: re-emit the captured left context char, then a chip when
+      // the name resolves to a member, else plain escaped text.
+      const span = groups.mention;
+      const at = span.indexOf('@');
+      out += escapeHtml(span.slice(0, at));
+      const hit = memberIndex?.get(groups.mentionName.toLowerCase());
+      out += hit
+        ? `<span class="chat-mention" data-user-id="${hit.id}">@${escapeHtml(hit.username)}</span>`
+        : escapeHtml(`@${groups.mentionName}`);
     } else {
       // Italic: the match carries one context character on each side
       // (captured, not lookbehind). Re-emit both around the emphasis.
@@ -172,18 +202,17 @@ function formatProse(text, depth) {
       const first = span.indexOf('_');
       const last = span.lastIndexOf('_');
       out += escapeHtml(span.slice(0, first));
-      out += `<em>${formatProse(groups.italicText, depth + 1)}</em>`;
+      out += `<em>${formatProse(groups.italicText, depth + 1, memberIndex, re)}</em>`;
       out += escapeHtml(span.slice(last + 1));
     }
 
-    // MASTER_RE is module-level shared and the body above recurses
-    // into it (each nested call resets lastIndex to 0), so never
-    // trust lastIndex here: re-arm it from THIS match's own extent.
-    // Without that, the outer loop re-matched the same span forever
-    // and grew `out` without bound.
+    // The regex is shared with the recursive calls (each nested call resets
+    // lastIndex to 0), so never trust lastIndex here: re-arm it from THIS
+    // match's own extent. Without that, the outer loop re-matched the
+    // same span forever and grew `out` without bound.
     const next = match.index + match[0].length;
-    MASTER_RE.lastIndex = match[0].length === 0 ? Math.max(next, cursor + 1) : next;
-    cursor = MASTER_RE.lastIndex;
+    re.lastIndex = match[0].length === 0 ? Math.max(next, cursor + 1) : next;
+    cursor = re.lastIndex;
   }
 
   out += linkifyHtml(text.slice(cursor), LINK_OPTS);
@@ -194,10 +223,14 @@ function formatProse(text, depth) {
  * Format decrypted message text for a bubble or text-card body.
  *
  * @param {string|null} raw  the decrypted plaintext (may contain markers)
+ * @param {object} [opts]
+ * @param {Map|null} [opts.memberIndex] lowercase-username -> {id, username};
+ *   when present, @username tokens resolving to a member render as chips
+ *   (R6.2). Absent: byte-identical behaviour to before mentions existed.
  * @returns {string} escaped HTML with fixed formatting tags; empty for
  *   empty input, and linkify-only for pathological lengths.
  */
-export function formatMessageHtml(raw) {
+export function formatMessageHtml(raw, { memberIndex = null } = {}) {
   const text = raw == null ? '' : String(raw);
   if (!text) return '';
 
@@ -205,15 +238,16 @@ export function formatMessageHtml(raw) {
   // highlighter's own stall guard rather than inventing a second cap.
   if (text.length > MAX_HIGHLIGHT_CHARS) return linkifyHtml(text, LINK_OPTS);
 
+  const re = memberIndex ? mentionRegex() : MASTER_RE;
   let out = '';
   let cursor = 0;
   while (cursor < text.length) {
     const fenceStart = findFenceStart(text, cursor);
     if (fenceStart === -1) {
-      out += formatProse(text.slice(cursor), 0);
+      out += formatProse(text.slice(cursor), 0, memberIndex, re);
       break;
     }
-    if (fenceStart > cursor) out += formatProse(text.slice(cursor, fenceStart), 0);
+    if (fenceStart > cursor) out += formatProse(text.slice(cursor, fenceStart), 0, memberIndex, re);
     const fence = renderFence(text, fenceStart);
     out += fence.html;
     // fence.end is always > cursor (the opening fence alone advances

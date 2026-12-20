@@ -538,6 +538,7 @@
   "settings.admin.table_reason": "دلیل",
   "chat.messages.actions_aria": "عملیات پیام",
   "chat.messages.reply": "پاسخ",
+  "chat.mentions.listbox": "اشخاص",
   "chat.messages.forward": "واگذاری پیام",
   "chat.messages.edit": "ویرایش پیام",
   "chat.messages.copy_text": "کپی متن پیام",

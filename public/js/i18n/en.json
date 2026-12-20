@@ -538,6 +538,7 @@
   "settings.admin.table_reason": "Reason",
   "chat.messages.actions_aria": "Message actions",
   "chat.messages.reply": "Reply",
+  "chat.mentions.listbox": "Mention a member",
   "chat.messages.forward": "Forward message",
   "chat.messages.edit": "Edit message",
   "chat.messages.copy_text": "Copy message text",

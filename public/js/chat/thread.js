@@ -416,7 +416,7 @@ export function createMessageThread(config) {
                 </div>
                 ${buildReplyQuoteHtml(msg, scope)}
                 ${isForwarded ? `<div class="chat-msg-forwarded">${t('chat.messages.forwarded')}</div>` : ''}
-                ${messageText ? messageBodyHtml(messageText) : ''}
+                ${messageText ? messageBodyHtml(messageText, { memberIndex: msg.__mentionIndex }) : ''}
                 ${msg.has_attachment ? (msg.__groupAttachmentHtml || unsupportedAttachmentHtml(msg)) : ''}
                 <div class="chat-msg-actions" role="toolbar" aria-label="${t('chat.messages.actions_aria')}">
                     <div class="chat-msg-actions-bar">

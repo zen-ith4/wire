@@ -2229,6 +2229,58 @@ input.conv-search-input:focus{
   line-height:inherit;
 }
 
+/* R6.2: @mention chips inside message bodies — a soft pill that reads
+   as a mention without breaking the bubble's text flow. */
+.chat-bubble .chat-mention,
+.chat-text-card-body .chat-mention{
+  display:inline-block;
+  padding:0 6px;
+  border-radius:999px;
+  background:rgba(var(--ink-rgb),.1);
+  font-weight:600;
+  white-space:nowrap;
+}
+
+/* R6.2: @mention autocomplete popup above the composer input. Anchored
+   to .chat-input-area (position:relative, below); logical properties
+   keep it inline-start-aligned in RTL. No animation: appears and
+   disappears instantly, reduced-motion safe by construction. */
+.chat-input-area{
+  position:relative;
+}
+
+.mention-popup{
+  position:absolute;
+  inset-inline-start:calc(16px * var(--wire-density-scale));
+  bottom:calc(100% - 4px);
+  z-index:40;
+  max-height:220px;
+  overflow-y:auto;
+  min-width:min(220px, calc(100% - 32px));
+  background:var(--surface);
+  border:1px solid var(--border);
+  border-radius:10px;
+  box-shadow:0 8px 24px rgba(0,0,0,.18);
+  padding:4px;
+}
+
+.mention-popup[hidden]{
+  display:none;
+}
+
+.mention-popup-option{
+  padding:6px 10px;
+  border-radius:7px;
+  cursor:pointer;
+  font-size:calc(13.5px * var(--wire-font-scale));
+  line-height:1.45;
+  white-space:nowrap;
+}
+
+.mention-popup-option.is-active{
+  background:rgba(var(--ink-rgb),.08);
+}
+
 /* The wrapper a group text-preview card renders into. The group row's
    lazy placeholder (.chat-attachment) carries its own chrome —
    background, border, 280px cap — which would double-box the card, so

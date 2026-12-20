@@ -163,6 +163,16 @@ a byte-identical copy (classic script, no module loader), pinned by
 |---|---|---|---|
 | buildBar | .innerHTML = | escaped + constant | searchBarHtml(): title via escapeHtml, ICONS constants only, no user data elsewhere; match marks wrap text-node contents via fragments and never rewrite message HTML (R3.4) |
 
+## public/js/chat/formatting.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| formatProse | string concat (returned as innerHTML by message-body.js) | escaped | @mention chip: username via escapeHtml, id is a numeric coercion from the member index; unmatched tokens stay escaped plain text |
+## public/js/chat/mentions.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| render (initMentionAutocomplete) | .innerHTML = | escaped | option username via escapeHtml in text and data-username attribute; index is numeric |
 ## public/js/chat/swipe-reply.js
 
 | Enclosing function | Sink | Class | Evidence |

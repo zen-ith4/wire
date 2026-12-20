@@ -339,3 +339,102 @@ EXIT 0
 
 - `group lifecycle in real Chromium: create, send, receive, reply, delete,
   add/remove member, rotation, two tabs` passed in this full run.
+
+## Update 2026-12-20 — roadmap 14.1 GitHub Actions CI
+
+- **Workflow and gate.** `.github/workflows/ci.yml` runs the suite on
+  GitHub-hosted `ubuntu-latest` for pull requests into `main`, pushes to
+  `main`, and `workflow_dispatch`. The jobs are `fast`, `server`, four
+  deterministic `browser` shards (`1/4` ... `4/4`), and `electron`; the
+  aggregate `CI` job has `needs: [fast, server, browser, electron]` and
+  `if: always()`, so it fails unless every job above succeeded. No secrets
+  are used. Third-party actions are pinned to full commit SHAs:
+  `actions/checkout` `3d3c42e5aac5ba805825da76410c181273ba90b1` (v7.0.1),
+  `actions/setup-node` `8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce` (v7.2.0),
+  `actions/upload-artifact` `cf430e030ddbb5b0abf93d22962f4752f3646cd9`
+  (v7.0.2). `actionlint -no-color .github/workflows/ci.yml` exits 0.
+- **Runner, as measured by the cloud runs.** `ubuntu-latest` resolved to
+  Ubuntu 26.04 image `20261214.36.1`; Node `v22.23.2` from `.node-version`;
+  Chromium `158.0.8127.0` from `@sparticuz/chromium@158.0.1` with
+  `puppeteer-core@26.0.0` installed outside the repo in `/tmp/browser-check`;
+  Electron `45.4.1`; apt packages used by the Electron job included
+  `gnome-keyring 50.0-1`, `dbus-x11 1.16.2-2ubuntu4.1` and
+  `libsecret-1-0 0.21.7-2build1`.
+- **Green run evidence on `a7ad606` (run `50552671557`).** Attempts 1 and 2
+  passed every job. Attempt 1 wall was 11m35s: `fast` 29s, `electron` 4m14s,
+  `browser (1/4)` 6m34s, `browser (2/4)` 3m32s, `browser (3/4)` 8m34s,
+  `browser (4/4)` 6m03s, `server` 10m57s, aggregate `CI` 5s. Attempt 2 wall
+  was 12m49s: `fast` 32s, `electron` 4m26s, `browser (1/4)` 7m47s,
+  `browser (2/4)` 4m47s, `browser (3/4)` 10m32s, `browser (4/4)` 6m11s,
+  `server` 12m36s. Counts in those runs:
+  - `fast`: docs tests 3/3; `sw-manifest.js is current (version 7108da58b563,
+    191 files)`; four fast guards 16/16; production audit clean; non-blocking
+    dev audit 19 findings (11 moderate, 6 high, 2 critical), all accepted
+    debt.
+  - `server`: non-browser root tests **1597 tests, 1584 pass, 0 fail,
+    13 todo**; blackout set **10 tests, 10 pass, 0 fail** across its five
+    files.
+  - `browser`: 200 tests across the four shards (76 / 33 / 60 / 31), with
+    **198 pass, 1 skip, 1 todo, 0 fail** in the green runs. The one skip and
+    one todo are the existing environment-dependent browser cases.
+  - `electron`: Electron unit tests **191/191**; real-Electron e2e
+    **112 passed / 114 total, 0 failed, 2 skipped** (the two environment
+    skips are `notification:shown` and `bundled:socketio-origin-header`); SPKI
+    pinning **94 passed / 94 total, 0 failed**, with the suite's `pgrep`
+    check finding 0 leftover Electron processes.
+- **`2308a13`: connect-screen start-up race fixed in the pinning harness.**
+  Run `50552671557` attempt 3 failed the `electron` job at the invite
+  scenario with `app did not exit for the pin-change restart` after 30s,
+  after 77/77 pinning checks had passed. Root cause was a harness race:
+  `run-spki-pinning-test.js` could type the invite code and submit the
+  connect form before `connect.js` had applied the saved server / client
+  mode, so the restart did not happen in time. `initConnectScreen()` now
+  sets `document.documentElement.dataset.connectReady = '1'` in a `finally`
+  after start-up; the pinning harness waits for `data-connect-ready` before
+  submitting (`waitForConnectInit`), and restart-timeout errors include safe
+  diagnostics (page URL, sanitized connect state with the address value and
+  body text removed, last 20 `[e2e]` lines). Local verification:
+  `xvfb-run -a npm test` in `electron-client` **191/191 pass**; pinning with
+  `electron-client/public` present **94/94 pass**.
+  - **Implicit dependency noted:** the pinning/e2e suites need the generated,
+    gitignored `electron-client/public`. In CI the Electron job's unit step
+    runs `electron-client/tests/copy-public.test.mjs`, which runs
+    `scripts/copy-public.js` and materializes `public` before e2e/pinning. On
+    a clean local checkout without `public`, pinning reaches 77/77 assertions
+    and then fails the invite scenario with `Not found` because the bundled
+    app has no shell; run `npm run build:public` (or `npm test` first) before
+    pinning. This is documented in `electron-client/README.md`; it is not a
+    regression from `2308a13`.
+- **`50557939194` on `2308a13`: browser shard 1 reload flake, not a
+  regression.** Attempt 1 failed only `browser (1/4)` (75 pass / 1 fail of
+  76); all other jobs passed, including `electron` with the connect-ready
+  fix. The single failure was test
+  `l. sealed rows are unaffected: send, read, reply, edit, list`
+  (`tests/dm-unencrypted-browser.test.mjs`), duration **81129 ms**, error
+  ``Waiting for selector `.nav-link[data-view="messages"]` failed`` from
+  `reloadUser` (the 20s `#unlock-password` wait plus the 60s nav wait).
+  Re-running the failed job (attempt 2) passed shard 1 **76/76** in 6m16s;
+  the overall run is green. This is the same intermittent reload failure
+  already recorded above under "Not reproduced in the final run: `l. sealed
+  rows`": it is a page-reload/app-startup timing flake under cloud-run
+  timing, not a crypto, AAD or schema failure. The observed 81s (unlock wait
+  + nav wait) and the null current user after the failed reload are
+  consistent with an app start-up error falling back to the login screen;
+  the exact trigger is not proven. It does not reproduce solo:
+  `tests/dm-unencrypted-browser.test.mjs` passed 14/14 independently (57.6s),
+  and a diagnostic copy pinned to two CPUs with a CPU hog also passed 14/14.
+  Run
+  `50552671557` attempt 3 had failed test `i.` in the same file at 82.9s
+  (and then `j`, `k`, `k2`, `l` failed on the unset user after the failed
+  reload: 76 tests, 71 pass, 5 fail); all other shards and both earlier run-3
+  attempts passed it. No product code was changed and no test retry or
+  allowlist was added; the human rerun evidence is the classification.
+  Failure evidence is in
+  `/home/arman/kossher/ci-evidence/finalA1-full.log`,
+  `finalA1-artifact-b1/browser-1.log`, `finalA2-browser1.log` and
+  `final3-browser-1.log`.
+- **Three-run confirmation.** The final docs head is confirmed with three
+  consecutive green full-workflow runs after these fixes; the run IDs and
+  timings are recorded in PR #41. Manual GitHub settings that are not changed
+  by the workflow (branch protection requiring the `CI` check, Actions
+  permissions, no secrets) are listed in `docs/CI.md`.

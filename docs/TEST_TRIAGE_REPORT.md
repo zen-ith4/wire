@@ -110,7 +110,9 @@ bisect: `settings-appearance` first bad = `82ef959` (R4.1 blocks):
 `renderSecurity` signature change breaks the settings render, so
 every subtest times out waiting for a settings selector. The
 remaining 19 files share the timeout-waiting-for-selector failure
-class; they were not individually bisected in this pass.
+class; they were not individually bisected in this pass. A second
+representative, `ui/dm-chat`, was bisected: first bad `3dbae3f`
+(R6.5 hostname chips / suspicious-link confirmation).
 
 ## Commit `3c1bab1` review (harness isolation)
 
@@ -143,4 +145,5 @@ This isolates the harness from the developer's local `.env` /
 | Two-origin drive | remote-two-origin-groups-drive | pass (5/0) | `66e7172` |
 | CSP handlers | csp-handlers-enforced-browser | **pre-existing** (0/2 both) | — |
 | UI settings | ui/settings-appearance | N/A (added later) | `82ef959` |
-| UI suite (other 19) | 19 `tests/ui/*` files | N/A (added later) | not bisected (see §7) |
+| UI dm-chat | ui/dm-chat | N/A (added later) | `3dbae3f` |
+| UI suite (other 18) | 18 `tests/ui/*` files | N/A (added later) | not bisected (see §7) |

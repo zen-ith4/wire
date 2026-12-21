@@ -2926,10 +2926,19 @@ async function loadRecentDm() {
     if (layout.unreadInserted) entry.unreadShown = true;
 
     container.appendChild(frag);
-    container.scrollTop = container.scrollHeight;
     entry.atBottom = true;
-    dmAutoLoader.observeRow(container);
-    refreshJumpToLatestButton();
+    // Scroll to the bottom only after the rows have painted: with
+    // content-visibility:auto rows, scrollHeight at append time is
+    // computed from intrinsic sizes, so an immediate assignment lands
+    // mid-list (and the load-more observer then fires on a row that
+    // is still in view, auto-loading the older page before the user
+    // ever scrolls). A frame later the painted height is real.
+    requestAnimationFrame(() => {
+      if (dmEntry !== entry || !container.isConnected) return;
+      container.scrollTop = container.scrollHeight;
+      dmAutoLoader.observeRow(container);
+      refreshJumpToLatestButton();
+    });
   } catch (e) {
     if (dmEntry !== entry || !container.isConnected) return;
     container.innerHTML = emptyState(ICONS.empty, t('chat.messages.failed_to_load'), e.message);

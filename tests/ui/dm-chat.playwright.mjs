@@ -154,7 +154,7 @@ async function main() {
     // ---------------------------------------------------------------- 2
     await step('receive-read', async () => {
         await openMessagesTab(bob);
-        await bob.locator('#dm-conv-list .dm-conv').first().click();
+        await bob.locator('#dm-conv-list .dm-conv[data-peer="1"]').click();
         await bob.waitForSelector('.dm-layout.showing-thread #dm-input', { timeout: 20000 });
 
         // Bob's thread was never open, so this message arrived via the
@@ -383,7 +383,7 @@ async function main() {
         await bob.waitForSelector('.dm-conv .dm-unread-badge', { timeout: 15000 });
         assert.match(await bob.textContent('.dm-conv .dm-unread-badge'), /^[0-9]+$/, 'badge shows a count');
 
-        await bob.locator('#dm-conv-list .dm-conv').first().click();
+        await bob.locator('#dm-conv-list .dm-conv[data-peer="1"]').click();
         await bob.waitForSelector('.dm-layout.showing-thread #dm-input', { timeout: 15000 });
         await bob.waitForSelector('.dm-divider--unread', { timeout: 15000 });
         assert.match(await bob.textContent('.dm-divider--unread .dm-divider-label'), /New messages/);
@@ -408,7 +408,7 @@ async function main() {
         const fresh = (await signIn(origin, 'bob')).page;
         PAGES.bobFresh = fresh;
         await openMessagesTab(fresh);
-        await fresh.locator('#dm-conv-list .dm-conv').first().click();
+        await fresh.locator('#dm-conv-list .dm-conv[data-peer="1"]').click();
         await fresh.waitForSelector('.dm-layout.showing-thread #dm-input', { timeout: 20000 });
         await fresh.waitForSelector('#chat-load-more-row .load-more-btn', { timeout: 20000 });
         assert.match(await fresh.textContent('#chat-load-more-row .load-more-btn'), /Load older messages/);
@@ -617,7 +617,7 @@ async function main() {
     await step('text-file-preview', async () => {
         await openMessagesTab(bob);
         if (!(await bob.locator('.dm-layout.showing-thread').count())) {
-            await bob.locator('#dm-conv-list .dm-conv').first().click();
+            await bob.locator('#dm-conv-list .dm-conv[data-peer="1"]').click();
         }
         await bob.waitForSelector('.dm-layout.showing-thread #dm-input', { timeout: 20000 });
 
@@ -1265,7 +1265,7 @@ async function main() {
         let scroll = await noHScroll(phone);
         assert.ok(scroll.sw <= scroll.w + 1, `list has no sideways scroll: ${JSON.stringify(scroll)}`);
 
-        await phone.locator('#dm-conv-list .dm-conv').first().tap();
+        await phone.locator('#dm-conv-list .dm-conv[data-peer="1"]').tap();
         await phone.waitForSelector('.dm-layout.showing-thread #dm-input', { timeout: 20000 });
         scroll = await noHScroll(phone);
         assert.ok(scroll.sw <= scroll.w + 1, `thread has no sideways scroll: ${JSON.stringify(scroll)}`);

@@ -583,7 +583,12 @@ input.conv-search-input:focus{
    must paint immediately, never deferred by content-visibility. */
 .chat-messages > :not(.chat-msg) + .chat-msg,
 .chat-messages > .chat-msg:first-child,
-.chat-msg:has(.dm-not-encrypted){
+.chat-msg:has(.dm-not-encrypted),
+/* A row with its action bar open: the bar is positioned beside the
+   bubble via a transform, outside the row's own box, and skipped
+   content-visibility rows are not hit-testable there — the buttons
+   would render but never receive clicks. */
+.chat-msg.is-actions-open{
   content-visibility:visible;
 }
 

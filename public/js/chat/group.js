@@ -91,7 +91,7 @@ import { isMessageExpired, registerExpirySweep } from './expiry.js';
 import { openForwardPicker } from './forward.js';
 import { bindTapReveal } from './tap-reveal.js';
 import { bindSwipeToReply } from './swipe-reply.js';
-import { isGroupAttachmentsUiEnabled } from './group-attachments-flag.js';
+import { isGroupAttachmentsUiEnabled } from '../core/group-attachments-flag.js';
 import { persistAttachment } from '../media/attachment-cache.js';
 import {
     prepareGroupAttachmentUpload,

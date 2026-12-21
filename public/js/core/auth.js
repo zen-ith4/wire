@@ -51,7 +51,7 @@ import {
 
 import {
   applyServerGroupAttachmentsFlag
-} from '../chat/group-attachments-flag.js';
+} from './group-attachments-flag.js';
 
 let currentUser = null;
 

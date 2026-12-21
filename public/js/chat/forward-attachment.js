@@ -21,7 +21,7 @@ import {
     decryptGroupAttachmentBytes,
     prepareGroupAttachmentUpload,
 } from './group-attachments.js';
-import { isGroupAttachmentsUiEnabled } from './group-attachments-flag.js';
+import { isGroupAttachmentsUiEnabled } from '../core/group-attachments-flag.js';
 import { assertCanSendTo } from './dm-key-trust.js';
 import { ensureSenderKeyForGroup } from '../crypto/messages/group-message-crypto.js';
 import { api } from '../core/api.js';

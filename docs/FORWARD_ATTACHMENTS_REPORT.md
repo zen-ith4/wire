@@ -92,14 +92,35 @@ do **not** reproduce in either run.
 ### What could not be verified
 
 - R7.6 wrapper behaviour (no Electron scaffold, no real phone).
-- Whether the 20 UI file failures and the deterministic `npm test`
-  failures are regressions from R7.1–R7.5 or from Task A/B: no
-  parent-commit (`d04daa0`) baseline was run for the UI suite, and the
-  remaining `npm test` re-runs were cut off by the shutdown. The
-  deterministic failures inspected (stale mocks, clock-guard, sink
-  inventory, group feature flags) are in areas Task A/B did not touch.
-- `tests/dm-v2-wire-browser-paths.test.mjs` solo re-run after the
-  restart (cut off by shutdown; pre-restart solo re-run: 11 pass / 2 fail).
+- Whether the 20 UI file failures are regressions from R7.1–R7.5 or
+  Task A/B: no parent-commit baseline was run for the UI suite (the
+  `npm test` failures were attributed — see below).
+
+### Addendum (after restart): parent-commit attribution
+
+The deterministic `npm test` failures were re-run on the parent commit
+`d04daa0` in a worktree. Every one reproduces there identically
+(blocks 7/1, chat-* 0/1, clock-guard 0/1, css-logical-direction 0/1,
+credentials/invites 18/1, csp-handlers 0/2, dm-unencrypted 9/5,
+group-search 1/2, F9 2/1, import-graph-auth 3/1, peer-trust 34/1,
+remote-two-origin-groups-drive 4/1, xss-sink-guard 2/2), so none of
+them is a Task A/B regression. Two apparent differences were
+environment artifacts, not code:
+
+- `tests/groups/group-attachment-browser.test.mjs` test 5 failed on
+  HEAD only because the repo's local `.env` sets
+  `GROUP_ATTACHMENTS_UI_ENABLED=true`; the server reported the flag on.
+- `tests/invites-ui-browser.test.mjs` Connect card failed on HEAD only
+  because a leftover `tls/cert.pem` in the checkout made
+  `detectTlsMode()` report self-signed mode, and
+  `/api/admin/connect` then 400s on http origins.
+
+Both are fixed by harness isolation in commit `3c1bab1` (`serverEnv`
+forces `GROUP_ATTACHMENTS_UI_ENABLED=false` and a throwaway
+`WIRE_TLS_DIR`; `extraEnv` still overrides). With the fix, both files
+pass on HEAD (5/5 and 15/15) with the local `.env`/`tls/` in place.
+`tests/dm-v2-wire-browser-paths.test.mjs` solo re-run on HEAD: 11/2
+(e4, k deterministic; a third failure in one run did not reproduce).
 
 ## Default decisions taken
 

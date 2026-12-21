@@ -173,10 +173,12 @@ and is deliberately not a required check. It runs on pull requests to `main`,
 pushes to `main`, and `workflow_dispatch`. The measured local root/client
 `npm ci`, AppImage build with an isolated cold electron-builder cache, and
 packaged smoke took about 80 seconds in total (16s + 3s + 56s + 5s; excluding
-untimed public-asset generation and runner apt/setup overhead), so the
-workflow runs on every PR rather than using a content-path filter. The GitHub
-runner timings are appended to `docs/TEST_BASELINE_2026-12.md` after the cloud
-run.
+untimed public-asset generation and runner apt/setup overhead). The first
+cloud run (`50724271516` on `b6f01f7`) took 68s for `build-and-smoke` and 6s
+for `verify-uploaded-checksum`, 101s wall for the whole run: 19s apt-get, 3s
+root `npm ci`, 2s Electron `npm ci`, 14s AppImage build, 9s packaged smoke and
+5s artifact upload. The workflow therefore runs on every PR rather than using
+a content-path filter. The full breakdown is in `docs/TEST_BASELINE_2026-12.md`.
 
 The `build` job installs from both committed lockfiles, materializes
 `electron-client/public`, then runs
@@ -200,20 +202,33 @@ The smoke also records the renderer's sandbox-related switches and `/proc`
 Seccomp/user-namespace evidence against the actual Chromium browser process (not
 the outer AppImage launcher). It does not add `--no-sandbox`; the generated
 `AppRun` has a host-dependent `unshare -Ur true` probe and may add that switch
-when the probe fails. The observed result is reported by the packaged smoke.
+when the probe fails. The observed result is reported by the packaged smoke and
+is not a pass/fail gate: on the local host `unshare -Ur true` succeeded and the
+finding was sandbox enabled; on the GitHub-hosted runner the probe was
+unavailable, `AppRun` added `--no-sandbox`, and the smoke reported
+**DISABLED** while still passing. GitHub-hosted runner sandbox isolation is
+therefore **NOT VERIFIED** by this workflow.
 
 The `verify-artifact` job separately downloads the uploaded AppImage and runs
-`sha256sum -c SHA256SUMS`. The artifact is retained for **7 days on PR runs**
-and **30 days on main/manual runs**. Upload uses `overwrite: true` so an
-intentional rerun of a completed workflow can replace the same-named artifact;
-the checksum job validates the bytes uploaded in each attempt. No provenance
-attestation is emitted.
-GitHub requires a `workflow_dispatch` workflow file to exist on the default
-branch before it can be manually dispatched; verifying this optional F before
-merge would violate the explicit no-merge gate. See the [GitHub event
+`sha256sum -c SHA256SUMS`; on run `50724271516` it printed
+`Wire-1.0.0.AppImage: OK`. The artifact is retained for **7 days on PR runs**
+and **30 days on main/manual runs** (run `50724271516` artifact created
+`03:55:16Z`, expires `2026-12-28T03:55:12Z`). Upload uses `overwrite: true` so
+an intentional rerun of a completed workflow can replace the same-named
+artifact; the checksum job validates the bytes uploaded in each attempt.
+
+**No provenance attestation is emitted** (the optional attestation step was
+omitted). GitHub requires a `workflow_dispatch` workflow file to exist on the
+default branch before it can be manually dispatched, so the manual-dispatch
+path could not be exercised before merge without violating the no-merge gate;
+the attestation path is therefore reported as **NOT RUN / OMITTED**, not
+claimed. See the [GitHub event
 documentation](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch).
 The checksum verifies artifact integrity after download; it does not prove
-publisher identity or provide an OS code signature.
+publisher identity or provide an OS code signature. The local AppImage hash
+(`fb0f01fe…`) differs from the uploaded artifact hash (`3e00bb29…`): builds are
+not reproducible, and the checksum proves the uploaded bytes were not altered
+between upload and download.
 
 **The AppImage is unsigned, is not a release, is not deployed, and is not
 auto-updated.** To retrieve it manually: GitHub → **Actions** → **AppImage** →

@@ -122,6 +122,50 @@ pass on HEAD (5/5 and 15/15) with the local `.env`/`tls/` in place.
 `tests/dm-v2-wire-browser-paths.test.mjs` solo re-run on HEAD: 11/2
 (e4, k deterministic; a third failure in one run did not reproduce).
 
+### Verification addendum: UI suite parent-commit attribution
+
+All 20 failing UI files were re-run on HEAD and on parent commit
+`d04daa0` (isolated worktree, `node_modules` symlinked, same
+`CHROMIUM_DIR=/usr/lib/node_modules/playwright PW_USE_BUNDLED=1`
+environment; HEAD runs included the `3c1bab1` harness fix). Step-level
+results are identical between the two checkouts for every file (the
+only textual difference is an embedded JWT timestamp in one
+settings-security failure message). All 20 are therefore
+**pre-existing**, not regressions from R7.1–R7.5 or Tasks A/B:
+
+| File | HEAD | Parent (d04daa0) |
+|---|---:|---:|
+| admin | 3 pass / 8 fail | 3 pass / 8 fail |
+| attachment-cache | 1 / 2 | 1 / 2 |
+| auth | 10 / 1 | 10 / 1 |
+| bubbles | 7 / 4 | 7 / 4 |
+| composer-and-realtime | 10 / 2 | 10 / 2 |
+| dm-chat | 4 / 14 | 4 / 14 |
+| dm-list | 5 / 6 | 5 / 6 |
+| files-browse | 9 / 2 | 9 / 2 |
+| files-sharing | 4 / 6 | 4 / 6 |
+| files-upload-download | 10 / 1 | 10 / 1 |
+| image-viewer | fatal (line 178) | fatal (line 178) |
+| layout-matrix | 4 / 4 | 4 / 4 |
+| members-dialog | 6 / 2 | 6 / 2 |
+| message-actions | 4 / 4 | 4 / 4 |
+| saved-messages | 1 / 3 | 1 / 3 |
+| settings-appearance | 1 / 11 | 1 / 11 |
+| settings-notifications-sounds | 1 / 4 | 1 / 4 |
+| settings-profile-account | 1 / 8 | 1 / 8 |
+| settings-security | 2 / 4 | 2 / 4 |
+| text-card-expand | 3 / 1 | 3 / 1 |
+
+### Verification addendum: dm-v2-wire-browser-paths e4 and k
+
+- Full-file run on HEAD: 10 pass / 3 fail (e3, e4, k). Full-file run on
+  parent `d04daa0`: 10 pass / 3 fail (e3, e4, k) — identical.
+- Solo run (`--test-name-pattern="e4\.|k\. a held"`) on HEAD: 2/2 pass.
+  Solo run on parent: 2/2 pass.
+- Conclusion: e4 and k (and e3) are **pre-existing, order-dependent
+  test-harness interference** — they pass in isolation and fail only
+  within the full-file sequence on both checkouts. Not regressions.
+
 ## Default decisions taken
 
 1. Polls are not forwardable; the Forward button is hidden on poll rows.

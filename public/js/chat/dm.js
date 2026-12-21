@@ -2525,7 +2525,7 @@ thread.innerHTML = `
     (async () => {
       try {
         await resolveTrust(peerId);
-        renderKeyTrustBanner(peerId, displayName);
+        renderKeyTrustBanner(peerId, username);
       } catch (e) {
         console.error('DM key trust init failed:', e);
       }

@@ -80,7 +80,12 @@ function setupSocketIO(server) {
 
       const origin = req.headers.origin;
       if (typeof origin === 'string' && origin !== '') {
-        if (!allowedSocketOrigins(process.env.CLIENT_URL).includes(origin)) {
+        const host = req.headers.host;
+        const sameOrigin =
+          typeof host === 'string' &&
+          host !== '' &&
+          (origin === `http://${host}` || origin === `https://${host}`);
+        if (!sameOrigin && !allowedSocketOrigins(process.env.CLIENT_URL).includes(origin)) {
           return callback(null, false);
         }
       }

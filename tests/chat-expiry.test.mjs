@@ -124,7 +124,7 @@ mock.module(jsPath('ui/confirm.js'), {
     namedExports: { showConfirm: async () => true, cancelPendingConfirm: () => {} },
 });
 mock.module(jsPath('ui/emoji-picker.js'), {
-    namedExports: { isEmojiPickerOpen: () => {}, openEmojiPicker: () => {} },
+    namedExports: { isEmojiPickerOpen: () => {}, openEmojiPicker: () => {}, closeEmojiPicker: () => {} },
 });
 mock.module(jsPath('chat/reactions.js'), {
     namedExports: { renderReactionsRow: () => '', onReactionsUpdated: () => {}, updateMessageReactions: () => {}, reactButtonHtml: () => '', setActiveGroupIdGetter: () => {}, reactionEndpoint: () => '' },

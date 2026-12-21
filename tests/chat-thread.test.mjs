@@ -25,7 +25,7 @@ globalThis.document = dom.window.document;
 
 // ---------- thread.js's import graph (all rendering helpers) ----------
 mock.module(js('core/auth.js'), {
-    namedExports: { getCurrentUser: () => ({ id: 1, username: 'me' }) },
+    namedExports: { getCurrentUser: () => ({ id: 1, username: 'me' }), getToken: () => 'test-token', logout: () => {} },
 });
 mock.module(js('core/utils.js'), {
     namedExports: {

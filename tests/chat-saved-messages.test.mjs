@@ -119,7 +119,7 @@ mock.module(js('ui/confirm.js'), {
 });
 
 mock.module(js('ui/emoji-picker.js'), {
-    namedExports: { isEmojiPickerOpen: () => {}, openEmojiPicker: () => {} },
+    namedExports: { isEmojiPickerOpen: () => {}, openEmojiPicker: () => {}, closeEmojiPicker: () => {} },
 });
 
 mock.module(js('chat/reactions.js'), {

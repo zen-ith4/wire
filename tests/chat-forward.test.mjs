@@ -39,13 +39,15 @@ mock.module(js('core/api.js'), {
     namedExports: { api: (...args) => apiImpl(...args) },
 });
 mock.module(js('core/auth.js'), {
-    namedExports: { getCurrentUser: () => ({ id: 1, username: 'me' }) },
+    namedExports: { getCurrentUser: () => ({ id: 1, username: 'me' }), getToken: () => 'test-token', logout: () => {} },
 });
 const toasts = [];
 
 mock.module(js('core/utils.js'), {
     namedExports: {
         showToast: (msg, type) => { toasts.push({ msg, type }); },
+        linkifyHtml: (s) => String(s),
+        formatBytes: (n) => String(n),
         escapeHtml: (s) => String(s).replace(/[&<>"']/g, (c) =>
             ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])),
     },
@@ -65,12 +67,19 @@ mock.module(js('chat/dm-key-trust.js'), {
 mock.module(js('crypto/messages/message-crypto.js'), {
     namedExports: {
         encryptDmText: async (plain) => ({ version: 3, content: `ENC:${plain}`, msgId: 1 }),
+        encryptDmAttachmentMeta: async () => ({}),
+        decryptDmAttachmentMeta: async () => ({}),
+        encryptDmCaption: async () => ({}),
+        resolveDmAttachmentVersion: async () => 3,
     },
 });
 mock.module(js('crypto/messages/group-message-crypto.js'), {
     namedExports: {
         encryptOutgoingGroupMessage: async (groupId, plain) => `ENV:${groupId}:${plain}`,
         ensureSenderKeyForGroup: async (...args) => { senderKeyCalls.push(args); },
+        getGroupIdentity: () => ({}),
+        UnverifiedMessageError: class UnverifiedMessageError extends Error {},
+        decryptIncomingGroupMessageDetailed: async () => ({}),
     },
 });
 

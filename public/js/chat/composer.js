@@ -394,7 +394,10 @@ export function createComposer(
   // may ever be blocked — only unbounded spam is.
   const SPAM_FAST_GAP_MS = 1200;
   const SPAM_MAX_FAST = 10;
-  const SPAM_MAX_INFLIGHT = 5;
+  // Must stay above any legitimate concurrency: two tabs sending in
+  // parallel (F9 web-locks) fire 6 concurrent sends each, and the
+  // guard exists to bound unbounded pile-up, not to refuse those.
+  const SPAM_MAX_INFLIGHT = 10;
   const SPAM_COOLDOWN_MS = 1000;
 
   let lastSendAt = 0;

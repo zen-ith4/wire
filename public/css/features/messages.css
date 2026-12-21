@@ -570,9 +570,21 @@ input.conv-search-input:focus{
   align-items:flex-start;
   /* Roadmap R7.2 (step 1): skip layout/paint for off-screen rows in
      long threads. The intrinsic size approximates a wrapped bubble so
-     scrollbar position stays stable while scrolling. */
+     scrollbar position stays stable while scrolling. The first row is
+     always on screen when a thread opens, so it stays painted. */
   content-visibility:auto;
   contain-intrinsic-size:auto 64px;
+}
+
+/* The first row in the thread is always on screen when a thread opens,
+   so it stays painted: a .chat-msg whose previous sibling is not a
+   .chat-msg (first child, after the load-more row, or after a divider).
+   Rows carrying the "Not encrypted" mark are a security warning and
+   must paint immediately, never deferred by content-visibility. */
+.chat-messages > :not(.chat-msg) + .chat-msg,
+.chat-messages > .chat-msg:first-child,
+.chat-msg:has(.dm-not-encrypted){
+  content-visibility:visible;
 }
 
 .chat-msg.msg-enter{

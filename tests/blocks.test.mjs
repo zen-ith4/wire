@@ -249,10 +249,12 @@ test('the real DM send controller refuses a blocked recipient with the same gene
 
     blocks.blockUser(1, 2);
 
-    // A valid v2 envelope — the refusal must fire regardless of the
-    // envelope, and must fire BEFORE the encryption check, or a
-    // blocked sender could probe the block by sending plaintext.
-    const envelope = JSON.stringify({
+    // A v2 envelope for the refusal cases — the refusal must fire
+    // regardless of the envelope, and must fire BEFORE the encryption
+    // check, or a blocked sender could probe the block by sending
+    // plaintext. (Since 12.3 v2 itself is refused; the block check
+    // still precedes that rejection.)
+    const v2Envelope = JSON.stringify({
         encryption: {
             version: 2,
             algorithm: 'AES-GCM',
@@ -262,8 +264,19 @@ test('the real DM send controller refuses a blocked recipient with the same gene
             msgId: '0123456789abcdef',
         },
     });
+    // A valid v3 envelope for the positive control: only v3 is stored.
+    const v3Envelope = JSON.stringify({
+        encryption: {
+            version: 3,
+            algorithm: 'AES-GCM',
+            iv: Buffer.alloc(12).toString('base64'),
+            ciphertext: Buffer.from('aabbcc', 'hex').toString('base64'),
+            senderFp: Buffer.alloc(32).toString('base64'),
+            keyMaterial: { scheme: 'ecdh-v2' },
+        },
+    });
 
-    const call = (recipientId) => {
+    const call = (recipientId, envelope = v2Envelope) => {
         let status = 200;
         let body = null;
         const res = {
@@ -300,7 +313,7 @@ test('the real DM send controller refuses a blocked recipient with the same gene
     // envelope still gets the message (the guard must not swallow
     // legitimate sends).
     emitted = [];
-    const allowedResult = call(3);
+    const allowedResult = call(3, v3Envelope);
 
     assert.equal(allowedResult.status, 200, JSON.stringify(allowedResult.body));
     assert.ok(emitted.some((e) => e.room === 'user:3'), 'the recipient never got the DM');

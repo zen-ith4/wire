@@ -1775,7 +1775,12 @@ export function forgetGroupAttachmentRow(id) {
 function softAbortGroupAttachment(row) {
     if (row.controller) {
         try { row.controller.abort(); } catch { /* ignore */ }
-        row.controller = null;
+        // Keep the (aborted) controller until the download settles:
+        // runDownload may still be between awaits and reads
+        // row.controller.signal when it finally calls fetch — nulling
+        // it here would send the fetch out with no signal and hang
+        // the in-flight slot forever. pumpQueue's finally nulls it
+        // once runDownload settles.
     }
     if (row.state === 'loading' || row.state === 'queued') row.state = 'idle';
     const qi = queue.indexOf(row.id);

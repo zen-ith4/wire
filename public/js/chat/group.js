@@ -51,7 +51,7 @@ import {
 import { splitForwardedText } from './forward-marker.js';
 import { openPollDialog } from './poll-dialog.js';
 import { splitPreviewMarker, attachPreviewMarker } from './link-preview.js';
-import { parseVoteMarker } from './poll.js';
+import { parseVoteMarker, splitPollMarker } from './poll.js';
 import { openDialog } from '../files/dialog.js';
 import {
     openGroupSettings as openGroupSettingsDialog,

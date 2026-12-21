@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS group_join_requests (
     status TEXT NOT NULL DEFAULT 'pending'
         CHECK (status IN ('pending', 'approved', 'declined')),
 
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    created_at TEXT NOT NULL,
 
     decided_by INTEGER,
 

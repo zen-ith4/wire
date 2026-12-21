@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS group_invites (
 
     created_by INTEGER NOT NULL,
 
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    created_at TEXT NOT NULL,
 
     max_uses INTEGER CHECK (max_uses IS NULL OR (max_uses >= 1 AND max_uses <= 10000)),
     uses INTEGER NOT NULL DEFAULT 0 CHECK (uses >= 0),

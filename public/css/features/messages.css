@@ -2570,14 +2570,17 @@ input.conv-search-input:focus{
   color:var(--text);
 }
 
+/* Logical inline edges: --right sits outside the inline-end edge in LTR
+   and mirrors to the other side in RTL on its own, so rtl.css needs no
+   physical override for these. */
 .swipe-reply-indicator--right{
-  left:100%;
-  margin-left:calc(8px * var(--wire-density-scale));
+  inset-inline-start:100%;
+  margin-inline-start:calc(8px * var(--wire-density-scale));
 }
 
 .swipe-reply-indicator--left{
-  right:100%;
-  margin-right:calc(8px * var(--wire-density-scale));
+  inset-inline-end:100%;
+  margin-inline-end:calc(8px * var(--wire-density-scale));
 }
 
 

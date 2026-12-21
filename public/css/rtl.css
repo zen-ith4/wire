@@ -134,8 +134,8 @@
    hug the left edge and `--right` already faces the centre, while
    other-party messages hug the right edge and must flip to `--left`. */
 [dir="rtl"] .chat-msg:not(.own) .swipe-reply-indicator--right{
-  left:auto;
-  right:100%;
-  margin-left:0;
-  margin-right:calc(8px * var(--wire-density-scale));
+  inset-inline-start:auto;
+  inset-inline-end:100%;
+  margin-inline-start:0;
+  margin-inline-end:calc(8px * var(--wire-density-scale));
 }

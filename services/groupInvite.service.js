@@ -39,7 +39,7 @@
 
 const crypto = require('crypto');
 const { getDb } = require('../config/database');
-const { effectiveNowMs } = require('../utils/clock');
+const { effectiveNowMs, effectiveIso } = require('../utils/clock');
 
 // 32 bytes -> 43 base64url characters, same format as registration invites.
 // The pattern is a convenience check only; a malformed token still goes
@@ -152,10 +152,10 @@ function createGroupInvite({ groupId, createdBy, policy, maxUses = null, expires
 
   const result = db.prepare(`
     INSERT INTO group_invites (
-      group_id, code_hash, policy, created_by, max_uses, expires_at, label
+      group_id, code_hash, policy, created_by, max_uses, expires_at, label, created_at
     )
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-  `).run(groupId, hashGroupInviteCode(code), policy, createdBy, maxUses, expiresAtMs, label);
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(groupId, hashGroupInviteCode(code), policy, createdBy, maxUses, expiresAtMs, label, effectiveIso());
 
   return {
     id: Number(result.lastInsertRowid),
@@ -317,9 +317,9 @@ function resolveGroupInvite(rawToken, userId) {
     }
 
     db.prepare(`
-      INSERT INTO group_join_requests (group_id, requester_id)
-      VALUES (?, ?)
-    `).run(groupId, userId);
+      INSERT INTO group_join_requests (group_id, requester_id, created_at)
+      VALUES (?, ?, ?)
+    `).run(groupId, userId, effectiveIso());
 
     return { status: 'requested', group_id: groupId, group_name: group.name };
   })();

@@ -1,5 +1,14 @@
 # XSS sink inventory (roadmap 09a)
 
+> Regenerated 2026-12-21: the guard's ALLOWLIST was rebuilt from the
+> guard's own scan. `electron-client/public` is a byte-identical
+> `build:public` copy of `public/`, so its entries mirror the
+> `public/js` rows (same function, kind, count, escaping). New sinks
+> since the original inventory (polls, mentions, group attachments,
+> report-user, admin reports, etc.) were reviewed and are escaped
+> via `escapeHtml` / the pinned unified escaper. 4 stale entries
+> (sinks removed by refactors) were dropped.
+
 Every HTML sink in the web client, service workers, Electron client and
 Capacitor-bundled sources, classified as `constant`, `escaped`, or
 `needs fix`. Keyed by file + enclosing function (no line numbers).

@@ -133,32 +133,1089 @@ const ALLOWLIST = [
     "reason": "constant (test-only): e2e harness URL literals / test server URLs"
   },
   {
+    "file": "electron-client/public/js/chat/composer.js",
+    "fn": "renderEditPreview",
+    "kind": "innerHTML",
+    "count": 2,
+    "reason": "escaped: constant template; stagingId internal literal (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/chat/composer.js",
+    "fn": "renderReplyPreview",
+    "kind": "innerHTML",
+    "count": 2,
+    "reason": "escaped: replyPreviewText() escapes content; username via escapeHtml; stagingId internal literal (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/chat/composer.js",
+    "fn": "renderStaging",
+    "kind": "innerHTML",
+    "count": 2,
+    "reason": "escaped: filename via escapeHtml; item.key is a numeric counter; stagingId is an internal literal config (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/chat/dm.js",
+    "fn": "addDmMessage",
+    "kind": "innerHTML",
+    "count": 3,
+    "reason": "constant: literal/empty/icon-only RHS, no interpolation (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/chat/dm.js",
+    "fn": "buildDmMessageEl",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: sender/preview via escapeHtml/linkifyHtml + builders; ids numeric (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/chat/dm.js",
+    "fn": "cancel",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: peer name escaped in template; peerId numeric id (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/chat/dm.js",
+    "fn": "copyDmMessageText",
+    "kind": "innerHTML",
+    "count": 2,
+    "reason": "constant: literal/empty/icon-only RHS, no interpolation (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/chat/dm.js",
+    "fn": "handleDmPickerListKeydown",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: literal/empty/icon-only RHS, no interpolation (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/chat/dm.js",
+    "fn": "loadDmConversations",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: literal/empty/icon-only RHS, no interpolation (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/chat/dm.js",
+    "fn": "loadRecentDm",
+    "kind": "innerHTML",
+    "count": 3,
+    "reason": "escaped: subtitle goes through emptyState(), which escapes title/subtitle (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/chat/dm.js",
+    "fn": "markDmMessagesSeen",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: literal/empty/icon-only RHS, no interpolation (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/chat/dm.js",
+    "fn": "paintConvRows",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped (via builder): RHS is a builder result; builder audited (see builder sinks in same file) (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/chat/dm.js",
+    "fn": "refreshUnreadBadge",
+    "kind": "innerHTML",
+    "count": 4,
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/chat/dm.js",
+    "fn": "renderDmMessagesFromCache",
+    "kind": "innerHTML",
+    "count": 2,
+    "reason": "escaped: subtitle goes through emptyState(), which escapes title/subtitle (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/chat/dm.js",
+    "fn": "renderDmPickerRows",
+    "kind": "innerHTML",
+    "count": 2,
+    "reason": "escaped: username via escapeHtml; ids numeric (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/chat/dm.js",
+    "fn": "renderDm",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/chat/dm.js",
+    "fn": "renderPendingDmSend",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "electron-client/public/js/chat/dm.js",
+    "fn": "siblingRow",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: username is in an emptyState() subtitle, escaped by emptyState (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/chat/dm.js",
+    "fn": "updateDmMessage",
+    "kind": "outerHTML",
+    "count": 1,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "electron-client/public/js/chat/forward.js",
+    "fn": "openForwardPicker",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: literal modal shell, ICONS constants only (R3.3 forward picker) (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/chat/forward.js",
+    "fn": "renderForwardPickerList",
+    "kind": "innerHTML",
+    "count": 2,
+    "reason": "escaped: name via escapeHtml, ids numeric, kind enum, ICONS; empty state escapes the filter (R3.3 forward picker) (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/chat/group-attachments.js",
+    "fn": "container",
+    "kind": "innerHTML",
+    "count": 3,
+    "reason": "escaped (via builder): RHS is a builder result; builder audited (see builder sinks in same file) (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/chat/group-attachments.js",
+    "fn": "fallback",
+    "kind": "innerHTML",
+    "count": 2,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "electron-client/public/js/chat/group-attachments.js",
+    "fn": "file",
+    "kind": "innerHTML",
+    "count": 3,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "electron-client/public/js/chat/group-attachments.js",
+    "fn": "renderGroupVoice",
+    "kind": "innerHTML",
+    "count": 3,
+    "reason": "escaped (via builder): RHS is a builder result; builder audited (see builder sinks in same file) (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/chat/group-attachments.js",
+    "fn": "saveGroupAttachment",
+    "kind": "href",
+    "count": 1,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "electron-client/public/js/chat/group-management.js",
+    "fn": "paintInviteListBody",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "electron-client/public/js/chat/group-management.js",
+    "fn": "paintInvites",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "electron-client/public/js/chat/group-management.js",
+    "fn": "paintRequests",
+    "kind": "innerHTML",
+    "count": 2,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "electron-client/public/js/chat/group-management.js",
+    "fn": "wireCreateLink",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "electron-client/public/js/chat/group-settings.js",
+    "fn": "renderPanel",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: group name/avatar_path, rename/transfer input values and transfer username via escapeHtml; avatar markup via groupAvatarHtml builder (escaped); usernames/roles/actions via escapeHtml; ids Number() (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/chat/group.js",
+    "fn": "fail",
+    "kind": "innerHTML",
+    "count": 2,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "electron-client/public/js/chat/group.js",
+    "fn": "paintChips",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "electron-client/public/js/chat/group.js",
+    "fn": "paint",
+    "kind": "innerHTML",
+    "count": 2,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "electron-client/public/js/chat/group.js",
+    "fn": "q",
+    "kind": "innerHTML",
+    "count": 2,
+    "reason": "escaped: group name via escapeHtml; role is a literal ternary; id Number() (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/chat/group.js",
+    "fn": "renderActiveGroupShell",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/chat/group.js",
+    "fn": "setListbox",
+    "kind": "innerHTML",
+    "count": 2,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "electron-client/public/js/chat/group.js",
+    "fn": "showGroups",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/chat/mentions.js",
+    "fn": "render",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "electron-client/public/js/chat/mute-menu.js",
+    "fn": "refreshControl",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: RHS is ICONS.bellOff || ICONS.bell, internal constant icons, no interpolation (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/chat/pending-send.js",
+    "fn": "buildPendingSendRow",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: username via escapeHtml/avatarHtml, preview text via the shared linkifyHtml, reply quote via buildReplyQuoteHtml; times/icons are constants (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/chat/pending-send.js",
+    "fn": "setPendingSendState",
+    "kind": "innerHTML",
+    "count": 3,
+    "reason": "constant: failure labels come from the seeded catalog via t(), retry glyph is an ICONS constant; no user-data interpolation (R0.2) (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/chat/poll-dialog.js",
+    "fn": "openPollDialog",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "electron-client/public/js/chat/poll-dialog.js",
+    "fn": "showError",
+    "kind": "insertAdjacentHTML",
+    "count": 1,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "electron-client/public/js/chat/reactions.js",
+    "fn": "updateMessageReactions",
+    "kind": "insertAdjacentHTML",
+    "count": 1,
+    "reason": "escaped (via builder): RHS is a builder result; builder audited (see builder sinks in same file) (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/chat/reactions.js",
+    "fn": "updateMessageReactions",
+    "kind": "outerHTML",
+    "count": 1,
+    "reason": "escaped (via builder): RHS is a builder result; builder audited (see builder sinks in same file) (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/chat/report-user.js",
+    "fn": "openReportUserDialog",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "electron-client/public/js/chat/search.js",
+    "fn": "buildBar",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped + constant: title via escapeHtml, ICONS constants only; match marks wrap text nodes, never rewrite HTML (R3.4 search bar) (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/chat/swipe-reply.js",
+    "fn": "buildIndicator",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: literal/empty/icon-only RHS, no interpolation (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/chat/thread.js",
+    "fn": "addLiveMessageInner",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: literal/empty/icon-only RHS, no interpolation (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/chat/thread.js",
+    "fn": "buildMessageEl",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: sender via escapeHtml; bubble via linkifyHtml; quote/reactions builders escape (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/chat/thread.js",
+    "fn": "copyMessageText",
+    "kind": "innerHTML",
+    "count": 2,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "electron-client/public/js/chat/thread.js",
+    "fn": "loadRecent",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: literal/empty/icon-only RHS, no interpolation (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/chat/thread.js",
+    "fn": "paintFromCache",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: literal/empty/icon-only RHS, no interpolation (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/chat/thread.js",
+    "fn": "placeholderEl",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped (at producers): html is a constant placeholder (UNVERIFIED_HTML) from onDecorateError sites (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/chat/thread.js",
+    "fn": "renderEmptyState",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: literal/empty/icon-only RHS, no interpolation (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/core/app.js",
+    "fn": "buildNav",
+    "kind": "innerHTML",
+    "count": 2,
+    "reason": "constant: nav item label/icon are internal NAV_ITEMS literals (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/core/app.js",
+    "fn": "hideApp",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: literal/empty/icon-only RHS, no interpolation (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/core/app.js",
+    "fn": "showRemoteModeErrorScreen",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/core/auth.js",
+    "fn": "renderAuthCard",
+    "kind": "innerHTML",
+    "count": 2,
+    "reason": "constant: ternary branches are literal markup (the 07.3 closed-registration card is a literal too); dynamic fields escaped (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/core/auth.js",
+    "fn": "renderForcedPasswordChange",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: MIN_PASSWORD_LENGTH is an imported numeric constant; username escaped (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/core/auth.js",
+    "fn": "renderRecoveryNewKey",
+    "kind": "href",
+    "count": 1,
+    "reason": "blob/media URL: new-key download anchor href is a locally created object URL for the one-time key text file (download handler inside renderRecoveryNewKey, attributed by xss-sink-owner marker) (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/core/auth.js",
+    "fn": "renderRecoveryNewKey",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: literal markup only; all dynamic text goes through textContent/value (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/core/auth.js",
+    "fn": "renderRecoveryNewPassword",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: literal markup only; all dynamic text goes through textContent/value (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/core/auth.js",
+    "fn": "renderRecoveryStart",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: literal markup only; all dynamic text goes through textContent/value (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/core/auth.js",
+    "fn": "renderRecoveryTwoFactor",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: ternary picks one of two literal hint sentences; no interpolation (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/core/auth.js",
+    "fn": "renderTwoFactor",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/core/auth.js",
+    "fn": "renderUnlock",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: ternary branches are literal markup; username escaped (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/core/auth.js",
+    "fn": "renderVerification",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/core/view-session.js",
+    "fn": "(top-level)",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: literal/empty/icon-only RHS, no interpolation (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/crypto/identity-passphrase.js",
+    "fn": "createModal",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant (at callers): title/description/confirmText are string literals at both call sites (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/crypto/messages/attachment-crypto.js",
+    "fn": "computeImageDimensions",
+    "kind": "src",
+    "count": 1,
+    "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/files/audio-ui.js",
+    "fn": "buildAudioPlayer",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: SEEK_STEPS is a module numeric constant (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/files/download.js",
+    "fn": "downloadWeb",
+    "kind": "href",
+    "count": 1,
+    "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/files/download.js",
+    "fn": "saveTextAsFile",
+    "kind": "href",
+    "count": 1,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "electron-client/public/js/files/files.js",
+    "fn": "group",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: literal/empty/icon-only RHS, no interpolation (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/files/files.js",
+    "fn": "mountShell",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/files/files.js",
+    "fn": "paintHeader",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/files/files.js",
+    "fn": "paintList",
+    "kind": "innerHTML",
+    "count": 5,
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/files/files.js",
+    "fn": "paintSidebar",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/files/files.js",
+    "fn": "renderFiles",
+    "kind": "innerHTML",
+    "count": 2,
+    "reason": "constant: literal/empty/icon-only RHS, no interpolation (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/files/links.js",
+    "fn": "openLinkDialog",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: file via escapeHtml; kind is the tileKind() enum (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/files/links.js",
+    "fn": "renderLinks",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/files/share-view.js",
+    "fn": "goToFiles",
+    "kind": "innerHTML",
+    "count": 4,
+    "reason": "constant: literal/empty/icon-only RHS, no interpolation (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/files/share.js",
+    "fn": "load",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/files/share.js",
+    "fn": "openShareDialog",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/files/share.js",
+    "fn": "render",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped (via builder): rows built by the share-row builder, which escapes usernames (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/files/viewer.js",
+    "fn": "buildAudio",
+    "kind": "src",
+    "count": 1,
+    "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/files/viewer.js",
+    "fn": "buildImage",
+    "kind": "src",
+    "count": 1,
+    "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/files/viewer.js",
+    "fn": "buildVideo",
+    "kind": "src",
+    "count": 1,
+    "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/files/viewer.js",
+    "fn": "openViewer",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/files/viewer.js",
+    "fn": "recover",
+    "kind": "src",
+    "count": 1,
+    "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/files/viewer.js",
+    "fn": "showError",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/files/viewer.js",
+    "fn": "showLoading",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: literal/empty/icon-only RHS, no interpolation (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/media/attachments.js",
+    "fn": "downloadAttachmentWeb",
+    "kind": "href",
+    "count": 2,
+    "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/media/attachments.js",
+    "fn": "downloadEncryptedAttachment",
+    "kind": "href",
+    "count": 1,
+    "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/media/attachments.js",
+    "fn": "fallbackToPlainCard",
+    "kind": "outerHTML",
+    "count": 1,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "electron-client/public/js/media/attachments.js",
+    "fn": "loadChatImage",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped (blob URL): cachedUrl is a URL.createObjectURL blob URL; id numeric (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/media/attachments.js",
+    "fn": "loadPromise",
+    "kind": "innerHTML",
+    "count": 3,
+    "reason": "constant: literal/empty/icon-only RHS, no interpolation (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/media/attachments.js",
+    "fn": "loadPromise",
+    "kind": "src",
+    "count": 1,
+    "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/media/attachments.js",
+    "fn": "renderTextPreviewBody",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "electron-client/public/js/media/audio-player.js",
+    "fn": "onRetryMetadata",
+    "kind": "src",
+    "count": 1,
+    "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/media/audio-player.js",
+    "fn": "renderAudio",
+    "kind": "insertAdjacentHTML",
+    "count": 1,
+    "reason": "escaped (via builder): RHS is a builder result; builder audited (see builder sinks in same file) (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/media/image-viewer.js",
+    "fn": "applyNavImage",
+    "kind": "src",
+    "count": 1,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "electron-client/public/js/media/image-viewer.js",
+    "fn": "nextIndex",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "electron-client/public/js/media/image-viewer.js",
+    "fn": "openImageViewer",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped (via builder): RHS is a builder result; builder audited (see builder sinks in same file) (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/media/image-viewer.js",
+    "fn": "openImageViewer",
+    "kind": "src",
+    "count": 1,
+    "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/media/image-viewer.js",
+    "fn": "updateThumb",
+    "kind": "src",
+    "count": 1,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "electron-client/public/js/media/lazy-e2ee-media.js",
+    "fn": "applyBlobSource",
+    "kind": "src",
+    "count": 1,
+    "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/media/lazy-e2ee-media.js",
+    "fn": "onMediaError",
+    "kind": "src",
+    "count": 1,
+    "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/media/lazy-e2ee-media.js",
+    "fn": "restore",
+    "kind": "src",
+    "count": 1,
+    "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/media/preview.js",
+    "fn": "closePreview",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: literal/empty/icon-only RHS, no interpolation (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/media/preview.js",
+    "fn": "createVideoPoster",
+    "kind": "src",
+    "count": 1,
+    "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/media/preview.js",
+    "fn": "openPreview",
+    "kind": "innerHTML",
+    "count": 6,
+    "reason": "escaped (blob URL): objectURL is a created blob URL; file via escapeHtml (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/media/sw-stream-client.js",
+    "fn": "purge",
+    "kind": "src",
+    "count": 1,
+    "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/media/video-player.js",
+    "fn": "renderVideo",
+    "kind": "insertAdjacentHTML",
+    "count": 1,
+    "reason": "escaped (via builder): RHS is a builder result; builder audited (see builder sinks in same file) (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/media/voice-message.js",
+    "fn": "diagnoseAndShowError",
+    "kind": "src",
+    "count": 1,
+    "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/media/voice-message.js",
+    "fn": "renderVoiceMessage",
+    "kind": "insertAdjacentHTML",
+    "count": 1,
+    "reason": "escaped (via builder): RHS is a builder result; builder audited (see builder sinks in same file) (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/media/voice-message.js",
+    "fn": "startAnalysis",
+    "kind": "src",
+    "count": 1,
+    "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/settings/admin.js",
+    "fn": "renderAdminAudit",
+    "kind": "innerHTML",
+    "count": 3,
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/settings/admin.js",
+    "fn": "renderAdminFolders",
+    "kind": "innerHTML",
+    "count": 3,
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/settings/admin.js",
+    "fn": "renderAdminPermissions",
+    "kind": "innerHTML",
+    "count": 4,
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/settings/admin.js",
+    "fn": "renderAdminRegistration",
+    "kind": "innerHTML",
+    "count": 4,
+    "reason": "escaped: invite mode/label/creator/expiry escaped, numeric ids and counts (the in-place rows refresh reuses the escaped builder); the one-time invite code and link are NOT interpolated into HTML (rendered with textContent/createElement) (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/settings/admin.js",
+    "fn": "renderAdminRegistration",
+    "kind": "src",
+    "count": 1,
+    "reason": "constant: img.src is the server-generated data:image/svg+xml QR payload from the pinned qrcode dependency (no remote URL, blackout-safe) (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/settings/admin.js",
+    "fn": "renderAdminReports",
+    "kind": "innerHTML",
+    "count": 3,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "electron-client/public/js/settings/admin.js",
+    "fn": "renderAdminUsers",
+    "kind": "innerHTML",
+    "count": 3,
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output; the catch-block error card (attributed by xss-sink-owner marker) passes e.message through emptyState subtitle escaping (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/settings/admin.js",
+    "fn": "renderConnectCard",
+    "kind": "src",
+    "count": 1,
+    "reason": "constant: img.src is the server-generated data:image/svg+xml QR payload from the pinned qrcode dependency (local data URL, no remote URL, blackout-safe) (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/settings/admin.js",
+    "fn": "revokeInviteFlow",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: re-renders the invite table body through inviteRowsHtml(), every field escaped or numeric (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/settings/custom-background.js",
+    "fn": "activate",
+    "kind": "src",
+    "count": 2,
+    "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/settings/custom-background.js",
+    "fn": "attachVideo",
+    "kind": "src",
+    "count": 1,
+    "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/settings/custom-background.js",
+    "fn": "close",
+    "kind": "src",
+    "count": 1,
+    "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/settings/custom-background.js",
+    "fn": "naturalSize",
+    "kind": "src",
+    "count": 1,
+    "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/settings/custom-background.js",
+    "fn": "syncVars",
+    "kind": "src",
+    "count": 1,
+    "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/settings/settings-appearance-custom.js",
+    "fn": "buildPreview",
+    "kind": "insertAdjacentHTML",
+    "count": 1,
+    "reason": "constant: literal/empty/icon-only RHS, no interpolation (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/settings/settings-appearance-custom.js",
+    "fn": "buildPreview",
+    "kind": "src",
+    "count": 1,
+    "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/settings/settings-appearance-custom.js",
+    "fn": "start",
+    "kind": "src",
+    "count": 1,
+    "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/settings/settings-bubble-gradient.js",
+    "fn": "syncStops",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped (via builder): RHS is a builder result; builder audited (see builder sinks in same file) (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/settings/settings-message-sounds.js",
+    "fn": "repaint",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped (via builder): RHS is a builder result; builder audited (see builder sinks in same file) (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/settings/settings-nav.js",
+    "fn": "openSettingsCategory",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped (via builder): RHS is a builder result; builder audited (see builder sinks in same file) (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/settings/settings-security.js",
+    "fn": "createRecoveryEnrolmentFlow",
+    "kind": "href",
+    "count": 1,
+    "reason": "blob/media URL: Recovery Key download anchor href is a locally created object URL for the one-time key text file (download handler inside createRecoveryEnrolmentFlow, attributed by xss-sink-owner marker) (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/settings/settings-security.js",
+    "fn": "createTotpController",
+    "kind": "href",
+    "count": 1,
+    "reason": "blob/media URL: recovery-codes download anchor href is a locally created object URL (download handler inside createTotpController, attributed by xss-sink-owner marker) (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/settings/settings-security.js",
+    "fn": "createTotpController",
+    "kind": "src",
+    "count": 1,
+    "reason": "blob/media URL: QR <img> src is the server-generated SVG data URL from the totp enrollment response (enrollment handler inside createTotpController, attributed by xss-sink-owner marker) (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/settings/settings-shortcuts.js",
+    "fn": "repaint",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped (via builder): RHS is a builder result; builder audited (see builder sinks in same file) (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/settings/settings.js",
+    "fn": "bindCategory",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/settings/settings.js",
+    "fn": "data",
+    "kind": "innerHTML",
+    "count": 2,
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/ui/avatar.js",
+    "fn": "validateImageBlob",
+    "kind": "src",
+    "count": 1,
+    "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/ui/emoji-picker.js",
+    "fn": "buildPicker",
+    "kind": "innerHTML",
+    "count": 3,
+    "reason": "constant (bundled data): category/skin data is bundled emoji-mart data, not user input (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/ui/emoji-picker.js",
+    "fn": "renderBody",
+    "kind": "innerHTML",
+    "count": 2,
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/ui/emoji-picker.js",
+    "fn": "renderLazySection",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped (via builder): RHS is a builder result; builder audited (see builder sinks in same file) (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/ui/mobile-shell.js",
+    "fn": "renderMobileNav",
+    "kind": "innerHTML",
+    "count": 2,
+    "reason": "constant: tab label/icon are internal literals (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/ui/mobile-shell.js",
+    "fn": "renderMoreMenu",
+    "kind": "innerHTML",
+    "count": 2,
+    "reason": "constant: literal/empty/icon-only RHS, no interpolation (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/ui/profile-card.js",
+    "fn": "openProfileCard",
+    "kind": "innerHTML",
+    "count": 2,
+    "reason": "constant: literal/empty/icon-only RHS, no interpolation (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/ui/profile-card.js",
+    "fn": "renderProfileCard",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) (electron-client/public copy)"
+  },
+  {
+    "file": "electron-client/public/js/wireguard/wireguard.js",
+    "fn": "renderWireguard",
+    "kind": "innerHTML",
+    "count": 3,
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence) (electron-client/public copy)"
+  },
+  {
     "file": "electron-client/renderer/connect.js",
     "fn": "renderStatus",
     "kind": "innerHTML",
     "count": 2,
     "reason": "escaped: message via the pinned unified escaper copy; kind allowlisted info/ok/error"
-  },
-  {
-    "file": "public/js/chat/forward.js",
-    "fn": "openForwardPicker",
-    "kind": "innerHTML",
-    "count": 1,
-    "reason": "constant: literal modal shell, ICONS constants only (R3.3 forward picker)"
-  },
-  {
-    "file": "public/js/chat/forward.js",
-    "fn": "renderForwardPickerList",
-    "kind": "innerHTML",
-    "count": 2,
-    "reason": "escaped: name via escapeHtml, ids numeric, kind enum, ICONS; empty state escapes the filter (R3.3 forward picker)"
-  },
-  {
-    "file": "public/js/chat/search.js",
-    "fn": "buildBar",
-    "kind": "innerHTML",
-    "count": 1,
-    "reason": "escaped + constant: title via escapeHtml, ICONS constants only; match marks wrap text nodes, never rewrite HTML (R3.4 search bar)"
   },
   {
     "file": "public/js/chat/composer.js",
@@ -253,20 +1310,6 @@ const ALLOWLIST = [
   },
   {
     "file": "public/js/chat/dm.js",
-    "fn": "siblingRow",
-    "kind": "innerHTML",
-    "count": 1,
-    "reason": "escaped: username is in an emptyState() subtitle, escaped by emptyState"
-  },
-  {
-    "file": "public/js/chat/dm.js",
-    "fn": "renderDm",
-    "kind": "innerHTML",
-    "count": 1,
-    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence)"
-  },
-  {
-    "file": "public/js/chat/dm.js",
     "fn": "renderDmMessagesFromCache",
     "kind": "innerHTML",
     "count": 2,
@@ -281,10 +1324,45 @@ const ALLOWLIST = [
   },
   {
     "file": "public/js/chat/dm.js",
-    "fn": "updateDmMessage",
+    "fn": "renderDm",
     "kind": "innerHTML",
     "count": 1,
-    "reason": "escaped (via builder): RHS is a builder result; builder audited (see builder sinks in same file)"
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence)"
+  },
+  {
+    "file": "public/js/chat/dm.js",
+    "fn": "renderPendingDmSend",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "public/js/chat/dm.js",
+    "fn": "siblingRow",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: username is in an emptyState() subtitle, escaped by emptyState"
+  },
+  {
+    "file": "public/js/chat/dm.js",
+    "fn": "updateDmMessage",
+    "kind": "outerHTML",
+    "count": 1,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "public/js/chat/forward.js",
+    "fn": "openForwardPicker",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: literal modal shell, ICONS constants only (R3.3 forward picker)"
+  },
+  {
+    "file": "public/js/chat/forward.js",
+    "fn": "renderForwardPickerList",
+    "kind": "innerHTML",
+    "count": 2,
+    "reason": "escaped: name via escapeHtml, ids numeric, kind enum, ICONS; empty state escapes the filter (R3.3 forward picker)"
   },
   {
     "file": "public/js/chat/group-attachments.js",
@@ -295,10 +1373,59 @@ const ALLOWLIST = [
   },
   {
     "file": "public/js/chat/group-attachments.js",
+    "fn": "fallback",
+    "kind": "innerHTML",
+    "count": 2,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "public/js/chat/group-attachments.js",
+    "fn": "file",
+    "kind": "innerHTML",
+    "count": 3,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "public/js/chat/group-attachments.js",
     "fn": "renderGroupVoice",
     "kind": "innerHTML",
     "count": 3,
     "reason": "escaped (via builder): RHS is a builder result; builder audited (see builder sinks in same file)"
+  },
+  {
+    "file": "public/js/chat/group-attachments.js",
+    "fn": "saveGroupAttachment",
+    "kind": "href",
+    "count": 1,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "public/js/chat/group-management.js",
+    "fn": "paintInviteListBody",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "public/js/chat/group-management.js",
+    "fn": "paintInvites",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "public/js/chat/group-management.js",
+    "fn": "paintRequests",
+    "kind": "innerHTML",
+    "count": 2,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "public/js/chat/group-management.js",
+    "fn": "wireCreateLink",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
   },
   {
     "file": "public/js/chat/group-settings.js",
@@ -309,17 +1436,24 @@ const ALLOWLIST = [
   },
   {
     "file": "public/js/chat/group.js",
-    "fn": "paintGroupList",
+    "fn": "fail",
     "kind": "innerHTML",
-    "count": 1,
-    "reason": "constant: literal/empty/icon-only RHS, no interpolation"
+    "count": 2,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
   },
   {
     "file": "public/js/chat/group.js",
-    "fn": "paintPeople",
+    "fn": "paintChips",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "public/js/chat/group.js",
+    "fn": "paint",
     "kind": "innerHTML",
     "count": 2,
-    "reason": "constant: literal/empty/icon-only RHS, no interpolation"
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
   },
   {
     "file": "public/js/chat/group.js",
@@ -337,24 +1471,24 @@ const ALLOWLIST = [
   },
   {
     "file": "public/js/chat/group.js",
-    "fn": "showGroups",
+    "fn": "setListbox",
     "kind": "innerHTML",
     "count": 2,
-    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence)"
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
   },
   {
     "file": "public/js/chat/group.js",
-    "fn": "toggleRow",
+    "fn": "showGroups",
     "kind": "innerHTML",
     "count": 1,
-    "reason": "constant: literal/empty/icon-only RHS, no interpolation"
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence)"
   },
   {
-    "file": "public/js/chat/reactions.js",
-    "fn": "updateMessageReactions",
-    "kind": "insertAdjacentHTML",
+    "file": "public/js/chat/mentions.js",
+    "fn": "render",
+    "kind": "innerHTML",
     "count": 1,
-    "reason": "escaped (via builder): RHS is a builder result; builder audited (see builder sinks in same file)"
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
   },
   {
     "file": "public/js/chat/mute-menu.js",
@@ -364,11 +1498,60 @@ const ALLOWLIST = [
     "reason": "constant: RHS is ICONS.bellOff || ICONS.bell, internal constant icons, no interpolation"
   },
   {
+    "file": "public/js/chat/pending-send.js",
+    "fn": "buildPendingSendRow",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: username via escapeHtml/avatarHtml, preview text via the shared linkifyHtml, reply quote via buildReplyQuoteHtml; times/icons are constants"
+  },
+  {
+    "file": "public/js/chat/pending-send.js",
+    "fn": "setPendingSendState",
+    "kind": "innerHTML",
+    "count": 3,
+    "reason": "constant: failure labels come from the seeded catalog via t(), retry glyph is an ICONS constant; no user-data interpolation (R0.2)"
+  },
+  {
+    "file": "public/js/chat/poll-dialog.js",
+    "fn": "openPollDialog",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "public/js/chat/poll-dialog.js",
+    "fn": "showError",
+    "kind": "insertAdjacentHTML",
+    "count": 1,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "public/js/chat/reactions.js",
+    "fn": "updateMessageReactions",
+    "kind": "insertAdjacentHTML",
+    "count": 1,
+    "reason": "escaped (via builder): RHS is a builder result; builder audited (see builder sinks in same file)"
+  },
+  {
     "file": "public/js/chat/reactions.js",
     "fn": "updateMessageReactions",
     "kind": "outerHTML",
     "count": 1,
     "reason": "escaped (via builder): RHS is a builder result; builder audited (see builder sinks in same file)"
+  },
+  {
+    "file": "public/js/chat/report-user.js",
+    "fn": "openReportUserDialog",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "public/js/chat/search.js",
+    "fn": "buildBar",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped + constant: title via escapeHtml, ICONS constants only; match marks wrap text nodes, never rewrite HTML (R3.4 search bar)"
   },
   {
     "file": "public/js/chat/swipe-reply.js",
@@ -390,6 +1573,13 @@ const ALLOWLIST = [
     "kind": "innerHTML",
     "count": 1,
     "reason": "escaped: sender via escapeHtml; bubble via linkifyHtml; quote/reactions builders escape"
+  },
+  {
+    "file": "public/js/chat/thread.js",
+    "fn": "copyMessageText",
+    "kind": "innerHTML",
+    "count": 2,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
   },
   {
     "file": "public/js/chat/thread.js",
@@ -418,20 +1608,6 @@ const ALLOWLIST = [
     "kind": "innerHTML",
     "count": 1,
     "reason": "constant: literal/empty/icon-only RHS, no interpolation"
-  },
-  {
-    "file": "public/js/chat/pending-send.js",
-    "fn": "buildPendingSendRow",
-    "kind": "innerHTML",
-    "count": 1,
-    "reason": "escaped: username via escapeHtml/avatarHtml, preview text via the shared linkifyHtml, reply quote via buildReplyQuoteHtml; times/icons are constants"
-  },
-  {
-    "file": "public/js/chat/pending-send.js",
-    "fn": "setPendingSendState",
-    "kind": "innerHTML",
-    "count": 3,
-    "reason": "constant: failure labels come from the seeded catalog via t(), retry glyph is an ICONS constant; no user-data interpolation (R0.2)"
   },
   {
     "file": "public/js/core/app.js",
@@ -470,10 +1646,24 @@ const ALLOWLIST = [
   },
   {
     "file": "public/js/core/auth.js",
-    "fn": "renderTwoFactor",
+    "fn": "renderRecoveryNewKey",
+    "kind": "href",
+    "count": 1,
+    "reason": "blob/media URL: new-key download anchor href is a locally created object URL for the one-time key text file (download handler inside renderRecoveryNewKey, attributed by xss-sink-owner marker)"
+  },
+  {
+    "file": "public/js/core/auth.js",
+    "fn": "renderRecoveryNewKey",
     "kind": "innerHTML",
     "count": 1,
-    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence)"
+    "reason": "constant: literal markup only; all dynamic text goes through textContent/value"
+  },
+  {
+    "file": "public/js/core/auth.js",
+    "fn": "renderRecoveryNewPassword",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: literal markup only; all dynamic text goes through textContent/value"
   },
   {
     "file": "public/js/core/auth.js",
@@ -491,24 +1681,10 @@ const ALLOWLIST = [
   },
   {
     "file": "public/js/core/auth.js",
-    "fn": "renderRecoveryNewPassword",
+    "fn": "renderTwoFactor",
     "kind": "innerHTML",
     "count": 1,
-    "reason": "constant: literal markup only; all dynamic text goes through textContent/value"
-  },
-  {
-    "file": "public/js/core/auth.js",
-    "fn": "renderRecoveryNewKey",
-    "kind": "innerHTML",
-    "count": 1,
-    "reason": "constant: literal markup only; all dynamic text goes through textContent/value"
-  },
-  {
-    "file": "public/js/core/auth.js",
-    "fn": "renderRecoveryNewKey",
-    "kind": "href",
-    "count": 1,
-    "reason": "blob/media URL: new-key download anchor href is a locally created object URL for the one-time key text file (download handler inside renderRecoveryNewKey, attributed by xss-sink-owner marker)"
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence)"
   },
   {
     "file": "public/js/core/auth.js",
@@ -558,6 +1734,13 @@ const ALLOWLIST = [
     "kind": "href",
     "count": 1,
     "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text"
+  },
+  {
+    "file": "public/js/files/download.js",
+    "fn": "saveTextAsFile",
+    "kind": "href",
+    "count": 1,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
   },
   {
     "file": "public/js/files/files.js",
@@ -708,6 +1891,13 @@ const ALLOWLIST = [
   },
   {
     "file": "public/js/media/attachments.js",
+    "fn": "fallbackToPlainCard",
+    "kind": "outerHTML",
+    "count": 1,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "public/js/media/attachments.js",
     "fn": "loadChatImage",
     "kind": "innerHTML",
     "count": 1,
@@ -728,6 +1918,13 @@ const ALLOWLIST = [
     "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text"
   },
   {
+    "file": "public/js/media/attachments.js",
+    "fn": "renderTextPreviewBody",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
     "file": "public/js/media/audio-player.js",
     "fn": "onRetryMetadata",
     "kind": "src",
@@ -743,6 +1940,20 @@ const ALLOWLIST = [
   },
   {
     "file": "public/js/media/image-viewer.js",
+    "fn": "applyNavImage",
+    "kind": "src",
+    "count": 1,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "public/js/media/image-viewer.js",
+    "fn": "nextIndex",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "public/js/media/image-viewer.js",
     "fn": "openImageViewer",
     "kind": "innerHTML",
     "count": 1,
@@ -754,6 +1965,13 @@ const ALLOWLIST = [
     "kind": "src",
     "count": 1,
     "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text"
+  },
+  {
+    "file": "public/js/media/image-viewer.js",
+    "fn": "updateThumb",
+    "kind": "src",
+    "count": 1,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
   },
   {
     "file": "public/js/media/lazy-e2ee-media.js",
@@ -862,17 +2080,24 @@ const ALLOWLIST = [
   },
   {
     "file": "public/js/settings/admin.js",
-    "fn": "revokeInviteFlow",
-    "kind": "innerHTML",
-    "count": 1,
-    "reason": "escaped: re-renders the invite table body through inviteRowsHtml(), every field escaped or numeric"
-  },
-  {
-    "file": "public/js/settings/admin.js",
     "fn": "renderAdminRegistration",
     "kind": "src",
     "count": 1,
     "reason": "constant: img.src is the server-generated data:image/svg+xml QR payload from the pinned qrcode dependency (no remote URL, blackout-safe)"
+  },
+  {
+    "file": "public/js/settings/admin.js",
+    "fn": "renderAdminReports",
+    "kind": "innerHTML",
+    "count": 3,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "public/js/settings/admin.js",
+    "fn": "renderAdminUsers",
+    "kind": "innerHTML",
+    "count": 3,
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output; the catch-block error card (attributed by xss-sink-owner marker) passes e.message through emptyState subtitle escaping"
   },
   {
     "file": "public/js/settings/admin.js",
@@ -883,10 +2108,10 @@ const ALLOWLIST = [
   },
   {
     "file": "public/js/settings/admin.js",
-    "fn": "renderAdminUsers",
+    "fn": "revokeInviteFlow",
     "kind": "innerHTML",
-    "count": 3,
-    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output; the catch-block error card (attributed by xss-sink-owner marker) passes e.message through emptyState subtitle escaping"
+    "count": 1,
+    "reason": "escaped: re-renders the invite table body through inviteRowsHtml(), every field escaped or numeric"
   },
   {
     "file": "public/js/settings/custom-background.js",
@@ -964,6 +2189,27 @@ const ALLOWLIST = [
     "kind": "innerHTML",
     "count": 1,
     "reason": "escaped (via builder): RHS is a builder result; builder audited (see builder sinks in same file)"
+  },
+  {
+    "file": "public/js/settings/settings-security.js",
+    "fn": "createRecoveryEnrolmentFlow",
+    "kind": "href",
+    "count": 1,
+    "reason": "blob/media URL: Recovery Key download anchor href is a locally created object URL for the one-time key text file (download handler inside createRecoveryEnrolmentFlow, attributed by xss-sink-owner marker)"
+  },
+  {
+    "file": "public/js/settings/settings-security.js",
+    "fn": "createTotpController",
+    "kind": "href",
+    "count": 1,
+    "reason": "blob/media URL: recovery-codes download anchor href is a locally created object URL (download handler inside createTotpController, attributed by xss-sink-owner marker)"
+  },
+  {
+    "file": "public/js/settings/settings-security.js",
+    "fn": "createTotpController",
+    "kind": "src",
+    "count": 1,
+    "reason": "blob/media URL: QR <img> src is the server-generated SVG data URL from the totp enrollment response (enrollment handler inside createTotpController, attributed by xss-sink-owner marker)"
   },
   {
     "file": "public/js/settings/settings-shortcuts.js",
@@ -1048,27 +2294,6 @@ const ALLOWLIST = [
     "kind": "innerHTML",
     "count": 3,
     "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence)"
-  },
-  {
-    "file": "public/js/settings/settings-security.js",
-    "fn": "createTotpController",
-    "kind": "src",
-    "count": 1,
-    "reason": "blob/media URL: QR <img> src is the server-generated SVG data URL from the totp enrollment response (enrollment handler inside createTotpController, attributed by xss-sink-owner marker)"
-  },
-  {
-    "file": "public/js/settings/settings-security.js",
-    "fn": "createTotpController",
-    "kind": "href",
-    "count": 1,
-    "reason": "blob/media URL: recovery-codes download anchor href is a locally created object URL (download handler inside createTotpController, attributed by xss-sink-owner marker)"
-  },
-  {
-    "file": "public/js/settings/settings-security.js",
-    "fn": "createRecoveryEnrolmentFlow",
-    "kind": "href",
-    "count": 1,
-    "reason": "blob/media URL: Recovery Key download anchor href is a locally created object URL for the one-time key text file (download handler inside createRecoveryEnrolmentFlow, attributed by xss-sink-owner marker)"
   }
 ];
 

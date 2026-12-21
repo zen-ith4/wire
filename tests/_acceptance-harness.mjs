@@ -159,6 +159,12 @@ export function serverEnv({
         // override variables already present in the environment.
         DEFAULT_ADMIN_USER: '',
         DEFAULT_ADMIN_PASS: '',
+        // Test servers always start with group attachments OFF and no TLS
+        // certs on disk, so a developer's local .env / tls/ directory cannot
+        // change what the server reports (tests that need either set them
+        // explicitly via extraEnv, which spreads last below).
+        GROUP_ATTACHMENTS_UI_ENABLED: 'false',
+        WIRE_TLS_DIR: path.join(dirs.tmp, 'tls'),
         // --- the eight, always, from `dirs`
         DB_PATH: path.join(dirs.db, 'wire.db'),
         USER_DATA_ROOT: dirs.ud,

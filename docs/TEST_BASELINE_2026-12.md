@@ -525,3 +525,40 @@ measurements above. Raw evidence is in
   recurs, capture the full pinning/e2e logs and page/console diagnostics;
   do not change tests or product code to hide it. No security finding is
   associated with it.
+
+## Roadmap 14.3 — AppImage local baseline (2026-12-21)
+
+Local validation used the clean sibling worktree `roadmap/14-3-appimage-ci` on
+Linux x86_64 (CachyOS), Node `v22.23.2`, npm `10.9.8`, Electron `45.4.1`, and
+electron-builder `26.18.0`. The root `npm ci` wall time was 16s and
+`electron-client npm ci` was 3s. With an isolated, initially empty Electron /
+electron-builder cache, the AppImage build took 56s (public-asset materialization
+was not timed separately). Its build log recorded downloads of the Electron zip,
+`appimage-12.0.1.7z`, and `7zip-linux-x64.tar.gz`. The packaged smoke took 5s.
+The measured local install + build + smoke total was about 80s, excluding
+GitHub-runner `apt-get` and setup overhead. This supports running on every PR;
+the cloud-run timing is recorded separately below after it is available.
+
+The locally built image extracted with `--appimage-extract`; `npx --no-install
+asar list` returned 259 entries. The content-policy command passed with all 9
+required shell/connect/bundled-client entries and no forbidden package paths.
+The packaged smoke launched the AppImage with `APPIMAGE_EXTRACT_AND_RUN=1`, a
+throwaway HOME/userData directory, a private D-Bus session and unlocked
+gnome-keyring under `xvfb-run -a`; it observed
+`document.documentElement.dataset.connectReady === "1"`.
+
+**Sandbox evidence on this local host only:** `unshare -Ur true` succeeded; the
+extracted electron-builder `AppRun` therefore did not pass `--no-sandbox`. The
+renderer process had `--enable-sandbox`, `/proc/<renderer>/status` reported
+`Seccomp: 2`, and its user namespace differed from the actual Chromium browser
+process (the outer AppImage launcher is reported separately). The local
+finding is **sandbox enabled**. GitHub-hosted runner evidence is still pending;
+the generated `AppRun` is host-dependent and adds `--no-sandbox` when its
+user-namespace probe fails.
+
+**Negative control:** a separate throwaway AppImage was built while the
+generated `electron-client/public` directory was absent. Its `app.asar` listing
+had 20 entries; the smoke exited 1 before launch because `/public/index.html`,
+`/public/js/core/app.js`, and `/public/css/main.css` were missing (6/9 required
+entries remained). The generated `electron-client/public` directory was
+restored after the negative build and was removed again before the root suite.

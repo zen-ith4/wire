@@ -784,6 +784,22 @@
       "docs": [
         "docs/SECURITY_TOOLING.md"
       ]
+    },
+    {
+      "fact": "AppImage artifact PR retention days",
+      "code": ".github/workflows/appimage.yml",
+      "regex": "retention-days: \\$\\{\\{ github\\.event_name == 'pull_request' && (7) \\|\\| 30 \\}\\}",
+      "docs": [
+        "docs/CI.md"
+      ]
+    },
+    {
+      "fact": "AppImage artifact main/manual retention days",
+      "code": ".github/workflows/appimage.yml",
+      "regex": "retention-days: \\$\\{\\{ github\\.event_name == 'pull_request' && 7 \\|\\| (30) \\}\\}",
+      "docs": [
+        "docs/CI.md"
+      ]
     }
   ]
 }

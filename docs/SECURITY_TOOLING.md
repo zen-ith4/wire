@@ -1,18 +1,21 @@
-# Security tooling (roadmap 14.2)
+# Security tooling and build artifacts (roadmap 14.2 / 14.3)
 
-Status: **2026-12-20 (first cloud run complete)**. This document records what
-roadmap 14.2 adds for repository security tooling, what each capability
-requires in repository settings, and what is actually verified versus still
-blocked by a disabled setting. The first PR #42 cloud run is recorded below:
+Status: **2026-12-21 (14.2 first cloud run complete; 14.3 AppImage CI in progress)**.
+This document records what roadmaps 14.2 and 14.3 add for repository security
+tooling and build artifacts, what each capability requires in repository
+settings, and what is actually verified versus still blocked by a disabled
+setting. The first PR #42 cloud run is recorded below:
 CodeQL passed with 0 alerts, the CI workflow finished green after rerunning one
 transient Electron failure, and Dependency Review is red because the
 repository's dependency graph is disabled. It is not a claim that a disabled
 setting is active.
 
-Constraints kept in this change: no product code, crypto, protocol, AAD or
-schema change; no edits to existing tests; no secrets; no `pull_request_target`;
-no suppression/ignore/path filters; no auto-merge; no repository settings
-changed through the API (read-only GETs only). Branch protection and settings
+Roadmap 14.2 changed no product code, crypto, protocol, AAD, schema or existing
+tests. Roadmap 14.3 likewise changes no product code or crypto/protocol behavior;
+it extends only the Actions workflow guard and adds new AppImage content-policy
+tests. No existing product tests are edited. Neither change adds secrets,
+`pull_request_target`, suppression/ignore/path filters or auto-merge. Repository
+settings were not changed through the API; branch protection and settings
 remain manual owner actions.
 
 ## Files added or changed
@@ -21,16 +24,19 @@ remain manual owner actions.
 |---|---|---|
 | `.github/workflows/codeql.yml` | new | CodeQL advanced setup for `javascript-typescript` |
 | `.github/workflows/dependency-review.yml` | new | Dependency Review on pull requests |
+| `.github/workflows/appimage.yml` | new | Separate AppImage build, packaged smoke and artifact/checksum verification |
 | `.github/dependabot.yml` | new | Weekly version and security update configuration |
 | `tests/ci-workflow-guard.test.mjs` | new | Static Actions-hardening guard with positive controls |
-| `.github/workflows/ci.yml` | modified | `fast` guard list now includes the workflow guard test; no job logic changed |
+| `tests/appimage-content-policy.test.mjs` and `scripts/check-appimage-content.mjs` | new | Synthetic and real AppImage package-content policy checks |
+| `electron-client/e2e/run-appimage-smoke.sh` and `electron-client/e2e/smoke-packaged-appimage.mjs` | new | Packaged AppImage smoke with connect-ready and sandbox evidence |
+| `.github/workflows/ci.yml` | modified | `fast` job runs AppImage content-policy unit tests; the required `CI` aggregate job is unchanged |
 | `docs/DEPENDENCY_POLICY.md` | new | AGPL-3.0-only license policy, derivation and allow-list reasons |
 | `docs/CODEQL_TRIAGE_2026-12.md` | new | Every CodeQL alert from the first run, classified |
 | `docs/SECURITY_TOOLING.md` | new | This verification record and manual settings runbook |
 | `SECURITY.md` | new | Private vulnerability reporting instructions and supported versions |
-| `docs/CI.md` | modified | Points at 14.2 tooling and the updated `fast` guard list |
-| `docs/TEST_BASELINE_2026-12.md` | modified | Appends the measured PR #42 cloud run; keeps earlier 14.1 measurements |
-| `docs/facts.json` | modified | Locks pinned SHAs, CodeQL schedule and Dependency Review constants to code |
+| `docs/CI.md` | modified | Documents 14.2 tooling, the AppImage artifact workflow, checksum verification and owner download steps |
+| `docs/TEST_BASELINE_2026-12.md` | modified | Keeps earlier 14.1/14.2 evidence and appends AppImage local/cloud timing and smoke evidence |
+| `docs/facts.json` | modified | Locks pinned SHAs, CodeQL schedule, Dependency Review constants and AppImage retention days to code |
 
 `docs/SECURITY_CLAIMS.md`, `docs/DEPENDENCY_AUDIT_2026-12.md`,
 `THIRD_PARTY_NOTICES.md`, `public/js/vendor/` and `package-lock.json` are not
@@ -62,6 +68,21 @@ Status terms:
 | License allow list and full-tree derivation | `.github/workflows/dependency-review.yml`, `docs/DEPENDENCY_POLICY.md` | Dependency graph for the live action. | Derivation from both lockfiles and installed metadata: union of allowed SPDX tokens is exactly the 13 allow-list entries; four missing metadata fields and two `SEE LICENSE` values recorded in the policy (`/home/arman/kossher/ci-evidence/license-derivation-2026-12-20.txt`). Static derivation verified; the live Dependency Review action is blocked by the disabled graph (row above), so enforcement did not run. | **VERIFIED statically; live enforcement BLOCKED** |
 | Existing workflow audit | `.github/workflows/*.yml`, `docs/ci/linux-tests.yml` (inactive) | None. | Guard + actionlint + manual review below. `zizmor` is not installed, so it was not run. | **VERIFIED with stated tool gap** |
 | Auto-merge / token baseline | no change | Current: `allow_auto_merge=false`, `delete_branch_on_merge=false`, default workflow permissions `read`, `can_approve_pull_request_reviews=false`. | Read-only GET; manual owner checks below. No auto-merge workflow or action exists. | **VERIFIED current state; keep manually** |
+
+## Roadmap 14.3 AppImage verification matrix
+
+Each row names one verification method. Local evidence is recorded below;
+cloud workflow and artifact-checksum results remain pending until the AppImage PR run.
+
+| Capability | Files | Verification method and evidence | Status |
+|---|---|---|---|
+| Synthetic AppImage content policy | `scripts/check-appimage-content.mjs`, `tests/appimage-content-policy.test.mjs` | `node --test tests/appimage-content-policy.test.mjs` → 12/12 passed, including synthetic forbidden `.env`, TLS, key, database, `.git*`, tests, docs and server-code cases. | **VERIFIED LOCALLY; cloud pending** |
+| Real AppImage package content | `.github/workflows/appimage.yml`, `scripts/check-appimage-content.mjs` | `npx --no-install asar list` on the locally built AppImage → 259 entries; `node scripts/check-appimage-content.mjs --listing …` → `PASS`, 9/9 required client entries, no forbidden entries. | **VERIFIED LOCALLY; cloud pending** |
+| Packaged AppImage smoke and sandbox | `electron-client/e2e/run-appimage-smoke.sh`, `electron-client/e2e/smoke-packaged-appimage.mjs` | `bash electron-client/e2e/run-appimage-smoke.sh <AppImage> <asar-list>` → connect screen ready, `--enable-sandbox` on the renderer, `Seccomp=2`, renderer user namespace distinct from the actual Chromium browser process, no `--no-sandbox`. Local smoke completed in 5s. | **VERIFIED LOCALLY; runner status pending** |
+| Missing-public negative control | same smoke files and content-policy files | Throwaway AppImage built without generated `electron-client/public`; smoke exited 1 before launch and reported missing `/public/index.html`, `/public/js/core/app.js`, and `/public/css/main.css` (6/9 required entries present). | **VERIFIED LOCALLY** |
+| Downloaded artifact checksum | `.github/workflows/appimage.yml` | Separate `verify-artifact` job downloads `wire-appimage` and runs `sha256sum -c SHA256SUMS`; cloud run evidence pending. | **NOT VERIFIED YET** |
+| Optional provenance attestation | `.github/workflows/appimage.yml` | No verification method is available pre-merge: GitHub requires a manually dispatched workflow to exist on the default branch. The no-merge gate remains active, so provenance was intentionally omitted rather than claimed. | **NOT RUN / OMITTED** |
+| Workflow hardening guard | `tests/ci-workflow-guard.test.mjs`, `.github/workflows/appimage.yml` | `node --test tests/ci-workflow-guard.test.mjs` → 2/2 passed locally; the whole workflow directory, including `appimage.yml`, is scanned for unpinned actions, broad permissions and missing timeouts. | **VERIFIED LOCALLY; cloud pending** |
 
 ### Dependency graph blocker (observed 2026-12-20)
 

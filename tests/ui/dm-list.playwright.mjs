@@ -77,10 +77,11 @@ async function main() {
 
     await step('list-empty', async () => {
         const list = page.locator('#dm-conv-list');
-        assert.equal(await list.locator('.dm-conv').count(), 0, 'no conversation rows for a new user');
-        assert.match(await list.textContent(), /No conversations yet/, 'empty-state copy');
-        // The empty state must NOT claim listbox semantics (nothing to select).
-        assert.equal(await list.getAttribute('role'), null, 'empty list is not a listbox');
+        assert.equal(await list.locator('.dm-conv:not([data-saved])').count(), 0, 'no peer conversation rows for a new user');
+        assert.equal(await list.locator('.dm-conv[data-saved]').count(), 1, 'the Saved messages row is pinned');
+        // The pinned Saved row is a selectable option, so the list is a
+        // listbox even with no peer conversations.
+        assert.equal(await list.getAttribute('role'), 'listbox', 'list with the Saved row is a listbox');
         await shot(page, 'dm-list-empty');
     });
 
@@ -90,7 +91,7 @@ async function main() {
     await sendDm(alice.page, 'hello bob');
 
     await step('list-rows', async () => {
-        const row = page.locator('#dm-conv-list .dm-conv').first();
+        const row = page.locator('#dm-conv-list .dm-conv[data-peer="1"]');
         await row.waitFor({ timeout: 25000 });
         assert.match(await row.locator('.dm-conv-name').textContent(), /alice/i, 'row shows the peer name');
         assert.match(await row.locator('.dm-conv-preview').textContent(), /hello bob/, 'row shows the decrypted preview');
@@ -105,8 +106,8 @@ async function main() {
         // exist, and role="option" tabindex="0" aria-selected on each row.
         // The DM conversation list must match that pattern.
         const list = page.locator('#dm-conv-list');
-        await list.locator('.dm-conv').first().waitFor({ timeout: 10000 });
-        const row = list.locator('.dm-conv').first();
+        await list.locator('.dm-conv[data-peer="1"]').waitFor({ timeout: 10000 });
+        const row = list.locator('.dm-conv[data-peer="1"]');
         const deficiencies = [];
         const role = await list.getAttribute('role');
         if (role !== 'listbox') deficiencies.push(`container role="${role}" (expected "listbox")`);
@@ -123,7 +124,7 @@ async function main() {
     await step('list-keyboard', async () => {
         // Rows should be reachable with Tab and openable with Enter, like the
         // group list (group rows are tabindex="0" with Enter/Space handlers).
-        const row = page.locator('#dm-conv-list .dm-conv').first();
+        const row = page.locator('#dm-conv-list .dm-conv[data-peer="1"]');
         await row.waitFor({ timeout: 10000 });
         await row.focus();
         const focused = await page.evaluate(() =>
@@ -147,7 +148,8 @@ async function main() {
         assert.equal(await page.locator('#dm-conv-list .dm-conv').count(), 0, 'no match hides all rows');
 
         await search.fill('');
-        await page.waitForFunction(() => document.querySelectorAll('#dm-conv-list .dm-conv').length === 1, null, { timeout: 5000 });
+        // Both rows return: the peer conversation and the pinned Saved row.
+        await page.waitForFunction(() => document.querySelectorAll('#dm-conv-list .dm-conv').length === 2, null, { timeout: 5000 });
     });
 
     await step('responsive', async () => {
@@ -166,14 +168,14 @@ async function main() {
         await sendDm(alice.page, payload);
 
         await page.waitForFunction(() => {
-            const prev = document.querySelector('#dm-conv-list .dm-conv-preview');
+            const prev = document.querySelector('#dm-conv-list .dm-conv[data-peer="1"] .dm-conv-preview');
             return prev && prev.textContent.includes('onerror');
         }, null, { timeout: 25000 });
 
         const state = await page.evaluate(() => ({
             pwned: window.__pwned,
             injected: document.querySelectorAll('#dm-conv-list img, #dm-conv-list [onerror]').length,
-            preview: document.querySelector('#dm-conv-list .dm-conv-preview')?.textContent || '',
+            preview: document.querySelector('#dm-conv-list .dm-conv[data-peer="1"] .dm-conv-preview')?.textContent || '',
         }));
         assert.equal(state.pwned, undefined, 'hostile markup did not execute');
         assert.equal(state.injected, 0, 'no injected element in the list');
@@ -190,7 +192,7 @@ async function main() {
         await badge.waitFor({ timeout: 15000 });
         assert.ok((await badge.textContent()).trim().length > 0, 'unread badge present before opening');
 
-        await page.locator('#dm-conv-list .dm-conv').first().click();
+        await page.locator('#dm-conv-list .dm-conv[data-peer="1"]').click();
         await page.waitForSelector('#dm-input', { timeout: 15000 });
         await page.waitForFunction(() => document.querySelector('.dm-layout')?.classList.contains('showing-thread'), null, { timeout: 10000 });
         await page.waitForFunction(() => !document.querySelector('#dm-conv-list .dm-unread-badge'), null, { timeout: 10000 });
@@ -223,8 +225,8 @@ async function main() {
         await errPage.evaluate(() => { window.location.hash = '#files'; });
         await errPage.waitForTimeout(400);
         await errPage.evaluate(() => { window.location.hash = '#messages'; });
-        await errPage.waitForFunction(() =>
-            /No conversations yet/.test(document.getElementById('dm-conv-list')?.textContent || ''), null, { timeout: 20000 });
+        // Recovery: the list paints again (the pinned Saved row returns).
+        await errPage.waitForSelector('#dm-conv-list .dm-conv[data-saved]', { timeout: 20000 });
     });
 
     await step('phone', async () => {
@@ -233,7 +235,7 @@ async function main() {
         });
         tracked.push(phone);
         await openMessagesTab(phone);
-        const row = phone.locator('#dm-conv-list .dm-conv').first();
+        const row = phone.locator('#dm-conv-list .dm-conv[data-peer="1"]');
         await row.waitFor({ timeout: 20000 });
         let scroll = await noHScroll(phone);
         assert.ok(scroll.sw <= scroll.w + 1, `list has no sideways scroll: ${JSON.stringify(scroll)}`);

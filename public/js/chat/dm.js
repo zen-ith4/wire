@@ -2927,18 +2927,26 @@ async function loadRecentDm() {
 
     container.appendChild(frag);
     entry.atBottom = true;
-    // Scroll to the bottom only after the rows have painted: with
-    // content-visibility:auto rows, scrollHeight at append time is
-    // computed from intrinsic sizes, so an immediate assignment lands
-    // mid-list (and the load-more observer then fires on a row that
-    // is still in view, auto-loading the older page before the user
-    // ever scrolls). A frame later the painted height is real.
-    requestAnimationFrame(() => {
+    // Scroll to the bottom after layout: at append time scrollHeight
+    // can still equal clientHeight (content-visibility rows not yet
+    // laid out), which makes an immediate assignment a no-op and
+    // leaves the thread at the top with the load-more row in view.
+    // Retry across frames until the assignment sticks.
+    const scrollToBottom = (attempt) => {
       if (dmEntry !== entry || !container.isConnected) return;
       container.scrollTop = container.scrollHeight;
+      const maxTop = container.scrollHeight - container.clientHeight;
+      // maxTop <= 0 means the rows have not laid out yet (the
+      // assignment was a no-op); keep retrying until the content
+      // has real height and the assignment sticks.
+      if ((maxTop <= 0 || container.scrollTop < maxTop - 1) && attempt < 30) {
+        requestAnimationFrame(() => scrollToBottom(attempt + 1));
+        return;
+      }
       dmAutoLoader.observeRow(container);
       refreshJumpToLatestButton();
-    });
+    };
+    requestAnimationFrame(() => scrollToBottom(0));
   } catch (e) {
     if (dmEntry !== entry || !container.isConnected) return;
     container.innerHTML = emptyState(ICONS.empty, t('chat.messages.failed_to_load'), e.message);

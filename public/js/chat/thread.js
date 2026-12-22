@@ -193,21 +193,19 @@ export function createLoadMoreAutoLoader(onLoadMore, { rootMargin = '200px 0px 0
     // IntersectionObserver fires once on observe() — on initial paint
     // the load-more row can still be inside the viewport (content-visibility
     // intrinsic sizing makes scrollHeight unreliable for the first scroll
-    // assignment), and that first callback is not a scroll. Only scrolling
-    // UP arms the loader; the click on the button itself still works.
+    // assignment), and that first callback is not a scroll. The first
+    // scroll event arms the loader; the click on the button itself
+    // still works.
     let armed = false;
-    let lastScrollTop = null;
     let lastIntersecting = false;
-    const arm = (e) => {
-        const top = e?.currentTarget?.scrollTop;
-        if (typeof top === 'number' && lastScrollTop !== null && top < lastScrollTop && !armed) {
+    const arm = () => {
+        if (!armed) {
             armed = true;
-            // The row may already be intersecting (the observer only fires
-            // on change), so re-check now instead of waiting for a
-            // scroll that moves it out and back in.
+            // The row may already be intersecting (the observer only
+            // fires on change), so re-check now instead of waiting
+            // for a scroll that moves it out and back in.
             if (lastIntersecting) void onLoadMore();
         }
-        if (typeof top === 'number') lastScrollTop = top;
     };
 
     const onIntersect = (entries) => {
@@ -233,7 +231,6 @@ export function createLoadMoreAutoLoader(onLoadMore, { rootMargin = '200px 0px 0
             this._scrollEl?.removeEventListener('scroll', arm);
             this._scrollEl = container;
             armed = false;
-            lastScrollTop = null;
             container.addEventListener('scroll', arm, { passive: true });
             observer = new IntersectionObserver(onIntersect, {
                 root: container,
@@ -261,7 +258,6 @@ export function createLoadMoreAutoLoader(onLoadMore, { rootMargin = '200px 0px 0
             this._scrollEl?.removeEventListener('scroll', arm);
             this._scrollEl = null;
             armed = false;
-            lastScrollTop = null;
         },
     };
 }

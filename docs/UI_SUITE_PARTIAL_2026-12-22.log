@@ -1,0 +1,204 @@
+=== tests/ui/a11y-and-security.playwright.mjs
+[pw] PASS roles 0s
+[pw] PASS keyboard 0s
+[pw] PASS dialog-focus 5s
+[pw] PASS names 1s
+[pw] PASS xss 3s
+[pw] PASS authz 0s
+[pw] PASS e2ee 1s
+[pw] PASS list-semantics 4s
+[pw] PASS csp 0s
+=== tests/ui/admin.playwright.mjs
+[pw] FAIL admin-nav five admin nav links
+[pw] FAIL admin-users admin listed
+[pw] FAIL admin-add-user page.fill: Timeout 25000ms exceeded.
+[pw] PASS admin-folders 1s
+[pw] FAIL admin-permissions page.selectOption: Timeout 25000ms exceeded.
+[pw] FAIL admin-delete-user The expression evaluated to a falsy value:
+[pw] FAIL admin-audit audit rows: 3
+[pw] FAIL responsive Expected values to be strictly equal:
+[pw] FAIL admin-transfer cancel kept admin rights
+[pw] PASS denials 0s
+[pw] PASS csp 0s
+FAILED:
+ - admin-nav: five admin nav links
+ - admin-users: admin listed
+ - admin-add-user: page.fill: Timeout 25000ms exceeded.
+[2m  - waiting for locator('#new-username')[22m
+ - admin-permissions: page.selectOption: Timeout 25000ms exceeded.
+[2m  - waiting for locator('#perm-user')[22m
+[2m    - locator resolved to <select id="perm-user" data-dselect="">…</select>[22m
+[2m  - attempting select option action[22m
+[2m      - did not find some options[22m
+[2m    - retrying select option action[22m
+[2m    - waiting 20ms[22m
+[2m      - did not find some options[22m
+[2m    - retrying select option action[22m
+[2m      - waiting 100ms[22m
+[2m       - did not find some options[22m
+[2m     - retrying select option action[22m
+[2m       - waiting 500ms[22m
+ - admin-delete-user: The expression evaluated to a falsy value:
+ - admin-audit: audit rows: 3
+ - responsive: Expected values to be strictly equal:
+ - admin-transfer: cancel kept admin rights
+=== tests/ui/attachment-cache.playwright.mjs
+[pw] PASS sender-no-refetch 1s
+[pw] FAIL survives-reload page.waitForSelector: Timeout 20000ms exceeded.
+[pw] FAIL receiver-side page.waitForSelector: Timeout 20000ms exceeded.
+FAILED:
+ - survives-reload: page.waitForSelector: Timeout 20000ms exceeded.
+[2m  - waiting for locator('#dm-messages .chat-attachment-image img.loaded[data-blob-url]') to be visible[22m
+ - receiver-side: page.waitForSelector: Timeout 20000ms exceeded.
+[2m  - waiting for locator('#dm-messages .chat-attachment-image img.loaded[data-blob-url]') to be visible[22m
+=== tests/ui/auth.playwright.mjs
+[pw] PASS register-validation 1s
+[pw] PASS register-duplicate 1s
+[pw] PASS register-success 1s
+[pw] PASS login-failure 1s
+[pw] PASS login-success 1s
+[pw] PASS remember-me 2s
+[pw] PASS unlock 1s
+[pw] PASS unlock-sign-out 1s
+[pw] PASS sign-out 1s
+[pw] PASS hostile 1s
+[pw] PASS csp 0s
+=== tests/ui/bubbles.playwright.mjs
+[pw] PASS empty 1s
+[pw] FAIL own own row names its sender
+[pw] PASS other 1s
+[pw] PASS grouping 1s
+[pw] FAIL links page.waitForFunction: Timeout 25000ms exceeded.
+[pw] PASS hostile 0s
+[pw] PASS unicode 0s
+[pw] FAIL long bubbles stay in chronological order
+[pw] FAIL reload history decrypts and repaints in the same order
+[pw] PASS phone 1s
+[pw] PASS csp 0s
+FAILED:
+ - own: own row names its sender
+ - links: page.waitForFunction: Timeout 25000ms exceeded.
+ - long: bubbles stay in chronological order
++ actual - expected
+ - reload: history decrypts and repaints in the same order
++ actual - expected
+=== tests/ui/composer-and-realtime.playwright.mjs
+[pw] PASS send-button 0s
+[pw] PASS enter 0s
+[pw] PASS shift-enter 1s
+[pw] PASS trim-empty 0s
+[pw] PASS autogrow 0s
+[pw] PASS typing 3s
+[pw] PASS live-message 0s
+[pw] PASS live-reaction 0s
+[pw] PASS live-delete 0s
+[pw] PASS reconnect 2s
+[pw] FAIL phone page.click: Timeout 25000ms exceeded.
+[pw] PASS csp 0s
+FAILED:
+ - phone: page.click: Timeout 25000ms exceeded.
+[2m  - waiting for locator('[data-action="group-send"]')[22m
+[2m    - locator resolved to <button type="button" class="btn-send" data-action="group-send" title="Send message (Enter) — Shift+Enter for a new line">…</button>[22m
+[2m  - attempting click action[22m
+[2m      - element is visible, enabled and stable[22m
+[2m      - scrolling into view if needed[22m
+[2m      - done scrolling[22m
+[2m      - <header class="topbar">…</header> intercepts pointer events[22m
+[2m    - retrying click action[22m
+[2m    - waiting 20ms[22m
+[2m    - waiting for element to be visible, enabled and stable[22m
+[2m    - element is visible, enabled and stable[22m
+[2m    - scrolling into view if needed[22m
+[2m    - done scrolling[22m
+[2m    - <header class="topbar">…</header> intercepts pointer events[22m
+[2m      - waiting 100ms[22m
+[2m      - waiting for element to be visible, enabled and stable[22m
+[2m      - element is visible, enabled and stable[22m
+[2m      - scrolling into view if needed[22m
+[2m      - done scrolling[22m
+[2m      - <body>…</body> intercepts pointer events[22m
+[2m       - waiting 500ms[22m
+[2m       - waiting for element to be visible, enabled and stable[22m
+[2m       - element is visible, enabled and stable[22m
+[2m       - scrolling into view if needed[22m
+[2m       - done scrolling[22m
+[2m       - <header class="topbar">…</header> intercepts pointer events[22m
+[2m     - retrying click action[22m
+[2m       - waiting 500ms[22m
+[2m       - waiting for element to be visible, enabled and stable[22m
+[2m       - element is visible, enabled and stable[22m
+[2m       - scrolling into view if needed[22m
+[2m       - done scrolling[22m
+[2m       - <header class="topbar">…</header> intercepts pointer events[22m
+[2m     - retrying click action[22m
+[2m       - waiting 500ms[22m
+[2m       - waiting for element to be visible, enabled and stable[22m
+[2m       - element is visible, enabled and stable[22m
+[2m       - scrolling into view if needed[22m
+[2m       - done scrolling[22m
+[2m       - <body>…</body> intercepts pointer events[22m
+[2m     - retrying click action[22m
+[2m       - waiting 500ms[22m
+[2m       - waiting for element to be visible, enabled and stable[22m
+[2m       - element is visible, enabled and stable[22m
+[2m       - scrolling into view if needed[22m
+[2m       - done scrolling[22m
+[2m       - <body>…</body> intercepts pointer events[22m
+[2m      - waiting 500ms[22m
+[2m      - waiting for element to be visible, enabled and stable[22m
+[2m      - element is visible, enabled and stable[22m
+[2m      - scrolling into view if needed[22m
+[2m      - done scrolling[22m
+[2m      - <header class="topbar">…</header> intercepts pointer events[22m
+[2m  - retrying click action[22m
+[2m    - waiting 500ms[22m
+=== tests/ui/composer-send-flow.playwright.mjs
+[pw] PASS attach-no-pending-row 2s
+[pw] PASS attach-fail-retry 0s
+[pw] PASS dm-typed-during-flight 0s
+[pw] PASS group-concurrent-sends 3s
+=== tests/ui/composer-spam.playwright.mjs
+[pw] FAIL burst-limited a spam burst shows the "sending messages too quickly" toast
+[pw] PASS normal-cadence-untouched 9s
+FAILED:
+ - burst-limited: a spam burst shows the "sending messages too quickly" toast
+=== tests/ui/create-dialog.playwright.mjs
+[pw] PASS validation 0s
+[pw] PASS picker 0s
+[pw] PASS keyboard 0s
+[pw] PASS close 0s
+[pw] PASS enter 0s
+[pw] PASS zero 0s
+[pw] PASS double 0s
+[pw] PASS failure-create 0s
+[pw] PASS failure-members 1s
+[pw] PASS phone 0s
+[pw] PASS csp 0s
+=== tests/ui/disappearing-messages.playwright.mjs
+[pw] PASS dm-open 1s
+[pw] PASS dm-header 2s
+[pw] PASS dm-peer-sync 0s
+[pw] PASS dm-turn-off 0s
+[pw] PASS custom-range 0s
+[pw] PASS group-elevate 5s
+[pw] PASS phone 2s
+=== tests/ui/dm-chat.playwright.mjs
+[pw] PASS empty-and-send 1s
+[pw] PASS receive-read 0s
+[pw] PASS typing 0s
+[pw] PASS reply 0s
+[pw] PASS edit 0s
+[pw] PASS delete 0s
+[pw] PASS react 0s
+[pw] PASS unread 0s
+[pw] PASS paginate-jump 64s
+[pw] PASS hostile 0s
+[pw] PASS text-card 1s
+[pw] PASS text-file-preview 1s
+[pw] PASS long-message-attachment 1s
+[pw] PASS message-card-download 0s
+[pw] PASS text-card-animation 1s
+[pw] PASS syntax-highlight 1s
+[pw] PASS phone 2s
+[pw] PASS csp 0s
+=== tests/ui/dm-list.playwright.mjs

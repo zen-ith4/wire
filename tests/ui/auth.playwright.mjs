@@ -173,7 +173,7 @@ async function main() {
         const { page } = await openLogin('login-fail');
 
         await loginViaForm(page, 'authnew', { password: 'WrongPass123!' });
-        await waitAuthError(page, /Invalid credentials/);
+        await waitAuthError(page, /Username, password or Secret Key is wrong/);
         const wrongPassword = await authError(page);
         assert.equal(await page.inputValue('#auth-password'), '', 'the password field is cleared');
         assert.equal(await page.evaluate(() => document.activeElement?.id), 'auth-password', 'focus returns to the password');
@@ -182,7 +182,7 @@ async function main() {
         await page.fill('#auth-username', 'nosuchuser_auth');
         await page.fill('#auth-password', 'WrongPass123!');
         await submitAuth(page);
-        await waitAuthError(page, /Invalid credentials/);
+        await waitAuthError(page, /Username, password or Secret Key is wrong/);
         assert.equal(await authError(page), wrongPassword,
             'a wrong password and an unknown user are indistinguishable');
     });
@@ -281,7 +281,7 @@ async function main() {
         await page.fill('#auth-username', '<img src=x onerror="window.__pwned=1">');
         await page.fill('#auth-password', 'WrongPass123!');
         await submitAuth(page);
-        await waitAuthError(page, /Invalid credentials/);
+        await waitAuthError(page, /Username, password or Secret Key is wrong/);
         const state = await page.evaluate(() => ({
             pwned: window.__pwned,
             imgs: document.querySelectorAll('#login-wrap img[src="x"]').length,
@@ -291,7 +291,7 @@ async function main() {
         assert.equal(state.pwned, undefined, 'the hostile username ran no handler');
         assert.equal(state.imgs, 0, 'no injected image element');
         assert.equal(state.scripts, 0, 'no injected script element');
-        assert.match(state.text, /Invalid credentials/, 'the error is the plain server message');
+        assert.match(state.text, /Username, password or Secret Key is wrong/, 'the error is the plain server message');
     });
 
     await step('csp', async () => {

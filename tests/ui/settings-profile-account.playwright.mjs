@@ -376,7 +376,7 @@ async function main() {
         await old.page.fill('#auth-password', PASSWORD);
         await old.page.click('#auth-form button');
         await old.page.waitForFunction(
-            () => document.getElementById('auth-error')?.textContent?.includes('Invalid credentials'),
+            () => document.getElementById('auth-error')?.textContent?.includes('Username, password or Secret Key is wrong'),
             null, { timeout: 10000 });
         await old.ctx.close();
 

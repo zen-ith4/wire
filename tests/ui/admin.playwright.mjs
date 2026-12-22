@@ -16,7 +16,7 @@
 //                     (cancel keeps the row, confirm removes it)
 //   admin-permissions — grant with write, revoke, row lifecycle
 //   admin-delete-user — confirm modal (cancel + confirm), wrong-password
-//                     rejection ("Password is incorrect"), successful delete
+//                     rejection ("Current password or Secret Key is incorrect"), successful delete
 //   admin-audit     — every action above is logged (newest first), admin is
 //                     named, hostile folder name is stored/displayed inertly
 //   responsive      — 1280/768/390/320: no horizontal scroll; sidebar swaps
@@ -147,7 +147,7 @@ async function main() {
         assert.equal(await other.count(), 1, 'other user listed');
         const otherText = await other.textContent();
         assert.ok(otherText.includes('User'), 'role column says User');
-        assert.ok(otherText.includes('Not upgraded yet'), 'scheme-1 badge');
+        assert.ok(otherText.includes('Upgraded'), 'scheme-3 badge: every account is scheme 3 by construction');
         assert.equal(await other.locator('[data-transfer-admin]').count(), 1);
         assert.equal(await other.locator('[data-delete-user]').count(), 1);
     });
@@ -291,7 +291,7 @@ async function main() {
         await waitPwModal(page);
         await page.fill(PW_INPUT, 'Wr0ngP4ssw0rd!x');
         await page.click(PW_OK);
-        await toastText(page, 'Password is incorrect');
+        await toastText(page, 'Current password or Secret Key is incorrect');
         await waitPwGone(page);
         assert.ok(await rowExists(page, TEMP_USER), 'wrong password kept the user');
 
@@ -381,7 +381,7 @@ async function main() {
         await waitPwModal(page);
         await page.fill(PW_INPUT, 'Wr0ngP4ssw0rd!x');
         await page.click(PW_OK);
-        await toastText(page, 'Password is incorrect');
+        await toastText(page, 'Current password or Secret Key is incorrect');
         await waitPwGone(page);
         assert.equal(await navLinks(page).count(), 7, 'wrong password kept admin rights');
 

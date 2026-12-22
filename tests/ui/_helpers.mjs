@@ -143,10 +143,21 @@ export async function startGroupsOffServer() {
 }
 
 export async function registerUser(origin, username) {
+    // Scheme 3 (main): the server refuses raw passwords; derive the
+    // authKey client-side exactly like the browser registration form.
+    const credentials = require('../../utils/credentials');
+    const kdfSalt = credentials.newKdfSalt();
+    const { authKey } = credentials.deriveCredentialsNode(PASSWORD, kdfSalt, credentials.KDF_ITERATIONS);
     const r = await fetch(`${origin}/api/auth/register`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username, email: `${username}@example.com`, password: PASSWORD }),
+        body: JSON.stringify({
+            username,
+            email: `${username}@example.com`,
+            auth_key: authKey,
+            kdf_salt: kdfSalt,
+            kdf_iterations: credentials.KDF_ITERATIONS,
+        }),
     });
     assert.equal(r.status, 201, `register ${username}: ${r.status}`);
 }

@@ -157,8 +157,12 @@ const noHScroll = (page) => page.evaluate(() => ({
 async function main() {
     browser = await launch();
     const origin = await startRealApp();
+    const credentials = require('../../utils/credentials');
     for (const u of ['alice', 'bob', 'carol']) {
-        const r = await fetch(`${origin}/api/auth/register`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: u, email: `${u}@example.com`, password: PASSWORD }) });
+        // Scheme 3: derive the authKey client-side; raw passwords are refused.
+        const kdfSalt = credentials.newKdfSalt();
+        const { authKey } = credentials.deriveCredentialsNode(PASSWORD, kdfSalt, credentials.KDF_ITERATIONS);
+        const r = await fetch(`${origin}/api/auth/register`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: u, email: `${u}@example.com`, auth_key: authKey, kdf_salt: kdfSalt, kdf_iterations: credentials.KDF_ITERATIONS }) });
         assert.equal(r.status, 201, `register ${u}`);
     }
     // carol and bob sign in once so their identity keys exist (needed to add them to a group)

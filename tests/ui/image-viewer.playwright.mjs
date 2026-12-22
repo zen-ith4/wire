@@ -172,7 +172,9 @@ async function main() {
     await alice.click('[data-action="dm-send"]');
 
     await openMessagesTab(bob);
-    await bob.locator('#dm-conv-list .dm-conv').first().click();
+    // The first row is the pinned Saved messages entry (R6.7), not the
+    // DM with alice — address the conversation by peer name.
+    await bob.locator('#dm-conv-list .dm-conv', { hasText: 'alice' }).first().click();
     await bob.waitForSelector('.dm-layout.showing-thread #dm-input', { timeout: 20000 });
     await alice.waitForSelector('.chat-attachment-image img.loaded', { timeout: 20000 });
     await bob.waitForSelector('.chat-attachment-image img.loaded', { timeout: 20000 });

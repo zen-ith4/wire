@@ -30,13 +30,12 @@
 import '../groups/_env.mjs';
 import net from 'node:net';
 import assert from 'node:assert/strict';
-import {
-    startRealApp, launch, signIn, newPage,
-    openSettingsTab, openSettingsCategory, waitForAppShell,
-    shot, step,
-    failures, log, assertNoCsp, cspProblems, SHOTS, PASSWORD,
-    tokenFromPage,
-} from './_helpers.mjs';
+
+// _helpers (and with it services/email.service.js, which builds its
+// nodemailer transporter at module load) must be imported only AFTER
+// the SMTP env below is set, so import it dynamically further down.
+let startRealApp, launch, signIn, newPage, openSettingsTab, openSettingsCategory,
+    waitForAppShell, shot, step, failures, log, assertNoCsp, cspProblems, SHOTS, PASSWORD, tokenFromPage;
 
 const USERNAME = 'twofa';
 const EMAIL = `${USERNAME}@example.com`;
@@ -168,6 +167,16 @@ process.env.EMAIL_VERIFICATION_SECRET = process.env.EMAIL_VERIFICATION_SECRET
     || 'test-only-verification-secret-for-playwright-32chars';
 process.env.SMTP_FROM = 'Wire <noreply@wire.local>';
 
+// Now that the SMTP env is set, load _helpers (which pulls in the app
+// modules, including the module-load-time mail transporter).
+({
+    startRealApp, launch, signIn, newPage,
+    openSettingsTab, openSettingsCategory, waitForAppShell,
+    shot, step,
+    failures, log, assertNoCsp, cspProblems, SHOTS, PASSWORD,
+    tokenFromPage,
+} = await import('./_helpers.mjs'));
+
 let browser = null;
 let server = null;
 let io = null;
@@ -176,10 +185,21 @@ let page = null;
 
 /** Register via the API and verify the account through its verification email. */
 async function registerAndVerify() {
+    // Scheme 3: derive the authKey client-side; raw passwords are refused.
+    const { createRequire } = await import('node:module');
+    const credentials = createRequire(import.meta.url)('../../utils/credentials');
+    const kdfSalt = credentials.newKdfSalt();
+    const { authKey } = credentials.deriveCredentialsNode(PASSWORD, kdfSalt, credentials.KDF_ITERATIONS);
     const r = await fetch(`${origin}/api/auth/register`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: USERNAME, email: EMAIL, password: PASSWORD }),
+        body: JSON.stringify({
+            username: USERNAME,
+            email: EMAIL,
+            auth_key: authKey,
+            kdf_salt: kdfSalt,
+            kdf_iterations: credentials.KDF_ITERATIONS,
+        }),
     });
     const body = await r.json();
     assert.equal(r.status, 201, `register: ${r.status}`);
@@ -409,7 +429,7 @@ async function main() {
         await page.click('#email-2fa-confirm-disable');
         await page.waitForFunction(
             () => document.getElementById('email-2fa-error')?.textContent
-                ?.includes('Current password is incorrect'),
+                ?.includes('Current password or Secret Key is incorrect'),
             null, { timeout: 10000 });
         assert.ok(await page.locator('#email-2fa-disable').isVisible(),
             'panel stays open after a wrong password');

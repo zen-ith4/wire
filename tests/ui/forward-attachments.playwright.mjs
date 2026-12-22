@@ -15,14 +15,18 @@
 //     node --env-file=tests/test.env tests/ui/forward-attachments.playwright.mjs
 
 import assert from 'node:assert/strict';
-import {
+
+// _helpers pulls in config/constants.js at import time (via
+// _acceptance-harness -> helpers/scheme3), so the flag must be set
+// before the dynamic import below, not after a static one.
+process.env.GROUP_ATTACHMENTS_UI_ENABLED = 'true';
+
+const {
     startRealApp, launch, signIn, registerUser, resetRegisterRateLimit,
     openMessagesTab, openGroupsTab, startDmFromPicker, openGroupByName,
     createGroupViaApi, refreshGroupList, listUsersViaApi, addGroupMembersViaApi,
     tokenFromPage, step, failures, sleep, PASSWORD, reloadAndUnlock,
-} from './_helpers.mjs';
-
-process.env.GROUP_ATTACHMENTS_UI_ENABLED = 'true';
+} = await import('./_helpers.mjs');
 
 async function makePng(page) {
     return page.evaluate(() => new Promise((resolve) => {

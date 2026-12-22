@@ -45,6 +45,46 @@ RUNS="$2"
 printf '%s' "$E2E_KEYRING_PASSWORD" | gnome-keyring-daemon --unlock --components=secrets
 echo "[keyring] throwaway keyring unlocked (HOME=$HOME, runtime=$XDG_RUNTIME_DIR)"
 
+# Failure diagnostics helper called by run-e2e-test.js through
+# $E2E_KEYRING_STATE_CMD. It reports only process/daemon and file metadata for
+# THIS throwaway environment: never keyring contents or the keyring password.
+keyring_daemon_state() {
+  echo "runtime_dir=${XDG_RUNTIME_DIR:-unset}"
+  echo "home=${HOME:-unset}"
+  local pids="" p comm state
+  for p in /proc/[0-9]*; do
+    [ -r "$p/comm" ] || continue
+    comm="$(cat "$p/comm" 2>/dev/null)" || continue
+    case "$comm" in
+      gnome-keyring*) ;;
+      *) continue ;;
+    esac
+    if [ -r "$p/environ" ] && tr '\0' '\n' < "$p/environ" 2>/dev/null | grep -qxF "XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-}"; then
+      state="$(awk '{print $3}' "$p/stat" 2>/dev/null)"
+      echo "daemon pid=${p#/proc/} comm=$comm state=${state:-unknown}"
+      pids="$pids ${p#/proc/}"
+    fi
+  done
+  if [ -z "$pids" ]; then
+    echo "daemon=none found for this runtime dir"
+  fi
+  if [ -d "${XDG_RUNTIME_DIR:-/nonexistent}/keyring" ]; then
+    echo "runtime_keyring_dir=${XDG_RUNTIME_DIR}/keyring"
+    ls -la "${XDG_RUNTIME_DIR}/keyring" 2>/dev/null | sed 's/^/  /'
+  else
+    echo "runtime_keyring_dir=(absent)"
+  fi
+  local kd="${XDG_DATA_HOME:-${HOME:-/nonexistent}/.local/share}/keyrings"
+  if [ -d "$kd" ]; then
+    echo "keyring_store_dir=$kd"
+    ls -la "$kd" 2>/dev/null | sed 's/^/  /'
+  else
+    echo "keyring_store_dir=(absent)"
+  fi
+}
+export -f keyring_daemon_state
+export E2E_KEYRING_STATE_CMD=keyring_daemon_state
+
 for i in $(seq 1 "$RUNS"); do
   echo ""
   echo "===== KEYRING RUN $i/$RUNS ====="

@@ -17,7 +17,7 @@
 
 'use strict';
 
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -33,6 +33,12 @@ const { buildServerEnv } = require('./server-env.js');
 
 const LEGACY_USER = 'e2e-legacy-user';
 const LEGACY_KEY = 'e2e-legacy-key-123';
+
+// Failure diagnostics: the last lines of the current session's Electron
+// stdout/stderr, its main-process [e2e] log lines, and the throwaway keyring
+// daemon state. No secrets are read or printed.
+const DIAG_TAIL_LINES = 80;
+const diag = { session: null, app: null };
 
 // ---------------------------------------------------------------------------
 // Small helpers
@@ -60,7 +66,17 @@ function makeReporter() {
     console.log('  ' + status + '  ' + name + (detail ? '  — ' + detail : ''));
     return status;
   };
-  const check = (name, condition, detail) => push(name, condition ? 'PASS' : 'FAIL', detail);
+  const check = (name, condition, detail) => {
+    const status = push(name, condition ? 'PASS' : 'FAIL', detail);
+    if (!condition) {
+      try {
+        dumpFailureDiagnostics(name, detail);
+      } catch (err) {
+        console.error('  [diag] failed to print diagnostics: ' + (err && err.message ? err.message : String(err)));
+      }
+    }
+    return status;
+  };
   const skip = (name, detail) => push(name, 'SKIP', detail);
   const section = (title) => console.log('\n=== ' + title + ' ===');
   const summary = () => {
@@ -77,6 +93,62 @@ function makeReporter() {
     return failures.length;
   };
   return { check, skip, section, summary, rows };
+}
+
+// Ask the exported helper in e2e/run-with-keyring.sh for the throwaway keyring
+// daemon state (names, PIDs, file metadata only; never keyring contents or the
+// keyring password). Falls back to a minimal environment summary elsewhere.
+function keyringDaemonState() {
+  const cmd = process.env.E2E_KEYRING_STATE_CMD;
+  if (cmd) {
+    const res = spawnSync('bash', ['-c', cmd], {
+      encoding: 'utf-8',
+      timeout: 5000,
+      env: process.env,
+    });
+    const out = ((res.stdout || '') + (res.stderr || '')).trim();
+    if (out) return out.split('\n');
+    const why = res.error ? res.error.message : 'no output (exit=' + res.status + ')';
+    return ['keyring state helper unavailable: ' + why];
+  }
+  return [
+    'E2E_KEYRING_PASSWORD set=' + (process.env.E2E_KEYRING_PASSWORD ? 'yes' : 'no') + ' (value not printed)',
+    'XDG_RUNTIME_DIR=' + (process.env.XDG_RUNTIME_DIR || '(unset)'),
+  ];
+}
+
+// Printed once per failing check. Never throws into the reporter.
+function dumpFailureDiagnostics(name, detail) {
+  const out = [];
+  out.push('  --- failure diagnostics: ' + name + ' ---');
+  out.push('  session=' + (diag.session || 'unknown') + ' detail=' + JSON.stringify(detail || ''));
+  const app = diag.app;
+  if (!app || !app.out) {
+    out.push('  app stdout/stderr (last ' + DIAG_TAIL_LINES + ' lines): (no Electron app launched in this session)');
+    out.push('  main-process [e2e] log (last ' + DIAG_TAIL_LINES + ' lines): (no Electron app launched in this session)');
+  } else {
+    try { app.out.flush(); } catch (e) { /* best effort */ }
+    const lines = app.out.lines;
+    const tail = lines.slice(-DIAG_TAIL_LINES);
+    out.push('  app stdout/stderr (last ' + tail.length + ' of ' + lines.length + ' lines):');
+    if (tail.length === 0) out.push('    | (no output captured)');
+    for (const line of tail) out.push('    | ' + line);
+    const e2e = lines.filter((line) => line.startsWith('[e2e] '));
+    const e2eTail = e2e.slice(-DIAG_TAIL_LINES);
+    out.push('  main-process [e2e] log (last ' + e2eTail.length + ' of ' + e2e.length + ' lines):');
+    if (e2eTail.length === 0) out.push('    | (no [e2e] lines captured)');
+    for (const line of e2eTail) out.push('    | ' + line);
+  }
+  let state;
+  try {
+    state = keyringDaemonState();
+  } catch (err) {
+    state = ['keyring state error: ' + (err && err.message ? err.message : String(err))];
+  }
+  out.push('  keyring daemon state:');
+  for (const line of state) out.push('    | ' + line);
+  out.push('  --- end failure diagnostics ---');
+  console.log(out.join('\n'));
 }
 
 function captureOutput(child) {
@@ -338,6 +410,7 @@ function launchElectron({ userData, cdpPort, extraEnv, passwordStore, extraArgs 
   });
   const out = captureOutput(child);
   armTimeout(child, 180000, 'electron');
+  diag.app = { child, out };
   return { child, out };
 }
 
@@ -714,6 +787,8 @@ async function sessionD(report) {
 
     app = launchElectron({ userData, cdpPort, passwordStore: 'basic' });
     const pageTarget = await waitForTarget(cdpPort, (t) => t.url === serverUrl + '/', 25000, 'server page (no keyring)');
+    await waitForPageReady(pageTarget, cdpPort, 10000);
+    await waitForBridge(pageTarget, cdpPort, 'window.electronAPI', 10000);
     report.check('nokeyring:auto-connect', true, pageTarget.url);
 
     await waitFor(() => app.out.has('[e2e] safe-storage-backend='), 10000, 'backend log');
@@ -1157,6 +1232,8 @@ async function main() {
   watchdog.unref();
 
   for (const session of sessions) {
+    diag.session = session.name;
+    diag.app = null;
     try {
       await session(report);
     } catch (err) {

@@ -238,7 +238,7 @@ async function main() {
     await step('shortcuts', async () => {
         await openCategory(page, 'keyboard-shortcuts', '#keyboard-shortcuts-root');
 
-        assert.equal(await page.locator('.shortcut-row').count(), 3, 'three shortcuts');
+        assert.equal(await page.locator('.shortcut-row').count(), 9, 'nine shortcuts (3 nav + 6 in-chat)');
         assert.deepEqual(await chipTexts(page, 'nav-files'), ['Alt', '1']);
         assert.deepEqual(await chipTexts(page, 'nav-messages'), ['Alt', '2']);
         assert.deepEqual(await chipTexts(page, 'nav-settings'), ['Alt', '3']);

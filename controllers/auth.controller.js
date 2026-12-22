@@ -155,13 +155,23 @@ async function login(req, res) {
   }
 
 
-  const result =
-    await authenticateUser(
+  let result;
+  try {
+    result = await authenticateUser(
       username,
       hasAuthKey
         ? { authKey }
         : { password }
     );
+  } catch (error) {
+    // Email 2FA just sent a code: refuse with 429 instead of a 500.
+    if (error.code === 'RESEND_COOLDOWN') {
+      return res.status(429).json({
+        error: 'Please wait before requesting another code'
+      });
+    }
+    throw error;
+  }
 
 
   if (!result) {

@@ -1561,7 +1561,7 @@
 .settings-2fa-panel-flush{display:none;flex-direction:column;gap:10px;}
 /* First-identity Recovery Key offer (roadmap 11.2): in-flow banner at the
    top of the main column — pushes content down, never overlays it. */
-.recovery-key-offer{margin:0 12px;border:1px solid var(--border);border-radius:var(--radius-lg);padding:20px;background:rgba(var(--ink2-rgb),.92);}
+.recovery-key-offer{margin:0 12px;border:1px solid var(--border);border-radius:var(--radius-lg);padding:20px;background:rgba(var(--ink2-rgb),.92);flex-shrink:0;max-height:calc(100dvh - 120px);overflow-y:auto;}
 
 /* ---- Recent security events (roadmap 11.3): own-account event log list.
    Text is inserted by js/settings/settings-security.js via textContent. */

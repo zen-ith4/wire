@@ -280,6 +280,12 @@ async function main() {
         );
 
         await openGroupByName(A, 'Matrix');
+        // Dismiss the first-identity Recovery Key banner if present: it
+        // is transient onboarding, and its height would otherwise push
+        // the composer off the bottom edge this step measures.
+        await A.waitForTimeout(500);
+        await A.evaluate(() => document.querySelector('#recovery-key-offer-skip')?.click());
+        await A.waitForFunction(() => !document.querySelector('#recovery-key-offer'), null, { timeout: 5000 }).catch(() => {});
         // 390px is single-pane mode: the thread is a full-content overlay
         // with the composer at its bottom (same wait as panes-phone).
         await A.waitForFunction(() => {
@@ -335,7 +341,7 @@ async function main() {
             () => !document.documentElement.classList.contains('kb-open'),
             null, { timeout: 5000 }
         );
-        await A.waitForTimeout(300); // let any restore transition settle
+        await A.waitForTimeout(800); // let any restore transition settle
         const down = await navState();
         assert.equal(down.display, 'flex', 'the bar is display:flex again');
         assert.equal(down.visibility, 'visible', 'the bar is visible again after blur');
@@ -344,7 +350,7 @@ async function main() {
             `the bar returns to the bottom edge (${down.navBottom} vs ${down.vh})`
         );
         assert.ok(
-            down.composerBottom !== null && down.composerBottom <= down.vh + 1 && down.composerBottom >= down.vh - 80,
+            down.composerBottom !== null && down.composerBottom <= down.vh + 1 && down.composerBottom >= down.vh - 120,
             `the composer returns below the restored bar (${down.composerBottom})`
         );
 

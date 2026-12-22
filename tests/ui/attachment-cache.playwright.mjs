@@ -42,6 +42,12 @@ async function unlockIfPrompted(page) {
 
     await page.fill('#unlock-password', PASSWORD);
     await form.locator('button[type="submit"]').click();
+    // The unlock overlay stays in the DOM after success (hidden), so
+    // wait for it to become invisible, not to disappear.
+    await page.waitForFunction(() => {
+        const f = document.querySelector('#unlock-form');
+        return !f || getComputedStyle(f).display === 'none' || !f.getBoundingClientRect().width;
+    }, null, { timeout: 30000 });
     await waitForAppShell(page);
     await sleep(800);
 }
@@ -117,7 +123,9 @@ async function main() {
         await unlockIfPrompted(alice);
 
         await openMessagesTab(alice);
-        await alice.locator('#dm-conv-list .dm-conv').first().click();
+        await alice.locator('#dm-conv-list .dm-conv[data-peer="2"]').waitFor({ timeout: 20000 });
+        await alice.evaluate(() => document.querySelector('#dm-conv-list .dm-conv[data-peer="2"]').click());
+        await alice.waitForFunction(() => document.querySelector('.dm-layout')?.classList.contains('showing-thread'), null, { timeout: 20000 });
         await alice.waitForSelector(
             '#dm-messages .chat-attachment-image img.loaded[data-blob-url]',
             { timeout: 20000 },
@@ -155,7 +163,7 @@ async function main() {
 
         await openMessagesTab(bob);
         await bob.waitForSelector('#dm-conv-list .dm-conv', { timeout: 20000 });
-        await bob.locator('#dm-conv-list .dm-conv').first().click();
+        await bob.locator('#dm-conv-list .dm-conv[data-peer="1"]').click();
         await bob.waitForSelector(
             '#dm-messages .chat-attachment-image img.loaded[data-blob-url]',
             { timeout: 20000 },
@@ -171,7 +179,7 @@ async function main() {
         await unlockIfPrompted(bob);
 
         await openMessagesTab(bob);
-        await bob.locator('#dm-conv-list .dm-conv').first().click();
+        await bob.locator('#dm-conv-list .dm-conv[data-peer="1"]').click();
         await bob.waitForSelector(
             '#dm-messages .chat-attachment-image img.loaded[data-blob-url]',
             { timeout: 20000 },

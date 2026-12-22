@@ -427,13 +427,13 @@ async function main() {
         const card = B.locator('#group-messages .chat-text-card').last();
         await assertCollapsed(B, card);
 
-        // Put the collapsed card in the middle of the viewport: its top
-        // ~72% down, fully visible, with content below it.
+        // Put the collapsed card in the middle of the viewport: centered
+        // vertically, fully visible, with content below it.
         await B.evaluate(() => {
             const c = document.querySelector('#group-messages');
             const el = [...c.querySelectorAll('.chat-text-card')].pop();
             const rel = el.getBoundingClientRect().top - c.getBoundingClientRect().top;
-            c.scrollTop += rel - c.clientHeight * 0.72;
+            c.scrollTop += rel - (c.clientHeight - el.getBoundingClientRect().height) / 2;
         });
         await sleep(200);
 

@@ -192,7 +192,7 @@ async function main() {
 
         await uploadToCurrentFolder(vp, [{ name: 'sneaky.txt', text: 'x' }]);
         await vp.waitForFunction(() => (document.querySelector('.toast')?.textContent || '')
-            .includes("You don't have write access to this folder"), null, { timeout: 15000 });
+            .includes("You don’t have write access to this folder"), null, { timeout: 15000 });
 
         const viewerToken = await tokenFromPage(vp);
         const form = new FormData();

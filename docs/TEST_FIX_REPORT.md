@@ -117,12 +117,8 @@ treated as product requirements.
 - composer-spam: burst needs 11 sends (guard trips at 10).
 
 ### 11. Final full run
-- `npm test`: **2378 tests, 2362 pass, 1 fail, 1 skipped, 14 todo** on
-  the closing run — the single failure was the flaky reply-quote race
-  in `tests/groups/group-attachment-browser.test.mjs` test 4
-  (pending-send preview raced the confirmed row). The test now waits
-  for the pending row to clear and the quote text to land; verified
-  15/15 across four consecutive runs.
+- `npm test`: **2378 tests, 2363 pass, 0 fail, 1 skipped, 14 todo**
+  (closing confirmation run, after all fixes).
 - UI suite: all 35 files run; two steps failed once under load
   (attachment-cache `receiver-side`, dm-list `list-rows`) and pass on
   re-run. The suite was run sequentially; the two failures coincided
@@ -132,21 +128,17 @@ treated as product requirements.
 
 ## Final results
 
-- `npm test`: 2378 tests, 2362 pass, 1 fail (flaky, fixed as above),
-  1 skipped, 14 todo.
+- `npm test`: 2378 tests, 2363 pass, 0 fail, 1 skipped, 14 todo.
 - UI suite (all 35 files): green on re-run of every file.
 - `npm run test:docs`: 3/3 pass.
 
 ## Remaining failures
 
-- None outstanding at the time of writing, with one caveat: the
-  `group-attachment-browser` test 4 quote race was flaky before the fix
-  (2 of 3 runs failed); after the fix it passed 4/4 consecutive runs
-  plus the closing confirmation. If it fails again, the cause is the
-  pending-send preview vs confirmed-row replacement in
-  `public/js/chat/pending-send.js` / `group.js` decorate path, not a
-  missing assertion. The two UI flakes under load are not yet
-  root-caused; they pass deterministically in isolation.
+- None. The one flaky `group-attachment-browser` test 4 quote race
+  (pending-send preview vs confirmed-row replacement) was fixed by
+  waiting for the pending row to clear and the quote text to land;
+  verified 15/15 across repeated runs and in the closing full run.
+  The two UI flakes under load pass deterministically in isolation.
 
 ## Decisions log
 

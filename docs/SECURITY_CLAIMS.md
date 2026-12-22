@@ -1137,6 +1137,15 @@ process validation is shape-only — a non-empty string of at most 64
 characters from `[A-Za-z0-9-]`, no checksum or format parsing (the renderer's
 `public/js/crypto/secret-key.js` parser remains authoritative) — and a
 refused or failed attempt never overwrites or deletes an existing record.
+Store encryption is awaited before the store is loaded; in
+`electron-client/secret-keys.js` the post-encrypt trusted-sender/current-origin
+re-check and the load/prune/set/save section then run with no await between
+them, so a clear or origin-record erase that completes while encryption is
+pending is not undone by a stale copy, and a server-origin change during the
+pending encryption writes nothing. A `shouldReEncrypt` write in `getSecretKey`
+happens only when the latest stored record still equals the exact ciphertext
+that was read before decrypting, so it never recreates a cleared record or
+overwrites a replacement written while re-encryption was pending.
 
 Only the bundled app's top frame at the exact bundled app origin
 (`bundledSecretKeySenderIsTrusted`) can reach the three handlers, and its
@@ -1177,6 +1186,11 @@ returns.
 - `electron-client/tests/secret-keys.test.mjs` — test `secret key storage: debugLog emits fixed reason tokens for every refusal and null path`
 - `electron-client/tests/secret-keys.test.mjs` — test `secret key storage: sentinel Secret Key, username and ciphertext never appear in logs, errors or non-get returns`
 - `electron-client/tests/secret-keys.test.mjs` — test `secret key storage: clearSecretKeysForOrigin removes only the exact origin prefix`
+- `electron-client/tests/secret-keys-concurrency.test.mjs` — test `secret key storage: clear during a pending store does not bring the cleared record back`
+- `electron-client/tests/secret-keys-concurrency.test.mjs` — test `secret key storage: origin-records erase during a pending store does not resurrect erased records`
+- `electron-client/tests/secret-keys-concurrency.test.mjs` — test `secret key storage: clear during a pending re-encrypt does not recreate the cleared record`
+- `electron-client/tests/secret-keys-concurrency.test.mjs` — test `secret key storage: re-encrypt does not overwrite a record replaced while its write was pending`
+- `electron-client/tests/secret-keys-concurrency.test.mjs` — test `secret key storage: origin change during a pending store writes nothing`
 - `electron-client/tests/secret-keys-wiring.test.mjs` — test `wiring: main.js registers exactly the three Secret Key IPC channels`
 - `electron-client/tests/secret-keys-wiring.test.mjs` — test `wiring bundled: trusted app frame stores, reads and clears only its origin/username record; unlock-key file untouched`
 - `electron-client/tests/secret-keys-wiring.test.mjs` — test `wiring bundled: server pages, connect screen, foreign hosts, subframes and origin mismatches are refused without store access`

@@ -1685,7 +1685,8 @@ channels, the preload methods and erase cleanup, with **no UI caller** and no
   launch`, `... a protected backend stores automatically and Forget on this
   device clears only the local record`, and `... pruneUnprotectedRecords
   removes records when the backend is no longer protected` among others) and
-  `electron-client/tests/secret-keys-wiring.test.mjs`.
+  `electron-client/tests/secret-keys-wiring.test.mjs`, plus the concurrency
+  tests in `electron-client/tests/secret-keys-concurrency.test.mjs` (below).
 - **One record per `(origin, lowercased username)`**, in a new
   `identity-secret-keys.json` under Electron's `userData` (the unlock key uses
   `identity-unlock-keys.json`; do not reuse that file). The store is a JSON
@@ -1805,6 +1806,24 @@ channels, the preload methods and erase cleanup, with **no UI caller** and no
   by test `secret key storage: shape-only validation accepts non-checksum text
   and rejects bad shape without overwriting` in
   `electron-client/tests/secret-keys.test.mjs` and the refusal test above.
+- **Write ordering and concurrent clear/re-encrypt.** `storeSecretKey` awaits
+  `safeStorage.encryptStringAsync` before loading the store, then re-runs the
+  trusted-sender/current-origin check and runs load/prune/set/save with no
+  await between them. A clear or origin-record erase that completes while
+  encryption is pending is therefore not undone by a stale store copy, and a
+  server-origin change during the pending encryption writes nothing. A
+  `shouldReEncrypt` write in `getSecretKey` happens only when the latest stored
+  record still equals the exact ciphertext read before decrypting, so it never
+  recreates a cleared record or overwrites a record replaced while
+  re-encryption was pending. Pinned by
+  `electron-client/tests/secret-keys-concurrency.test.mjs` tests `secret key
+  storage: clear during a pending store does not bring the cleared record
+  back`, `secret key storage: origin-records erase during a pending store does
+  not resurrect erased records`, `secret key storage: clear during a pending
+  re-encrypt does not recreate the cleared record`, `secret key storage:
+  re-encrypt does not overwrite a record replaced while its write was pending`
+  and `secret key storage: origin change during a pending store writes
+  nothing`.
 - **Storage backend rules are enforced on the trusted side.** Store/get refuse
   when `hasUnprotectedStorage()` reports a Linux `basic_text`/`unknown`
   backend or when `safeStorage.isAsyncEncryptionAvailable()` is false, and

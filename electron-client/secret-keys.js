@@ -213,17 +213,31 @@ function createSecretKeyHandlers({
     }
 
     try {
+      // Encrypt FIRST. Loading the store before this await would let the
+      // save below write a stale copy over a clear/erase that completed while
+      // encryption was pending.
+      const encrypted = await safeStorage.encryptStringAsync(secretKey);
+      if (!encrypted || typeof encrypted.length !== 'number' || encrypted.length === 0) {
+        throw new Error('empty ciphertext');
+      }
+      const ciphertext = Buffer.from(encrypted);
+
+      // Re-run the trust/origin check after the await: the server origin may
+      // have changed while encryption was pending, in which case nothing is
+      // loaded or written. From here through loadStore/prune/set/saveStore
+      // there is NO await, so a concurrent clear/erase cannot be undone.
+      const lateRefusal = trustRefusal(event, origin);
+      if (lateRefusal) {
+        emitDebug(`identity-store-secret-key-false reason=${lateRefusal}`);
+        return { success: false, error: 'Origin mismatch' };
+      }
+
       const store = loadStore();
       const target = store && typeof store === 'object' ? store : {};
 
       // Any record already in the unprotected v10 format must not survive a
       // successful store. This happens only in memory until the write below.
       const pruned = pruneUnprotectedRecords(target, platform);
-      const encrypted = await safeStorage.encryptStringAsync(secretKey);
-      if (!encrypted || typeof encrypted.length !== 'number' || encrypted.length === 0) {
-        throw new Error('empty ciphertext');
-      }
-      const ciphertext = Buffer.from(encrypted);
 
       // Second line of defence: never persist the unprotected v10 format on
       // Linux, even if the backend check above was fooled.
@@ -296,7 +310,8 @@ function createSecretKeyHandlers({
       try { saveStore(target); } catch { /* stale-record cleanup only */ }
     }
 
-    const record = target[secretKeyRecordId(origin, normalisedUsername)];
+    const recordId = secretKeyRecordId(origin, normalisedUsername);
+    const record = target[recordId];
     if (!record) {
       emitDebug('identity-get-secret-key-null reason=no-record');
       return null;
@@ -327,8 +342,14 @@ function createSecretKeyHandlers({
           if (ciphertext.length > 0 && !(platform === 'linux' && hasV10Prefix(ciphertext))) {
             const latest = loadStore();
             if (latest && typeof latest === 'object') {
-              latest[secretKeyRecordId(origin, normalisedUsername)] = ciphertext.toString('base64');
-              saveStore(latest);
+              // Never recreate a record that was cleared while re-encryption
+              // was pending, and never overwrite a record another operation
+              // replaced: write only if latest[id] is still the exact
+              // ciphertext that was read before decrypting.
+              if (latest[recordId] === record) {
+                latest[recordId] = ciphertext.toString('base64');
+                saveStore(latest);
+              }
             }
           }
         } catch (reEncryptErr) {

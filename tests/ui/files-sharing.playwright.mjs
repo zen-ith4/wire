@@ -107,7 +107,7 @@ async function main() {
         await page.selectOption('#fs-user', String(friendUser.id));
         await page.click('.files-sharedlg [data-act="add"]');
         await sharedRow().waitFor();
-        assert.match(await sharedRow().textContent(), /Can view only/);
+        assert.match(await sharedRow().textContent(), /View only/);
         await toastIn('.files-sharedlg .toast', 'Access granted');
         assert.equal(await page.locator('.files-sharedlg .toast').isVisible(), true,
             'the toast is visible inside the open dialog');
@@ -115,7 +115,7 @@ async function main() {
 
         await page.selectOption(`.files-sharedlg .fs-perm[data-user="${friendUser.id}"]`, '1');
         await page.waitForFunction((id) => [...document.querySelectorAll('.files-sharedlg .fs-row')]
-            .find((r) => r.dataset.user === String(id))?.textContent.includes('Can view and upload'), friendUser.id);
+            .find((r) => r.dataset.user === String(id))?.textContent.includes('Can edit'), friendUser.id);
         await toastIn('.files-sharedlg .toast', 'Permission updated');
 
         await page.locator(`.files-sharedlg .fs-remove[data-user="${friendUser.id}"]`).click();
@@ -136,7 +136,7 @@ async function main() {
         await page.selectOption('#fs-user', String(friendUser.id));
         await page.click('.files-sharedlg [data-act="add"]');
         await sharedRow().waitFor();
-        assert.match(await sharedRow().textContent(), /Can view only/);
+        assert.match(await sharedRow().textContent(), /View only/);
         await closeDialog();
         await page.waitForFunction(() => /Shared with 1/.test(
             document.querySelector('#files-folder-list')?.textContent || ''));

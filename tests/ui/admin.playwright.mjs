@@ -56,7 +56,9 @@ const ADMIN_VIEWS = [
     ['admin-users', 'Users'],
     ['admin-folders', 'Shared Folders'],
     ['admin-permissions', 'Permissions'],
+    ['admin-reports', 'Reports'],
     ['admin-audit', 'Audit log'],
+    ['admin-registration', 'Registration'],
     ['admin-wireguard', 'WireGuard'],
 ];
 
@@ -114,7 +116,7 @@ async function main() {
 
     // ---------------------------------------------------------------- 1
     await step('admin-nav', async () => {
-        assert.equal(await navLinks(page).count(), 5, 'five admin nav links');
+        assert.equal(await navLinks(page).count(), 7, 'seven admin nav links');
         for (const [view, label] of ADMIN_VIEWS) {
             const el = page.locator(`.nav-link[data-view="${view}"]`);
             assert.equal(await el.count(), 1, `${view} nav link`);
@@ -347,7 +349,7 @@ async function main() {
             assert.ok(await more.isVisible(), 'more menu visible on phone');
             await more.tap();
             await mp.waitForSelector('.more-menu.open');
-            assert.equal(await mp.locator('.more-menu-item').count(), 5);
+            assert.equal(await mp.locator('.more-menu-item').count(), 7);
             await mp.locator('.more-menu-item[data-view="admin-folders"]').tap();
             await mp.waitForSelector('#new-folder-path', { timeout: 15000 });
             const m = await noHScroll(mp);
@@ -370,7 +372,7 @@ async function main() {
         assert.equal(await page.$eval('#confirm-modal-title', (e) => e.textContent.trim()), 'Transfer admin role');
         await page.click('#confirm-modal-cancel');
         await waitModalClosed(page);
-        assert.equal(await navLinks(page).count(), 5, 'cancel kept admin rights');
+        assert.equal(await navLinks(page).count(), 7, 'cancel kept admin rights');
 
         // Wrong password is rejected.
         await row.locator('[data-transfer-admin]').click();
@@ -381,7 +383,7 @@ async function main() {
         await page.click(PW_OK);
         await toastText(page, 'Password is incorrect');
         await waitPwGone(page);
-        assert.equal(await navLinks(page).count(), 5, 'wrong password kept admin rights');
+        assert.equal(await navLinks(page).count(), 7, 'wrong password kept admin rights');
 
         // Correct password -> reload; the session survives, the role does not.
         await row.locator('[data-transfer-admin]').click();
@@ -421,7 +423,7 @@ async function main() {
         // New admin signs in and sees the admin area with flipped roles.
         const { ctx: npCtx, page: pp } = await signIn(origin, NEW_ADMIN);
         try {
-            assert.equal(await navLinks(pp).count(), 5, 'new admin has the admin nav');
+            assert.equal(await navLinks(pp).count(), 7, 'new admin has the admin nav');
             await pp.click('.nav-link[data-view="admin-users"]');
             await pp.waitForSelector('#new-username', { timeout: 15000 });
             const oldAdminRow = rowOf(pp, ADMIN);

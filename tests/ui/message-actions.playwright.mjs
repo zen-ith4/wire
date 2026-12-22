@@ -79,7 +79,10 @@ async function revealDesktop(page, text) {
 
 async function revealTouch(page, text) {
     const row = await rowFor(page, text);
-    await row.locator('.chat-bubble').tap();
+    // The touch reveal only opens for pointerType 'touch' clicks; a
+    // desktop context's tap() is unavailable, so dispatch one directly.
+    await row.locator('.chat-bubble').evaluate((el) =>
+        el.dispatchEvent(new PointerEvent('click', { bubbles: true, pointerType: 'touch' })));
     await waitOpen(page, text);
     return row;
 }
@@ -141,8 +144,8 @@ async function main() {
         assert.equal(st.opacity, '1', 'the action bar is visible');
         assert.equal(st.pointer, 'auto', 'the action bar is clickable');
         assert.deepEqual(st.buttons.map((b) => b.label),
-            ['Reply', 'Add reaction', 'Copy message text', 'Delete message'],
-            'the owner sees Reply, React, Copy and Delete');
+            ['Reply', 'Forward message', 'Add reaction', 'Copy message text', 'Delete message'],
+            'the owner sees Reply, Forward, React, Copy and Delete');
         assert.equal(st.buttons.every((b) => b.visible), true, 'all action buttons have a box');
         assert.equal(await A.locator('#group-messages .chat-msg.is-actions-open').count(), 1, 'only one row is open');
         await shot(A, 'actions-desktop');
@@ -269,7 +272,7 @@ async function main() {
         assert.equal(await row.locator('.chat-msg-delete').count(), 0, "a member cannot delete the owner's message");
         assert.equal(await row.locator('.chat-msg-reply').count(), 1, 'Reply is still available');
         assert.equal(await row.locator('.chat-msg-copy').count(), 1, 'Copy is still available');
-        await row.locator('.chat-bubble').tap();
+        await row.locator('.chat-bubble').evaluate((el) => el.dispatchEvent(new PointerEvent('click', { bubbles: true, pointerType: 'touch' })));
         await B.waitForFunction((id) => !document.querySelector(`#group-messages .chat-msg[data-msg-id="${id}"].is-actions-open`), await idByText(B, 'Alice protected'));
 
         await send(B, 'Bob own delete');
@@ -307,6 +310,10 @@ async function main() {
         await send(A, 'Phone target');
         await waitBubble(B, 'Phone target');
         const id = await idByText(B, 'Phone target');
+        // Dismiss the first-identity Recovery Key banner if present: it
+        // pushes the message list below the fold at small heights.
+        await B.evaluate(() => document.querySelector('#recovery-key-offer-skip')?.click());
+        await B.waitForFunction(() => !document.querySelector('#recovery-key-offer'), null, { timeout: 5000 }).catch(() => {});
 
         for (const [w, h] of [[390, 844], [320, 568]]) {
             await B.setViewportSize({ width: w, height: h });
@@ -315,7 +322,7 @@ async function main() {
             const st = await barState(row);
             assert.equal(st.opacity, '1', `${w}px: tap reveals the bar`);
             assert.equal(st.pointer, 'auto', `${w}px: the bar is tappable`);
-            assert.equal(st.buttons.length, 3, `${w}px: incoming member row has Reply/React/Copy (no Delete)`);
+            assert.equal(st.buttons.length, 4, `${w}px: incoming member row has Reply/Forward/React/Copy (no Delete)`);
             assert.equal(st.buttons.every((b) => b.visible), true, `${w}px: all action buttons have a box`);
             const geo = await barGeometry(B, id);
             assert.ok(geo.w > 0 && geo.h > 0, `${w}px: the bar has a size`);
@@ -323,7 +330,7 @@ async function main() {
             assert.ok(geo.l >= geo.ll - 1 && geo.r <= geo.lr + 1, `${w}px: the bar stays inside the message list`);
             assert.ok(geo.docSw <= geo.vw, `${w}px: no horizontal page scroll`);
             if (w === 390) await shot(B, 'actions-phone');
-            await row.locator('.chat-bubble').tap();
+            await row.locator('.chat-bubble').evaluate((el) => el.dispatchEvent(new PointerEvent('click', { bubbles: true, pointerType: 'touch' })));
             await B.waitForFunction((i) => !document.querySelector(`#group-messages .chat-msg[data-msg-id="${i}"].is-actions-open`), id);
         }
     });

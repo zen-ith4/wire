@@ -25,7 +25,9 @@ field is 400 `secret_key_not_enabled`) and records
 preserves `secret_key_enabled` while atomically replacing the record under the
 existing 11.4 rule. The client service layer (`recovery-service.js` forced
 retry with `reuseRecoveryKey`/`confirmSecretKey`) is built; the forced-new-SK
-UI is 13.3. The DELETE guard, forced `/complete` contract and identity-rotation
+UI is 13.3. 13.3a adds the bundled-client Secret Key storage + IPC layer dark
+(no UI caller, no `public/` change; claims in `docs/SECURITY_CLAIMS.md`,
+"Secret Key bundled storage and IPC (13.3a, dark)"). The DELETE guard, forced `/complete` contract and identity-rotation
 preservation are pinned by `tests/secret-key-server.test.mjs` — tests
 `secret-key server: rotate changes the Secret Key with CAS/event/revocation;
 disable returns to zero slot; Recovery Key delete is refused while on and
@@ -59,9 +61,10 @@ key`.
   scheme 3 the only live account/login/recovery scheme, and 13.2b/13.2c built
   the server state machine (the env flag gates only new enable/rotate;
   disable is always mounted), recovery enforcement, Recovery Key DELETE guard
-  and client service layer. What is still missing is the product UI
-  (login/Settings/forced-new-SK screen, saved-key storage, `/api/me/reauth`,
-  `GET /api/me/secret-key`, event labels, flag flip). The recovery container
+  and client service layer; 13.3a added the bundled Secret Key storage + IPC
+  layer dark (no UI caller). What is still missing is the product UI
+  (login/Settings/forced-new-SK screen, saved-key UI wiring,
+  `/api/me/reauth`, `GET /api/me/secret-key`, event labels, flag flip). The recovery container
   deliberately has no Secret Key entry (it wraps the identity independently).
 - **No record-less state after recovery or rotation.** `/complete` and
   identity rotation now replace an existing `recovery_keys` row in the same

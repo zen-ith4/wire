@@ -26,6 +26,7 @@ const {
   connectScreenPathname,
   isConnectScreenUrl,
   senderIsTrusted,
+  bundledSecretKeySenderIsTrusted,
   isPermissionAllowed,
   isUnprotectedStorageBackend,
 } = require('./security-policy');
@@ -33,6 +34,10 @@ const {
   createUnlockKeyHandlers,
   clearUnlockKeysForOrigin,
 } = require('./identity-unlock-keys');
+const {
+  createSecretKeyHandlers,
+  clearSecretKeysForOrigin,
+} = require('./secret-keys');
 const { buildCsp } = require('./csp');
 const { validateServerEndpoint } = require('./server-endpoint');
 const {
@@ -1050,6 +1055,7 @@ function buildAppMenu() {
 // ---------------------------------------------------------------------------
 
 const UNLOCK_KEYS_PATH = path.join(app.getPath('userData'), 'identity-unlock-keys.json');
+const SECRET_KEYS_PATH = path.join(app.getPath('userData'), 'identity-secret-keys.json');
 
 function loadUnlockKeyStore() {
   try {
@@ -1064,6 +1070,21 @@ function loadUnlockKeyStore() {
 function saveUnlockKeyStore(store) {
   fs.mkdirSync(path.dirname(UNLOCK_KEYS_PATH), { recursive: true });
   fs.writeFileSync(UNLOCK_KEYS_PATH, JSON.stringify(store), 'utf-8');
+}
+
+function loadSecretKeyStore() {
+  try {
+    const raw = fs.readFileSync(SECRET_KEYS_PATH, 'utf-8');
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch (e) {
+    return {};
+  }
+}
+
+function saveSecretKeyStore(store) {
+  fs.mkdirSync(path.dirname(SECRET_KEYS_PATH), { recursive: true });
+  fs.writeFileSync(SECRET_KEYS_PATH, JSON.stringify(store), 'utf-8');
 }
 
 // Linux only: safeStorage.getSelectedStorageBackend() reports which secret
@@ -1106,6 +1127,35 @@ ipcMain.handle('identity:get-unlock-key', async (event, claimedOrigin, userId) =
 
 ipcMain.handle('identity:clear-unlock-key', async (event, claimedOrigin, userId) => {
   return unlockKeyHandlers.clearUnlockKey(event, claimedOrigin, userId);
+});
+
+// Secret Key storage (ROADMAP 13.3a). The store is protected-backend only,
+// scoped per (server origin, lowercased username), and reachable ONLY from the
+// bundled app's top frame while bundled mode is active: the connect screen and
+// remote-server pages (server-supplied JS) are refused. The origin argument
+// must also exactly match the server main is currently connected to.
+const secretKeyHandlers = createSecretKeyHandlers({
+  safeStorage,
+  platform: process.platform,
+  loadStore: loadSecretKeyStore,
+  saveStore: saveSecretKeyStore,
+  getStoreOrigin: () => currentServerOrigin,
+  isTrustedSender: (event) =>
+    bundledSecretKeySenderIsTrusted(event, BUNDLED_MODE ? BUNDLED_APP_ORIGIN : null),
+  hasUnprotectedStorage,
+  debugLog: e2eLoggingEnabled() ? e2eLog : undefined,
+});
+
+ipcMain.handle('identity:store-secret-key', async (event, origin, username, secretKey) => {
+  return secretKeyHandlers.storeSecretKey(event, origin, username, secretKey);
+});
+
+ipcMain.handle('identity:get-secret-key', async (event, origin, username) => {
+  return secretKeyHandlers.getSecretKey(event, origin, username);
+});
+
+ipcMain.handle('identity:clear-secret-key', async (event, origin, username) => {
+  return secretKeyHandlers.clearSecretKey(event, origin, username);
 });
 
 
@@ -1335,6 +1385,7 @@ ipcMain.handle('server:erase-local-data', async (event, typedHost) => {
   const erased = [];
   let removedPins = 0;
   let removedUnlockKeys = 0;
+  let removedSecretKeys = 0;
 
   for (const origin of origins) {
     try {
@@ -1379,6 +1430,23 @@ ipcMain.handle('server:erase-local-data', async (event, typedHost) => {
     };
   }
 
+  // Drop this origin's stored Secret Keys (`<origin>::<username>`), keeping
+  // other origins' records intact. A missing store means nothing to delete.
+  try {
+    const secretKeyStore = loadSecretKeyStore();
+    for (const origin of erased) {
+      removedSecretKeys += clearSecretKeysForOrigin(secretKeyStore, origin);
+    }
+    if (removedSecretKeys > 0) saveSecretKeyStore(secretKeyStore);
+  } catch (err) {
+    return {
+      success: false,
+      code: 'ERASE_FAILED',
+      error: `Could not erase remembered Secret Keys: ${err.message}`,
+      erased,
+    };
+  }
+
   clearConfig();
   delete process.env[PENDING_INVITE_ENV];
   pendingInviteCode = null;
@@ -1392,6 +1460,7 @@ ipcMain.handle('server:erase-local-data', async (event, typedHost) => {
     origins: erased,
     removed_pins: removedPins,
     removed_unlock_keys: removedUnlockKeys,
+    removed_secret_keys: removedSecretKeys,
     // Wording the UI can show BEFORE the user confirms; also returned so tests
     // can prove the erase is not just a pin/config removal.
     data_destroyed: [
@@ -1401,6 +1470,7 @@ ipcMain.handle('server:erase-local-data', async (event, typedHost) => {
       'session tokens and server config',
       'local message history and cached media for this server',
       'remembered unlock keys for this server',
+      'remembered Secret Keys for this server',
     ],
     ...restart,
   };

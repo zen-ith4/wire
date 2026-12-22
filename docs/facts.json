@@ -580,6 +580,28 @@
       ]
     },
     {
+      "fact": "MAX_SECRET_KEY_TEXT_LENGTH",
+      "code": "electron-client/secret-keys.js",
+      "regex": "MAX_SECRET_KEY_TEXT_LENGTH = (\\d+);",
+      "docs": [
+        "docs/SECURITY_CLAIMS.md",
+        "docs/SECRET_KEY_DESIGN.md",
+        "docs/ELECTRON_BUNDLED_CLIENT_DESIGN.md",
+        "docs/ELECTRON_SECURITY_AUDIT.md"
+      ]
+    },
+    {
+      "fact": "Secret Key store file name",
+      "code": "electron-client/main.js",
+      "regex": "'(identity-secret-keys\\.json)'",
+      "docs": [
+        "docs/SECURITY_CLAIMS.md",
+        "docs/SECRET_KEY_DESIGN.md",
+        "docs/ELECTRON_BUNDLED_CLIENT_DESIGN.md",
+        "docs/ELECTRON_SECURITY_AUDIT.md"
+      ]
+    },
+    {
       "fact": "SECRET_KEY_UPGRADE_ENABLED default",
       "code": ".env.example",
       "regex": "SECRET_KEY_UPGRADE_ENABLED=(false)",

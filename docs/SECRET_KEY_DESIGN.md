@@ -1,12 +1,13 @@
 # Secret Key design (ROADMAP 08b; owner follow-ups 2026-12-17 applied in 08c)
 
-**Status: ROADMAP 13.2a BUILT (scheme 3 is the one live account scheme, clean
-break), ROADMAP 13.2b BUILT (Secret Key server enforcement + client service
-layer, dark behind `SECRET_KEY_UPGRADE_ENABLED`, default `false`; no UI), and
-ROADMAP 13.2c BUILT (the flag is a kill switch for new exposure only, parsed
-strictly at startup; flag-off login/recovery/disable for existing Secret Key
-accounts, the ordering state machine and the production writer inventory are
-pinned by named tests).**
+**Status: ROADMAP 13.3a BUILT (bundled-client Secret Key storage + IPC layer,
+dark: no UI, login/Settings wiring or `public/` changes), ROADMAP 13.2a BUILT
+(scheme 3 is the one live account scheme, clean break), ROADMAP 13.2b BUILT
+(Secret Key server enforcement + client service layer, dark behind
+`SECRET_KEY_UPGRADE_ENABLED`, default `false`; no UI), and ROADMAP 13.2c BUILT
+(the flag is a kill switch for new exposure only, parsed strictly at startup;
+flag-off login/recovery/disable for existing Secret Key accounts, the ordering
+state machine and the production writer inventory are pinned by named tests).**
 The Secret Key text format (`public/js/crypto/secret-key.js`), the scheme-3
 derivation (the canonical `deriveCredentials` / `deriveCredentialsNode` in
 `public/js/crypto/credentials.js` and `utils/credentials.js`), the `WSK1`
@@ -24,9 +25,14 @@ the Secret Key event kinds, recovery `/complete`
 enforcement (`new_secret_key`), the Recovery Key delete guard, and the client
 service layer (`public/js/crypto/secret-key-service.js`, plus real-slot
 threading from `auth.js` through the existing `identity-service.js` slot
-option and forced-new-Secret-Key support in `recovery-service.js`). **There is
-still no Secret Key UI, login/Settings
-wiring, saved-SK storage, `/api/me/reauth`, `GET /api/me/secret-key`,
+option and forced-new-Secret-Key support in `recovery-service.js`). 13.3a adds
+the bundled storage/IPC substrate dark: `electron-client/secret-keys.js`
+(record rules, protected-backend-only storage and v10 pruning), the three
+`identity:*secret-key` channels in `electron-client/main.js`, the preload
+methods, the bundled-app-only trust check
+(`bundledSecretKeySenderIsTrusted`) and erase-cleanup wiring; there are no UI
+callers yet and `public/` is untouched. **There is still no Secret Key UI,
+login/Settings wiring, `/api/me/reauth`, `GET /api/me/secret-key`,
 security-event labels or flag flip**: with the flag at its default `false` the
 flag gates only the two new-exposure routes (`POST` enable and `PUT` rotate,
 both 404); `DELETE` disable stays mounted so an existing Secret Key account
@@ -34,14 +40,16 @@ can always turn it off, and existing accounts keep logging in and recovering
 while the flag is off (13.2c, §7.2/§13.2c). `tests/secret-key-absence.test.mjs`
 pins that new accounts stay at 0, no response exposes the flag and production
 allowlists stay intact; the slot stays zero for every ordinary flow until 13.3
-wires the UI. §13.3 and the UI/storage parts of §7–§12 remain proposals. The
+wires the UI. §13.3 and the UI parts of §7–§12 remain proposals (13.3a built
+the storage/IPC substrate described in §10.2). The
 2026-12-16 owner decision and the 2026-12-17 follow-up decisions are recorded
 verbatim in `docs/FORWARD_SECRECY_AND_SECRET_KEY_DECISION.md` (§ "Decision
 (2026-12-16)" and § "Follow-up decisions (2026-12-17)"); the follow-ups are
 applied throughout this document (§1.1 maps them). The 13.2b/13.2c guarantees
 are recorded in `docs/SECURITY_CLAIMS.md` ("Secret Key server enforcement and
-client service (13.2b, flag off by default)"), each with named tests; the
-scheme-3 clean-break guarantees remain in their own section.
+client service (13.2b, flag off by default)"), each with named tests; 13.3a's
+storage/IPC claims are in "Secret Key bundled storage and IPC (13.3a, dark)".
+The scheme-3 clean-break guarantees remain in their own section.
 
 The proposal keeps the existing design of `docs/RECOVERY_KEY_DESIGN.md`
 unchanged: the Recovery Key container (`WRC1`), its labels
@@ -1601,13 +1609,17 @@ Non-enumeration and absence tests shipped in 13.2b:
 
 ## 10. Client behaviour and storage
 
-**Status: 13.3 UI/storage design, not shipped in 13.2b.** 13.2b ships only
+**Status: 13.3 UI design, not shipped; 13.3a ships the bundled storage + IPC
+layer dark.** 13.2b ships only
 `public/js/crypto/secret-key-service.js` (the operations, local validation,
 round-trip self-check and re-type confirmation callback), real-slot threading
 from `auth.js` through the existing `identity-service.js` option, and
 forced-new-Secret-Key support in
-`recovery-service.js`. Nothing in §10–§12 (login field, Settings controls,
-electron save/forget, `reauth`, show-again) exists in the product yet.
+`recovery-service.js`. 13.3a ships the main-process storage handlers
+(`electron-client/secret-keys.js`), the three `identity:*secret-key` IPC
+channels, the preload methods and erase cleanup, with **no UI caller** and no
+`public/` change. Nothing in §10–§12's login field, Settings controls,
+`reauth` or show-again screens exists in the product yet.
 
 ### 10.1 Login form (bundled and web)
 
@@ -1663,6 +1675,18 @@ electron save/forget, `reauth`, show-again) exists in the product yet.
 
 ### 10.2 Bundled storage
 
+- **13.3a status (built dark).** The storage contract below is implemented in
+  `electron-client/secret-keys.js` and wired in `electron-client/main.js` /
+  `electron-client/preload.js` with no UI caller; the UI actions that call it
+  ("Forget on this device", save after login/enable/rotate, clear on disable)
+  remain 13.3. Pinned storage tests:
+  `electron-client/tests/secret-keys.test.mjs` (tests `secret key storage:
+  nothing is stored on an unprotected backend and the key is typed every
+  launch`, `... a protected backend stores automatically and Forget on this
+  device clears only the local record`, and `... pruneUnprotectedRecords
+  removes records when the backend is no longer protected` among others) and
+  `electron-client/tests/secret-keys-wiring.test.mjs`, plus the concurrency
+  tests in `electron-client/tests/secret-keys-concurrency.test.mjs` (below).
 - **One record per `(origin, lowercased username)`**, in a new
   `identity-secret-keys.json` under Electron's `userData` (the unlock key uses
   `identity-unlock-keys.json`; do not reuse that file). The store is a JSON
@@ -1718,6 +1742,20 @@ electron save/forget, `reauth`, show-again) exists in the product yet.
   Settings screen states this and offers "Forget Secret Key on this device".
   On a shared machine, the device owner should use that action (and OS-level
   login protection is the only protection for the keyring).
+- **13.3a erase and forget wiring.** `server:erase-local-data` in
+  `electron-client/main.js` runs `clearSecretKeysForOrigin` for each erased
+  origin after the local-data wipe, saves the Secret Key store only when a
+  record was removed, and reports `removed_secret_keys` alongside the existing
+  counts. `clearSecretKeysForOrigin` matches the exact `<origin>::` prefix, so
+  another origin and a prefix-colliding origin are kept. Plain
+  `server:forget` keeps stored Secret Key records, and the separate
+  `identity-unlock-keys.json` file is untouched. Pinned by
+  `electron-client/tests/secret-keys-wiring.test.mjs` tests `wiring bundled
+  erase: removes only this origin Secret Key records, reports
+  removed_secret_keys, keeps other origins` and `wiring bundled: plain forget
+  keeps stored Secret Key records (only erase removes them)`, and by
+  `electron-client/tests/secret-keys.test.mjs` — test `secret key storage:
+  clearSecretKeysForOrigin removes only the exact origin prefix`.
 - **After a failed login with a saved key**, do not auto-delete it on the
   first failure (the server may be unreachable, or the password may be wrong,
   not the key). Show a choice: "Use a different Secret Key" (replace on the
@@ -1730,14 +1768,87 @@ electron save/forget, `reauth`, show-again) exists in the product yet.
 - **New IPC surface** (naming consistent with the existing
   `identity:*` channels): `identity:store-secret-key`,
   `identity:get-secret-key`, `identity:clear-secret-key`, wired in
-  `electron-client/main.js` and exposed in `electron-client/preload.js` with
-  the same trusted-sender check (`senderIsTrusted`) and origin check as the
-  unlock-key handlers. The handler logic lives in a testable
+  `electron-client/main.js` and exposed in `electron-client/preload.js`. The
+  handler logic lives in a testable
   `electron-client/secret-keys.js` (mirroring `identity-unlock-keys.js`, with
   injected `safeStorage`, store load/save, trusted-sender and
-  `hasUnprotectedStorage`). The renderer receives the key bytes/text only on
-  explicit get, only for the current origin, and never for a non-trusted
-  frame.
+  `hasUnprotectedStorage`).
+- **Bundled-app-only trust gate (tighter than the unlock-key handlers).**
+  `bundledSecretKeySenderIsTrusted` in `electron-client/security-policy.js`
+  accepts only the window's top frame (`event.senderFrame ===
+  event.sender.mainFrame`) whose `originKey(frame.url)` is exactly the bundled
+  app origin. `electron-client/main.js` passes the app origin only while
+  `BUNDLED_MODE` is on and `null` in server-loaded mode, so all three handlers
+  refuse server pages, the connect screen, foreign hosts/ports, subframes and
+  malformed URLs; in server-loaded mode they refuse every sender. In addition
+  the renderer's claimed origin must exactly equal `getStoreOrigin()` (the
+  origin main is currently connected to) and the record id is derived from
+  that current origin, never from the claimed value. The renderer receives the
+  key text only on an explicit get, only for the current origin, and only from
+  the trusted bundled top frame. Pinned by
+  `electron-client/tests/secret-keys.test.mjs` — test `secret key trust:
+  bundled-app-only sender check accepts only the top frame at the exact app
+  origin`, test `secret key storage: untrusted sender, missing origin and
+  origin mismatch are refused without storage access` — and
+  `electron-client/tests/secret-keys-wiring.test.mjs` tests `wiring: main.js
+  registers exactly the three Secret Key IPC channels`, `wiring bundled:
+  server pages, connect screen, foreign hosts, subframes and origin mismatches
+  are refused without store access` and `wiring server-loaded mode: all three
+  Secret Key handlers refuse every sender with matching origin and write
+  nothing`.
+- **Main-process validation is shape-only.** `isValidSecretKeyText` in
+  `electron-client/secret-keys.js` accepts a non-empty string of at most 64
+  characters from `[A-Za-z0-9-]`; it deliberately does not check the CRC,
+  Crockford alphabet, grouping or `WSK1` prefix, and the renderer's
+  `public/js/crypto/secret-key.js` parser remains authoritative. A rejected
+  username or exact key text never reads, overwrites or deletes an existing
+  record; an error during encryption/save never writes a replacement. Pinned
+  by test `secret key storage: shape-only validation accepts non-checksum text
+  and rejects bad shape without overwriting` in
+  `electron-client/tests/secret-keys.test.mjs` and the refusal test above.
+- **Write ordering and concurrent clear/re-encrypt.** `storeSecretKey` awaits
+  `safeStorage.encryptStringAsync` before loading the store, then re-runs the
+  trusted-sender/current-origin check and runs load/prune/set/save with no
+  await between them. A clear or origin-record erase that completes while
+  encryption is pending is therefore not undone by a stale store copy, and a
+  server-origin change during the pending encryption writes nothing. A
+  `shouldReEncrypt` write in `getSecretKey` happens only when the latest stored
+  record still equals the exact ciphertext read before decrypting, so it never
+  recreates a cleared record or overwrites a record replaced while
+  re-encryption was pending. Pinned by
+  `electron-client/tests/secret-keys-concurrency.test.mjs` tests `secret key
+  storage: clear during a pending store does not bring the cleared record
+  back`, `secret key storage: origin-records erase during a pending store does
+  not resurrect erased records`, `secret key storage: clear during a pending
+  re-encrypt does not recreate the cleared record`, `secret key storage:
+  re-encrypt does not overwrite a record replaced while its write was pending`
+  and `secret key storage: origin change during a pending store writes
+  nothing`.
+- **Storage backend rules are enforced on the trusted side.** Store/get refuse
+  when `hasUnprotectedStorage()` reports a Linux `basic_text`/`unknown`
+  backend or when `safeStorage.isAsyncEncryptionAvailable()` is false, and
+  prune stale v10-prefixed records on load/read (`pruneUnprotectedRecords`
+  and `hasV10Prefix` in `electron-client/security-policy.js`). A Linux v10
+  ciphertext is refused even on a backend that reports protected. Clear does
+  work on an unprotected backend because deleting a local record cannot leak
+  key material; it also succeeds when the record is absent. Pinned by
+  `electron-client/tests/secret-keys.test.mjs` tests `secret key storage:
+  async unavailable, Linux v10 ciphertext and non-Linux v10 rules`, `secret
+  key storage: forget works even on an unprotected backend and only removes
+  the requested record` and `secret key storage: shouldReEncrypt updates only
+  the target record and re-encrypt failure keeps the old one`.
+- **No leakage.** Debug log lines are fixed reason tokens emitted only through
+  the injected debug logger (wired to `e2eLog` only when `WIRE_E2E=1` in an
+  unpackaged bundle); error logs carry only a sanitized error name. Key text,
+  username, origin and ciphertext are absent from logs, errors and non-get
+  returns. Pinned by `electron-client/tests/secret-keys.test.mjs` tests
+  `secret key storage: debugLog emits fixed reason tokens for every refusal
+  and null path` and `secret key storage: sentinel Secret Key, username and
+  ciphertext never appear in logs, errors or non-get returns`, and by
+  `electron-client/tests/secret-keys-wiring.test.mjs` tests `wiring: Secret Key
+  refusal reasons go through e2eLog only when WIRE_E2E=1 and unpackaged` and
+  `preload: electronAPI exposes the three Secret Key methods on their exact
+  channels; connect screen and wireHost expose none`.
 - **Web never stores.** No localStorage, sessionStorage, IndexedDB, cookie,
   Cache API, or service-worker storage; the Secret Key lives in JS memory only
   for derivation/identity init and is zeroed after. `public/sw-manifest.js`
@@ -2016,8 +2127,9 @@ Secret Key adds no server-side decryption path and stores no escrow.
 The Recovery Key half of follow-ups 4a/4b is **shipped for all accounts in
 ROADMAP 11.4**; 13.2b shipped the server/service parts of 4c (forced new
 Secret Key, enable prerequisite, DELETE guard, rotation preserving the flag,
-event kinds, service-level re-type confirmation callback); the 13.3 UI
-screens and saved-key storage remain. Tests are in §13 and §15.
+event kinds, service-level re-type confirmation callback); 13.3a added the
+bundled Secret Key storage/IPC layer dark. The 13.3 UI screens remain. Tests
+are in §13 and §15.
 
 - **Enable and rotate:** the new Secret Key is generated client-side, shown
   and re-type-confirmed before the request is sent. If the app closes before
@@ -2212,7 +2324,8 @@ Built in this PR, behind `SECRET_KEY_UPGRADE_ENABLED` (default `false`):
 - **Not in 13.2b (13.3):** any UI, login/Settings wiring, saved-SK storage,
   `/api/me/reauth`, `GET /api/me/secret-key`, "Show Secret Key again",
   security-event labels, flag flip, or production import of
-  `secret-key-service.js`.
+  `secret-key-service.js`. (13.3a later shipped the bundled storage/IPC layer
+  dark; see §13.3.)
 
 Tests (all green): `tests/secret-key-server.test.mjs`,
 `tests/secret-key-service.test.mjs` (3), `tests/secret-key-client.test.mjs`
@@ -2289,10 +2402,22 @@ Built in this PR:
   `docs/SECURITY_CLAIMS.md` and the group-e2ee skill updated in this PR; no
   flag flip and no UI (still 13.3).
 
-### 13.3 — Secret Key product surface (client, storage, recovery forced key, web typed entry)
+### 13.3 — Secret Key product surface (client, storage, recovery forced key, web typed entry) — 13.3a BUILT (storage/IPC dark); UI 13.3
+
+**13.3a status: the bundled storage/IPC substrate is BUILT and dark; the UI
+and every caller remain 13.3.** `electron-client/secret-keys.js`,
+`bundledSecretKeySenderIsTrusted` in `electron-client/security-policy.js`, the
+three `identity:*secret-key` channels and erase cleanup in
+`electron-client/main.js`, the preload methods, and the build-file entry are
+covered by `electron-client/tests/secret-keys.test.mjs`,
+`electron-client/tests/secret-keys-wiring.test.mjs`, the existing
+`electron-client/tests/build-files-whitelist.test.mjs` /
+`build-files-bundled-assets.test.mjs` guards, and the static `public/` guard
+`tests/secret-key-storage-guard.test.mjs`. No UI, login/Settings wiring,
+`public/` edit or `public/sw-manifest.js` rebuild was made.
 
 Scope (the server and the client service layer are already in 13.2b; this is
-the remaining UI/storage/product work):
+the remaining UI/product work):
 
 - Client UI: login form optional SK field (bundled + web), saved-SK UX,
   passing the slot through login → 2FA/email verification → identity init,
@@ -2309,13 +2434,14 @@ the remaining UI/storage/product work):
   Key status + forget/show; onboarding offer after the Recovery Key step;
   visible web warning; every-login web label; local format errors;
   security-event labels for the new kinds.
-- Bundled: new `electron-client/secret-keys.js` + IPC channels
-  (`identity:store-secret-key` / `get` / `clear`) + preload wiring + main.js
-  wiring + erase-data/origin clearing; `safeStorage` protected-backend only
-  (`basic_text` refusal); **automatic storage on a protected backend, no
-  opt-in checkbox**; on an unprotected backend nothing is stored and the key
-  is typed every launch/login; `pruneUnprotectedRecords` on load/read; "Forget
-  on this device" button; per-origin/per-username records; never on web.
+- Bundled UI wiring (13.3): call the built storage handlers from the login
+  form, Settings and lifecycle actions — "Forget on this device" button, save
+  after a successful login/enable/rotate, clear on disable; **automatic
+  storage on a protected backend, no opt-in checkbox**; on an unprotected
+  backend nothing is stored and the key is typed every launch/login; the
+  storage/IPC layer (`electron-client/secret-keys.js`, protected-backend-only
+  checks, v10 pruning, per-origin/per-username records, never on web) already
+  exists dark from 13.3a (§10.2).
 - Recovery: forced-new-Secret-Key UI and 409 handling (**the new Recovery Key
   was already shown and re-type-confirmed before `/complete` in 11.4**),
   order (new Recovery Key → new Secret Key if forced), old key invalid, other
@@ -2326,10 +2452,11 @@ the remaining UI/storage/product work):
   label, generic errors, never stored (no localStorage/sessionStorage/
   IndexedDB/cookies); no enable/rotate/show in web Settings — status text and
   instructions to use the bundled app only; re-prompt for credential actions.
-- Tests: `tests/secret-key-ui-browser.test.mjs`, `electron-client/tests/
-  secret-keys.test.mjs`, additions to `electron-client/tests/
-  main-wiring.test.mjs`, `trust-model.test.mjs`, `security-policy.test.mjs`
-  and the recovery UI/client tests; keep every named test in
+- Tests: 13.3a shipped `electron-client/tests/secret-keys.test.mjs` and
+  `electron-client/tests/secret-keys-wiring.test.mjs` (including the three
+  storage titles below) plus `tests/secret-key-storage-guard.test.mjs`; 13.3
+  UI tests (`tests/secret-key-ui-browser.test.mjs`) and recovery UI/client
+  tests are written with the UI; keep every named test in
   `docs/SECURITY_CLAIMS.md` passing and add the new claims in the same
   commit (plus the skill); update `docs/RECOVERY_KEY_DESIGN.md` "what is
   still NOT built", `docs/ELECTRON_BUNDLED_CLIENT_DESIGN.md` /
@@ -2337,7 +2464,8 @@ the remaining UI/storage/product work):
   MANUAL_TEST_CHECKLIST.md` if it lists security settings, `docs/
   SECRET_KEY_DESIGN.md` (status → BUILT, record deviations and review
   status), `docs/facts.json`; rebuild `public/sw-manifest.js`.
-  Required new test titles (proposed, no line numbers):
+  Required new test titles (the three storage titles shipped in 13.3a; the UI
+  titles are proposed, no line numbers):
   - `secret key UI: enable shows and re-type-confirms the new Secret Key before the request is sent and nothing changes if the app closes before the commit`
   - `secret key UI: rotate shows and re-type-confirms the new Secret Key before the request is sent and nothing changes if the app closes before the commit`
   - `secret key UI: recovery with a Secret Key shows and re-type-confirms the new Secret Key before the retry /complete`
@@ -2482,6 +2610,16 @@ below remain 13.3.
   and the key is typed on every launch/login; no weak fallback (same rule as
   the unlock key: `isUnprotectedStorageBackend`, `pruneUnprotectedRecords`).
   The web never stores it. There is no opt-in checkbox.
+- **13.3a bundled storage is verified in-process only; real-keyring E2E is NOT
+  VERIFIED (accepted testing limit).** 13.3a adds the storage layer and IPC
+  dark and tests them with injected/fake `safeStorage` plus main/preload
+  wiring against the existing Electron mock (`electron-client/tests/
+  secret-keys.test.mjs`, `secret-keys-wiring.test.mjs`); the real-OS-keyring
+  round trip through a bundled-mode E2E session was **not** run because the
+  harness has no bundled-mode session, and no E2E harness change was made. A
+  real `safeStorage` E2E check remains for 13.3. Those tests also pin the
+  protected-backend refusal, v10 pruning and trust gate; the UI callers do not
+  exist yet.
 - **The saved record persists across sign-out**, unlike the unlock key; the
   "Forget on this device" button is the removal path.
 - **Web scope:** the Secret Key is typed at every login with a visible warning

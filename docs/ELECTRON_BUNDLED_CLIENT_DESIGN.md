@@ -22,6 +22,10 @@ therefore **Planned** unless marked otherwise. The Phase 2 hardening (address po
 navigation lock, external-link allowlist, IPC sender checks and a default-session permission
 handler) **is** implemented; §2 and §10 say where.
 
+> **13.3a update (dark storage + IPC):** `electron-client/secret-keys.js`, the
+> three `identity:*secret-key` channels, the preload methods and erase cleanup
+> are built; there is no UI caller and `public/` is untouched. See §5.6.
+
 Phase numbers are used throughout this document:
 
 | Phase | Meaning |
@@ -55,14 +59,14 @@ These are accepted; later phases implement them. They are not options in the tab
 
 | Area | Reality in this tree | Status |
 |------|----------------------|--------|
-| Bundled UI | `electron-client/package.json:28-42` packages `main.js`, `identity-unlock-keys.js`, `security-policy.js`, `preload.js`, `csp.js`, `server-session.js`, `server-endpoint.js`, `protocol-handler.js`, `public/**/*`, `renderer/**/*`, `build/icon.png` and `package.json` (minus `*.map`). `public/` **is** included. | Bundled |
+| Bundled UI | `electron-client/package.json` packages `main.js`, `identity-unlock-keys.js`, `secret-keys.js`, `security-policy.js`, `preload.js`, `csp.js`, `server-session.js`, `server-endpoint.js`, `protocol-handler.js`, `public/**/*`, `renderer/**/*`, `build/icon.png` and `package.json` (minus `*.map`). `public/` **is** included. | Bundled |
 | Page origin | The window loads the remote server (`mainWindow.loadURL(serverUrl)` in `electron-client/main.js:519`); the local connect screen is `loadFile` (`mainWindow.loadFile` in `main.js:514`). | Server-loaded UI |
 | Custom protocol | Only in `electron-client/spike/`; `main.js` has no `protocol.registerSchemesAsPrivileged` / `protocol.handle`. | Spike only |
 | App CSP | In bundled mode the per-server CSP is delivered in the `wire-bundled://` protocol handler's response headers (`electron-client/server-session.js:51-56`); in default (server-loaded) mode the page receives the server's own CSP. No `webRequest.onHeadersReceived`. | Implemented in bundled mode (per server partition) |
 | Session partition | Each server origin gets a persistent partition (`persist:wire-server:<first 16 hex of sha256(origin)>`, `electron-client/server-session.js:22-25`); in bundled mode the window is created with `webPreferences.partition` (`electron-client/main.js:402-403`) and the per-server handlers are registered on that partition's session. The startup-error path and the macOS `activate` handler create the default-session window; the `did-fail-load` fallback (`main.js:458-467`) and the `server:show-connect-screen` menu handler (`main.js:775-779`) load into the current window, which is partitioned in bundled mode (`main.js:565-591`). | Implemented (per server partition, bundled mode) |
 | Permission handler | `setPermissionRequestHandler` and `setPermissionCheckHandler` are registered per partition on the server's session (`electron-client/server-session.js:59-62`, `:65-94`). The request handler (`:59-62`) decides with `isPermissionAllowed()`; the check handler (`:65-94`) uses inline logic. In default (server-loaded) mode both handlers run on `session.defaultSession` (`main.js:950-1017`). | Implemented (per partition in bundled mode; default session otherwise) |
 | Navigation / external links | `will-navigate` and `will-redirect` handlers, `setWindowOpenHandler`, and `openExternalSafely()` (`main.js:193`, scheme allowlist `isAllowedExternalScheme`, `security-policy.js:33`). A blocked in-window navigation is **cancelled**; it is not handed to the OS browser. | Implemented (Phase 2) |
-| IPC sender checks | Every `ipcMain.handle`/`on` handler in `main.js` checks `senderIsTrusted(event)`; the three identity unlock-key handlers get the same check through the injected `isTrustedSender` (`identity-unlock-keys.js:60-62`). | Implemented (Phase 2) |
+| IPC sender checks | Every `ipcMain.handle`/`on` handler in `main.js` checks `senderIsTrusted(event)`; the three identity unlock-key handlers get the same check through the injected `isTrustedSender` (`identity-unlock-keys.js`). The three Secret Key handlers use a stricter bundled-app-only check (`bundledSecretKeySenderIsTrusted`, §5.6). | Implemented (Phase 2; Secret Key tighter in 13.3a) |
 | Update flow | `checkServerVersion()` calls `/api/version` (`net.request` in `main.js:274`), then emits `app-update:available` (`main.js:532`). The renderer (`public/js/core/app.js`, `window.electronAPI.onUpdateAvailable`) shows a confirmation; in remote server mode `updateServiceWorker()` only logs and does nothing (`public/js/core/pwa.js`). No download link, no installer execution. | Partial (notice only) |
 | Code signing | No signing/notarization keys in `electron-client/package.json`. | Open |
 | HTTPS enforcement (main process) | `normalizeServerAddress()` (`main.js:184-186`) delegates to security-policy.js's `normalizeServerAddress` (imported into `main.js` as the alias `normalizeAddressPolicy`, `main.js:23`; defined at `security-policy.js:78`): a bare address defaults to `https://`; **packaged** builds accept `https:` only; **unpackaged** builds also accept `http:` for `localhost`, `127.0.0.1` and `[::1]` only; redirects are re-checked against the same rule. | Implemented (Phase 2) |
@@ -281,7 +285,7 @@ such as `wire-peer-trust`, `wire-e2ee-store` and the unlock-key store
 (`public/js/crypto/keys/unlock-key-store.js:19,41`) opened by the old server-origin page
 cannot be read from `wire-bundled://app`. The executable's `safeStorage` file
 (the `loadUnlockKeyStore`/`saveUnlockKeyStore` helpers in `main.js`) is outside the browser store, so it **can** survive —
-but its record key currently depends on the broken `.origin` comparison above.
+and since the Phase 2 fix its record key uses the current server origin rather than the broken `.origin` comparison; 13.3a adds a separate `identity-secret-keys.json` store (§5.6).
 
 Consequence for D4 (dropped): no desktop build was ever distributed, so there is no installed base to migrate. Old server-origin storage (peer pins, verified marks, old DM keys, group sender keys, KDF pin) is not visible to the bundled origin. If a build is distributed before the bundled release, migration must be reconsidered — the UI must tell users to log in again; the design must not promise "nothing is lost".
 
@@ -310,6 +314,84 @@ server to talk to when the UI itself is not served by that server.
 Not covered by this contract: how the host learns the endpoint (Phase 4), per-server storage
 separation beyond the endpoint-prefixed keys in §5.3 (D3), and any code that builds a
 server URL without `resolveServerUrl()`, `api()` or `fetchBlob()`.
+
+### 5.6 Secret Key storage and IPC (ROADMAP 13.3a, built dark)
+
+**Built (13.3a), no UI.** The bundled app has a main-process Secret Key store
+and IPC layer, but no renderer caller and no `public/` change; the renderer
+parser and all UI wiring remain 13.3. It is separate from the identity unlock
+key.
+
+- **Store:** `identity-secret-keys.json` under Electron's `userData` (not
+  `identity-unlock-keys.json`), one record per `(origin, normalised username)`
+  keyed `<origin>::<username>`, value base64 `safeStorage` ciphertext from
+  `encryptStringAsync`. Normalisation is trim + lowercase
+  (`normalizeSecretKeyUsername`); `clearSecretKeysForOrigin` matches the exact
+  `<origin>::` prefix. Pinned by `electron-client/tests/secret-keys.test.mjs`
+  tests `secret key storage: records are isolated per origin and normalised
+  username` and `secret key storage: clearSecretKeysForOrigin removes only the
+  exact origin prefix`.
+- **Rules (`electron-client/secret-keys.js`):** protected backend only.
+  Store/get refuse on Linux `basic_text`/`unknown`, async-unavailable and
+  Linux v10 ciphertext, and prune stale v10 records on load/read via
+  `pruneUnprotectedRecords`/`hasV10Prefix` from
+  `electron-client/security-policy.js`. Main validation is shape-only:
+  non-empty string of at most 64 characters from `[A-Za-z0-9-]`, no checksum or
+  parser (the renderer side remains authoritative). A refused or failed
+  attempt never overwrites an existing record; clear is idempotent and works
+  on unprotected storage. Pinned by `electron-client/tests/secret-keys.test.mjs`
+  tests `secret key storage: nothing is stored on an unprotected backend and
+  the key is typed every launch`, `secret key storage: a protected backend
+  stores automatically and Forget on this device clears only the local
+  record`, `secret key storage: pruneUnprotectedRecords removes records when
+  the backend is no longer protected`, `secret key storage: shape-only
+  validation accepts non-checksum text and rejects bad shape without
+  overwriting`, `secret key storage: async unavailable, Linux v10 ciphertext
+  and non-Linux v10 rules` and `secret key storage: forget works even on an
+  unprotected backend and only removes the requested record`.
+- **Trust:** `bundledSecretKeySenderIsTrusted` accepts only the top frame
+  (`event.senderFrame === event.sender.mainFrame`) at the exact bundled app
+  origin, and `electron-client/main.js` passes the app origin only while
+  `BUNDLED_MODE` is on. The claimed origin must also exactly equal
+  `currentServerOrigin` (`getStoreOrigin`); record ids derive from that current
+  origin. Server pages, the connect screen, foreign hosts/ports, subframes and
+  server-loaded mode are all refused without store access. This is stricter
+  than the unlock-key `senderIsTrusted`, which also accepts the connect screen
+  and server-loaded origins. Pinned by
+  `electron-client/tests/secret-keys-wiring.test.mjs` tests `wiring bundled:
+  server pages, connect screen, foreign hosts, subframes and origin mismatches
+  are refused without store access` and `wiring server-loaded mode: all three
+  Secret Key handlers refuse every sender with matching origin and write
+  nothing`, and by `electron-client/tests/secret-keys.test.mjs` test `secret
+  key trust: bundled-app-only sender check accepts only the top frame at the
+  exact app origin`.
+- **Channels, preload and lifecycle:** `identity:store-secret-key`,
+  `identity:get-secret-key`, `identity:clear-secret-key`;
+  `electronAPI.storeSecretKey` / `getSecretKey` / `clearSecretKey`; package
+  `build.files` includes `secret-keys.js`. `server:erase-local-data` removes
+  only the erased origins' Secret Key records, reports `removed_secret_keys`
+  and leaves the unlock-key store untouched; plain `server:forget` keeps the
+  records. Pinned by `electron-client/tests/secret-keys-wiring.test.mjs`
+  tests `wiring: main.js registers exactly the three Secret Key IPC channels`,
+  `preload: electronAPI exposes the three Secret Key methods on their exact
+  channels; connect screen and wireHost expose none`, `wiring bundled:
+  trusted app frame stores, reads and clears only its origin/username record;
+  unlock-key file untouched`, `wiring bundled erase: removes only this origin
+  Secret Key records, reports removed_secret_keys, keeps other origins` and
+  `wiring bundled: plain forget keeps stored Secret Key records (only erase
+  removes them)`.
+- **Logging and isolation:** debug tokens are fixed reason strings emitted
+  only through `e2eLog` when `WIRE_E2E=1` in an unpackaged bundle; error logs
+  carry only a sanitized error name; key text, username, origin and ciphertext
+  never appear in logs, errors or non-get returns. `tests/secret-key-storage-
+  guard.test.mjs` scans every text file under `public/` for the channel and
+  preload method tokens and includes planted positive controls.
+- **Limits:** real-`safeStorage`/real-keyring E2E is **NOT VERIFIED** — the
+  harness has no bundled-mode E2E session and no harness change was made;
+  coverage is unit tests with injected `safeStorage` plus `main.js`/`preload.js`
+  wiring tests against the Electron mock (`electron-client/tests/
+  secret-keys-wiring.test.mjs`). The login/Settings callers and a real-keyring
+  E2E remain 13.3.
 
 ---
 
@@ -528,6 +610,10 @@ which is `"null"` for `wire-bundled://app` (§5.2); and none of this runs per pa
 ### 10.1 IPC hardening with `senderFrame` checks
 
 > **Implemented (Phase 2)** as `senderIsTrusted()` in `electron-client/security-policy.js:193`; see the status list above. The block below is the original proposal.
+
+13.3a adds three Secret Key storage channels that use the stricter
+`bundledSecretKeySenderIsTrusted()` (exact bundled top frame only, no connect
+screen/server origin; server-loaded mode always refuses); see §5.6.
 
 Every `ipcMain.handle`/`ipcMain.on` must validate the caller's frame before acting.
 **`URL.origin` must NOT be used:** `new URL('wire-bundled://app/index.html').origin === 'null'`

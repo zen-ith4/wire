@@ -104,6 +104,32 @@ clearIdentityUnlockKey: (origin, userId) =>
     userId
   ),
 
+// Secret Key storage (ROADMAP 13.3a, bundled mode only). main.js independently
+// verifies the caller is the bundled app's top frame and that the origin
+// matches the connected server; remote-server pages and the connect screen are
+// refused there. Never reached by the web client in server-loaded mode.
+storeSecretKey: (origin, username, secretKey) =>
+  ipcRenderer.invoke(
+    'identity:store-secret-key',
+    origin,
+    username,
+    secretKey
+  ),
+
+getSecretKey: (origin, username) =>
+  ipcRenderer.invoke(
+    'identity:get-secret-key',
+    origin,
+    username
+  ),
+
+clearSecretKey: (origin, username) =>
+  ipcRenderer.invoke(
+    'identity:clear-secret-key',
+    origin,
+    username
+  ),
+
 // Local device rendering preference — see main.js. Not per-origin or
 // per-account, so (unlike the identity-key methods above) there's no
 // origin argument to verify.

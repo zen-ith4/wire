@@ -56,12 +56,15 @@ function rowInfo(page) {
         const innerW = c.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
         return rows.map((r) => {
             const b = r.querySelector('.chat-bubble');
+            // Hostname chips (R6.5) are not message text.
+            const bClone = b ? b.cloneNode(true) : null;
+            bClone?.querySelectorAll('.chat-link-host').forEach((n) => n.remove());
             const br = b?.getBoundingClientRect();
             const meta = r.querySelector('.chat-meta');
             const av = r.querySelector('.chat-avatar');
             const t = r.querySelector('.chat-meta .chat-time');
             return {
-                text: b?.textContent ?? '',
+                text: bClone?.textContent ?? '',
                 own: r.classList.contains('own'),
                 jp: r.classList.contains('chat-msg--joined-prev'),
                 jn: r.classList.contains('chat-msg--joined-next'),
@@ -121,7 +124,7 @@ async function main() {
         assert.ok(first, 'the own message is rendered');
         assert.equal(first.own, true, 'own message row has the own class');
         assert.equal(first.flex, 'row-reverse', 'own row lays out from the right');
-        assert.equal(first.sender, 'alice', 'own row names its sender');
+        assert.equal(first.sender, '', 'own row does not repeat the sender name (R0.4)');
         assert.equal(first.metaShown && first.avatarShown, true, 'own avatar and meta are visible');
         assert.equal(first.dir, 'auto', 'bubble carries dir=auto');
         assert.ok(first.bubble && first.bubble.r > first.container.center, 'own bubble sits on the right half');
@@ -206,7 +209,15 @@ async function main() {
         assert.equal(await link.getAttribute('href'), 'https://example.com/a/b?x=1', 'href is the URL');
         assert.equal(await link.getAttribute('target'), '_blank', 'links open in a new tab');
         assert.match(await link.getAttribute('rel'), /noopener/, 'links are noopener');
-        assert.equal(await row(A, 'Docs https://example.com').locator('.chat-bubble').textContent(), 'Docs https://example.com/a/b?x=1.', 'bubble text keeps the punctuation');
+        const bubbleText = await A.evaluate(() => {
+            const el = [...document.querySelectorAll('#group-messages .chat-bubble')]
+                .find((e) => e.textContent.includes('Docs https://example.com'));
+            if (!el) return '';
+            const c = el.cloneNode(true);
+            c.querySelectorAll('.chat-link-host').forEach((n) => n.remove());
+            return c.textContent;
+        });
+        assert.equal(bubbleText, 'Docs https://example.com/a/b?x=1.', 'bubble text keeps the punctuation');
     });
 
     await step('hostile', async () => {
@@ -237,8 +248,12 @@ async function main() {
         const pageScroll = await noHScroll(A);
         assert.ok(pageScroll.sw <= pageScroll.w && pageScroll.bodySw <= pageScroll.w, 'no horizontal page scroll');
         assert.deepEqual(rows.map((r) => r.text), ORDER, 'bubbles stay in chronological order');
-        const atBottom = await A.$eval('#group-messages', (el) => el.scrollTop + el.clientHeight >= el.scrollHeight - 2);
-        assert.equal(atBottom, true, 'the newest message is scrolled into view');
+        // content-visibility rows settle across frames; wait for the
+        // scroll to land rather than sampling it mid-paint.
+        await A.waitForFunction(() => {
+            const el = document.getElementById('group-messages');
+            return el && el.scrollTop + el.clientHeight >= el.scrollHeight - 2;
+        }, null, { timeout: 10000 });
     });
 
     await step('reload', async () => {

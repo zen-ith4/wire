@@ -641,7 +641,22 @@ export function createMessageThread(config) {
 
         autoLoader.observeRow(el);
 
-        el.scrollTop = cache.atBottom ? el.scrollHeight : cache.scrollTop;
+        if (cache.atBottom) {
+            // Scroll to the bottom after layout: content-visibility
+            // rows are not laid out at append time, so an immediate
+            // assignment can land mid-list. Retry across frames until
+            // it sticks.
+            const scrollToBottom = (attempt) => {
+                el.scrollTop = el.scrollHeight;
+                const maxTop = el.scrollHeight - el.clientHeight;
+                if ((maxTop <= 0 || el.scrollTop < maxTop - 1) && attempt < 30) {
+                    requestAnimationFrame(() => scrollToBottom(attempt + 1));
+                }
+            };
+            requestAnimationFrame(() => scrollToBottom(0));
+        } else {
+            el.scrollTop = cache.scrollTop;
+        }
     }
 
     // ---------- Fetch / decorate ----------
@@ -1056,12 +1071,18 @@ export function createMessageThread(config) {
         // post-send shrink. Received messages keep the synchronous
         // scroll: wasAtBottom is the reader's own position and must
         // not be overridden.
-        const pinToBottom = () => {
+        const pinToBottom = (attempt = 0) => {
           if (!isMounted()) return;
           const live = container();
           if (!live || !live.querySelector(`.chat-msg[data-msg-id="${finalMsg.id}"]`)) return;
           live.scrollTop = live.scrollHeight;
           cache.atBottom = true;
+          // content-visibility rows are not laid out at swap time, so
+          // the assignment can land mid-list; retry until it sticks.
+          const maxTop = live.scrollHeight - live.clientHeight;
+          if ((maxTop <= 0 || live.scrollTop < maxTop - 1) && attempt < 30) {
+            requestAnimationFrame(() => pinToBottom(attempt + 1));
+          }
         };
 
         if (cache.atBottom || isOwn) {

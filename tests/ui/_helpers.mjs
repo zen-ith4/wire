@@ -237,7 +237,13 @@ export async function shot(page, name) {
 // switch) is cancelled — waiting for confirmation keeps every caller's
 // "message is there" meaning exactly that.
 export const waitBubble = (page, text) =>
-    page.waitForFunction((tx) => [...document.querySelectorAll('#group-messages .chat-msg:not(.pending-send) .chat-bubble')].some((e) => e.textContent.trim() === tx), text, { timeout: 25000 });
+    page.waitForFunction((tx) => [...document.querySelectorAll('#group-messages .chat-msg:not(.pending-send) .chat-bubble')].some((e) => {
+        // Hostname chips (R6.5) are part of the bubble but not of the
+        // message text; compare without them.
+        const clone = e.cloneNode(true);
+        clone.querySelectorAll('.chat-link-host').forEach((n) => n.remove());
+        return clone.textContent.trim() === tx;
+    }), text, { timeout: 25000 });
 
 export async function send(page, text) {
     await page.fill('#group-input', text);
@@ -322,7 +328,11 @@ export async function openSettingsCategory(page, id) {
 // Same confirmed-row semantics as waitBubble above (see its comment).
 export const waitDmBubble = (page, text) =>
     page.waitForFunction((tx) => [...document.querySelectorAll('#dm-messages .chat-msg:not(.pending-send) .chat-bubble')]
-        .some((e) => e.textContent.trim() === tx), text, { timeout: 30000 });
+        .some((e) => {
+            const clone = e.cloneNode(true);
+            clone.querySelectorAll('.chat-link-host').forEach((n) => n.remove());
+            return clone.textContent.trim() === tx;
+        }), text, { timeout: 30000 });
 
 /** Open "New message", filter to `username`, and open that conversation. */
 export async function startDmFromPicker(page, username) {

@@ -59,8 +59,10 @@ async function main() {
 
         let sawToast = false;
 
-        // Word-by-word spam: type 'w', Enter, repeat.
-        for (let i = 0; i < 7; i++) {
+        // Word-by-word spam: type 'w', Enter, repeat. The guard trips
+        // at 10 fast/in-flight sends (SPAM_MAX_FAST / SPAM_MAX_INFLIGHT),
+        // so the burst needs 11 attempts to see the toast.
+        for (let i = 0; i < 11; i++) {
             await alice.keyboard.press('w');
             await sleep(300);
             await alice.keyboard.press('Enter');

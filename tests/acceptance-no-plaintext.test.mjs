@@ -109,10 +109,9 @@ async function runScenario() {
     await sleep(800);
 
     const sess = {};
-    // alice and bob went through the UI login, so their accounts are on
-    // login scheme 2 and no raw password is accepted for them any more:
-    // reuse the session the browser already holds. carol never logged in
-    // through the UI, so she is still scheme 1 and a plain REST login is
+    // alice and bob went through the UI login: reuse the session the browser
+    // already holds. carol registered through registerUser() and never
+    // logged in through the UI, so restLogin() (its scheme-3 authKey) is
     // correct for her.
     sess.alice = await sessionFromPage(page, origin, names.alice);
     sess.bob = await sessionFromPage(bobPage, origin, names.bob);

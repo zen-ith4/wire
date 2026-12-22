@@ -225,6 +225,26 @@ function senderIsTrusted(event, allowedOrigins, connectScreenPathname, bundledAp
 }
 
 /**
+ * Bundled-mode-only sender trust for Secret Key storage IPC channels.
+ *
+ * Unlike senderIsTrusted(), this never accepts the connect screen or the
+ * server origin: the only trusted frame is the top frame at the exact bundled
+ * app origin. main.js passes the app origin only while BUNDLED_MODE is on and
+ * passes null in server-loaded mode, so a remote-server page (or the connect
+ * screen) cannot reach the Secret Key store at all.
+ */
+function bundledSecretKeySenderIsTrusted(event, bundledAppOrigin) {
+  if (!bundledAppOrigin || !event) return false;
+  try {
+    const frame = event.senderFrame;
+    if (!frame || !event.sender || frame !== event.sender.mainFrame) return false;
+    return originKey(frame.url) === bundledAppOrigin;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Whether a permission request should be allowed.
  *
  * Phase 2 (server-loaded):
@@ -346,6 +366,7 @@ module.exports = {
   connectScreenPathname,
   isConnectScreenUrl,
   senderIsTrusted,
+  bundledSecretKeySenderIsTrusted,
   isPermissionAllowed,
   isUnprotectedStorageBackend,
   hasV10Prefix,

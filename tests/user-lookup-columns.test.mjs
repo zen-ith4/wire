@@ -36,7 +36,7 @@ before(() => {
   initDatabase();
   getDb().prepare(`
     INSERT INTO users (username, email, password_hash, auth_scheme, kdf_salt, kdf_iterations, is_admin, is_active, token_version)
-    VALUES ('lookup_alice', 'alice@example.test', 'secret-hash', 2, 'c2FsdA==', 600000, 1, 1, 7)
+    VALUES ('lookup_alice', 'alice@example.test', 'secret-hash', 3, 'c2FsdA==', 600000, 1, 1, 7)
   `).run();
 });
 

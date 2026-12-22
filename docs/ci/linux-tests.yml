@@ -1,3 +1,8 @@
+# SUPERSEDED by .github/workflows/ci.yml (roadmap 14.1, 2026-12-20).
+# Documentation/history only: this file is not under .github/ and does not run.
+# See docs/CI.md for the live jobs and docs/ci/RUN_ON_LINUX.md for local setup.
+# The old recipe below is kept unchanged as history.
+#
 # Linux CI recipe for the Wire test suite
 #
 # Documentation only - this file is NOT under .github/ and is NOT activated.

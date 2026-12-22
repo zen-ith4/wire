@@ -4,7 +4,15 @@ const router = express.Router();
 const { authenticate, authenticatePasswordChange } = require('../middleware/authenticate');
 const { avatarMediaAuth } = require('../middleware/mediaAuth');
 const { asyncHandler } = require('../middleware/asyncHandler');
-const { pushTokenLimiter, identityRotateRateLimiter, identityHistoryRateLimiter, recoveryKeySettingsRateLimiter, securityEventsRateLimiter } = require('../middleware/rateLimiter');
+const {
+    pushTokenLimiter,
+    identityRotateRateLimiter,
+    identityHistoryRateLimiter,
+    recoveryKeySettingsRateLimiter,
+    secretKeySettingsRateLimiter,
+    securityEventsRateLimiter
+} = require('../middleware/rateLimiter');
+const constants = require('../config/constants');
 
 const {
     getIdentityKey,
@@ -14,6 +22,9 @@ const {
     getRecoveryKey,
     setRecoveryKey,
     removeRecoveryKey,
+    enableSecretKey,
+    rotateSecretKey,
+    disableSecretKey,
     getSecurityEvents
 } = require('../controllers/me.controller');
 
@@ -175,6 +186,39 @@ router.delete(
     authenticate,
     recoveryKeySettingsRateLimiter,
     asyncHandler(removeRecoveryKey)
+);
+
+// Roadmap 13.2c: SECRET_KEY_UPGRADE_ENABLED is a kill switch for NEW
+// exposure only. While false, POST (enable) and PUT (rotate) are not mounted
+// (404); DELETE (disable) stays mounted with the same authenticate +
+// secretKeySettingsRateLimiter + handler re-auth/TOTP rules so an account
+// that enabled a Secret Key before the switch was turned off can always turn
+// it off. They use the normal session `authenticate` (never the restricted
+// password-change token), the dedicated secretKeySettingsRateLimiter
+// namespace, and the handlers re-prove current_auth_key (+ TOTP code where
+// enrolled) before any state check. Literal segment before /:userId below.
+if (constants.SECRET_KEY_UPGRADE_ENABLED) {
+    router.post(
+        '/secret-key',
+        authenticate,
+        secretKeySettingsRateLimiter,
+        asyncHandler(enableSecretKey)
+    );
+
+    router.put(
+        '/secret-key',
+        authenticate,
+        secretKeySettingsRateLimiter,
+        asyncHandler(rotateSecretKey)
+    );
+}
+
+// Always mounted: disable is the escape hatch when the flag is off.
+router.delete(
+    '/secret-key',
+    authenticate,
+    secretKeySettingsRateLimiter,
+    asyncHandler(disableSecretKey)
 );
 
 // Roadmap 11.3: the caller's own security-event log (newest first). Read-only,

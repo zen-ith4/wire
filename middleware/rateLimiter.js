@@ -665,15 +665,6 @@ const authConfigRateLimiter =
     message: 'Too many requests, please try again later'
   });
 
-// One bcrypt + one transaction per call; a ticket is single-use anyway.
-const migrateCredentialsRateLimiter =
-  createRateLimiter({
-    windowMs: 10 * 60 * 1000,
-    max: 20,
-    keyFn: req => `migrate-credentials:${req.ip}`,
-    message: 'Too many requests, please try again later'
-  });
-
 // TOTP settings endpoints (enable/confirm/disable/regenerate). They sit behind
 // `authenticate` and (for enable/disable/regenerate) a password check, so this
 // is not an unauthenticated surface — it bounds per-user password/code
@@ -702,6 +693,19 @@ const recoveryKeySettingsRateLimiter =
     windowMs: 10 * 60 * 1000,
     max: 10,
     keyFn: req => `recovery-key-settings:${userOrIpKey(req)}`,
+    message: 'Too many requests, please try again later'
+  });
+
+// Roadmap 13.2b: Secret Key enable/rotate/disable. Its own counter namespace
+// (same window/max as recovery-key settings per SECRET_KEY_DESIGN §7.2) so
+// harmonising the Secret Key does not consume the recovery-key budget;
+// code-failure lockout is the shared guard in services/totp.service.js
+// (verifyTotpOrRecovery), exactly like PUT/DELETE /api/me/recovery-key.
+const secretKeySettingsRateLimiter =
+  createRateLimiter({
+    windowMs: 10 * 60 * 1000,
+    max: 10,
+    keyFn: req => `secret-key-settings:${userOrIpKey(req)}`,
     message: 'Too many requests, please try again later'
   });
 
@@ -807,9 +811,9 @@ module.exports = {
   identityHistoryRateLimiter,
   kdfParamsRateLimiter,
   authConfigRateLimiter,
-  migrateCredentialsRateLimiter,
   totpSettingsRateLimiter,
   recoveryKeySettingsRateLimiter,
+  secretKeySettingsRateLimiter,
   recoveryStartRateLimiter,
   recoveryStartUserRateLimiter,
   recoveryVerifyRateLimiter,

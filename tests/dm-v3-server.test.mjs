@@ -22,6 +22,7 @@ const {
     generateAttachmentKeyMaterial,
     streamBytesToBase64
 } = await import('../public/js/crypto/messages/attachment-stream.js');
+import { scheme3Credentials, KDF_ITERATIONS } from './helpers/scheme3.mjs';
 
 let server;
 let alice;
@@ -117,12 +118,12 @@ const edit = (from, id, content) => http('PATCH', `/api/dm/messages/${id}`, {
 let regSeq = 0;
 async function registered(name) {
     const username = `${name}${++regSeq}`;
-    const password = `pw-${username}-long-enough`;
+    const c = scheme3Credentials(`pw-${username}-long-enough`);
     const reg = await http('POST', '/api/auth/register', {
-        body: { username, email: `${username}@x.invalid`, password },
+        body: { username, email: `${username}@x.invalid`, auth_key: c.authKey, kdf_salt: c.salt, kdf_iterations: KDF_ITERATIONS },
     });
     assert.equal(reg.status, 201, JSON.stringify(reg.body));
-    const login = await http('POST', '/api/auth/login', { body: { username, password } });
+    const login = await http('POST', '/api/auth/login', { body: { username, auth_key: c.authKey } });
     assert.equal(login.status, 200, JSON.stringify(login.body));
     return { token: login.body.token, id: login.body.id, name: username };
 }

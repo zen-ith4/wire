@@ -66,6 +66,7 @@ function createUnlockKeyHandlers({
   getStoreOrigin,
   isTrustedSender,
   hasUnprotectedStorage,
+  debugLog = null,
 }) {
   // Remove records encrypted with the unprotected "v10" format. Called whenever
   // the app detects that the current backend cannot protect them (and on read,
@@ -144,15 +145,20 @@ function createUnlockKeyHandlers({
 
   async function getUnlockKey(event, claimedOrigin, userId) {
     if (!trustedEvent(event)) {
+      if (typeof debugLog === 'function') debugLog('identity-unlock-key-null reason=untrusted-sender');
       return null;
     }
 
     if (hasUnprotectedStorage()) {
       dropUnprotectedRecords();
+      if (typeof debugLog === 'function') debugLog('identity-unlock-key-null reason=unprotected-storage');
       return null;
     }
 
     if (!(await safeStorage.isAsyncEncryptionAvailable())) {
+      if (typeof debugLog === 'function') {
+        debugLog('identity-unlock-key-null reason=async-unavailable available=false');
+      }
       return null;
     }
 
@@ -168,6 +174,7 @@ function createUnlockKeyHandlers({
     const record = store[recordId(userId)];
 
     if (!record) {
+      if (typeof debugLog === 'function') debugLog('identity-unlock-key-null reason=no-record');
       return null;
     }
 
@@ -196,12 +203,20 @@ function createUnlockKeyHandlers({
       return { unlockKey };
     } catch (err) {
       console.error('Failed to decrypt identity unlock key:', err);
+      if (typeof debugLog === 'function') {
+        // Error names only: never the message, stack, or unvalidated name text.
+        const errorName = err && typeof err.name === 'string' && /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/.test(err.name)
+          ? err.name
+          : 'unknown';
+        debugLog('identity-unlock-key-null reason=decrypt-error error=' + errorName);
+      }
       return null;
     }
   }
 
   async function clearUnlockKey(event, claimedOrigin, userId) {
     if (!trustedEvent(event)) {
+      if (typeof debugLog === 'function') debugLog('identity-clear-unlock-key-false reason=untrusted-sender');
       return false;
     }
 
@@ -212,6 +227,13 @@ function createUnlockKeyHandlers({
       return true;
     } catch (err) {
       console.error('Failed to clear identity unlock key:', err);
+      if (typeof debugLog === 'function') {
+        // Error names only: never the message, stack, or unvalidated name text.
+        const errorName = err && typeof err.name === 'string' && /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/.test(err.name)
+          ? err.name
+          : 'unknown';
+        debugLog('identity-clear-unlock-key-false reason=clear-error error=' + errorName);
+      }
       return false;
     }
   }

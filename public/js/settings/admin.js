@@ -49,24 +49,9 @@ export async function renderAdminUsers() {
             <button class="btn btn-danger btn-sm" data-delete-user="${Number(u.id)}">${t('settings.admin.delete')}</button>
           </div>`;
 
-      // F12: where this account is in the credential migration.
-      let signIn;
-      if (Number(u.auth_scheme) === 2) {
-        signIn = u.must_change_password
-          ? `<span class="badge"><span class="badge-dot"></span>${t('settings.admin.must_change_password')}</span>`
-          : `<span class="badge badge-green"><span class="badge-dot"></span>${t('settings.admin.upgraded')}</span>`;
-      } else if (u.legacy_login_closed) {
-        signIn = `<span class="badge"><span class="badge-dot"></span>${t('settings.admin.legacy_login_closed')}</span>`;
-      } else {
-        signIn = `<span class="badge"><span class="badge-dot"></span>${t('settings.admin.not_upgraded_yet')}</span>`;
-      }
-
-      let legacyAction = '';
-      if (!isSelf && Number(u.auth_scheme) !== 2) {
-        legacyAction = u.legacy_login_closed
-          ? `<button class="btn btn-sm" data-legacy-toggle="${Number(u.id)}" data-legacy-close="0">${t('settings.admin.reopen_legacy_login')}</button>`
-          : `<button class="btn btn-sm" data-legacy-toggle="${Number(u.id)}" data-legacy-close="1">${t('settings.admin.close_legacy_login')}</button>`;
-      }
+      const signIn = u.must_change_password
+        ? '<span class="badge"><span class="badge-dot"></span>Must change password</span>'
+        : '<span class="badge badge-green"><span class="badge-dot"></span>Upgraded</span>';
 
       return `
       <tr class="file-row">
@@ -77,8 +62,8 @@ export async function renderAdminUsers() {
           </div>
         </td>
         <td>${u.email ? escapeHtml(u.email) : '<span class="text-muted">—</span>'}</td>
-        <td>${u.is_admin ? `<span class="badge badge-green"><span class="badge-dot"></span>${t('settings.admin.role_admin')}</span>` : `<span class="text-muted">${t('settings.admin.role_user')}</span>`}</td>
-        <td>${signIn} ${legacyAction}</td>
+        <td>${u.is_admin ? '<span class="badge badge-green"><span class="badge-dot"></span>Admin</span>' : '<span class="text-muted">User</span>'}</td>
+        <td>${signIn}</td>
         <td class="col-right">${actions}</td>
       </tr>
     `;
@@ -156,27 +141,7 @@ export async function renderAdminUsers() {
         </table>
       </div>
 
-      <div class="toolbar">
-        <button class="btn btn-sm" id="close-inactive-legacy">
-          ${t('settings.admin.close_inactive_legacy_btn')}
-        </button>
-      </div>
     </div>`;
-
-    // No inline handlers (CSP): wire the F12 migration controls here.
-    main.querySelectorAll('[data-legacy-toggle]').forEach((btn) => {
-      btn.addEventListener('click', () =>
-        setLegacyLogin(
-          Number(btn.dataset.legacyToggle),
-          btn.dataset.legacyClose === '1',
-          btn
-        )
-      );
-    });
-
-    document
-      .getElementById('close-inactive-legacy')
-      ?.addEventListener('click', closeInactiveLegacyLogins);
 
     main.querySelectorAll('[data-transfer-admin]').forEach((btn) => {
       btn.addEventListener('click', () =>
@@ -221,76 +186,6 @@ export async function renderAdminUsers() {
         e.message
       )}
     </div>`;
-  }
-}
-
-async function setLegacyLogin(id, closed, btn) {
-  if (
-    closed &&
-    !await showConfirm(
-      t('settings.admin.confirm_close_legacy'),
-      { title: t('settings.admin.close_legacy_login'), confirmText: t('settings.admin.close') }
-    )
-  ) {
-    return;
-  }
-
-  if (btn) btn.disabled = true;
-
-  try {
-    await api(`/api/admin/users/${id}/legacy-login`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ closed }),
-    });
-
-    await renderAdminUsers();
-
-    showToast(closed ? t('settings.admin.legacy_closed_toast') : t('settings.admin.legacy_reopened_toast'), 'success');
-  } catch (e) {
-    if (btn) btn.disabled = false;
-    showToast(e.message, 'error');
-  }
-}
-
-async function closeInactiveLegacyLogins() {
-  const days = 90;
-
-  try {
-    const preview = await api(
-      `/api/admin/credentials/legacy-login/inactive?days=${days}`
-    );
-
-    if (preview.count === 0) {
-      showToast(t('settings.admin.no_inactive', { days }), 'success');
-      return;
-    }
-
-    const names = preview.users.map(u => u.username).join(', ');
-
-    if (
-      !await showConfirm(
-        t('settings.admin.confirm_close_inactive', { count: preview.count, days, names }),
-        { title: t('settings.admin.close_inactive_legacy'), confirmText: t('settings.admin.close_them') }
-      )
-    ) {
-      return;
-    }
-
-    const result = await api(
-      '/api/admin/credentials/legacy-login/close-inactive',
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ days, confirm_count: preview.count }),
-      }
-    );
-
-    await renderAdminUsers();
-
-    showToast(t('settings.admin.closed_count', { count: result.closed }), 'success');
-  } catch (e) {
-    showToast(e.message, 'error');
   }
 }
 

@@ -9,8 +9,7 @@ const {
   resendVerification,
   verifyTwoFactor,
   getKdfParams,
-  getAuthConfig,
-  migrateCredentials
+  getAuthConfig
 } = require('../controllers/auth.controller');
 
 const {
@@ -24,13 +23,8 @@ const {
   recoveryVerifyRateLimiter,
   recoveryCompleteRateLimiter,
   kdfParamsRateLimiter,
-  authConfigRateLimiter,
-  migrateCredentialsRateLimiter
+  authConfigRateLimiter
 } = require('../middleware/rateLimiter');
-
-const {
-  authenticate
-} = require('../middleware/authenticate');
 
 const {
   asyncHandler
@@ -55,14 +49,6 @@ router.get(
   '/config',
   authConfigRateLimiter,
   getAuthConfig
-);
-
-
-router.post(
-  '/migrate-credentials',
-  migrateCredentialsRateLimiter,
-  authenticate,
-  asyncHandler(migrateCredentials)
 );
 
 

@@ -1,4 +1,4 @@
-// P0-3 gap: after changeCredentialsV2 bumps token_version, the user's OTHER
+// P0-3 gap: after changeCredentialsV3 bumps token_version, the user's OTHER
 // live sockets must be forcefully disconnected. An old socket must not keep
 // talking after its token is revoked, and a reconnect with the old token must
 // be refused while a reconnect with the new token works.
@@ -38,7 +38,7 @@ const { initDatabase, getDb } = require(path.join(ROOT, 'config', 'database.js')
 const { signToken } = require(path.join(ROOT, 'utils', 'jwt.js'));
 const { hashPassword } = require(path.join(ROOT, 'utils', 'password.js'));
 const { setupSocketIO } = require(path.join(ROOT, 'config', 'socket.js'));
-const { changeCredentialsV2 } = require(path.join(ROOT, 'services', 'user.service.js'));
+const { changeCredentialsV3 } = require(path.join(ROOT, 'services', 'user.service.js'));
 const { disconnectUserSockets } = require(path.join(ROOT, 'services', 'socket.service.js'));
 const { io: ioClient } = require('socket.io-client');
 
@@ -54,7 +54,7 @@ before(async () => {
   const hash = await hashPassword(AUTH_KEY);
   userId = Number(
     db.prepare(
-      "INSERT INTO users (username, password_hash, auth_scheme, kdf_salt, kdf_iterations, is_admin, is_active) VALUES ('alice', ?, 2, ?, 600000, 0, 1)"
+      "INSERT INTO users (username, password_hash, auth_scheme, kdf_salt, kdf_iterations, is_admin, is_active) VALUES ('alice', ?, 3, ?, 600000, 0, 1)"
     ).run(hash, Buffer.alloc(16, 1).toString('base64')).lastInsertRowid
   );
 
@@ -126,7 +126,7 @@ test('after password change, old socket is disconnected and old token is refused
 
   // Perform the password change (same auth key, fresh salt).
   const currentHash = db().prepare('SELECT password_hash FROM users WHERE id = ?').get(userId).password_hash;
-  const result = await changeCredentialsV2(userId, {
+  const result = await changeCredentialsV3(userId, {
     currentHash,
     newAuthKey: 'B'.repeat(43),
     kdfSalt: Buffer.alloc(16, 2).toString('base64'),
@@ -135,7 +135,7 @@ test('after password change, old socket is disconnected and old token is refused
   });
   assert.equal(result.ok, true);
   assert.equal(storedVersion(), before + 1);
-  // The new token version returned by changeCredentialsV2 — the client must
+  // The new token version returned by changeCredentialsV3 — the client must
   // reconnect using this, not any previously minted token.
   assert.equal(result.tokenVersion, before + 1);
 
@@ -155,13 +155,13 @@ test('after password change, old socket is disconnected and old token is refused
   const oldConnect = openSocket(oldToken).then(() => true, () => false);
   assert.equal(await oldConnect, false, 'old token reconnect refused');
 
-  // Reconnect with the NEW token returned by changeCredentialsV2 must succeed.
+  // Reconnect with the NEW token returned by changeCredentialsV3 must succeed.
   const newToken = sessionAt(result.tokenVersion);
   const sock3 = await openSocket(newToken);
   assert.ok(sock3.connected, 'new token socket connected');
 
   // Restore the known auth key for cleanliness (so the test db state is sane).
-  await changeCredentialsV2(userId, {
+  await changeCredentialsV3(userId, {
     currentHash: db().prepare('SELECT password_hash FROM users WHERE id = ?').get(userId).password_hash,
     newAuthKey: AUTH_KEY,
     kdfSalt: Buffer.alloc(16, 3).toString('base64'),
@@ -173,7 +173,7 @@ test('after password change, old socket is disconnected and old token is refused
   sock3.close();
 });
 
-test('after password change, reconnect with NEW token from changeCredentialsV2 result', async () => {
+test('after password change, reconnect with NEW token from changeCredentialsV3 result', async () => {
   const before = storedVersion();
 
   // Two live sockets on the old token.
@@ -185,7 +185,7 @@ test('after password change, reconnect with NEW token from changeCredentialsV2 r
 
   // Perform the password change; capture the NEW token version from the result.
   const currentHash = db().prepare('SELECT password_hash FROM users WHERE id = ?').get(userId).password_hash;
-  const result = await changeCredentialsV2(userId, {
+  const result = await changeCredentialsV3(userId, {
     currentHash,
     newAuthKey: 'B'.repeat(43),
     kdfSalt: Buffer.alloc(16, 2).toString('base64'),
@@ -211,7 +211,7 @@ test('after password change, reconnect with NEW token from changeCredentialsV2 r
   const oldConnect = openSocket(oldToken).then(() => true, () => false);
   assert.equal(await oldConnect, false, 'old token reconnect refused');
 
-  // Reconnect with the NEW token built from changeCredentialsV2 result's tokenVersion.
+  // Reconnect with the NEW token built from changeCredentialsV3 result's tokenVersion.
   const newToken = sessionAt(result.tokenVersion);
   const sock3 = await openSocket(newToken);
   assert.ok(sock3.connected, 'new token socket connected');

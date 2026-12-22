@@ -19,9 +19,9 @@ const { getDb } = require('../config/database');
 const { recordSecurityEvent } = require('./securityEvents.service');
 
 const RECOVERY_RECORD_VERSION = 1;
-// The identity_wrapper version a recovery record may be bound to (v2 is the
-// only format that exists on a fully migrated account; see utils/credentials.js).
-const RECOVERY_IDENTITY_VERSION = 2;
+// The identity wrapper version a recovery record may be bound to (scheme 3 is
+// the only format that exists; see utils/credentials.js).
+const RECOVERY_IDENTITY_VERSION = 3;
 const RECOVERY_AUTH_KEY_BYTES = 32;
 const RECOVERY_IV_BYTES = 12;
 const RECOVERY_PUBLIC_KEY_BYTES = 32;
@@ -240,14 +240,28 @@ function deleteRecoveryKeyRow(db, userId) {
 // Removes the record and, ONLY when a row was actually removed, records the
 // security event in the same transaction. Removing a missing record is
 // idempotent and records nothing (11.2 behaviour: DELETE returns success).
+//
+// Roadmap 13.2b: a Secret Key depends on the Recovery Key as its only way
+// back in, so the DELETE is refused while users.secret_key_enabled = 1
+// (reason 'secret_key_enabled'), decided INSIDE the same transaction as the
+// delete, and no security event is written. Disabling the Secret Key first
+// restores the previous remove-anytime behaviour. The user-facing 409
+// (code 'recovery_key_required') is mapped by controllers/me.controller.js.
 function deleteRecoveryKey(userId) {
   const db = getDb();
   const run = db.transaction(() => {
+    const account = db
+      .prepare('SELECT secret_key_enabled FROM users WHERE id = ?')
+      .get(userId);
+    if (account && account.secret_key_enabled === 1) {
+      return { ok: false, reason: 'secret_key_enabled' };
+    }
+
     const removed = deleteRecoveryKeyRow(db, userId) > 0;
     if (removed) {
       recordSecurityEvent(db, userId, 'recovery_key_removed');
     }
-    return removed;
+    return { ok: true, removed };
   });
   return run();
 }

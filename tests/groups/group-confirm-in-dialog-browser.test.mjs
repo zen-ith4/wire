@@ -24,6 +24,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { listenEphemeral } from '../_port.mjs';
 import { newUserPage, closeUserBrowsers } from '../_acceptance-harness.mjs';
+import { registerPayload } from '../helpers/scheme3.mjs';
 
 const require = createRequire(import.meta.url);
 const CHROMIUM_DIR = process.env.CHROMIUM_DIR || '/tmp/browser-check';
@@ -91,7 +92,7 @@ test('group settings: the Remove-member confirmation is visible, topmost and wor
         const r = await fetch(`${origin}/api/auth/register`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ username: u, email: `${u}@example.com`, password: 'Passw0rd!x' }),
+            body: JSON.stringify(registerPayload(u, `${u}@example.com`, 'Passw0rd!x').body),
         });
         assert.equal(r.status, 201, `register ${u}`);
     }

@@ -19,21 +19,25 @@ the doc and the new value. `docs/facts.json` is the list.
 | `SECRET_KEY_GROUP_SIZE` | `4` |
 | `SECRET_KEY_DISPLAY_LENGTH` | `42` |
 | `SECRET_KEY_SLOT_BYTES` | `16` |
-| `SCHEME3_KDF_NAME` | `PBKDF2-SHA-256+HKDF-SHA-256+SK-v1` |
-| `SCHEME3_IDENTITY_VERSION` | `3` |
-| `SCHEME3_KDF_MIX_INFO` | `Wire-KDF-Mix-v1` |
-| `SCHEME3_AUTH_INFO` | `Wire-Auth-v3` |
-| `SCHEME3_WRAP_INFO` | `Wire-Identity-Wrap-v3` |
-| `SCHEME3_SECRET_KEY_SLOT_BYTES` | `16` |
+| `KDF_NAME` | `PBKDF2-SHA-256+HKDF-SHA-256+SK-v1` |
+| `IDENTITY_VERSION` | `3` |
+| `KDF_MIX_INFO` | `Wire-KDF-Mix-v1` |
+| `AUTH_INFO` | `Wire-Auth-v3` |
+| `WRAP_INFO` | `Wire-Identity-Wrap-v3` |
+| `SECRET_KEY_SLOT_BYTES` | `16` |
 
 The other HKDF labels in the same schedule are `Wire-E2EE-DM-v2-b2a`
 (`public/js/crypto/messages/dm-v2.js`, the frozen directional schedule v3
 derives with) and `Wire-E2EE-Group-KDM-v2`
-(`public/js/crypto/keys/key-derivation.js`), plus `Wire-Auth-v1` and
-`Wire-Identity-Wrap-v1` (`public/js/crypto/credentials.js`).
+(`public/js/crypto/keys/key-derivation.js`).
 
-Scheme-3 constants are the ROADMAP 13.1 primitives
-(`public/js/crypto/credentials.js`, `public/js/crypto/secret-key.js`).
-The running app still derives with scheme 2 and the `Wire-Auth-v1` /
-`Wire-Identity-Wrap-v1` labels; no account or UI calls the scheme-3
-derivation until ROADMAP 13.2/13.3.
+The live login scheme is scheme 3
+(`public/js/crypto/credentials.js`, `public/js/crypto/secret-key.js`): every
+account derives with `KDF_NAME`, mixes the 16-byte Secret Key slot (all zero
+by default; 13.2b ships the server enforcement and client service layer,
+13.2c makes `SECRET_KEY_UPGRADE_ENABLED`, default `false`, a kill switch for
+new enable/rotate only while disable stays available; no UI yet), and
+wraps the identity with
+`Wire-Identity-Wrap-v3`. The scheme-1/2 labels `Wire-Auth-v1` and
+`Wire-Identity-Wrap-v1` were removed with the other scheme-1/2 code in the
+cleanup commit.

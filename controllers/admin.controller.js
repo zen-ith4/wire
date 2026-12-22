@@ -32,7 +32,6 @@ const {
 
 const { emitGroupChangesAfterUserDeletion } = require('../services/socket.service');
 
-const credentialAdmin = require('../services/credentialAdmin.service');
 const { auditUsernames } = require('../services/usernameAudit.service');
 const { getDb } = require('../config/database');
 const { clockStatus } = require('../utils/clock');
@@ -70,82 +69,6 @@ function clockStatusHandler(req, res) {
     ahead_ms: s.aheadMs,
   });
 }
-
-function credentialStatus(req, res) {
-  return res.json(credentialAdmin.listCredentialStatus());
-}
-
-function sendCredentialAdminError(res, err) {
-  switch (err.code) {
-    case 'INVALID_DAYS':
-      return res.status(400).json({ error: err.message, code: 'invalid_days' });
-    case 'NOT_FOUND':
-      return res.status(404).json({ error: err.message });
-    case 'NOT_LEGACY':
-      return res.status(409).json({ error: err.message, code: 'not_legacy' });
-    case 'COUNT_MISMATCH':
-      return res.status(409).json({ error: err.message, code: 'count_mismatch', count: err.count });
-    default:
-      throw err;
-  }
-}
-
-// GET /api/admin/credentials/legacy-login/inactive?days=90  (preview, changes nothing)
-function previewInactiveLegacy(req, res) {
-  try {
-    return res.json(
-      credentialAdmin.inactiveLegacyCandidates(req.query?.days, req.user.id)
-    );
-  } catch (err) {
-    return sendCredentialAdminError(res, err);
-  }
-}
-
-// POST /api/admin/credentials/legacy-login/close-inactive  { days, confirm_count }
-function closeInactiveLegacy(req, res) {
-  try {
-    const result =
-      credentialAdmin.closeInactiveLegacy(
-        req.body?.days,
-        req.body?.confirm_count,
-        req.user.id
-      );
-
-    console.log(
-      `[admin] ${req.user.username} closed legacy login for ${result.closed} inactive unmigrated account(s) (>${result.days} days)`
-    );
-
-    return res.json({ success: true, ...result });
-  } catch (err) {
-    return sendCredentialAdminError(res, err);
-  }
-}
-
-// PUT /api/admin/users/:id/legacy-login  { closed: boolean }
-function setLegacyLogin(req, res) {
-  const id = Number(req.params.id);
-
-  if (!Number.isInteger(id) || id <= 0 || typeof req.body?.closed !== 'boolean') {
-    return res.status(400).json({ error: 'closed must be a boolean' });
-  }
-
-  if (id === req.user.id) {
-    return res.status(400).json({ error: 'You cannot change your own legacy login' });
-  }
-
-  try {
-    const result = credentialAdmin.setLegacyLoginClosed(id, req.body.closed);
-
-    console.log(
-      `[admin] ${req.user.username} ${req.body.closed ? 'closed' : 'reopened'} legacy login for ${result.username}`
-    );
-
-    return res.json({ success: true, ...result });
-  } catch (err) {
-    return sendCredentialAdminError(res, err);
-  }
-}
-
 
 // GET /api/admin/audit?limit=50&before=<id>   (read-only)
 function auditLog(req, res) {
@@ -264,10 +187,10 @@ async function callerPasswordMatches(req, res) {
     return false;
   }
 
-  if (caller.auth_scheme !== 2) {
+  if (caller.auth_scheme !== 3) {
     res.status(409).json({
-      error: 'Log in again to upgrade this account first',
-      code: 'migrate_first',
+      error: 'This account uses an older login scheme that is no longer supported. Create a new account.',
+      code: 'scheme_unsupported',
     });
     return false;
   }
@@ -275,7 +198,7 @@ async function callerPasswordMatches(req, res) {
   const valid = await comparePassword(current_auth_key, caller.password_hash);
 
   if (!valid) {
-    res.status(403).json({ error: 'Password is incorrect' });
+    res.status(403).json({ error: 'Current password or Secret Key is incorrect.' });
     return false;
   }
 
@@ -932,11 +855,7 @@ module.exports = {
   transferAdmin: asyncHandler(transferAdminHandler),
   usernameAudit,
   auditLog,
-  credentialStatus,
   clockStatus: clockStatusHandler,
-  previewInactiveLegacy,
-  closeInactiveLegacy,
-  setLegacyLogin,
   createUser,
   deleteUser: asyncHandler(deleteUser),
   listFolders,

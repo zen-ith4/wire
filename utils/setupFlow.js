@@ -233,7 +233,7 @@ async function createAdminUser(db, { username, email, password, emailEnabled = f
         kdf_salt,
         kdf_iterations
       )
-      VALUES (?, ?, ?, ?, 1, 2, ?, ?)
+      VALUES (?, ?, ?, ?, 1, 3, ?, ?)
     `)
     .run(
       normalizeUsername(username),

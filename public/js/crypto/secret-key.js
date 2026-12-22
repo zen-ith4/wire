@@ -13,8 +13,10 @@
 // generateSecretKey() never returns it, formatSecretKey() refuses it, and
 // parseSecretKey() rejects it with ERR_SECRET_KEY_ZERO.
 //
-// PRIMITIVES ONLY — NOT WIRED INTO THE APP (13.1). Nothing in production
-// imports this module yet; 13.2/13.3 wire it in. This file is browser-only
+// PRIMITIVES ONLY — NOT WIRED INTO THE APP UI (13.3). Imported only by
+// public/js/crypto/secret-key-service.js and public/js/crypto/recovery-service.js
+// (forced-new-Secret-Key recovery) in ROADMAP 13.2b; nothing else in
+// production imports this module yet. This file is browser-only
 // (WebCrypto for generation) and has no Node imports.
 //
 // Buffers: generateSecretKey(), parseSecretKey() and secretKeyToSlot()

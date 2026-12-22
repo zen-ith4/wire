@@ -61,16 +61,55 @@ whitespace-split input is accepted and normalised to canonical base64.
 
 Every connection opened by `initDatabase` sets `secure_delete = ON`, so deleted
 row content is zeroed in the main database file by a TRUNCATE checkpoint. This
-is not whole-disk erasure: the WAL, the pre-migration backup, snapshots, the
+is not whole-disk erasure: the WAL, the pre-DM-migration backup, snapshots, the
 filesystem journal and SSD remapping are outside that pragma. The limits are
 recorded in `docs/PROD_CHECKS.md` §8.
 
 - `config/database.js` — symbol `initDatabase`
 - `tests/database/secure-delete-wal.test.mjs` — test `config: config/database.js opens connections with secure_delete = ON`
 - `tests/database/secure-delete-wal.test.mjs` — test `secure_delete ON scrubs the deleted row after checkpoint; the OFF control still finds it`
-- `tests/database/backup-permissions.test.mjs` — test `pre-dm-min-version-drop backup is 0600`
-- `tests/database/backup-permissions.test.mjs` — test `backup file is never wider than 0600, even with the chmod fallback disabled`
-- `tests/database/backup-permissions.test.mjs` — test `F12 pre-migration backup is created with mode 0600`
+
+## Scheme 3 only: one live account scheme and clean break (13.2a); Secret Key dark by default (13.2b/13.2c)
+
+Every account is scheme 3 (`auth_scheme = 3`, schema CHECK; v3 identity wrappers
+and `PBKDF2-SHA-256+HKDF-SHA-256+SK-v1`), deriving `authKey`/`wrapKey` with the
+16-byte Secret Key slot all zero by default (a real slot is reachable only
+through the flag-dark 13.2b client service layer, not the production UI).
+Registration and login accept `auth_key`
+only; a raw password is refused (`raw_password_rejected` on registration,
+generic 401 on login), and a pre-scheme-3 database is refused at startup,
+untouched, with `this database predates scheme 3; copy it, then reset it` (no
+automatic migration or repair). The schema carries `secret_key_enabled` with
+DEFAULT 0/CHECK; **13.2b adds the server state machine and client service
+layer; 13.2c makes `SECRET_KEY_UPGRADE_ENABLED` (default `false`, parsed
+strictly) a kill switch for new exposure only**, with no UI, no production
+client wiring and no flag in any response: when the kill switch is off,
+`POST`/`PUT /api/me/secret-key` are 404 and no account can be newly set to 1,
+while `DELETE` (disable), Secret Key login, recovery, identity rotation and
+sessions remain available so existing accounts are not locked out (see the
+Secret Key section below). 13.2a alone had no Secret Key endpoint, event kind
+or `new_secret_key_created` field (the draft name was never shipped; 13.2b
+uses `new_secret_key`).
+Stale scheme-2 unlock keys held locally (web IndexedDB or Electron
+`safeStorage`) fail the v3 unwrap and are purged, so the user signs in again.
+
+- `database/schemeGuard.js` — symbol `assertScheme3Database`
+- `database/schemeGuard.js` — symbol `SCHEME_GUARD_MESSAGE`
+- `database/tables/users.tabels.js` — symbol `auth_scheme`
+- `database/migrations.js` — symbol `secret_key_enabled`
+- `tests/database/scheme3-startup-guard.test.mjs` — test `guard: a copied pre-scheme-3 legacy database is refused, untouched, before any backup/seed`
+- `tests/database/scheme3-startup-guard.test.mjs` — test `guard: a scheme-3 shape carrying an auth_scheme <> 3 row is refused`
+- `tests/database/scheme3-startup-guard.test.mjs` — test `guard: a fresh database (no users table yet) boots normally`
+- `tests/database/scheme3-startup-guard.test.mjs` — test `guard: a database with the current scheme-3 schema boots normally`
+- `tests/credentials/f12-server-fresh.test.mjs` — test `fresh DB: register with auth_key, kdf-params serves the real salt, login works, raw password never does`
+- `tests/credentials/f12-server-fresh.test.mjs` — test `fresh DB: unknown user and wrong auth_key give the same answer`
+- `tests/credentials/f12-me.test.mjs` — test `GET /me/kdf-params: scheme 3 with the account salt once registered, 401 without a session`
+- `tests/secret-key-vectors.test.mjs` — test `labels and constants: final scheme-3 names match the frozen fixture`
+- `tests/secret-key-absence.test.mjs` — test `13.2b flag-off Secret Key: new accounts store secret_key_enabled 0 and every API response carries no Secret Key state`
+- `tests/secret-key-absence.test.mjs` — test `13.2b Secret Key schema: rejects any non-zero secret_key_enabled, any non-3 scheme, and flag 1 without a recovery row`
+- `tests/secret-key-absence.test.mjs` — test `13.2b flag-off Secret Key: event kinds are the four 13.2b kinds and production mentions stay within their allowlists`
+- `tests/stale-unlock-key-web.test.mjs` — test `stale scheme-2 web IndexedDB unlock key fails v3 decrypt, is purged, and scheme-3 re-login unlocks`
+- `electron-client/tests/unlock-key-stale-state.test.mjs` — test `Electron handler: stale scheme-2 safeStorage key fails v3 unwrap, clears, then scheme-3 key works`
 
 ## Disappearing messages (R6.3)
 
@@ -617,7 +656,7 @@ rejected on HTTP and on the socket handshake.
 
 - `middleware/authenticate.js` — symbol `authenticate`
 - `middleware/authenticate.js` — symbol `verifySessionToken`
-- `services/user.service.js` — symbol `changeCredentialsV2`
+- `services/user.service.js` — symbol `changeCredentialsV3`
 - `tests/token-version.test.mjs` — test `after a bump, tokens from the old version are rejected on all three paths`
 
 Decision (2026-12-12): **Option B — token stays in localStorage for now; revisit after Trusted Types (09.4).** No cookie migration in roadmap 09.
@@ -659,22 +698,21 @@ limiting.
 - `tests/constants-production-guards.test.mjs` — test `production refuses ALLOWED_SUBNET=::/0 at startup`
 - `tests/constants-production-guards.test.mjs` — test `production starts with a restricted ALLOWED_SUBNET`
 
-## credentialMigration does not bump token_version
+## Credential writes go through the atomic path
 
-The legacy-to-scheme-2 credential migration never touches `users.token_version`.
-The reachable bump is `changeCredentialsV2`. There is no other exported
-password-hash writer that bypasses identity re-wrapping: roadmap 11-pre-A
-removed the dead `updatePassword` helper (it hashed a raw password and
-bumped `token_version` without re-wrapping the identity — wiring it up
-would have bricked scheme-2 E2EE), and a guard test pins the remaining
-writers (`createAdmin`, `createUser`, `changeCredentialsV2`) as the only
-exported ones.
+`changeCredentialsV3` is the only exported password-hash writer that rewrites an
+existing account's credentials, and it bumps `users.token_version` in the same
+transaction as the identity re-wrap. There is no legacy scheme-1/2 credential
+migration path and no raw-password `updatePassword` helper (removed in
+11-pre-A because it bypassed the identity re-wrap). A guard test pins the
+remaining exported writers (`createUser`, `changeCredentialsV3`)
+as the only ones.
 
-- `services/credentialMigration.service.js` — symbol `migrateCredentials`
-- `services/user.service.js` — symbol `changeCredentialsV2`
+- `services/user.service.js` — symbol `changeCredentialsV3`
 - `tests/password-writer-guard.test.mjs` — test `guard: updatePassword is gone from services/user.service.js`
-- `tests/password-writer-guard.test.mjs` — test `guard: the only exported password_hash writers are createAdmin, createUser, changeCredentialsV2`
-- `tests/credentials/f12-server-legacy.test.mjs` — test `migration leaves token_version unchanged and the pre-migration session token still valid`
+- `tests/password-writer-guard.test.mjs` — test `guard: the only exported password_hash writers are createUser, changeCredentialsV3`
+- `tests/token-version.test.mjs` — test `changeCredentialsV3 bumps token_version and reports the new value`
+- `tests/token-version-socket-disconnect.test.mjs` — test `after password change, reconnect with NEW token from changeCredentialsV3 result`
 
 ## Fake salts: independent secret, never the JWT secret
 
@@ -718,8 +756,8 @@ server's own code; see the threat-model boundary above.)
 
 ## Server clock: expiries survive a dead RTC / no NTP
 
-Every server-side expiry (JWTs, email/2FA codes, migration tickets, share
-links, rate-limit windows, device pruning, the legacy-login SQL cutoff) runs
+Every server-side expiry (JWTs, email/2FA codes, share links, rate-limit
+windows, device pruning) runs
 on the effective clock in `utils/clock.js`:
 `max(raw, last_seen anchor + monotonic elapsed)`, persisted throttled to the
 `server_clock` table and never moved backwards except by the audited admin
@@ -734,7 +772,7 @@ resumes from `last_seen` and keeps advancing. Raw-clock reads outside
 - `tests/clock.test.mjs` — test `clock jumps back 1 year while running: effective time never decreases (nothing revives)`
 - `tests/clock.test.mjs` — test `an expired JWT is not revived by a backwards clock jump`
 - `tests/clock.test.mjs` — test `restart with raw clock at 1970: effective resumes from last_seen and advances monotonically`
-- `tests/clock.test.mjs` — test `integration (child): share link + challenge code expire on effective time; SQL cutoff uses bound effective timestamp`
+- `tests/clock.test.mjs` — test `integration (child): share link and challenge code expire on effective time and are not revived by a backwards jump`
 - `tests/clock-guard.test.mjs` — test `clock guard: raw-clock reads only at allowlisted sites`
 - `tests/clock-admin.test.mjs` — test `admin CLI: reset-last-seen requires --yes, moves last_seen backwards only then, and is audit-logged`
 
@@ -778,7 +816,7 @@ Scope, stated plainly (roadmap 10.4 pass):
   pinning claim is made anywhere in this document.
 - **A pin secures the channel; it does not replace E2EE.** Message content
   stays protected by E2EE whether or not a pin exists. Conversely,
-  `authKey` is itself a login credential — a scheme-2 account logs in with
+  `authKey` is itself a login credential — a scheme-3 account logs in with
   the derived `authKey` alone — so on an unpinned channel a MITM who
   impersonates the server can capture and replay that credential material.
   Pinning stops that impersonation for the bundled client; it does not make a
@@ -861,7 +899,7 @@ claims pass plus the `GUIDE.md` rewrite.
 - `electron-client/main.js` — symbol `loadRemoteServer`
 - `electron-client/tests/main-pinning-wiring.test.mjs` — test `default: pinned request is refused as unsupported and installs no verify proc`
 - `electron-client/tests/main-pinning-wiring.test.mjs` — test `default: a stored pin is ignored (strict CA validation)`
-- `tests/credentials/f12-browser-login.test.mjs` — test `second login of the upgraded account: authKey only, no migration, same identity; downgrade is refused`
+- `tests/credentials/f12-server-fresh.test.mjs` — test `fresh DB: register with auth_key, kdf-params serves the real salt, login works, raw password never does`
 - `electron-client/tests/connection-string-client.test.mjs` — test `bundled TOFU: confirming the displayed pin stores it and restarts once`
 - `electron-client/tests/connection-string-client.test.mjs` — test `bundled TOFU: a server that re-keys between display and confirmation is refused`
 - `electron-client/tests/connection-string-client.test.mjs` — test `bundled: plain forget keeps storage and other-origin unlock keys (regression)`
@@ -1055,10 +1093,18 @@ allows the row's public key to move only to a key already present in
 new trigger, table or column). By design, anyone holding the Recovery Key plus a copy of the
 server data can read whatever the identity key can read, and losing both
 the password and the key loses the encrypted history — the server cannot
-recover either. This section covers enrolment only; how the key turns into
+recover either. **13.2b adds one guard:** while `secret_key_enabled = 1`,
+`DELETE /api/me/recovery-key` is refused with **409 `recovery_key_required`**
+(`This account uses a Secret Key. Turn it off before removing the Recovery
+Key.`), before any write and without a `recovery_key_removed` event; the row
+stays intact. After the Secret Key is disabled, DELETE succeeds and records
+`recovery_key_removed` as before. An account with a Secret Key therefore
+always has a recovery path (the schema also refuses `secret_key_enabled = 1`
+without a row). This section covers enrolment only; how the key turns into
 a new password is the next section (roadmap 11.3).
 
 - `services/recoveryKey.service.js` — symbol `hashRecoveryAuthKey`
+- `services/recoveryKey.service.js` — symbol `deleteRecoveryKey`
 - `tests/recovery-key-ui-browser.test.mjs` — test `recovery network capture: full set-up sends neither key nor wrap key in any form`
 - `tests/recovery-key-server.test.mjs` — test `recovery server: logs contain no recovery secret material`
 - `tests/recovery-key-server.test.mjs` — test `recovery server: replace changes the stored auth hash (old key invalidated)`
@@ -1066,6 +1112,7 @@ a new password is the next section (roadmap 11.3).
 - `tests/recovery-key-server.test.mjs` — test `recovery server: a record-less rotation needs no new key, and an optional one is installed`
 - `tests/recovery-key-server.test.mjs` — test `recovery server: rotation requires a valid, different new_recovery_key when a record exists`
 - `tests/recovery-key-server.test.mjs` — test `recovery server: a rotation during the password proof cannot leave a record bound to the old key`
+- `tests/secret-key-server.test.mjs` — test `secret-key server: rotate changes the Secret Key with CAS/event/revocation; disable returns to zero slot; Recovery Key delete is refused while on and allowed after`
 - `tests/recovery-key-server.test.mjs` — test `recovery server: rotation rollback leaves identity and recovery record untouched`
 - `tests/recovery-key-server.test.mjs` — test `recovery server: a failed replacement write during rotation rolls back the identity too`
 
@@ -1119,7 +1166,14 @@ SHA-256 the server compares with `recovery_keys.recovery_auth_hash`.
   completion back), clear `must_change_password`, bump `token_version`
   (every old session is revoked), delete the flow row and any other
   in-flight recovery/login state, and write the `recovered` security event
-  (no new event kind is added). Nothing commits on failure; in particular a
+  (11.4 added no event kind). **13.2b:** for an account with
+  `secret_key_enabled = 1`, `/complete` requires `new_secret_key: true`;
+  absent/`false` is 409 `secret_key_required` and leaves the ticket, account
+  and recovery row untouched; for an account with the flag off, any
+  `new_secret_key` property (even `false`) is 400 `secret_key_not_enabled`
+  and also leaves the ticket untouched; the shipped client omits the field on
+  the zero-slot attempt. A forced completion records `secret_key_recovery_reset`
+  in the same transaction as `recovered`. Nothing commits on failure; in particular a
   failed replacement write rolls back the password, wrapper, ticket
   consumption and old record. The response is a normal session token, so the
   user lands signed in with the recovered identity. The ticket lives 30
@@ -1139,10 +1193,15 @@ record bound to the same public key and round-trip self-checks it, and
 derives both new auth keys — all locally, with **no network request**. Only
 then does the UI show the new key and require retyping 3 chosen groups;
 `submitRecoveryLogin` is the only call that sends `{ticket, new_auth_key,
-new_kdf_salt, new_kdf_iterations, identity, new_recovery_key}`, and its
+new_kdf_salt, new_kdf_iterations, identity, new_recovery_key}` (and, only
+after a confirmed forced retry, `new_secret_key: true`), and its
 `new_recovery_key` contains only `{recovery_auth_key, record,
 identity_public_key}` (no key text, raw key, wrap key or PKCS#8; the auth key
-is the derived value). Every buffer the service owns is zeroed on success and
+is the derived value). The 13.2b service layer adds the forced-new-Secret-Key
+retry (`prepareRecoveryLogin` with `secretKeyBytes`, `reuseRecoveryKey`,
+`confirmSecretKey`; `confirmation_required`/`invalid_pending` local refusals;
+the forced flow keeps the same new Recovery Key and salt) while the 13.3 UI
+shows the loss warning and re-type confirmation. Every buffer the service owns is zeroed on success and
 on failure. A wrong key, a tampered record or a wrapper that fails the
 self-check refuses locally with one generic message and posts nothing; a
 wrong retype posts nothing either. The login card offers "Forgot password?
@@ -1222,6 +1281,364 @@ with the method above — microsecond-level differences are not excluded.
 - `tests/recovery-login-ui-browser.test.mjs` — test `recovery login UI: leaving before confirming the new key keeps the old password and old key valid`
 - `tests/recovery-login-ui-browser.test.mjs` — test `recovery login UI: TOTP second factor cannot be skipped, wrong code keeps the flow, new key confirms before commit`
 
+## Secret Key server enforcement and client service (13.2b, flag off by default)
+
+ROADMAP 13.2b ships the Secret Key state machine and the client service layer;
+13.2c makes `SECRET_KEY_UPGRADE_ENABLED` a kill switch for new exposure only
+and adds strict flag parsing plus ordering/writer guards. No product UI ships.
+`SECRET_KEY_UPGRADE_ENABLED` is `false` in `.env.example`; with the flag off,
+`POST` (enable) and `PUT` (rotate) `/api/me/secret-key` are not mounted and
+return an ordinary 404, while `DELETE` (disable) stays mounted. No new account
+can be set to 1 while the flag is off, no response returns `secret_key_enabled`,
+and new accounts stay at 0; production allowlists, the event-kind set and the
+response-non-disclosure shape are pinned by
+`tests/secret-key-absence.test.mjs` and by the flag-off/flag-toggle tests
+below.
+
+- **The kill switch for new exposure cannot lock an existing Secret Key
+  account out.** `SECRET_KEY_UPGRADE_ENABLED=false` gates only `POST` (enable)
+  and `PUT` (rotate) in `routes/me.routes.js` (both 404 for anonymous and
+  authenticated callers); `controllers/me.controller.js`
+  `handleSecretKeyChange` also returns 404 for non-disable modes as defence in
+  depth. `DELETE /api/me/secret-key` (disable) is always mounted with the same
+  `authenticate`, `secretKeySettingsRateLimiter`, current-password/TOTP proof
+  and atomic transaction in both flag states: anonymous is 401, an
+  authenticated no-Secret-Key account gets the post-auth 409 `not_enabled`,
+  and an existing Secret Key account disables successfully to the zero-slot
+  credentials, receiving a fresh token with the old token revoked. With the
+  flag off, an existing `secret_key_enabled = 1` account still logs in with its
+  Secret Key (zero-slot login stays a generic 401), still reads the same
+  `kdf-params`, still runs recovery `/start` and `/complete` under the
+  two-sided `new_secret_key` rule (flag-1 account requires `true`; flag-0
+  account refuses any presence with 400 `secret_key_not_enabled`), still gets
+  409 `recovery_key_required` on `DELETE /api/me/recovery-key` while enabled,
+  and still rotates its identity with the flag preserved. Toggling the flag on
+  the same database never rewrites account/identity/recovery rows.
+  Pinned by:
+
+- `tests/secret-key-server.test.mjs` — test `secret-key server: flag off mounts only DELETE /secret-key (POST/PUT 404; 401 anonymous; post-auth 409 not_enabled without a key)`
+- `tests/secret-key-server.test.mjs` — test `secret-key server: toggling the flag off on an existing database keeps Secret Key login/recovery/disable working; POST/PUT stay 404`
+- `tests/secret-key-server.test.mjs` — test `secret-key server: login, kdf-params and recovery start expose no Secret Key state and fail generically for flag-0 and flag-1 accounts`
+- `tests/secret-key-server.test.mjs` — test `secret-key server: /complete on a flag-1 account requires new_secret_key:true, keeps the ticket on 409, then atomically resets credentials and events`
+- `tests/secret-key-server.test.mjs` — test `secret-key server: /complete on a flag-0 account refuses new_secret_key:false/true with 400 and the field-less shipped flow still succeeds`
+- `tests/secret-key-server.test.mjs` — test `secret-key server: identity rotation while flag=1 atomically replaces identity and Recovery Key, preserving the Secret Key state`
+- `tests/secret-key-absence.test.mjs` — test `13.2b flag-off Secret Key: new accounts store secret_key_enabled 0 and every API response carries no Secret Key state`
+
+- **Strict startup parsing of the kill switch.** `utils/envFlags.js`
+  (`parseStrictBooleanEnv`, `nearMissSecretKeyUpgradeEnvNames`,
+  `readSecretKeyUpgradeEnabled`) is dependency-free and runs in `server.js`
+  after `dotenv`/`prepareFirstRunSecrets()` and before
+  `require('./config/constants.js')` (which re-reads the same helper). Unset,
+  empty or whitespace-only means `false`; exactly `true` or `false` after
+  trimming means that boolean; every other value (for example `TRUE`, `False`,
+  `1`, `yes`, `on`, `off`, `ture`) is a FATAL exit naming
+  `SECRET_KEY_UPGRADE_ENABLED` and its accepted values, never echoing the
+  value and never falling back. Any environment variable whose uppercased name
+  with non-alphanumerics removed starts with `SECRETKEYUPGRADE` but is not the
+  exact canonical name is FATAL naming the offending variable and the correct
+  name; unrelated variables are ignored. Pinned by:
+
+- `utils/envFlags.js` — symbol `parseStrictBooleanEnv`
+- `utils/envFlags.js` — symbol `nearMissSecretKeyUpgradeEnvNames`
+- `utils/envFlags.js` — symbol `readSecretKeyUpgradeEnabled`
+- `server.js` — symbol `readSecretKeyUpgradeEnabled`
+- `tests/secret-key-flag-parsing.test.mjs` — test `flag parsing: unset/empty/whitespace and exact true/false after trim load with the expected boolean`
+- `tests/secret-key-flag-parsing.test.mjs` — test `flag parsing: every non-boolean value is FATAL naming the variable and accepted values, never echoing the value`
+- `tests/secret-key-flag-parsing.test.mjs` — test `flag parsing: near-miss environment names are FATAL naming the offending name and the correct name`
+- `tests/secret-key-flag-parsing.test.mjs` — test `flag parsing: unrelated environment variables are ignored (values never validated by the flag parser)`
+- `tests/secret-key-flag-parsing.test.mjs` — test `flag parsing: server.js validates the flag before requiring config/constants.js, and the helper is dependency-free`
+
+- **State-machine invariant after every step, refused steps byte-unchanged.**
+  The ordering test drives six account orderings covering Recovery Key
+  setup/replace/remove, recovery `/start`+`/complete` in both flag states
+  (including refused flag-0 `new_secret_key` and refused flag-1 missing key),
+  identity rotation, enable/rotate/disable, idempotent Recovery Key removal
+  and admin account deletion (including refused non-admin and wrong-admin-key
+  attempts). After every step raw SQL asserts the global invariant
+  `secret_key_enabled = 1` implies a matching `recovery_keys` row, and
+  successful steps are checked against raw user/identity/recovery rows. Every
+  refused step asserts the account/identity/recovery rows byte-identical via
+  `SELECT *`, the event/attempt snapshot unchanged and tracked state
+  unmutated. Pinned by:
+
+- `tests/secret-key-server.test.mjs` — test `secret-key state machine: many orderings of recovery setup/replace/remove, /complete, identity rotation, enable/rotate/disable, and account deletion preserve the flag=>recovery invariant and leave refusals byte-unchanged`
+- `tests/secret-key-server.test.mjs` — test `secret-key server: raw SQL triggers refuse 0->1 without a Recovery Key, allow it with a row, and never block account deletion`
+
+- **All production writers to the Secret Key state and Recovery Key rows are
+  inventory-gated.** The static guard scans production JavaScript for
+  `INSERT`/`UPDATE`/`DELETE` on `recovery_keys` and for writes to
+  `users.secret_key_enabled`, and requires every hit to match an explicit
+  allowlist entry (file + function + operation + expected count + reason):
+  `controllers/me.controller.js` `rotateIdentityKey` (UPDATE and INSERT
+  `recovery_keys`), `services/recoveryKey.service.js` `upsertRecoveryKey`
+  (INSERT) and `deleteRecoveryKeyRow` (DELETE),
+  `services/recoveryLogin.service.js` `completeRecovery` (UPDATE), and
+  `services/secretKey.service.js` `changeSecretKey` (UPDATE
+  `users.secret_key_enabled`). A new writer or an extra writer in an allowed
+  function fails; the positive control plants writers and a count change in a
+  temporary copy and requires both failures. Pinned by:
+
+- `tests/secret-key-writer-guard.test.mjs` — test `secret-key writer guard: allowlist entries are explicit (file + function + operation + count + reason)`
+- `tests/secret-key-writer-guard.test.mjs` — test `secret-key writer guard: production writer inventory matches the allowlist exactly`
+- `tests/secret-key-writer-guard.test.mjs` — test `secret-key writer guard: positive control — a planted writer fails the allowlist and a count change inside an allowed function fails too`
+
+- **Schema invariant:** the flag cannot be turned on by direct SQL on insert
+(`secret_key_enabled cannot be set on insert`), and a direct `0 -> 1` update
+is refused unless a `recovery_keys` row exists
+(`secret_key_enabled requires a recovery_keys row`); account deletion is not
+blocked. The enable service re-checks the same prerequisite in its
+transaction. Pinned by `tests/secret-key-server.test.mjs` — test `secret-key
+server: raw SQL triggers refuse 0->1 without a Recovery Key, allow it with a
+row, and never block account deletion`, and by
+`tests/secret-key-absence.test.mjs` — test `13.2b Secret Key schema: rejects
+any non-zero secret_key_enabled, any non-3 scheme, and flag 1 without a
+recovery row`.
+- **Enable / rotate / disable are one atomic transaction.** The service
+(`services/secretKey.service.js`, `changeSecretKey`) pre-checks the current
+state and the Recovery Key prerequisite (enable/rotate; disable does not
+require one), then CASes `users` on `(auth_scheme = 3, password_hash,
+secret_key_enabled)` and `identity_keys` on `(public_key,
+encrypted_private_key)`, writes the security event in the same transaction,
+bumps `token_version` and returns the fresh session token; a stale wrapper or
+user row rolls everything back (409 `conflict`), never leaving `password_hash`
+and the wrapper disagreeing. On success the old token is revoked (401) and
+the user's sockets are disconnected; the response is the session shape with
+`auth_scheme: 3` and no `secret_key_enabled`. Pinned by
+`tests/secret-key-server.test.mjs` — tests `secret-key server: enable
+refusals leave the account byte-unchanged; enable commits atomically, writes
+one event and revokes old sessions` and `secret-key server: rotate changes
+the Secret Key with CAS/event/revocation; disable returns to zero slot;
+Recovery Key delete is refused while on and allowed after`, and by
+`tests/secret-key-service.test.mjs` — test `secret-key service: a stale
+identity wrapper rolls back the users update, flag and event (CAS
+atomicity)`.
+- **Current-credential proof and non-enumeration.** The handlers
+(`controllers/me.controller.js`) require `current_auth_key`; a raw password
+field is 400 `raw_password_rejected` and a missing current key is 400
+`Current password is required`. A wrong password or Secret Key is one generic
+401 `Current password or Secret Key is incorrect.`; when TOTP is enrolled,
+the code is verified through the shared `verifyTotpOrRecovery` guard **before
+any Secret Key state check**, and state errors (`already_enabled`,
+`not_enabled`, `no_identity`, `identity_v1`, `conflict`,
+`recovery_key_required`, `salt_reuse`, `credentials_unchanged`) appear only
+after the credential/2FA proof. A dedicated
+`secretKeySettingsRateLimiter` (own namespace, 10 requests per 10 minutes per
+user) covers all three methods and does not touch the Recovery Key settings
+budget. Pinned by `tests/secret-key-server.test.mjs` — tests `secret-key
+server: raw password fields are rejected and TOTP is verified before any
+state check`, `secret-key server: wrong/missing TOTP codes lock the shared
+guard (429), including recovery-key DELETE`, `secret-key server: the
+dedicated limiter allows 10 settings attempts, then 429s all three methods
+without touching the recovery-key budget`, and `secret-key server: login,
+kdf-params and recovery start expose no Secret Key state and fail generically
+for flag-0 and flag-1 accounts`; and by
+`tests/secret-key-service.test.mjs` — test `secret-key service: direct enable
+refusals (missing/mismatched recovery row, salt reuse, unchanged credentials,
+expected key) leave state untouched`.
+- **Recovery `/complete` forces a new Secret Key when the account has one.**
+`new_secret_key` is an optional boolean; absent means `false`; any non-boolean
+is 400 `invalid_request`. With `secret_key_enabled = 1`, absent/`false` is
+409 `secret_key_required` (`This account has a Secret Key. Create a new one
+to finish recovering.`) and **the ticket is not consumed and no row, event or
+attempt changes**, so a retry within the ticket lifetime can succeed. With
+`secret_key_enabled = 0`, any presence of the property (even `false`) is 400
+`secret_key_not_enabled`; the shipped client omits it on the zero-slot
+attempt, so the flag-0 flow is unchanged. On success the single transaction
+resets the credentials, consumes the ticket, atomically replaces the
+Recovery Key record, writes `recovered`, and additionally writes
+`secret_key_recovery_reset` for the forced path; the old password, old Secret
+Key and old Recovery Key stop working and other sessions are revoked. Pinned
+by `tests/secret-key-server.test.mjs` — tests `secret-key server: /complete
+on a flag-1 account requires new_secret_key:true, keeps the ticket on 409,
+then atomically resets credentials and events` and `secret-key server:
+/complete on a flag-0 account refuses new_secret_key:false/true with 400 and
+the field-less shipped flow still succeeds`, and by
+`tests/secret-key-service.test.mjs` — test `security events: Secret Key
+lifecycle kinds are allowlisted, capped per kind at 20, and carry only
+kind/created_at`.
+- **A Recovery Key cannot be removed while a Secret Key is on.** `DELETE
+/api/me/recovery-key` returns 409 `recovery_key_required` before any write
+and writes no `recovery_key_removed` event; the row stays intact. After the
+Secret Key is disabled the DELETE succeeds and records the removal event as
+before, so an account with a Secret Key always keeps its recovery path.
+Pinned by `tests/secret-key-server.test.mjs` — test `secret-key server:
+rotate changes the Secret Key with CAS/event/revocation; disable returns to
+zero slot; Recovery Key delete is refused while on and allowed after`.
+- **Identity rotation preserves the Secret Key state.** A rotation while
+`secret_key_enabled = 1` leaves the flag on and atomically replaces the
+Recovery Key record under the existing 11.4 rule (the account always has a
+record, so the record-bearing requirement applies); a rotation cannot leave a
+flag-1 account without a record or change the flag. Pinned by
+`tests/secret-key-server.test.mjs` — test `secret-key server: identity
+rotation while flag=1 atomically replaces identity and Recovery Key,
+preserving the Secret Key state`.
+- **The client service layer never sends or stores the Secret Key itself.**
+`public/js/crypto/secret-key-service.js` parses and validates the text
+locally, derives the old and new credentials, fetches/decrypts the identity,
+re-wraps it, round-trip self-checks the new wrapper and public key, and only
+then calls the service-level confirmation callback and sends the request.
+Only the derived `authKey` (and the standard wrapper fields) travel; no key
+text, raw key, wrap key or PKCS#8 is sent or logged, and the module imports no
+browser-storage write helper: it only clears the cached unlock key
+best-effort (a failed purge does not fail the change; it falls back to a
+fresh `/api/me` token) and never mutates global auth state. The module is not
+imported by production UI in 13.2b (unused guard). Pinned by
+`tests/secret-key-client.test.mjs` — tests `secret-key
+service: enable happy path - allowed body shape, no secrets, new wrapper
+opens under new slot, purge via electron`, `secret-key service: no Secret Key
+material in storage or console`, `secret-key service: a committed change
+succeeds when the unlock-key purge fails, and falls back to the fresh token
+for the user id`, `secret-key service: enable with wrong re-typed key throws
+confirmation_mismatch and never POSTs`, `secret-key service: enable callback
+returning true is not a valid re-type (confirmation_mismatch)` and
+`secret-key service: rotate wrong current Secret Key -> local failure, no
+POST`; and by
+`tests/secret-key-unused-guard.test.mjs` — test `unused guard: only the
+13.2b modules import secret-key.js and nothing imports
+secret-key-service.js`; and by the E2E scan of localStorage, raw database,
+server log and client console in `tests/secret-key-e2e.test.mjs` below.
+- **Forced recovery retry reuses the pending new Recovery Key and requires
+confirmation.** `prepareRecoveryLogin({secretKeyBytes, reuseRecoveryKey,
+confirmSecretKey})` reuses the pending Recovery Key/salt/auth key, re-wraps
+the identity under the new Secret Key, self-checks, and records
+`secretKeyConfirmed` only when the callback returns the shown key text;
+`submitRecoveryLogin` sends `new_secret_key: true` only for a confirmed forced
+pending. A missing confirmation refuses locally with `confirmation_required`
+and sends nothing; a malformed/cross-account reuse refuses `invalid_pending`
+without mutating the old pending; the zero-slot initial attempt omits
+`new_secret_key`. Pinned by `tests/secret-key-client.test.mjs` — tests
+`recovery: zero-slot initial prepare submits without new_secret_key`,
+`recovery: forced new Secret Key retry reuses the same Recovery Key and
+requires confirmation`, `recovery: missing confirmSecretKey in forced flow
+throws confirmation_required and sends nothing`, and `recovery: malformed
+reuse pending fails invalid_pending and does not mutate the old pending`.
+- **End-to-end:** `tests/secret-key-e2e.test.mjs` — test `secret-key e2e:
+real server + real client service cover enable, login, rotate, forced
+recovery and disable` runs a real flag-on server with the real `auth`,
+`identity-service`, `secret-key-service`, `recovery-service` and
+`secret-key` modules through register → zero-slot login → recovery enrolment
+→ enable → zero-slot refusal / Secret-Key login → rotate → forced recovery
+409 (state unchanged) → forced retry with the same Recovery Key → disable →
+recovery removal, and scans the raw database, server log, client console and
+localStorage for Secret Key material (none found).
+
+Limits and accepted debt: the server cannot cryptographically verify that the
+new `authKey`/wrapper were derived with a non-zero Secret Key slot; enable,
+rotate and the forced recovery reset are client-attested, backed by the new
+salt, wrapper and `authKey` the server does see (the client self-check is the
+only check available). The flag is off by default; there is no UI, no UI caller
+for the 13.3a dark storage layer, no `POST /api/me/reauth` and no
+`GET /api/me/secret-key` in 13.2b/13.2c (13.3). 13.2c's kill switch gates only
+new exposure: turning it off does not
+revoke, disable or lock out existing Secret Key accounts, does not erase or
+rewrite their rows, and does not block login, recovery, identity rotation or
+disable. Strict parsing covers only `SECRET_KEY_UPGRADE_ENABLED`; other boolean
+environment flags keep their older loose parsers (silent-default debt) and were
+not changed here. There is no concurrent delete-vs-enable race test: the
+state-machine test covers sequential orderings, while the concurrent case
+relies on better-sqlite3's single synchronous connection and check/write in one
+transaction (§7.3 of `docs/SECRET_KEY_DESIGN.md`); multi-process writers are
+not tested. The writer guard is a static regex allowlist, not a SQL sandbox;
+the schema triggers remain the database backstop. Email-2FA-only accounts
+follow the existing password-only convention for enable/rotate (accepted
+debt); TOTP accounts are verified before state checks.
+`docs/SECRET_KEY_DESIGN.md` §14 records these deviations.
+
+## Secret Key bundled storage and IPC (13.3a, dark)
+
+ROADMAP 13.3a ships only the bundled Electron Secret Key storage layer and
+IPC, dark: `electron-client/secret-keys.js`, the three
+`identity:store-secret-key` / `identity:get-secret-key` /
+`identity:clear-secret-key` channels, the preload methods and
+`server:erase-local-data` cleanup. There is no UI, no renderer caller and no
+`public/` change; the renderer parser and all UI wiring remain 13.3.
+
+The store is one base64 `safeStorage` ciphertext per
+`<origin>::<trimmed lowercased username>` in `identity-secret-keys.json` under
+Electron's `userData` (distinct from `identity-unlock-keys.json`), written
+only on a protected `safeStorage` backend. Store and get fail closed on
+`basic_text`/`unknown`, async-unavailable and Linux v10 ciphertext, and prune
+stale v10-prefixed records on load/read; there is no weak fallback. Main
+process validation is shape-only — a non-empty string of at most 64
+characters from `[A-Za-z0-9-]`, no checksum or format parsing (the renderer's
+`public/js/crypto/secret-key.js` parser remains authoritative) — and a
+refused or failed attempt never overwrites or deletes an existing record.
+Store encryption is awaited before the store is loaded; in
+`electron-client/secret-keys.js` the post-encrypt trusted-sender/current-origin
+re-check and the load/prune/set/save section then run with no await between
+them, so a clear or origin-record erase that completes while encryption is
+pending is not undone by a stale copy, and a server-origin change during the
+pending encryption writes nothing. A `shouldReEncrypt` write in `getSecretKey`
+happens only when the latest stored record still equals the exact ciphertext
+that was read before decrypting, so it never recreates a cleared record or
+overwrites a replacement written while re-encryption was pending.
+
+Only the bundled app's top frame at the exact bundled app origin
+(`bundledSecretKeySenderIsTrusted`) can reach the three handlers, and its
+claimed origin must exactly equal the connected server origin
+(`getStoreOrigin()`); the record id is derived from that current origin, never
+from the claimed value. Server pages, the connect screen, foreign hosts/ports,
+subframes, malformed URLs and server-loaded (non-bundled) mode are all refused
+without store access. Clear is idempotent and works on unprotected storage;
+store/get do not. "Forget on this device", save-after-login and clear-on-disable
+callers remain 13.3 UI. The erase action removes only exact
+`<origin>::`-prefixed records for the erased origins, reports
+`removed_secret_keys`, and leaves the unlock-key file untouched; plain
+`server:forget` keeps stored Secret Key records. Debug log lines are fixed
+reason tokens emitted only through the injected `e2eLog` when `WIRE_E2E=1` in
+an unpackaged bundle; error logs carry only a sanitized error name. Key text,
+username, origin and ciphertext never appear in logs, errors or non-get
+returns.
+
+- `electron-client/secret-keys.js` — symbol `createSecretKeyHandlers`
+- `electron-client/secret-keys.js` — symbol `clearSecretKeysForOrigin`
+- `electron-client/secret-keys.js` — symbol `normalizeSecretKeyUsername`
+- `electron-client/secret-keys.js` — symbol `isValidSecretKeyText`
+- `electron-client/security-policy.js` — symbol `bundledSecretKeySenderIsTrusted`
+- `electron-client/main.js` — symbol `secretKeyHandlers`
+- `electron-client/preload.js` — symbol `storeSecretKey`
+- `electron-client/preload.js` — symbol `getSecretKey`
+- `electron-client/preload.js` — symbol `clearSecretKey`
+- `electron-client/tests/secret-keys.test.mjs` — test `secret key storage: nothing is stored on an unprotected backend and the key is typed every launch`
+- `electron-client/tests/secret-keys.test.mjs` — test `secret key storage: a protected backend stores automatically and Forget on this device clears only the local record`
+- `electron-client/tests/secret-keys.test.mjs` — test `secret key storage: pruneUnprotectedRecords removes records when the backend is no longer protected`
+- `electron-client/tests/secret-keys.test.mjs` — test `secret key storage: shape-only validation accepts non-checksum text and rejects bad shape without overwriting`
+- `electron-client/tests/secret-keys.test.mjs` — test `secret key storage: records are isolated per origin and normalised username`
+- `electron-client/tests/secret-keys.test.mjs` — test `secret key storage: untrusted sender, missing origin and origin mismatch are refused without storage access`
+- `electron-client/tests/secret-keys.test.mjs` — test `secret key trust: bundled-app-only sender check accepts only the top frame at the exact app origin`
+- `electron-client/tests/secret-keys.test.mjs` — test `secret key storage: async unavailable, Linux v10 ciphertext and non-Linux v10 rules`
+- `electron-client/tests/secret-keys.test.mjs` — test `secret key storage: shouldReEncrypt updates only the target record and re-encrypt failure keeps the old one`
+- `electron-client/tests/secret-keys.test.mjs` — test `secret key storage: forget works even on an unprotected backend and only removes the requested record`
+- `electron-client/tests/secret-keys.test.mjs` — test `secret key storage: debugLog emits fixed reason tokens for every refusal and null path`
+- `electron-client/tests/secret-keys.test.mjs` — test `secret key storage: sentinel Secret Key, username and ciphertext never appear in logs, errors or non-get returns`
+- `electron-client/tests/secret-keys.test.mjs` — test `secret key storage: clearSecretKeysForOrigin removes only the exact origin prefix`
+- `electron-client/tests/secret-keys-concurrency.test.mjs` — test `secret key storage: clear during a pending store does not bring the cleared record back`
+- `electron-client/tests/secret-keys-concurrency.test.mjs` — test `secret key storage: origin-records erase during a pending store does not resurrect erased records`
+- `electron-client/tests/secret-keys-concurrency.test.mjs` — test `secret key storage: clear during a pending re-encrypt does not recreate the cleared record`
+- `electron-client/tests/secret-keys-concurrency.test.mjs` — test `secret key storage: re-encrypt does not overwrite a record replaced while its write was pending`
+- `electron-client/tests/secret-keys-concurrency.test.mjs` — test `secret key storage: origin change during a pending store writes nothing`
+- `electron-client/tests/secret-keys-wiring.test.mjs` — test `wiring: main.js registers exactly the three Secret Key IPC channels`
+- `electron-client/tests/secret-keys-wiring.test.mjs` — test `wiring bundled: trusted app frame stores, reads and clears only its origin/username record; unlock-key file untouched`
+- `electron-client/tests/secret-keys-wiring.test.mjs` — test `wiring bundled: server pages, connect screen, foreign hosts, subframes and origin mismatches are refused without store access`
+- `electron-client/tests/secret-keys-wiring.test.mjs` — test `wiring server-loaded mode: all three Secret Key handlers refuse every sender with matching origin and write nothing`
+- `electron-client/tests/secret-keys-wiring.test.mjs` — test `wiring bundled: basic_text and unknown backends refuse storage, prune stale v10 records and never create a store`
+- `electron-client/tests/secret-keys-wiring.test.mjs` — test `wiring bundled: Linux v10 ciphertext from safeStorage is refused even when the backend reports protected`
+- `electron-client/tests/secret-keys-wiring.test.mjs` — test `preload: electronAPI exposes the three Secret Key methods on their exact channels; connect screen and wireHost expose none`
+- `electron-client/tests/secret-keys-wiring.test.mjs` — test `wiring: Secret Key refusal reasons go through e2eLog only when WIRE_E2E=1 and unpackaged`
+- `electron-client/tests/secret-keys-wiring.test.mjs` — test `wiring bundled erase: removes only this origin Secret Key records, reports removed_secret_keys, keeps other origins`
+- `electron-client/tests/secret-keys-wiring.test.mjs` — test `wiring bundled: plain forget keeps stored Secret Key records (only erase removes them)`
+- `electron-client/tests/build-files-bundled-assets.test.mjs` — test `build.files: bundled-mode main modules are packaged`
+- `tests/secret-key-storage-guard.test.mjs` — test `secret key storage guard: public/ has no Secret Key storage IPC or preload API tokens (13.3a is dark)`
+- `tests/secret-key-storage-guard.test.mjs` — test `secret key storage guard positive controls: planted channel and preload API tokens are detected`
+
+Limits: **real-`safeStorage`/real-keyring E2E is NOT VERIFIED.** The harness
+has no bundled-mode E2E session and no E2E harness change was made, so the
+storage tests use injected/fake `safeStorage` and the wiring tests run
+`main.js`/`preload.js` against the existing Electron mock. Protection still
+depends on the OS backend (same rule and same risk as the unlock key), and
+13.3a is unreachable from UI because it is dark; the 13.3 login/Settings
+callers and a real-keyring bundled E2E remain open.
+
 ## Security events (11.3)
 
 Each account has its own small security-event log, readable by that
@@ -1239,6 +1656,13 @@ leaves the log untouched as well. The log is bounded per account: the
 newest 20 rows per kind, pruned in the same transaction as the insert (one
 kind cannot evict another), and reads are capped. Only authenticated
 requests are recorded — a failed, unauthenticated attempt records nothing.
+13.2b adds the four Secret Key kinds (`secret_key_enabled`,
+`secret_key_rotated`, `secret_key_disabled`, `secret_key_recovery_reset`) to
+the allowlist; they carry only the kind and `created_at` (never a key, salt,
+wrapper or authKey), use the same per-kind cap of 20, and are written in the
+same transaction as the change or recovery completion. The flag-off schema
+still accepts the four names (shape-only CHECK), so turning the feature on
+needs no migration.
 This is not an administrator audit trail (that is `admin_audit`, with a
 different actor model) and it does not record message or file content.
 Rows are deleted with the account (foreign-key cascade).
@@ -1250,6 +1674,8 @@ Rows are deleted with the account (foreign-key cascade).
 - `tests/security-events-server.test.mjs` — test `security events: if the event write fails the action itself rolls back`
 - `tests/security-events-server.test.mjs` — test `security events: the per-kind cap keeps the newest 20 and cannot evict another kind`
 - `tests/security-events-server.test.mjs` — test `security events: rows cascade away with the user`
+- `tests/secret-key-service.test.mjs` — test `security events: Secret Key lifecycle kinds are allowlisted, capped per kind at 20, and carry only kind/created_at`
+- `tests/secret-key-absence.test.mjs` — test `13.2b flag-off Secret Key: event kinds are the four 13.2b kinds and production mentions stay within their allowlists`
 
 
 ## What is not protected
@@ -1260,4 +1686,13 @@ first contact, deletion/omission/reordering, post-compromise security and
 per-message forward secrecy are out of scope, as is any mobile
 (Capacitor/APK) pinning claim. The historical document records the longer
 argument; `docs/TLS_PINNING_DESIGN.md` tabulates, per adversary, exactly what
-a pin does and does not change.
+a pin does and does not change. The 13.2b/13.2c Secret Key feature and the
+13.3a storage layer are dark by default and have no UI; the kill switch gates
+only new exposure and does not revoke or lock out existing Secret Key accounts
+when turned off. 13.3a's storage tests use fake/injected `safeStorage` and an
+Electron mock; the real-OS-keyring E2E was not run in a bundled-mode session
+(NOT VERIFIED), and storage security still depends on the OS backend. The
+server cannot verify that a client actually used a non-zero Secret Key slot,
+and the 409 `secret_key_required` reveals that state only to a holder of a
+valid recovery ticket + Recovery Key + second factor (§ "Secret Key server
+enforcement and client service"). Those are limits, not additional protection.

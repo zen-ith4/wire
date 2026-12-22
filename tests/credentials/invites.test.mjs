@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Database, cleanupTmp, freshDbPath, tmpDir } from './_fixture.mjs';
 import { bootServer, cred } from './_server.mjs';
+import { scheme3Credentials } from '../helpers/scheme3.mjs';
 
 let srv;
 let dbPath;
@@ -39,16 +40,15 @@ const writeDb = (fn) => {
   }
 };
 
-/** Register over HTTP the way the browser does (v2 credentials). */
+/** Register over HTTP the way the browser does (scheme-3 credentials). */
 async function register(username, { email, inviteCode, password = PASSWORD, ip } = {}) {
-  const salt = cred.newKdfSalt();
-  const { authKey } = cred.deriveCredentialsNode(password, salt);
+  const c = scheme3Credentials(password);
 
   const body = {
     username,
-    auth_key: authKey,
-    kdf_salt: salt,
-    kdf_iterations: cred.KDF_ITERATIONS,
+    auth_key: c.authKey,
+    kdf_salt: c.salt,
+    kdf_iterations: c.iterations,
   };
 
   if (email !== undefined) body.email = email;
@@ -59,7 +59,7 @@ async function register(username, { email, inviteCode, password = PASSWORD, ip }
     headers: { 'x-forwarded-for': ip || nextIp() },
   });
 
-  return { ...res, username, authKey, salt, password, ip };
+  return { ...res, username, authKey: c.authKey, salt: c.salt, password, ip };
 }
 
 async function login(username, authKey, ip) {

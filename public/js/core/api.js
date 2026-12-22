@@ -20,10 +20,11 @@ let isHandlingUnauthorized = false;
  * the auth middleware answers when the bearer token is valid-looking but the
  * account no longer accepts it (token_version bumped by a password change,
  * account deactivated, user gone). Credential errors on login/change-password
- * carry their own messages ('Invalid credentials', ...), so a bare Unauthorized
- * on a request that SENT a token is a dead session. Without this the client kept
- * the revoked token, never ran logout(), and wire:logout never cleared the held
- * key-trust state for the next account on the same page.
+ * carry their own generic messages ('Username, password or Secret Key is
+ * wrong.', 'Current password or Secret Key is incorrect.'), so a bare
+ * Unauthorized on a request that SENT a token is a dead session. Without this
+ * the client kept the revoked token, never ran logout(), and wire:logout never
+ * cleared the held key-trust state for the next account on the same page.
  */
 function isSessionError(data, token) {
   return (

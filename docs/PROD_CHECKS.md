@@ -98,10 +98,12 @@ WHERE dm.sender_id IN (SELECT id FROM users WHERE is_active = 0)
 
 ## 5. Schema readiness (must match what the branch expects)
 
-This branch changes **no** schema: `git diff github/main...HEAD -- database/`
-touches only two comment lines in `database/migrations.js` (the
-`docs/…` → `docs/archive/…` path rewrite). So the production database only has
-to satisfy what `github/main` already requires. Confirm the columns are there:
+This branch is the scheme-3 clean break: it **requires** a scheme-3 database
+and refuses a pre-scheme-3 one at startup, untouched, before any backup,
+migration or seed, with `this database predates scheme 3; copy it, then reset
+it` (`database/schemeGuard.js` — symbol `SCHEME_GUARD_MESSAGE`). There is no
+in-place upgrade; an operator must reset or restore a scheme-3 database
+instead. Confirm the required columns are there:
 
 ```sql
 -- Columns the DM E2EE v2 code and the attachment routes read
@@ -115,16 +117,22 @@ WHERE name IN ('attachment_path', 'attachment_iv', 'is_voice_message', 'reply_to
 
 SELECT name, type, "notnull", dflt_value
 FROM pragma_table_info('users')
-WHERE name IN ('is_active', 'must_change_password',
-               'legacy_login_closed', 'legacy_login_closed_at');
+WHERE name IN ('auth_scheme', 'secret_key_enabled', 'kdf_salt', 'kdf_iterations',
+               'is_active', 'must_change_password');
+
+SELECT COUNT(*) AS non_scheme3 FROM users WHERE auth_scheme <> 3;
+
+SELECT name FROM sqlite_master
+WHERE name IN ('auth_migration_tickets', 'trg_users_auth_scheme_monotonic',
+               'trg_users_scheme2_params_insert', 'trg_users_scheme2_params_update');
 ```
 
-Expected: every row listed (4 columns for `users`, 5 for `direct_messages`,
-4 for `group_messages`). A missing row means production is behind `github/main`
-and must be updated **before** this deploy; migrations in
-`database/migrations.js` run at boot and would not be able to add a column the
-code reads. (Roadmap 05 commit 2 drops `users.dm_e2ee_min_version` at boot;
-its absence after that deploy is expected.)
+Expected: every row listed (6 columns for `users`, 5 for `direct_messages`,
+4 for `group_messages`), `non_scheme3` = 0, and no removed migration-ticket or
+scheme-2 trigger rows. A missing row or a non-zero count means the database is
+not scheme-3 and the new server will refuse it rather than migrate it. (Roadmap
+05 commit 2 drops `users.dm_e2ee_min_version` at boot; its absence after that
+deploy is expected.)
 
 ## 6. Filesystem checks (not SQL — run on the server host)
 
@@ -176,23 +184,16 @@ covered by that pragma:
   survive until SQLite truncates/overwrites them. The test's TRUNCATE checkpoint
   is what makes the ON column clean; an unclean shutdown leaves the WAL in place.
 - **Backups**: `database/backup.js` writes **unencrypted** `VACUUM INTO` copies
-  before one-way schema upgrades: `<db>.pre-f12.<UTC timestamp>` before the
-  first credential-schema upgrade (`backupBeforeCredentialMigration`), and
-  `<db>.pre-dm-min-version-drop.<UTC timestamp>` before the DM floor column is
-  dropped (`backupBeforeDmMinVersionDrop`). Each contains whatever the live
-  database holds, including legacy plaintext message rows, password hashes and
-  metadata. Immediately after creation the code restricts each backup to mode
-  `0600` on POSIX: the `VACUUM INTO` runs under a temporary
-  `process.umask(0o077)` (restored in a finally block) so the file is created
-  owner-only, with an `fs.chmodSync(target, 0o600)` afterwards as a fallback
-  (best effort, skipped on Windows) — pinned by
-  `tests/database/backup-permissions.test.mjs` — test `backup file is never wider than 0600, even with the chmod fallback disabled`.
-  `0600` limits who can read the copy; the file is still **not encrypted**, so
-  anyone who can read it as the owner (or root) has the whole database. The
-  pre-dm-min-version-drop backup is taken only in a boot where the column
-  drop will actually run (column present and unreferenced, the same scan the
-  migration uses): a boot where the drop is skipped because another object
-  references the column takes no backup at all.
+  before one-way schema upgrades: `<db>.pre-dm-min-version-drop.<UTC timestamp>`
+  before the DM floor column is dropped (`backupBeforeDmMinVersionDrop`).
+  Each contains whatever the live database holds, including plaintext message
+  rows, password hashes and metadata. The backup is taken only in a boot where
+  the column drop will actually run (column present and unreferenced, the same
+  scan the migration uses): a boot where the drop is skipped because another
+  object references the column takes no backup at all. The code attempts to
+  keep backup files owner-only (`0600`) on POSIX, but the file is **not
+  encrypted**, so anyone who can read it as the owner (or root) has the whole
+  database.
 - **Snapshots / volume copies**: filesystem or hypervisor snapshots taken before
   the delete keep the old file bytes.
 - **Filesystem journal** and **SSD wear leveling**: the filesystem may retain old
@@ -205,9 +206,9 @@ files. `secure_delete` reduces what remains inside the database file; it does no
 replace encryption at rest.
 
 **Backup retention: `OWNER TO DECIDE: ___` days.** Nothing in this tree deletes
-`<db>.pre-f12.*` or `<db>.pre-dm-min-version-drop.*` automatically, and it must
-not start to: the copies are the only rollback points for those one-way
-migrations. The owner should decide a retention window, then remove old copies
+`<db>.pre-dm-min-version-drop.*` automatically, and it must not start to: the
+copies are the only rollback points for that one-way migration. The owner
+should decide a retention window, then remove old copies
 manually (or with an explicitly reviewed operator script) only after the
 migration has been stable for that window. Do not add automatic deletion as
 part of this change.

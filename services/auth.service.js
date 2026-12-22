@@ -1,5 +1,4 @@
 const { getDb } = require('../config/database');
-const { effectiveSqlTimestamp } = require('../utils/clock');
 
 const {
   hashPassword,
@@ -67,7 +66,6 @@ const {
 const totpService = require('./totp.service');
 
 const { isValidAuthKey, isValidKdfSalt, isValidIterations } = require('../utils/credentials');
-const { issueTicket } = require('./credentialMigration.service');
 
 // Roadmap 07.3: registration invites + the server-wide registration mode.
 const {
@@ -77,12 +75,11 @@ const { getRegistrationMode } = require('./serverSettings.service');
 const { recordAdminAction } = require('./adminAudit.service');
 
 
-// F12: `credentials` is either
-//   { password }  - legacy raw-password login (scheme 1 accounts only), or
-//   { authKey }   - browser-derived key (scheme 2 accounts only).
-// A bare string is treated as { password } for older callers.
-// Any mismatch (wrong form for the account's scheme, closed legacy login,
-// unknown/inactive user) costs the same bcrypt comparison and returns null.
+// ROADMAP 13.2a (scheme 3 clean break): `credentials` must carry a
+// browser-derived `{ authKey }`. The server never receives or hashes a raw
+// password. Any other form (a raw password, bare string, scheme-1/2 account),
+// unknown or inactive account costs the same dummy bcrypt comparison and
+// returns null (see the timing note above and docs/SECRET_KEY_DESIGN.md §9).
 // Normal session token, or - while an admin-set temporary password has not been
 // replaced yet - the restricted password-change token instead.
 function issueSession(user) {
@@ -112,12 +109,14 @@ async function authenticateUser(username, credentials) {
   const db = getDb();
 
   const creds =
-    typeof credentials === 'string'
-      ? { password: credentials }
-      : (credentials || {});
+    credentials && typeof credentials === 'object' && !Array.isArray(credentials)
+      ? credentials
+      : {};
 
   const useAuthKey = typeof creds.authKey === 'string';
-  const secret = useAuthKey ? creds.authKey : creds.password;
+  const secret = useAuthKey
+    ? creds.authKey
+    : (typeof creds.password === 'string' ? creds.password : '');
 
   username = String(username || '')
     .trim()
@@ -136,7 +135,6 @@ async function authenticateUser(username, credentials) {
       is_active,
       accent_color,
       auth_scheme,
-      legacy_login_closed,
       must_change_password,
       token_version
     FROM users
@@ -153,7 +151,7 @@ async function authenticateUser(username, credentials) {
     return null;
   }
 
-  if (user.is_active === 0) {
+  if (user.is_active === 0 || user.auth_scheme !== 3) {
     // Same reasoning: a deactivated account shouldn't be
     // distinguishable from a wrong password by response timing
     // either.
@@ -161,17 +159,9 @@ async function authenticateUser(username, credentials) {
     return null;
   }
 
-  const isLegacy = user.auth_scheme === 1;
-
-  // Anti-downgrade: a migrated account never accepts a raw password, and an
-  // unmigrated one never accepts an authKey. A closed legacy login behaves
-  // exactly like a wrong password.
-  const formAllowed =
-    useAuthKey
-      ? (!isLegacy && isValidAuthKey(secret))
-      : (isLegacy && !user.legacy_login_closed && typeof secret === 'string' && secret.length > 0);
-
-  if (!formAllowed) {
+  // Only a well-formed authKey is ever compared. Raw passwords and malformed
+  // keys take the same dummy-bcrypt path as unknown accounts.
+  if (!useAuthKey || !isValidAuthKey(secret)) {
     await compareAgainstDummyHash(secret);
     return null;
   }
@@ -184,12 +174,6 @@ async function authenticateUser(username, credentials) {
 
   if (!passwordValid) {
     return null;
-  }
-
-  if (isLegacy) {
-    db.prepare(
-      'UPDATE users SET legacy_last_login_at = ? WHERE id = ?'
-    ).run(effectiveSqlTimestamp(), user.id);
   }
 
   /*
@@ -327,24 +311,20 @@ async function authenticateUser(username, credentials) {
     accent_color: user.accent_color || null,
     auth_scheme: user.auth_scheme,
 
-    ...issueSession(user),
-
-    ...(isLegacy
-      ? { credential_migration: issueTicket(user.id) }
-      : {})
+    ...issueSession(user)
   };
 }
 
 
-// `password` is either a raw string (legacy clients; the account starts on
-// scheme 1 and migrates at its first login) or
-// { authKey, kdfSalt, kdfIterations } (scheme 2, the server never sees the
-// password).
+// `password` must be { authKey, kdfSalt, kdfIterations } (scheme 3; the server
+// never sees the password). The raw-password registration path is gone.
 async function registerUser(username, email, password, options = {}) {
   const db = getDb();
 
-  const v2 =
-    password && typeof password === 'object'
+  const scheme3 =
+    password &&
+    typeof password === 'object' &&
+    !Array.isArray(password)
       ? password
       : null;
 
@@ -428,32 +408,25 @@ async function registerUser(username, email, password, options = {}) {
     throw error;
   }
 
+  if (!scheme3) {
+    const error = new Error('Invalid credentials');
+    error.code = 'INVALID_CREDENTIALS';
+    throw error;
+  }
+
   if (
-    v2 &&
-    (
-      !isValidAuthKey(v2.authKey) ||
-      !isValidKdfSalt(v2.kdfSalt) ||
-      !isValidIterations(v2.kdfIterations)
-    )
+    !isValidAuthKey(scheme3.authKey) ||
+    !isValidKdfSalt(scheme3.kdfSalt) ||
+    !isValidIterations(scheme3.kdfIterations)
   ) {
     const error = new Error('Invalid credentials');
     error.code = 'INVALID_CREDENTIALS';
     throw error;
   }
 
-  if (!v2 && (!password || password.length < 6)) {
-    const error = new Error(
-      'Password must be at least 6 characters'
-    );
-
-    error.code = 'INVALID_PASSWORD';
-
-    throw error;
-  }
-
 
   const passwordHash =
-    await hashPassword(v2 ? v2.authKey : password);
+    await hashPassword(scheme3.authKey);
 
   /*
    * When email is disabled there is no verification mechanism
@@ -552,9 +525,9 @@ async function registerUser(username, email, password, options = {}) {
         emailValue,
         passwordHash,
         initialEmailVerified,
-        v2 ? 2 : 1,
-        v2 ? v2.kdfSalt : null,
-        v2 ? v2.kdfIterations : null
+        3,
+        scheme3.kdfSalt,
+        scheme3.kdfIterations
       );
 
       userId =

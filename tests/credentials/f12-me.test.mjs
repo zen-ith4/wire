@@ -1,30 +1,32 @@
-// B3: change password (scheme 2 only, fresh salt, atomic with the identity re-wrap),
+// B3: change password (scheme 3 only, fresh salt, atomic with the identity re-wrap),
 // write-once identity creation, explicit CAS-protected key rotation.
-// Real server on a COPY of the base-built legacy database.
+// Real server on a FRESH database; every account is scheme 3 from the start.
+// Legacy-only cases (must-migrate-first, v1 identity, scheme-1 login) are removed
+// by the clean break: there are no scheme-1 accounts and no migration path.
 
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { META, Database, assertFixtureUntouched, cleanupTmp, copyLegacyFixture } from './_fixture.mjs';
-import { bootServer, cred, wrapIdentityV2, unwrapIdentityV2, migrateLegacyUser, changePasswordBody } from './_server.mjs';
+import path from 'node:path';
+import { Database, assertFixtureUntouched, cleanupTmp, tmpDir } from './_fixture.mjs';
+import { bootServer } from './_server.mjs';
+import { scheme3Credentials, scheme3Identity, unwrapScheme3Identity, KDF_ITERATIONS, IDENTITY_KDF_NAME } from '../helpers/scheme3.mjs';
 
-let srv, dir, dbPath;
-const rawW = () => new Database(dbPath);
+let srv, dbPath;
+let ffCounter = 100;
 const row = (sql, ...a) => { const d = new Database(dbPath, { readonly: true }); try { return d.prepare(sql).get(...a); } finally { d.close(); } };
 const all = (sql, ...a) => { const d = new Database(dbPath, { readonly: true }); try { return d.prepare(sql).all(...a); } finally { d.close(); } };
 
 before(async () => {
-    ({ dir, dbPath } = copyLegacyFixture());
+    const dir = tmpDir();
+    dbPath = path.join(dir, 'fresh.db');
     srv = await bootServer(dbPath, dir);
-    // Dave's fixture Email-2FA flag would (correctly, fail-closed) refuse
-    // his legacy login with email off in this harness; the dave tests here
-    // exercise migration/kdf-params, not the 2FA gate, so clear it on the copy.
-    rawW().prepare("UPDATE users SET email_2fa_enabled = 0 WHERE username = 'dave'").run();
 });
 after(async () => { await srv?.stop(); cleanupTmp(); assertFixtureUntouched(); });
 
 const putPw = (s, body) => srv.call('PUT', '/api/me/password', { token: s.token, body });
-const login = (u, authKey) => srv.call('POST', '/api/auth/login', { body: { username: u, auth_key: authKey } });
+const putIdentity = (token, body) => srv.call('PUT', '/api/me/identity-key', { token, body });
+const rotate = (token, body) => srv.call('POST', '/api/me/identity-key/rotate', { token, body });
 const newX25519 = () => {
     const kp = crypto.generateKeyPairSync('x25519');
     return {
@@ -33,188 +35,176 @@ const newX25519 = () => {
     };
 };
 
+/** Register a fresh scheme-3 user and return a session {token, authKey, salt, iterations}. */
+async function freshUser(username, password = 'a-long-enough-password') {
+    const c = scheme3Credentials(password);
+    ffCounter++;
+    const reg = await srv.call('POST', '/api/auth/register', {
+        body: { username, email: `${username}@x.invalid`, auth_key: c.authKey, kdf_salt: c.salt, kdf_iterations: KDF_ITERATIONS },
+        headers: { 'x-forwarded-for': `127.0.1.${ffCounter}` },
+    });
+    assert.equal(reg.status, 201, `register ${username}: ${reg.status} ${JSON.stringify(reg.body)}`);
+    const login = await srv.call('POST', '/api/auth/login', { body: { username, auth_key: c.authKey } });
+    assert.equal(login.status, 200);
+    return { token: login.body.token, authKey: c.authKey, salt: c.salt, iterations: KDF_ITERATIONS, username, password };
+}
+
+/** Build a scheme-3 PUT /me/password body (optionally with an identity wrapper).
+ * The identity wrapper is always wrapped under the SAME salt as new_kdf_salt,
+ * which is what validateIdentityV3 requires. */
+function pwBody(session, newPassword, pkcs8, publicKey, opts = {}) {
+    const c = scheme3Credentials(newPassword, opts.keepSalt ? session.salt : undefined);
+    const body = {
+        current_auth_key: session.authKey,
+        new_auth_key: c.authKey,
+        new_kdf_salt: c.salt,
+        new_kdf_iterations: KDF_ITERATIONS,
+    };
+    if (pkcs8) body.identity = scheme3Identity(pkcs8, publicKey, newPassword, IDENTITY_KDF_NAME, null, c.salt);
+    return body;
+}
+
 test('change password: success re-wraps the SAME private key under a fresh salt; old credentials die', async () => {
-    const s = await migrateLegacyUser(srv, META, 'alice');
-    const before = row('SELECT * FROM identity_keys WHERE user_id = ?', META.ids.alice);
-    const c = changePasswordBody(s, 'alice-brand-new-password', META.private_keys_pkcs8.alice, META.public_keys.alice);
-    const r = await putPw(s, c.body);
+    const s = await freshUser('alice');
+    const k = newX25519();
+    await putIdentity(s.token, scheme3Identity(k.pkcs8, k.pub, s.password, IDENTITY_KDF_NAME, null, s.salt));
+    const before = row('SELECT * FROM identity_keys WHERE user_id = (SELECT id FROM users WHERE username = ?)', s.username);
+
+    const c = pwBody(s, 'alice-brand-new-password', k.pkcs8, k.pub);
+    const r = await putPw(s, c);
     assert.equal(r.status, 200, JSON.stringify(r.body));
 
-    const u = row('SELECT kdf_salt, kdf_iterations, auth_scheme FROM users WHERE id = ?', META.ids.alice);
-    assert.equal(u.kdf_salt, c.newSalt);
+    const u = row('SELECT kdf_salt, kdf_iterations, auth_scheme FROM users WHERE username = ?', s.username);
+    assert.equal(u.kdf_salt, c.new_kdf_salt);
     assert.notEqual(u.kdf_salt, s.salt);
-    assert.equal(u.auth_scheme, 2);
+    assert.equal(u.auth_scheme, 3);
 
-    const id = row('SELECT * FROM identity_keys WHERE user_id = ?', META.ids.alice);
+    const id = row('SELECT * FROM identity_keys WHERE user_id = (SELECT id FROM users WHERE username = ?)', s.username);
     assert.equal(id.public_key, before.public_key, 'public key unchanged');
-    assert.equal(id.salt, c.newSalt, 'identity wrapped under the account salt');
+    assert.equal(id.salt, c.new_kdf_salt, 'identity wrapped under the account salt');
     const wrapped = { encryptedPrivateKey: id.encrypted_private_key, iv: id.iv, salt: id.salt, kdfParams: JSON.parse(id.kdf_params) };
-    assert.equal(unwrapIdentityV2(wrapped, 'alice-brand-new-password'), META.private_keys_pkcs8.alice);
-    assert.throws(() => unwrapIdentityV2(wrapped, META.passwords.alice), 'old password must not unwrap the new wrapper');
+    assert.equal(unwrapScheme3Identity(wrapped, 'alice-brand-new-password'), k.pkcs8);
+    assert.throws(() => unwrapScheme3Identity(wrapped, s.password), 'old password must not unwrap the new wrapper');
 
-    assert.equal((await login('alice', s.authKey)).status, 401, 'old authKey is dead');
-    assert.equal((await login('alice', c.newAuthKey)).status, 200);
-    const kdf = await srv.call('GET', '/api/auth/kdf-params?username=alice');
-    assert.equal(kdf.body.salt, c.newSalt);
+    assert.equal((await srv.call('POST', '/api/auth/login', { body: { username: s.username, auth_key: s.authKey } })).status, 401, 'old authKey is dead');
+    assert.equal((await srv.call('POST', '/api/auth/login', { body: { username: s.username, auth_key: c.new_auth_key } })).status, 200);
+    const kdf = await srv.call('GET', '/api/auth/kdf-params?username=' + s.username);
+    assert.equal(kdf.body.salt, c.new_kdf_salt);
 });
 
 test('change password: rejects raw passwords, wrong current key, salt reuse, missing/misbound identity', async () => {
-    const s = await migrateLegacyUser(srv, META, 'bob');
-    const ok = changePasswordBody(s, 'bob-brand-new-password', META.private_keys_pkcs8.bob, META.public_keys.bob);
-    const snap = () => JSON.stringify([row('SELECT * FROM users WHERE id = ?', META.ids.bob), row('SELECT * FROM identity_keys WHERE user_id = ?', META.ids.bob)]);
+    const s = await freshUser('bob');
+    const k = newX25519();
+    await putIdentity(s.token, scheme3Identity(k.pkcs8, k.pub, s.password, IDENTITY_KDF_NAME, null, s.salt));
+    const ok = pwBody(s, 'bob-brand-new-password', k.pkcs8, k.pub);
+    const snap = () => JSON.stringify([row('SELECT * FROM users WHERE username = ?', s.username), row('SELECT * FROM identity_keys WHERE user_id = (SELECT id FROM users WHERE username = ?)', s.username)]);
     const before = snap();
 
-    const raw = await putPw(s, { current_password: META.passwords.bob, new_password: 'whatever-whatever' });
+    const raw = await putPw(s, { current_password: s.password, new_password: 'whatever-whatever' });
     assert.equal(raw.status, 400);
     assert.equal(raw.body.code, 'raw_password_rejected');
 
-    assert.equal((await putPw(s, { ...ok.body, current_auth_key: cred.deriveCredentialsNode('not-the-password', s.salt).authKey })).status, 401);
-    assert.equal((await putPw(s, { ...ok.body, new_auth_key: 'short' })).status, 400);
-    assert.equal((await putPw(s, changePasswordBody(s, 'x-x-x-x-x-x-x-x', META.private_keys_pkcs8.bob, META.public_keys.bob, { keepSalt: true }).body)).status, 400, 'salt must be fresh');
-    assert.equal((await putPw(s, { ...ok.body, identity: undefined })).status, 400, 'identity required when the account has one');
-    assert.equal((await putPw(s, { ...ok.body, identity: { ...ok.identity, salt: s.salt } })).status, 400, 'identity must use the NEW salt');
-    assert.equal((await putPw(s, { ...ok.body, identity: { ...ok.identity, version: 1 } })).status, 400);
+    assert.equal((await putPw(s, { ...ok, current_auth_key: scheme3Credentials('not-the-password', s.salt).authKey })).status, 401);
+    assert.equal((await putPw(s, { ...ok, new_auth_key: 'short' })).status, 400);
+    assert.equal((await putPw(s, pwBody(s, 'x-x-x-x-x-x-x-x', k.pkcs8, k.pub, { keepSalt: true }))).status, 400, 'salt must be fresh');
+    assert.equal((await putPw(s, { ...ok, identity: undefined })).status, 400, 'identity required when the account has one');
+    assert.equal((await putPw(s, { ...ok, identity: { ...ok.identity, salt: s.salt } })).status, 400, 'identity must use the NEW salt');
+    assert.equal((await putPw(s, { ...ok, identity: { ...ok.identity, version: 1 } })).status, 400);
     assert.equal(snap(), before, 'every rejection left the database untouched');
 
-    // atomicity: identity update failing rolls the password change back
-    const d = rawW();
+    const d = new Database(dbPath);
     d.exec("CREATE TRIGGER t_boom BEFORE UPDATE ON identity_keys BEGIN SELECT RAISE(ABORT, 'boom'); END");
     d.close();
-    const boom = await putPw(s, ok.body);
+    const boom = await putPw(s, ok);
     assert.equal(boom.status, 500);
-    const d2 = rawW(); d2.exec('DROP TRIGGER t_boom'); d2.close();
+    const d2 = new Database(dbPath); d2.exec('DROP TRIGGER t_boom'); d2.close();
     assert.equal(snap(), before, 'password not changed when the identity could not be re-wrapped');
-    assert.equal((await login('bob', s.authKey)).status, 200);
-    assert.equal((await putPw(s, ok.body)).status, 200, 'and it works once the failure is gone');
-});
-
-test('change password: a legacy (scheme 1) account must migrate first', async () => {
-    const l = await srv.call('POST', '/api/auth/login', { body: { username: 'frank', password: META.passwords.frank } });
-    const body = changePasswordBody({ authKey: cred.deriveCredentialsNode('x'.repeat(12), cred.newKdfSalt()).authKey, salt: cred.newKdfSalt() }, 'frank-new-pass-123', META.private_keys_pkcs8.frank, META.public_keys.frank).body;
-    const r = await srv.call('PUT', '/api/me/password', { token: l.body.token, body });
-    assert.equal(r.status, 409);
-    assert.equal(r.body.code, 'migrate_first');
+    assert.equal((await srv.call('POST', '/api/auth/login', { body: { username: s.username, auth_key: s.authKey } })).status, 200);
+    assert.equal((await putPw(s, ok)).status, 200, 'and it works once the failure is gone');
 });
 
 test('change password without an identity (carol): works; inventing an identity here is refused', async () => {
-    const s = await migrateLegacyUser(srv, META, 'carol', { withIdentity: false });
+    const s = await freshUser('carol');
     const k = newX25519();
-    const withId = changePasswordBody(s, 'carol-new-password-1', k.pkcs8, k.pub);
-    assert.equal((await putPw(s, withId.body)).status, 400);
-    const plain = changePasswordBody(s, 'carol-new-password-2');
-    assert.equal((await putPw(s, plain.body)).status, 200);
-    assert.equal(row('SELECT COUNT(*) AS n FROM identity_keys WHERE user_id = ?', META.ids.carol).n, 0);
-    s.authKey = plain.newAuthKey; s.salt = plain.newSalt;
-});
-
-test('migration without an identity is refused for an account that HAS a v1 identity (dave); nothing is deleted', async () => {
-    await assert.rejects(migrateLegacyUser(srv, META, 'dave', { withIdentity: false }), /400/);
-    assert.equal(row('SELECT auth_scheme AS s FROM users WHERE id = ?', META.ids.dave).s, 1);
-    assert.equal(row('SELECT version FROM identity_keys WHERE user_id = ?', META.ids.dave).version, 1);
+    const withId = pwBody(s, 'carol-new-password-1', k.pkcs8, k.pub);
+    assert.equal((await putPw(s, withId)).status, 400, 'inventing an identity here is refused');
+    const plain = pwBody(s, 'carol-new-password-2');
+    assert.equal((await putPw(s, plain)).status, 200);
+    assert.equal(row('SELECT COUNT(*) AS n FROM identity_keys WHERE user_id = (SELECT id FROM users WHERE username = ?)', s.username).n, 0);
 });
 
 test('write-once creation on an account with no identity (carol), refusing a second write and wrong wrappers', async () => {
-    // carol: scheme 2, no identity. She logs in with her new key.
-    const salt = row('SELECT kdf_salt FROM users WHERE id = ?', META.ids.carol).kdf_salt;
-    const l = await login('carol', cred.deriveCredentialsNode('carol-new-password-2', salt).authKey);
-    assert.equal(l.status, 200);
-    const token = l.body.token;
+    const s = await freshUser('carol2');
+    const token = s.token;
     const k = newX25519();
-    const w = wrapIdentityV2(k.pkcs8, k.pub, 'carol-new-password-2', salt);
-    const put = (body) => srv.call('PUT', '/api/me/identity-key', { token, body });
-
-    assert.equal((await put({ ...w.identity, version: 1, kdf: 'PBKDF2-SHA-256' })).status, 400, 'v1 wrapper refused for a scheme-2 account');
-    assert.equal((await put({ ...w.identity, salt: cred.newKdfSalt() })).status, 400, 'wrapper must use the account salt');
-    assert.equal((await put({ ...w.identity, publicKey: 'AAAA' })).status, 400);
-    assert.equal((await put(w.identity)).status, 200);
+    const w = scheme3Identity(k.pkcs8, k.pub, s.password, IDENTITY_KDF_NAME, null, s.salt);
+    assert.equal((await putIdentity(token, { ...w, version: 1, kdf: 'PBKDF2-SHA-256+HKDF-SHA-256' })).status, 400, 'v1 wrapper refused for a scheme-3 account');
+    assert.equal((await putIdentity(token, { ...w, salt: scheme3Credentials('x').salt })).status, 400, 'wrapper must use the account salt');
+    assert.equal((await putIdentity(token, { ...w, publicKey: 'AAAA' })).status, 400);
+    assert.equal((await putIdentity(token, w)).status, 200);
 
     const k2 = newX25519();
-    const w2 = wrapIdentityV2(k2.pkcs8, k2.pub, 'carol-new-password-2', salt);
-    const again = await put(w2.identity);
+    const w2 = scheme3Identity(k2.pkcs8, k2.pub, s.password, IDENTITY_KDF_NAME, null, s.salt);
+    const again = await putIdentity(token, w2);
     assert.equal(again.status, 409);
     assert.equal(again.body.code, 'identity_exists');
-    assert.equal(row('SELECT public_key FROM identity_keys WHERE user_id = ?', META.ids.carol).public_key, k.pub, 'first key stays');
+    assert.equal(row('SELECT public_key FROM identity_keys WHERE user_id = (SELECT id FROM users WHERE username = ?)', s.username).public_key, k.pub, 'first key stays');
 
     const g = await srv.call('GET', '/api/me/identity-key', { token });
-    assert.equal(g.body.version, 2);
+    assert.equal(g.body.version, 3);
     assert.ok(g.body.updatedAt);
 });
 
-test('PUT /me/identity-key on a legacy (scheme 1) account: only the v1 wrapper, still write-once', async () => {
-    const reg = await srv.call('POST', '/api/auth/register', { body: { username: 'legacynew', email: 'ln@x.invalid', password: 'legacy-new-password' } });
-    const token = reg.body.token;
-    const k = newX25519();
-    const v2 = wrapIdentityV2(k.pkcs8, k.pub, 'legacy-new-password', cred.newKdfSalt());
-    assert.equal((await srv.call('PUT', '/api/me/identity-key', { token, body: v2.identity })).status, 400, '(scheme 1, v2) is not a legal state');
-    const v1 = { publicKey: k.pub, encryptedPrivateKey: v2.identity.encryptedPrivateKey, kdf: 'PBKDF2-SHA-256', kdfParams: { iterations: 600000, hash: 'SHA-256' }, salt: cred.newKdfSalt(), iv: v2.identity.iv, version: 1 };
-    assert.equal((await srv.call('PUT', '/api/me/identity-key', { token, body: v1 })).status, 200);
-    assert.equal((await srv.call('PUT', '/api/me/identity-key', { token, body: v1 })).status, 409);
-});
-
 test('rotation: needs the password, CAS on key + updated_at, logs every rotation, no UI needed', async () => {
-    const s = await migrateLegacyUser(srv, META, 'frank');
-    const cur = await srv.call('GET', '/api/me/identity-key', { token: s.token });
+    const s = await freshUser('frank');
     const k = newX25519();
-    const w = wrapIdentityV2(k.pkcs8, k.pub, s.password, s.salt);
-    const body = { current_auth_key: s.authKey, expected_public_key: cur.body.publicKey, expected_updated_at: cur.body.updatedAt, identity: w.identity };
-    const rot = (b) => srv.call('POST', '/api/me/identity-key/rotate', { token: s.token, body: b });
+    await putIdentity(s.token, scheme3Identity(k.pkcs8, k.pub, s.password, IDENTITY_KDF_NAME, null, s.salt));
+    const cur = await srv.call('GET', '/api/me/identity-key', { token: s.token });
+    assert.equal(cur.status, 200);
+
+    const fresh = newX25519();
+    const w = scheme3Identity(fresh.pkcs8, fresh.pub, s.password, IDENTITY_KDF_NAME, null, s.salt);
+    const body = { current_auth_key: s.authKey, expected_public_key: cur.body.publicKey, expected_updated_at: cur.body.updatedAt, identity: w };
 
     assert.equal((await srv.call('POST', '/api/me/identity-key/rotate', { body })).status, 401, 'needs a session');
-    assert.equal((await rot({ ...body, current_auth_key: undefined })).status, 400);
-    assert.equal((await rot({ ...body, current_auth_key: cred.deriveCredentialsNode('nope-nope-nope', s.salt).authKey })).status, 401);
-    assert.equal((await rot({ ...body, expected_public_key: META.public_keys.alice })).status, 409);
-    assert.equal((await rot({ ...body, expected_updated_at: '2000-01-01 00:00:00' })).status, 409);
-    assert.equal((await rot({ ...body, identity: { ...w.identity, salt: cred.newKdfSalt() } })).status, 400);
-    assert.equal((await rot({ ...body, identity: { ...w.identity, publicKey: cur.body.publicKey } })).status, 400, 'same key is not a rotation');
-    assert.equal(row('SELECT public_key FROM identity_keys WHERE user_id = ?', META.ids.frank).public_key, META.public_keys.frank, 'rejections changed nothing');
-    assert.equal(all('SELECT * FROM identity_key_rotations WHERE user_id = ?', META.ids.frank).length, 0);
+    assert.equal((await rotate(s.token, { ...body, current_auth_key: undefined })).status, 400);
+    assert.equal((await rotate(s.token, { ...body, current_auth_key: scheme3Credentials('nope-nope-nope', s.salt).authKey })).status, 401);
+    assert.equal((await rotate(s.token, { ...body, expected_public_key: newX25519().pub })).status, 409);
+    assert.equal((await rotate(s.token, { ...body, expected_updated_at: '2000-01-01 00:00:00' })).status, 409);
+    assert.equal((await rotate(s.token, { ...body, identity: { ...w, salt: scheme3Credentials('x').salt } })).status, 400);
+    assert.equal((await rotate(s.token, { ...body, identity: { ...w, publicKey: cur.body.publicKey } })).status, 400, 'same key is not a rotation');
+    assert.equal(row('SELECT public_key FROM identity_keys WHERE user_id = (SELECT id FROM users WHERE username = ?)', s.username).public_key, k.pub, 'rejections changed nothing');
+    assert.equal(all('SELECT * FROM identity_key_rotations WHERE user_id = (SELECT id FROM users WHERE username = ?)', s.username).length, 0);
 
-    const ok = await rot(body);
+    const ok = await rotate(s.token, body);
     assert.equal(ok.status, 200, JSON.stringify(ok.body));
-    const id = row('SELECT * FROM identity_keys WHERE user_id = ?', META.ids.frank);
-    assert.equal(id.public_key, k.pub);
-    assert.equal(id.version, 2);
-    const log = all('SELECT old_public_key, new_public_key FROM identity_key_rotations WHERE user_id = ?', META.ids.frank);
-    assert.deepEqual(log.map((r) => ({ ...r })), [{ old_public_key: META.public_keys.frank, new_public_key: k.pub }]);
-    assert.equal(unwrapIdentityV2({ encryptedPrivateKey: id.encrypted_private_key, iv: id.iv, salt: id.salt, kdfParams: JSON.parse(id.kdf_params) }, s.password), k.pkcs8);
+    const id = row('SELECT * FROM identity_keys WHERE user_id = (SELECT id FROM users WHERE username = ?)', s.username);
+    assert.equal(id.public_key, fresh.pub);
+    assert.equal(id.version, 3);
+    const log = all('SELECT old_public_key, new_public_key FROM identity_key_rotations WHERE user_id = (SELECT id FROM users WHERE username = ?)', s.username);
+    assert.deepEqual(log.map((r) => ({ ...r })), [{ old_public_key: k.pub, new_public_key: fresh.pub }]);
+    assert.equal(unwrapScheme3Identity({ encryptedPrivateKey: id.encrypted_private_key, iv: id.iv, salt: id.salt, kdfParams: JSON.parse(id.kdf_params) }, s.password), fresh.pkcs8);
 
-    // a second rotation with the now-stale expectation is refused
-    const stale = await rot({ ...body, identity: wrapIdentityV2(newX25519().pkcs8, newX25519().pub, s.password, s.salt).identity });
+    const stale = await rotate(s.token, { ...body, identity: scheme3Identity(newX25519().pkcs8, newX25519().pub, s.password, IDENTITY_KDF_NAME, null, s.salt) });
     assert.equal(stale.status, 409);
     assert.equal(stale.body.code, 'conflict');
 });
 
-test('rotation is refused for a legacy (scheme 1) account', async () => {
-    const reg = await srv.call('POST', '/api/auth/register', { body: { username: 'legacyrot', email: 'lr@x.invalid', password: 'legacy-rot-password' } });
-    const k = newX25519();
-    const r = await srv.call('POST', '/api/me/identity-key/rotate', {
-        token: reg.body.token,
-        body: { current_auth_key: 'A'.repeat(43), expected_public_key: k.pub, expected_updated_at: 'x', identity: wrapIdentityV2(k.pkcs8, k.pub, 'p', cred.newKdfSalt()).identity },
-    });
-    assert.equal(r.status, 409);
-    assert.equal(r.body.code, 'migrate_first');
-});
-
 test('concurrent password changes: exactly one wins and identity + password stay in step', async () => {
-    // bob was already migrated and changed above; log in with his current key and race two changes
-    const salt = row('SELECT kdf_salt FROM users WHERE id = ?', META.ids.bob).kdf_salt;
-    const session = { authKey: cred.deriveCredentialsNode('bob-brand-new-password', salt).authKey, salt };
-    const l = await login('bob', session.authKey);
-    assert.equal(l.status, 200);
-    session.token = l.body.token;
-    const a = changePasswordBody(session, 'race-password-aaaa', META.private_keys_pkcs8.bob, META.public_keys.bob);
-    const b = changePasswordBody(session, 'race-password-bbbb', META.private_keys_pkcs8.bob, META.public_keys.bob);
-    const [ra, rb] = await Promise.all([putPw(session, a.body), putPw(session, b.body)]);
+    const s = await freshUser('bob2');
+    const k = newX25519();
+    await putIdentity(s.token, scheme3Identity(k.pkcs8, k.pub, s.password, IDENTITY_KDF_NAME, null, s.salt));
+    const a = pwBody(s, 'race-password-aaaa', k.pkcs8, k.pub);
+    const b = pwBody(s, 'race-password-bbbb', k.pkcs8, k.pub);
+    const [ra, rb] = await Promise.all([putPw(s, a), putPw(s, b)]);
     assert.equal([ra, rb].filter((x) => x.status === 200).length, 1, JSON.stringify([ra.body, rb.body]));
     const winner = ra.status === 200 ? a : b;
-    assert.equal(row('SELECT kdf_salt FROM users WHERE id = ?', META.ids.bob).kdf_salt, winner.newSalt);
-    assert.equal(row('SELECT salt FROM identity_keys WHERE user_id = ?', META.ids.bob).salt, winner.newSalt);
+    assert.equal(row('SELECT kdf_salt FROM users WHERE username = ?', s.username).kdf_salt, winner.new_kdf_salt);
+    assert.equal(row('SELECT salt FROM identity_keys WHERE user_id = (SELECT id FROM users WHERE username = ?)', s.username).salt, winner.new_kdf_salt);
 });
 
-test('GET /me/kdf-params: {scheme:1} while legacy, the account salt once migrated, 401 without a session', async () => {
-    const legacy = await srv.call('POST', '/api/auth/register', { body: { username: 'kdfparams1', email: 'k1@x.invalid', password: 'legacy-kdf-params-pass' } });
-    assert.deepEqual((await srv.call('GET', '/api/me/kdf-params', { token: legacy.body.token })).body, { scheme: 1 });
-    const s = await migrateLegacyUser(srv, META, 'dave');
-    assert.deepEqual((await srv.call('GET', '/api/me/kdf-params', { token: s.token })).body, { scheme: 2, salt: s.salt, iterations: cred.KDF_ITERATIONS });
+test('GET /me/kdf-params: scheme 3 with the account salt once registered, 401 without a session', async () => {
+    const s = await freshUser('kdfparams');
+    assert.deepEqual((await srv.call('GET', '/api/me/kdf-params', { token: s.token })).body, { scheme: 3, salt: s.salt, iterations: KDF_ITERATIONS });
     assert.equal((await srv.call('GET', '/api/me/kdf-params')).status, 401);
 });

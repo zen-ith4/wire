@@ -601,10 +601,10 @@ class SetupWizard {
                 process.exit(1);
             }
 
-            // F12: store exactly what a browser would derive (PBKDF2 + HKDF,
-            // fresh salt) so the admin logs in like any other account. If
-            // email verification is enabled the account starts unverified;
-            // otherwise it is immediately verified.
+            // Store exactly what a browser would derive (scheme 3, zero
+            // Secret Key slot, fresh salt) so the admin logs in like any
+            // other account. If email verification is enabled the account
+            // starts unverified; otherwise it is immediately verified.
             const user = await createAdminUser(db, {
                 username,
                 email,

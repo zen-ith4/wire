@@ -152,14 +152,11 @@ async function main() {
       fail_('GET /api/auth/kdf-params', `status ${kp.status}`);
     } else {
       let body;
-      if (kp.json?.scheme === 2) {
+      if (kp.json?.scheme === 3) {
         const modPath = path.resolve(process.cwd(), 'public/js/crypto/credentials.js');
         const { deriveCredentials } = await import(pathToFileURL(modPath).href);
         const derived = await deriveCredentials(pass, kp.json.salt, kp.json.iterations);
         body = { username: user, auth_key: derived.authKey };
-      } else if (kp.json?.scheme === 1) {
-        warn_('account is scheme 1 (raw password login)', 'not migrated yet: expected for old accounts only');
-        body = { username: user, password: pass };
       } else {
         fail_('kdf-params answered with an unknown scheme', JSON.stringify(kp.json));
       }

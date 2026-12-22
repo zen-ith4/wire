@@ -12,12 +12,10 @@
 // So these tests pin down two things that could both silently regress:
 //   1. the outgoing key really is preserved, survives being read, and comes back
 //      in the right order after more than one rotation;
-//   2. the table exists on an old database without a manual step, and creating
+//   2. the table exists on a fresh database without a manual step, and creating
 //      it twice is harmless.
 //
-// The committed fixture is never opened for writing: every test copies it first
-// (copyLegacyFixture), and assertFixtureUntouched() runs in `after`.
-//
+// Scheme-3 clean break: fresh scheme-3 accounts, no legacy fixture booted.
 // Nothing here touches how a message is encrypted or decrypted.
 
 import { test, after } from 'node:test';
@@ -27,14 +25,19 @@ import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 
 import {
-    copyLegacyFixture,
     assertFixtureUntouched,
     cleanupTmp,
+    tmpDir,
     ROOT,
-    META,
     Database,
 } from './credentials/_fixture.mjs';
-import { bootServer, migrateLegacyUser, wrapIdentityV2 } from './credentials/_server.mjs';
+import { bootServer } from './credentials/_server.mjs';
+import {
+    scheme3Credentials,
+    scheme3Identity,
+    KDF_ITERATIONS,
+    IDENTITY_KDF_NAME,
+} from './helpers/scheme3.mjs';
 
 const require = createRequire(import.meta.url);
 // Read from the middleware rather than hardcoding, so bumping GROUP_PROTOCOL_MIN
@@ -59,10 +62,131 @@ const ANY_DM_ENVELOPE = JSON.stringify({
 /** A fresh X25519 pair, in the same shape the browser hands the rotate endpoint. */
 function newX25519() {
     const { publicKey, privateKey } = crypto.generateKeyPairSync('x25519');
-    const pkcs8 = privateKey.export({ format: 'pem', type: 'pkcs8' })
-        .replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\n/g, '');
+    const pkcs8 = privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64');
     const raw = Buffer.from(publicKey.export({ format: 'jwk' }).x, 'base64url');
     return { pkcs8, publicKeyB64: raw.toString('base64') };
+}
+
+function tableExists(db, name) {
+    return !!db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type='table' AND name = ?").get(name);
+}
+
+function fingerprint(publicKey) {
+    return crypto.createHash('sha256').update(Buffer.from(publicKey, 'base64')).digest('base64');
+}
+
+/** One shared server: these tests each need a fresh scheme-3 session. */
+let srv = null;
+let dbPath = null;
+
+after(async () => {
+    if (srv) await srv.stop().catch(() => {});
+    cleanupTmp();
+    assertFixtureUntouched();
+});
+
+// ---------------------------------------------------------------- migration
+
+test('the archive table is created on a fresh database, and creating the schema twice is harmless', async () => {
+    const freshPath = path.join(tmpDir(), 'archive.db');
+    const db = new Database(freshPath, { readonly: false });
+    const { ensureSchema } = require(path.join(ROOT, 'database/schema.js'));
+
+    try {
+        assert.equal(tableExists(db, 'identity_key_rotations'), false,
+            'an empty database has no archive table before ensureSchema()');
+
+        ensureSchema(db);
+
+        assert.equal(tableExists(db, 'identity_key_rotations'), true,
+            'ensureSchema() must create the archive');
+
+        const cols = db.prepare('PRAGMA table_info(identity_key_rotations)').all().map((c) => c.name);
+        for (const c of ['user_id', 'old_public_key', 'new_public_key', 'at']) {
+            assert.ok(cols.includes(c), `archive must keep ${c}; got ${cols.join(', ')}`);
+        }
+
+        // Idempotent: every later boot runs this again. It must not throw, must
+        // not duplicate the table and must not drop rows.
+        const userId = Number(db.prepare(
+            "INSERT INTO users (username, password_hash, auth_scheme, kdf_salt, kdf_iterations) VALUES ('archiveuser', 'x', 3, 's', 600000)"
+        ).run().lastInsertRowid);
+        db.prepare('INSERT INTO identity_key_rotations (user_id, old_public_key, new_public_key) VALUES (?,?,?)')
+            .run(userId, 'OLD', 'NEW');
+        const before = db.prepare('SELECT COUNT(*) AS n FROM identity_key_rotations').get().n;
+        assert.equal(before, 1);
+
+        ensureSchema(db);
+
+        assert.equal(tableExists(db, 'identity_key_rotations'), true);
+        assert.equal(db.prepare('SELECT COUNT(*) AS n FROM identity_key_rotations').get().n, before,
+            'a second ensureSchema() must not lose rows');
+    } finally {
+        db.close();
+    }
+});
+
+test('the committed fixture is byte-identical after all of that', () => {
+    assertFixtureUntouched();
+});
+
+// ---------------------------------------------------------------- rotation
+
+/**
+ * Boot the shared server once on a fresh database. A boot failure throws.
+ *
+ * A missing server here is a broken environment, not a reason to skip.
+ */
+async function ensureServer() {
+    if (srv) return srv;
+
+    const dir = tmpDir();
+    dbPath = path.join(dir, 'wire.db');
+    // GROUPS_ENABLED: the group routes answer 404 without it, and one of the
+    // authorization branches below is reached only by sharing a group.
+    srv = await bootServer(dbPath, dir, { GROUPS_ENABLED: 'true' });
+    return srv;
+}
+
+function dbRead(sql, ...params) {
+    const d = new Database(dbPath, { readonly: true });
+    try { return d.prepare(sql).get(...params); } finally { d.close(); }
+}
+
+const sessions = new Map();
+
+async function session(user, { withIdentity = true } = {}) {
+    if (sessions.has(user)) return sessions.get(user);
+    await ensureServer();
+
+    const password = `${user}-password-1`;
+    const c = scheme3Credentials(password);
+    const reg = await srv.call('POST', '/api/auth/register', {
+        body: {
+            username: user,
+            email: `${user}@x.invalid`,
+            auth_key: c.authKey,
+            kdf_salt: c.salt,
+            kdf_iterations: KDF_ITERATIONS,
+        },
+    });
+    assert.equal(reg.status, 201, `register ${user}: ${reg.status} ${JSON.stringify(reg.body)}`);
+    const login = await srv.call('POST', '/api/auth/login', { body: { username: user, auth_key: c.authKey } });
+    assert.equal(login.status, 200, `login ${user}: ${login.status} ${JSON.stringify(login.body)}`);
+    const token = login.body.token;
+    const userId = dbRead('SELECT id FROM users WHERE username = ?', user).id;
+
+    if (withIdentity) {
+        const k = newX25519();
+        // The wrapper must be bound to the account's kdf_salt (validateIdentityV3).
+        const identity = scheme3Identity(k.pkcs8, k.publicKeyB64, password, IDENTITY_KDF_NAME, null, c.salt);
+        const put = await srv.call('PUT', '/api/me/identity-key', { token, body: identity });
+        assert.equal(put.status, 200, `put identity ${user}: ${put.status} ${JSON.stringify(put.body)}`);
+    }
+
+    const created = { id: userId, username: user, token, password, authKey: c.authKey, salt: c.salt, iterations: c.iterations };
+    sessions.set(user, created);
+    return created;
 }
 
 /**
@@ -70,13 +194,14 @@ function newX25519() {
  * endpoint, exactly as the browser does: the CURRENT authKey stays the authKey and
  * only the wrapped identity changes.
  */
-async function rotate(srv, session) {
+async function rotate(session) {
     const before = await srv.call('GET', '/api/me/identity-key', { token: session.token });
     assert.equal(before.status, 200, `read identity-key: ${before.status} ${JSON.stringify(before.body)}`);
 
     const fresh = newX25519();
-    const { identity } = wrapIdentityV2(
-        fresh.pkcs8, fresh.publicKeyB64, session.password, session.salt, session.iterations
+    const identity = scheme3Identity(
+        fresh.pkcs8, fresh.publicKeyB64, session.password,
+        IDENTITY_KDF_NAME, null, session.salt,
     );
 
     const res = await srv.call('POST', '/api/me/identity-key/rotate', {
@@ -93,126 +218,19 @@ async function rotate(srv, session) {
     return { retired: before.body.publicKey, installed: fresh.publicKeyB64 };
 }
 
-function tableExists(db, name) {
-    return !!db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type='table' AND name = ?").get(name);
-}
-
-function fingerprint(publicKey) {
-    return crypto.createHash('sha256').update(Buffer.from(publicKey, 'base64')).digest('base64');
-}
-
-/** One shared server: these tests each need a migrated, scheme-2 session. */
-let srv = null;
-
-after(async () => {
-    if (srv) await srv.stop().catch(() => {});
-    cleanupTmp();
-    assertFixtureUntouched();
-});
-
-// ---------------------------------------------------------------- migration
-
-test('the archive table is created on an old database, and creating it twice is harmless', async () => {
-    const { openRaw, upgrade } = await import('./credentials/_fixture.mjs');
-    const { dbPath } = copyLegacyFixture();
-    const db = openRaw(dbPath);
-
-    try {
-        // The committed fixture predates the credential schema entirely.
-        assert.equal(tableExists(db, 'identity_key_rotations'), false,
-            'fixture is expected to predate identity_key_rotations');
-        assert.equal(tableExists(db, 'auth_migration_tickets'), false);
-
-        upgrade(db, dbPath, new Date());
-
-        assert.equal(tableExists(db, 'identity_key_rotations'), true,
-            'upgrade() must create the archive on an existing database');
-        assert.equal(tableExists(db, 'auth_migration_tickets'), true);
-
-        const cols = db.prepare('PRAGMA table_info(identity_key_rotations)').all().map((c) => c.name);
-        for (const c of ['user_id', 'old_public_key', 'new_public_key', 'at']) {
-            assert.ok(cols.includes(c), `archive must keep ${c}; got ${cols.join(', ')}`);
-        }
-
-        // Idempotent: every later boot runs this again. It must not throw, must
-        // not duplicate the table and must not drop rows.
-        db.prepare('INSERT INTO identity_key_rotations (user_id, old_public_key, new_public_key) VALUES (?,?,?)')
-            .run(META.ids.bob, 'OLD', 'NEW');
-        const before = db.prepare('SELECT COUNT(*) AS n FROM identity_key_rotations').get().n;
-        assert.equal(before, 1);
-
-        upgrade(db, dbPath, new Date());
-
-        assert.equal(tableExists(db, 'identity_key_rotations'), true);
-        assert.equal(db.prepare('SELECT COUNT(*) AS n FROM identity_key_rotations').get().n, before,
-            'a second upgrade() must not lose rows');
-    } finally {
-        db.close();
-    }
-});
-
-test('the committed fixture is byte-identical after all of that', () => {
-    assertFixtureUntouched();
-});
-
-// ---------------------------------------------------------------- rotation
-
-/**
- * Boot the shared server once. A boot failure throws.
- *
- * These tests used to `t.skip('no server')` when the server was missing, which
- * turned "the fixture is broken / the server will not start" into a green run.
- * A missing server here is a broken environment, not a reason to skip.
- */
-async function ensureServer() {
-    if (srv) return srv;
-
-    const { dbPath } = copyLegacyFixture();
-    // GROUPS_ENABLED: the group routes answer 404 without it, and one of the
-    // authorization branches below is reached only by sharing a group.
-    srv = await bootServer(dbPath, path.dirname(dbPath), { GROUPS_ENABLED: 'true' });
-    // Dave's fixture Email-2FA flag would (correctly, fail-closed) refuse
-    // his legacy login with email off in this harness; these tests exercise
-    // identity-key history authorization, not the 2FA gate.
-    new Database(dbPath).prepare("UPDATE users SET email_2fa_enabled = 0 WHERE username = 'dave'").run();
-    return srv;
-}
-
-/**
- * A migrated, signed-in session, cached per (user, withIdentity).
- *
- * Caching is REQUIRED, not an optimisation: migrating an account moves it to
- * auth_scheme 2, after which the anti-downgrade rule refuses its raw-password
- * login - correctly. Calling migrateLegacyUser twice for one account is
- * therefore a 401, and that 401 is the rule working, not something to route
- * around.
- */
-const sessions = new Map();
-
-async function session(user, { withIdentity = true } = {}) {
-    const key = `${user}:${withIdentity}`;
-
-    if (sessions.has(key)) return sessions.get(key);
-
-    await ensureServer();
-    const created = await migrateLegacyUser(srv, META, user, { withIdentity });
-    sessions.set(key, created);
-    return created;
-}
-
 test('rotating twice keeps BOTH old keys, oldest first, with the current one separate', async () => {
     await ensureServer();
 
     const bob = await session('bob');
     const original = (await srv.call('GET', '/api/me/identity-key', { token: bob.token })).body.publicKey;
 
-    const first = await rotate(srv, bob);
+    const first = await rotate(bob);
     assert.equal(first.retired, original, 'rotation #1 must retire the original key');
 
-    const second = await rotate(srv, bob);
+    const second = await rotate(bob);
     assert.equal(second.retired, first.installed, 'rotation #2 must retire what rotation #1 installed');
 
-    const seen = await srv.call('GET', `/api/me/identity-key-history/${META.ids.bob}`, { token: bob.token });
+    const seen = await srv.call('GET', `/api/me/identity-key-history/${bob.id}`, { token: bob.token });
     assert.equal(seen.status, 200, `own history: ${seen.status} ${JSON.stringify(seen.body)}`);
 
     assert.equal(seen.body.current.publicKey, second.installed, 'current must be the newest key');
@@ -236,7 +254,7 @@ test('rotating twice keeps BOTH old keys, oldest first, with the current one sep
     assert.deepEqual([...retiredAts].sort(), retiredAts, 'history must be ordered oldest retired first');
 
     // The rotation log itself must be untouched by all of that reading.
-    const direct = await srv.call('GET', `/api/me/identity-key-history/${META.ids.bob}`, { token: bob.token });
+    const direct = await srv.call('GET', `/api/me/identity-key-history/${bob.id}`, { token: bob.token });
     assert.deepEqual(direct.body, seen.body, 'reads must be side-effect free');
 });
 
@@ -245,10 +263,8 @@ test('rotating twice keeps BOTH old keys, oldest first, with the current one sep
 test('a user who exists but has NO identity key answers the same 404 as a user who does not exist', async () => {
     await ensureServer();
 
-    // carol exists in the fixture, is ACTIVE, and has no row in identity_keys, so
-    // migrating her without an identity leaves her signed in with no key at all -
-    // the "exists but has no key" case. (erin would NOT do: the fixture has her
-    // deactivated, and a deactivated account cannot log in.)
+    // carol has an active account and no identity_keys row: the "exists but has
+    // no key" case.
     const carol = await session('carol', { withIdentity: false });
 
     const herKey = await srv.call('GET', '/api/me/identity-key', { token: carol.token });
@@ -258,7 +274,7 @@ test('a user who exists but has NO identity key answers the same 404 as a user w
     // Carol asks for her OWN history. She IS a contact of herself, so the
     // authorization check passes and the failure is the missing key - which must
     // still be the generic 404, not a 200 with an empty list and not a 500.
-    const own = await srv.call('GET', `/api/me/identity-key-history/${META.ids.carol}`, { token: carol.token });
+    const own = await srv.call('GET', `/api/me/identity-key-history/${carol.id}`, { token: carol.token });
     assert.equal(own.status, 404, `a user with no identity key must be 404, got ${own.status}`);
     assert.equal(own.body.error, 'Not found', 'and it must be the generic body');
 
@@ -267,11 +283,11 @@ test('a user who exists but has NO identity key answers the same 404 as a user w
     const bob = await session('bob');
     const dmed = await srv.call('POST', '/api/dm/messages', {
         token: bob.token,
-        body: { recipient_id: META.ids.carol, content: ANY_DM_ENVELOPE },
+        body: { recipient_id: carol.id, content: ANY_DM_ENVELOPE },
     });
     assert.ok(dmed.status === 200 || dmed.status === 201, `dm to carol: ${dmed.status}`);
 
-    const asContact = await srv.call('GET', `/api/me/identity-key-history/${META.ids.carol}`, { token: bob.token });
+    const asContact = await srv.call('GET', `/api/me/identity-key-history/${carol.id}`, { token: bob.token });
     const nobody = await srv.call('GET', '/api/me/identity-key-history/999999', { token: bob.token });
 
     assert.equal(asContact.status, 404, `a keyless user must be 404, got ${asContact.status}`);
@@ -282,7 +298,8 @@ test('a user who exists but has NO identity key answers the same 404 as a user w
 test('a DM contact may read it; a stranger may not, and cannot tell "no" from "does not exist"', async () => {
     await ensureServer();
 
-    const bobId = META.ids.bob;
+    const bob = await session('bob');
+    const bobId = bob.id;
     const alice = await session('alice');   // DM contact
     const dave = await session('dave');     // no contact with bob
 
@@ -321,7 +338,8 @@ test('a DM contact may read it; a stranger may not, and cannot tell "no" from "d
 test('a shared-group member with no DM still gets the history', async () => {
     await ensureServer();
 
-    const bobId = META.ids.bob;
+    const bob = await session('bob');
+    const bobId = bob.id;
     const frank = await session('frank');
 
     // No DM between frank and bob at this point.

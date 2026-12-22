@@ -7,8 +7,18 @@ const {
   secretProblem,
   isFirstRunSetupInProgress,
 } = require('../utils/envSecrets');
+const {
+  readSecretKeyUpgradeEnabled,
+} = require('../utils/envFlags');
 
 const isProduction = process.env.NODE_ENV === 'production';
+
+// ROADMAP 13.2c: strictly parse the Secret Key kill switch before any other
+// fatal startup check, so a typo in the variable name or value fails loudly
+// instead of silently falling back to false/true. server.js also calls this
+// pre-constants; repeating it here keeps a direct
+// `require('./config/constants.js')` equally strict.
+const secretKeyUpgradeEnabled = readSecretKeyUpgradeEnabled();
 
 // Roadmap 05 commit 2: DM_E2EE_DEFAULT_MIN_VERSION used to default the
 // per-account DM version floor (users.dm_e2ee_min_version). The floor is
@@ -262,6 +272,15 @@ const constants = {
   // and /api/me reports groups_enabled=false, so no Groups UI appears.
   // Set GROUPS_ENABLED=true to turn the feature on.
   GROUPS_ENABLED: process.env.GROUPS_ENABLED === 'true',
+
+  // Roadmap 13.2c: Secret Key kill switch for NEW exposure only. When false,
+  // POST /api/me/secret-key (enable) and PUT /api/me/secret-key (rotate) are
+  // not mounted (404); DELETE /api/me/secret-key (disable) stays mounted so
+  // an account with a Secret Key can always turn it off. Strictly parsed by
+  // utils/envFlags.js: unset/empty -> false, exact "true"/"false" after trim,
+  // anything else (or a near-miss variable name) is FATAL at startup. The
+  // client service ships from 13.2b; the UI lands in 13.3.
+  SECRET_KEY_UPGRADE_ENABLED: secretKeyUpgradeEnabled,
 
   // Group attachments use the same routes whether or not this is set; it only
   // gates the composer's attach/voice controls. Off by default: GET /api/me

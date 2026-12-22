@@ -42,6 +42,12 @@ const SECURITY_EVENT_KINDS = Object.freeze([
   'password_changed',
   'identity_rotated',
   'logout_all',
+  // Roadmap 13.2b: Secret Key lifecycle. The client UI that renders labels
+  // for these kinds ships in 13.3; the server records them from 13.2b on.
+  'secret_key_enabled',
+  'secret_key_rotated',
+  'secret_key_disabled',
+  'secret_key_recovery_reset',
 ]);
 
 const SECURITY_EVENT_KINDS_SET = new Set(SECURITY_EVENT_KINDS);

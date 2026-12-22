@@ -142,7 +142,7 @@ before(async () => {
     const db = getDb();
     userId = Number(db.prepare(`
         INSERT INTO users (username, password_hash, auth_scheme, kdf_salt, kdf_iterations, is_admin, is_active, token_version)
-        VALUES ('alice', 'hash', 2, 'salt', 600000, 0, 1, ${VERSION})
+        VALUES ('alice', 'hash', 3, 'salt', 600000, 0, 1, ${VERSION})
     `).run().lastInsertRowid);
 
     httpServer = http.createServer();

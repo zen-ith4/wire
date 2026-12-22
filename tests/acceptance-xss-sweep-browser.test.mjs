@@ -56,6 +56,7 @@ import {
     newUserPage,
     closeUserBrowsers,
 } from './_acceptance-harness.mjs';
+import { registerPayload } from './helpers/scheme3.mjs';
 
 let server = null; let fixtureDir = null;
 after(async () => {
@@ -124,7 +125,7 @@ async function run() {
     const names = { alice: `al${n}`, bob: `bo${n}` };
     for (const u of Object.values(names)) await registerUser(origin, u);
     // user with a hostile username (only possible because /api/auth/register skips isValidUsername)
-    const hReg = await jsonClient(origin)('/api/auth/register', { method: 'POST', body: JSON.stringify({ username: HUSER, email: `h${n}@example.com`, password: 'Passw0rd!x' }) });
+    const hReg = await jsonClient(origin)('/api/auth/register', { method: 'POST', body: JSON.stringify(registerPayload(HUSER, `h${n}@example.com`, 'Passw0rd!x').body) });
     const hostileUserExists = hReg.status === 201;
 
     const out = { views: [], rest: {}, controls: {} };
@@ -132,7 +133,7 @@ async function run() {
     // B: hostile usernames must be rejected by the official register route
     out.rest.usernames = [];
     for (const bad of [`"><img src=x onerror=__pwned=1>`, `a<svg onload=__pwned=1>`, `x' onmouseover='__pwned=1`, `javascript:__pwned=1`]) {
-        const r = await jsonClient(origin)('/api/auth/register', { method: 'POST', body: JSON.stringify({ username: bad, email: `h${rand()}@example.com`, password: 'Passw0rd!x' }) });
+        const r = await jsonClient(origin)('/api/auth/register', { method: 'POST', body: JSON.stringify(registerPayload(bad, `h${rand()}@example.com`, 'Passw0rd!x').body) });
         out.rest.usernames.push({ bad, status: r.status });
     }
 
@@ -147,9 +148,8 @@ async function run() {
     await loginUi(page, origin, names.alice);
     assert.ok(await socketConnected(page), 'alice socket connected');
     await sleep(800);
-    // All three of these accounts have been through the UI login, so they
-    // are on login scheme 2 and a second raw-password login is refused by
-    // the anti-downgrade rule. Reuse each browser session instead.
+    // All three of these accounts have been through the UI login. Reuse each
+    // browser session instead of signing in again.
     const sess = {
         alice: await sessionFromPage(page, origin, names.alice),
         bob: await sessionFromPage(bobPage, origin, names.bob),

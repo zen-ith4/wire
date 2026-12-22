@@ -34,6 +34,14 @@ require('dotenv').config();
 const { prepareFirstRunSecrets, completeFirstRunSetup } = require('./utils/envSecrets');
 prepareFirstRunSecrets();
 
+// ROADMAP 13.2c: validate the Secret Key kill switch before config/constants.js
+// runs its fatal secret checks, so a misspelled variable name or an invalid
+// boolean value fails with its own message rather than being masked by (or
+// silently surviving) the checks below. config/constants.js re-reads and
+// validates the same value for direct requires.
+const { readSecretKeyUpgradeEnabled } = require('./utils/envFlags');
+readSecretKeyUpgradeEnabled();
+
 const express = require('express');
 const cors = require('cors');
 const http = require('http');

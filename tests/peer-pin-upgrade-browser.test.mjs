@@ -14,7 +14,6 @@
 
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import path from 'node:path';
 
 import {
@@ -26,7 +25,7 @@ import {
     loginUi,
     PASSWORD,
 } from './_acceptance-harness.mjs';
-import { Database, cleanupTmp, tmpDir, FIXTURE_DB } from './credentials/_fixture.mjs';
+import { Database, cleanupTmp, tmpDir } from './credentials/_fixture.mjs';
 import { sendComposerMessage } from './_dm-ui-helpers.mjs';
 
 const UNREADABLE = 'Unable to decrypt';
@@ -170,11 +169,6 @@ const plantRow = (from, to, content) => withDb((db) => db.prepare(
 before(async () => {
     workDir = tmpDir();
     dbPath = path.join(workDir, 'wire.db');
-    fs.copyFileSync(FIXTURE_DB, dbPath);
-    const { runMigrations } = await import('../database/migrations.js');
-    const db0 = new Database(dbPath, { readonly: false });
-    runMigrations(db0);
-    db0.close();
 
     server = await startRealServer({
         work: workDir,

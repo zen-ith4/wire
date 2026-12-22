@@ -32,7 +32,7 @@ import {
     loginUi,
 } from './_acceptance-harness.mjs';
 import { PASSWORD } from './_acceptance-harness.mjs';
-import { Database, cleanupTmp, tmpDir, FIXTURE_DB } from './credentials/_fixture.mjs';
+import { Database, cleanupTmp, tmpDir } from './credentials/_fixture.mjs';
 import { sendComposerMessage } from './_dm-ui-helpers.mjs';
 
 const PLACEHOLDER = 'Unable to decrypt';
@@ -42,17 +42,10 @@ const PLACEHOLDER = 'Unable to decrypt';
 function makeServer(env = {}) {
     const dir = tmpDir();
     const p = path.join(dir, 'wire.db');
-    fs.copyFileSync(FIXTURE_DB, p);
     return { dir, p, env };
 }
 
 async function bootServer({ dir, p, env }) {
-    const { runMigrations } = await import('../database/migrations.js');
-    const db0 = new Database(p, { readonly: false });
-    runMigrations(db0);
-    // The fixture's own DM row is deleted so every count below is exact.
-    db0.prepare('DELETE FROM direct_messages').run();
-    db0.close();
     const server = await startRealServer({ work: dir, extraEnv: { DB_PATH: p, ...env } });
     return server;
 }

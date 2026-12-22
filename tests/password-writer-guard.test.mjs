@@ -6,10 +6,9 @@
 //
 // The only exported functions in user.service.js that may write
 // password_hash are the known credential paths, enumerated from the code:
-//   - createAdmin         (INSERT, first-admin seed path)
-//   - createUser          (INSERT scheme-2 account, temporary password)
-//   - changeCredentialsV2 (the atomic credential + identity re-wrap path)
-// Anything else writing password_hash outside those three is a bug this
+//   - createUser          (INSERT scheme-3 account, temporary password)
+//   - changeCredentialsV3 (the atomic credential + identity re-wrap path)
+// Anything else writing password_hash outside those two is a bug this
 // test exists to catch. Source-text based on purpose: requiring the module
 // would drag in config/constants startup checks for a purely structural
 // property of the file.
@@ -50,10 +49,10 @@ test('guard: updatePassword is gone from services/user.service.js', () => {
   assert.equal(exportedNames().includes('updatePassword'), false);
 });
 
-test('guard: the only exported password_hash writers are createAdmin, createUser, changeCredentialsV2', () => {
+test('guard: the only exported password_hash writers are createUser, changeCredentialsV3', () => {
   const bodies = functionBodies();
   const writers = exportedNames()
     .filter((name) => bodies.has(name) && WRITES_PASSWORD_HASH.test(bodies.get(name)))
     .sort();
-  assert.deepEqual(writers, ['changeCredentialsV2', 'createAdmin', 'createUser']);
+  assert.deepEqual(writers, ['changeCredentialsV3', 'createUser']);
 });

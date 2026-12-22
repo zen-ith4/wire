@@ -57,7 +57,7 @@ const {
   isValidAuthKey,
   isValidKdfSalt,
   isValidIterations,
-  validateIdentityV2,
+  validateIdentityV3,
 } = require('../utils/credentials');
 const totpService = require('./totp.service');
 const {
@@ -192,14 +192,14 @@ function loadAccount(username) {
 }
 
 // True only when the account is in a state a Recovery Key record may be
-// bound to: scheme 2, an active account and a v2 identity whose public key
+// bound to: scheme 3, an active account and a v3 identity whose public key
 // is the one the record was written for. Anything else is the same
 // generic failure as a wrong key.
 function accountIsRecoverable(user) {
   return Boolean(
     user &&
       user.is_active !== 0 &&
-      user.auth_scheme === 2 &&
+      user.auth_scheme === 3 &&
       user.record_auth_hash &&
       user.record_version &&
       user.record_public_key &&
@@ -555,6 +555,26 @@ function validateCompletePayload(body) {
       error: 'The identity public key cannot be changed by recovery',
     };
   }
+  // Roadmap 13.2b: two-sided Secret Key contract for /complete. The field is
+  // `new_secret_key` (the wire name is the shipped one; the design draft's
+  // longer name was never implemented). It is OPTIONAL on the wire:
+  //   - absent: treated as false; accepted only when the account has no
+  //     Secret Key (the shipped 11.4 flow is unchanged);
+  //   - present: must be a boolean, otherwise 400 invalid_request;
+  //   - true/false with the flag on/off is decided inside the transaction
+  //     (409 secret_key_required when on without true; 400
+  //     secret_key_not_enabled when off and the property is present at all).
+  // The field is a client attestation: the server cannot verify that the new
+  // wrapper was actually derived with a non-zero slot (see
+  // docs/SECRET_KEY_DESIGN.md §8.2 and the 13.2b deviations note).
+  const hasNewSecretKey = Object.prototype.hasOwnProperty.call(body, 'new_secret_key');
+  let newSecretKey = false;
+  if (hasNewSecretKey) {
+    if (typeof body.new_secret_key !== 'boolean') {
+      return { ok: false, status: 400, code: 'invalid_request', error: 'Invalid recovery request' };
+    }
+    newSecretKey = body.new_secret_key;
+  }
   // Roadmap 11.4: the completion MUST atomically replace the consumed
   // record with a new Recovery Key. The old record is never deleted
   // without its replacement.
@@ -577,11 +597,17 @@ function validateCompletePayload(body) {
   ) {
     return { ok: false, status: 400, code: 'invalid_request', error: 'Invalid recovery request' };
   }
-  const identity = validateIdentityV2(body.identity, body.new_kdf_salt, body.new_kdf_iterations);
+  const identity = validateIdentityV3(body.identity, body.new_kdf_salt, body.new_kdf_iterations);
   if (!identity.ok) {
     return { ok: false, status: 400, code: 'invalid_request', error: identity.error };
   }
-  return { ok: true, identity: identity.value, newRecoveryKey };
+  return {
+    ok: true,
+    identity: identity.value,
+    newRecoveryKey,
+    newSecretKeyPresent: hasNewSecretKey,
+    newSecretKey
+  };
 }
 
 async function completeRecovery(body) {
@@ -609,12 +635,36 @@ async function completeRecovery(body) {
     const user = db.prepare(`
       SELECT id, username, email, email_verified, is_admin, accent_color,
              password_hash, kdf_salt, token_version, auth_scheme, is_active,
-             must_change_password
+             must_change_password, secret_key_enabled
       FROM users WHERE id = ?
     `).get(attempt.user_id);
 
-    if (!user || user.auth_scheme !== 2 || user.is_active === 0) {
+    if (!user || user.auth_scheme !== 3 || user.is_active === 0) {
       return { ok: false, status: 401, code: 'invalid_ticket', error: INVALID_TICKET.error };
+    }
+
+    // Roadmap 13.2b: Secret Key state is enforced before any write and
+    // before the ticket is consumed. An account with a Secret Key cannot
+    // finish recovery while installing a zero-slot wrapper; a retry that
+    // omits/denies the new Secret Key leaves the ticket untouched so the
+    // user can retry with a new Secret Key. Conversely an account without a
+    // Secret Key must not accept the field at all (never silently enable).
+    if (user.secret_key_enabled === 1) {
+      if (payload.newSecretKey !== true) {
+        return {
+          ok: false,
+          status: 409,
+          code: 'secret_key_required',
+          error: 'This account has a Secret Key. Create a new one to finish recovering.',
+        };
+      }
+    } else if (payload.newSecretKeyPresent) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'secret_key_not_enabled',
+        error: 'This account does not use a Secret Key. Leave it off; you can turn it on later in Settings.',
+      };
     }
 
     // A fresh salt is mandatory: the whole point is that a new password
@@ -697,7 +747,7 @@ async function completeRecovery(body) {
           must_change_password = 0,
           token_version = token_version + 1,
           updated_at = ?
-      WHERE id = ? AND auth_scheme = 2 AND password_hash = ?
+      WHERE id = ? AND auth_scheme = 3 AND password_hash = ?
     `).run(
       newHash,
       body.new_kdf_salt,
@@ -772,6 +822,11 @@ async function completeRecovery(body) {
     db.prepare('DELETE FROM totp_challenges WHERE user_id = ?').run(user.id);
 
     recordSecurityEvent(db, user.id, 'recovered', effectiveSqlTimestamp());
+    // Roadmap 13.2b: recovery of a Secret Key account installs a NEW Secret
+    // Key in the same transaction; record that reset alongside `recovered`.
+    if (payload.newSecretKey === true) {
+      recordSecurityEvent(db, user.id, 'secret_key_recovery_reset', effectiveSqlTimestamp());
+    }
 
     const { token_version: tokenVersion } =
       db.prepare('SELECT token_version FROM users WHERE id = ?').get(user.id);

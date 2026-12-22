@@ -126,13 +126,6 @@ const ALLOWLIST = [
   },
   {
     "file": "database/backup.js",
-    "fn": "backupBeforeCredentialMigration",
-    "kind": "new Date()",
-    "count": 1,
-    "reason": "backup filename timestamp only (not an expiry decision)"
-  },
-  {
-    "file": "database/backup.js",
     "fn": "backupBeforeDmMinVersionDrop",
     "kind": "new Date()",
     "count": 1,

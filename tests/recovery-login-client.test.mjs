@@ -67,7 +67,7 @@ const LOGIN_BODY = {
     email_verified: false,
     is_admin: false,
     accent_color: null,
-    auth_scheme: 2,
+    auth_scheme: 3,
     token: 'recovered-session-token',
 };
 
@@ -256,8 +256,8 @@ test('client recovery login: prepare builds the new key record locally and sends
     // The wrapper that will travel is under the new password and decrypts to
     // exactly the original PKCS#8.
     const sent = pending.identityWrapper;
-    assert.equal(sent.version, 2);
-    assert.equal(sent.kdf, 'PBKDF2-SHA-256+HKDF-SHA-256');
+    assert.equal(sent.version, 3);
+    assert.equal(sent.kdf, credentials.KDF_NAME);
     assert.equal(sent.salt, pending.newSalt);
     assert.equal(sent.kdfParams.iterations, credentials.KDF_ITERATIONS);
     const decrypted = await identity.decryptIdentityPkcs8(
@@ -270,7 +270,7 @@ test('client recovery login: prepare builds the new key record locally and sends
     );
     assert.deepEqual(new Uint8Array(decrypted), pkcs8Bytes);
 
-    // new_auth_key is exactly the scheme-2 authKey for the new password.
+    // new_auth_key is exactly the scheme-3 authKey for the new password.
     const expected = await credentials.deriveCredentials(
         NEW_PASSWORD,
         pending.newSalt,
@@ -515,7 +515,7 @@ test('client recovery login: rotation helper binds the new record AAD to the NEW
     // Submitting the rotation attaches the prepared record as new_recovery_key.
     reset();
     const rotateIdentity = {
-        encryptedPrivateKey: 'enc', salt: 'salt', iv: 'iv', kdf: 'kdf', kdfParams: { iterations: 1 }, version: 2,
+        encryptedPrivateKey: 'enc', salt: 'salt', iv: 'iv', kdf: credentials.KDF_NAME, kdfParams: { iterations: credentials.KDF_ITERATIONS, hash: 'SHA-256' }, version: credentials.IDENTITY_VERSION,
     };
     await service.submitIdentityRotation(pending, {
         token: 'session-token',

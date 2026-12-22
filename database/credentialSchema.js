@@ -1,29 +1,18 @@
 // database/credentialSchema.js
 //
-// F12 (login scheme) schema pieces that are not plain `ADD COLUMN`s:
-// the migration-ticket, key-rotation and (roadmap 11.2) recovery-key tables,
-// and the triggers that make the invariants hold even if a controller has a
-// bug. Everything is idempotent (IF NOT EXISTS) and runs inside
-// ensureSchema()'s transaction.
+// Credential schema pieces that are not plain `ADD COLUMN`s: the
+// key-rotation, recovery-key, security-event and recovery-attempt tables, and
+// the triggers that make the invariants hold even if a controller has a bug.
+// Everything is idempotent (IF NOT EXISTS) and runs inside ensureSchema()'s
+// transaction.
 //
-// users.auth_scheme: 1 = legacy (password_hash = bcrypt(raw password)),
-//                    2 = bcrypt(authKey), the server never sees the password.
-// New columns themselves are declared in database/migrations.js (VALID_COLUMNS).
-
-const MIN_KDF_ITERATIONS = 600000;
+// users.auth_scheme: 3 = the only live scheme (bcrypt(authKey), the server
+// never sees the password), enforced by CHECK in database/tables/users.tabels.js
+// and database/schemeGuard.js. New columns themselves are declared in
+// database/migrations.js (VALID_COLUMNS).
 
 function ensureCredentialSchema(db) {
   db.exec(`
-    -- One active single-use ticket per user, issued only by a successful
-    -- legacy login (after email verification / 2FA). Only the SHA-256 is stored.
-    CREATE TABLE IF NOT EXISTS auth_migration_tickets (
-      user_id INTEGER PRIMARY KEY,
-      ticket_hash TEXT NOT NULL,
-      expires_at INTEGER NOT NULL,
-      created_at INTEGER NOT NULL,
-      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-    );
-
     -- Roadmap 11.2: the Recovery Key enrolment record. ONE row per user
     -- (user_id is the primary key): the wrapped identity container record
     -- (version/iv/ciphertext, exactly as the client produced it), the
@@ -45,10 +34,9 @@ function ensureCredentialSchema(db) {
     -- base64 of 32 bytes (44 chars); recovery_auth_hash is lowercase hex
     -- SHA-256 (64 chars).
     --
-    -- Like auth_migration_tickets above, this table lives here rather
-    -- than in database/tables/ so that runMigrations() alone on an older
-    -- database (the path several tests and upgrades take) creates it
-    -- before the triggers below reference it.
+    -- This table lives here rather than in database/tables/ so that
+    -- runMigrations() alone on an older database (the path several tests
+    -- and upgrades take) creates it before the triggers below reference it.
     CREATE TABLE IF NOT EXISTS recovery_keys (
       user_id INTEGER PRIMARY KEY,
       version INTEGER NOT NULL CHECK (version = 1),
@@ -195,34 +183,7 @@ function ensureCredentialSchema(db) {
     CREATE INDEX IF NOT EXISTS idx_identity_key_rotations_user
     ON identity_key_rotations(user_id);
 
-    -- Anti-downgrade: the scheme only ever goes up.
-    CREATE TRIGGER IF NOT EXISTS trg_users_auth_scheme_monotonic
-    BEFORE UPDATE OF auth_scheme ON users
-    WHEN NEW.auth_scheme < OLD.auth_scheme
-    BEGIN
-      SELECT RAISE(ABORT, 'auth_scheme downgrade refused');
-    END;
-
-    -- A scheme-2 account must always carry its KDF parameters, at or above the floor.
-    CREATE TRIGGER IF NOT EXISTS trg_users_scheme2_params_insert
-    BEFORE INSERT ON users
-    WHEN NEW.auth_scheme = 2 AND (
-      NEW.kdf_salt IS NULL OR NEW.kdf_iterations IS NULL OR NEW.kdf_iterations < ${MIN_KDF_ITERATIONS}
-    )
-    BEGIN
-      SELECT RAISE(ABORT, 'scheme 2 requires kdf_salt and kdf_iterations >= ${MIN_KDF_ITERATIONS}');
-    END;
-
-    CREATE TRIGGER IF NOT EXISTS trg_users_scheme2_params_update
-    BEFORE UPDATE OF auth_scheme, kdf_salt, kdf_iterations ON users
-    WHEN NEW.auth_scheme = 2 AND (
-      NEW.kdf_salt IS NULL OR NEW.kdf_iterations IS NULL OR NEW.kdf_iterations < ${MIN_KDF_ITERATIONS}
-    )
-    BEGIN
-      SELECT RAISE(ABORT, 'scheme 2 requires kdf_salt and kdf_iterations >= ${MIN_KDF_ITERATIONS}');
-    END;
-
-    -- The identity record format never goes backwards either (v2 -> v1).
+    -- The identity record format never goes backwards either.
     CREATE TRIGGER IF NOT EXISTS trg_identity_keys_version_monotonic
     BEFORE UPDATE OF version ON identity_keys
     WHEN NEW.version < OLD.version
@@ -259,7 +220,38 @@ function ensureCredentialSchema(db) {
     BEGIN
       SELECT RAISE(ABORT, 'recovery_keys.public_key is write-once');
     END;
+
+    -- Roadmap 13.2b: a Secret Key never exists without its recovery path.
+    -- These are ADDITIVE triggers (the schema invariant holds even for raw
+    -- SQL or a controller bug):
+    --   * a new user cannot be inserted with secret_key_enabled = 1 (there
+    --     cannot be a recovery_keys row before the user row exists);
+    --   * flipping the flag 0 -> 1 is refused unless a recovery_keys row for
+    --     that user already exists. Enable requires the recovery record to
+    --     exist beforehand and the application refuses
+    --     DELETE /api/me/recovery-key while the flag is 1.
+    -- Deliberately NO trigger blocks DELETE of recovery_keys: deleting the
+    -- account cascades to recovery_keys, so a DELETE trigger would break
+    -- account deletion. The 409 guard lives in services/recoveryKey.service.js
+    -- inside the delete transaction.
+    CREATE TRIGGER IF NOT EXISTS trg_users_secret_key_requires_recovery_insert
+    BEFORE INSERT ON users
+    WHEN NEW.secret_key_enabled = 1
+    BEGIN
+      SELECT RAISE(ABORT, 'secret_key_enabled cannot be set on insert');
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS trg_users_secret_key_requires_recovery_update
+    BEFORE UPDATE OF secret_key_enabled ON users
+    WHEN NEW.secret_key_enabled = 1
+      AND OLD.secret_key_enabled = 0
+      AND NOT EXISTS (
+        SELECT 1 FROM recovery_keys WHERE user_id = NEW.id
+      )
+    BEGIN
+      SELECT RAISE(ABORT, 'secret_key_enabled requires a recovery_keys row');
+    END;
   `);
 }
 
-module.exports = { ensureCredentialSchema, MIN_KDF_ITERATIONS };
+module.exports = { ensureCredentialSchema };

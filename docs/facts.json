@@ -546,57 +546,303 @@
       ]
     },
     {
-      "fact": "SCHEME3_KDF_NAME",
+      "fact": "KDF_NAME",
       "code": "public/js/crypto/credentials.js",
-      "regex": "SCHEME3_KDF_NAME = '([^']+)';",
+      "regex": "KDF_NAME = '([^']+)';",
       "docs": [
         "docs/CRYPTO_CONSTANTS.md",
         "docs/SECRET_KEY_DESIGN.md"
       ]
     },
     {
-      "fact": "SCHEME3_IDENTITY_VERSION",
+      "fact": "IDENTITY_VERSION",
       "code": "public/js/crypto/credentials.js",
-      "regex": "SCHEME3_IDENTITY_VERSION = (\\d+);",
+      "regex": "IDENTITY_VERSION = (\\d+);",
       "docs": [
         "docs/CRYPTO_CONSTANTS.md",
         "docs/SECRET_KEY_DESIGN.md"
       ]
     },
     {
-      "fact": "SCHEME3_KDF_MIX_INFO",
+      "fact": "KDF_MIX_INFO",
       "code": "public/js/crypto/credentials.js",
-      "regex": "SCHEME3_KDF_MIX_INFO = '([^']+)';",
+      "regex": "KDF_MIX_INFO = '([^']+)';",
       "docs": [
         "docs/CRYPTO_CONSTANTS.md",
         "docs/SECRET_KEY_DESIGN.md"
       ]
     },
     {
-      "fact": "SCHEME3_AUTH_INFO",
+      "fact": "AUTH_INFO",
       "code": "public/js/crypto/credentials.js",
-      "regex": "SCHEME3_AUTH_INFO = '([^']+)';",
+      "regex": "AUTH_INFO = '([^']+)';",
       "docs": [
         "docs/CRYPTO_CONSTANTS.md",
         "docs/SECRET_KEY_DESIGN.md"
       ]
     },
     {
-      "fact": "SCHEME3_WRAP_INFO",
+      "fact": "WRAP_INFO",
       "code": "public/js/crypto/credentials.js",
-      "regex": "SCHEME3_WRAP_INFO = '([^']+)';",
+      "regex": "WRAP_INFO = '([^']+)';",
       "docs": [
         "docs/CRYPTO_CONSTANTS.md",
         "docs/SECRET_KEY_DESIGN.md"
       ]
     },
     {
-      "fact": "SCHEME3_SECRET_KEY_SLOT_BYTES",
+      "fact": "SECRET_KEY_SLOT_BYTES",
       "code": "public/js/crypto/credentials.js",
-      "regex": "SCHEME3_SECRET_KEY_SLOT_BYTES = (\\d+);",
+      "regex": "SECRET_KEY_SLOT_BYTES = (\\d+);",
       "docs": [
         "docs/CRYPTO_CONSTANTS.md",
         "docs/SECRET_KEY_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "SECURITY_EVENT_CAP_PER_KIND",
+      "code": "services/securityEvents.service.js",
+      "regex": "SECURITY_EVENT_CAP_PER_KIND = (\\d+);",
+      "docs": [
+        "docs/SECURITY_CLAIMS.md",
+        "docs/SECRET_KEY_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "secretKeySettingsRateLimiter max",
+      "code": "middleware/rateLimiter.js",
+      "regex": "secretKeySettingsRateLimiter =[\\s\\S]*?max: (\\d+),",
+      "docs": [
+        "docs/SECURITY_CLAIMS.md",
+        "docs/SECRET_KEY_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "MAX_SECRET_KEY_TEXT_LENGTH",
+      "code": "electron-client/secret-keys.js",
+      "regex": "MAX_SECRET_KEY_TEXT_LENGTH = (\\d+);",
+      "docs": [
+        "docs/SECURITY_CLAIMS.md",
+        "docs/SECRET_KEY_DESIGN.md",
+        "docs/ELECTRON_BUNDLED_CLIENT_DESIGN.md",
+        "docs/ELECTRON_SECURITY_AUDIT.md"
+      ]
+    },
+    {
+      "fact": "Secret Key store file name",
+      "code": "electron-client/main.js",
+      "regex": "'(identity-secret-keys\\.json)'",
+      "docs": [
+        "docs/SECURITY_CLAIMS.md",
+        "docs/SECRET_KEY_DESIGN.md",
+        "docs/ELECTRON_BUNDLED_CLIENT_DESIGN.md",
+        "docs/ELECTRON_SECURITY_AUDIT.md"
+      ]
+    },
+    {
+      "fact": "SECRET_KEY_UPGRADE_ENABLED default",
+      "code": ".env.example",
+      "regex": "SECRET_KEY_UPGRADE_ENABLED=(false)",
+      "docs": [
+        "docs/SECURITY_CLAIMS.md",
+        "docs/SECRET_KEY_DESIGN.md",
+        "docs/RECOVERY_KEY_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "SECRET_KEY_UPGRADE_FLAG",
+      "code": "utils/envFlags.js",
+      "regex": "const SECRET_KEY_UPGRADE_FLAG = '([^']+)';",
+      "docs": [
+        "docs/SECURITY_CLAIMS.md",
+        "docs/SECRET_KEY_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "SECRET_KEY_UPGRADE_FLAG_PREFIX",
+      "code": "utils/envFlags.js",
+      "regex": "const SECRET_KEY_UPGRADE_FLAG_PREFIX = '([^']+)';",
+      "docs": [
+        "docs/SECURITY_CLAIMS.md",
+        "docs/SECRET_KEY_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "actions/checkout pinned SHA (v7.0.1)",
+      "code": ".github/workflows/ci.yml",
+      "regex": "actions/checkout@([0-9a-f]{40}) # v7\\.0\\.1",
+      "docs": [
+        "docs/SECURITY_TOOLING.md"
+      ]
+    },
+    {
+      "fact": "actions/setup-node pinned SHA (v7.2.0)",
+      "code": ".github/workflows/ci.yml",
+      "regex": "actions/setup-node@([0-9a-f]{40}) # v7\\.2\\.0",
+      "docs": [
+        "docs/SECURITY_TOOLING.md"
+      ]
+    },
+    {
+      "fact": "actions/upload-artifact pinned SHA (v7.0.2)",
+      "code": ".github/workflows/ci.yml",
+      "regex": "actions/upload-artifact@([0-9a-f]{40}) # v7\\.0\\.2",
+      "docs": [
+        "docs/SECURITY_TOOLING.md"
+      ]
+    },
+    {
+      "fact": "github/codeql-action/init pinned SHA (v4.39.7)",
+      "code": ".github/workflows/codeql.yml",
+      "regex": "github/codeql-action/init@([0-9a-f]{40}) # v4\\.39\\.7",
+      "docs": [
+        "docs/SECURITY_TOOLING.md"
+      ]
+    },
+    {
+      "fact": "actions/dependency-review-action pinned SHA (v5.0.1)",
+      "code": ".github/workflows/dependency-review.yml",
+      "regex": "actions/dependency-review-action@([0-9a-f]{40}) # v5\\.0\\.1",
+      "docs": [
+        "docs/SECURITY_TOOLING.md"
+      ]
+    },
+    {
+      "fact": "Dependency Review allow-licenses",
+      "code": ".github/workflows/dependency-review.yml",
+      "regex": "(allow-licenses: 0BSD, Apache-2\\.0, BSD-2-Clause, BSD-3-Clause, BlueOak-1\\.0\\.0, CC0-1\\.0, ISC, MIT, MIT-0, MPL-2\\.0, Python-2\\.0, Unlicense, WTFPL)",
+      "docs": [
+        "docs/DEPENDENCY_POLICY.md"
+      ]
+    },
+    {
+      "fact": "Dependency Review fail-on-severity",
+      "code": ".github/workflows/dependency-review.yml",
+      "regex": "(fail-on-severity: high)",
+      "docs": [
+        "docs/DEPENDENCY_POLICY.md",
+        "docs/SECURITY_TOOLING.md"
+      ]
+    },
+    {
+      "fact": "Dependency Review fail-on-scopes",
+      "code": ".github/workflows/dependency-review.yml",
+      "regex": "(fail-on-scopes: runtime, development)",
+      "docs": [
+        "docs/DEPENDENCY_POLICY.md",
+        "docs/SECURITY_TOOLING.md"
+      ]
+    },
+    {
+      "fact": "Dependency Review comment-summary-in-pr",
+      "code": ".github/workflows/dependency-review.yml",
+      "regex": "(comment-summary-in-pr: never)",
+      "docs": [
+        "docs/SECURITY_TOOLING.md"
+      ]
+    },
+    {
+      "fact": "CodeQL weekly cron",
+      "code": ".github/workflows/codeql.yml",
+      "regex": "(cron: '23 3 \\* \\* 1')",
+      "docs": [
+        "docs/SECURITY_TOOLING.md"
+      ]
+    },
+    {
+      "fact": "Dependabot schedule interval",
+      "code": ".github/dependabot.yml",
+      "regex": "interval: (weekly)",
+      "docs": [
+        "docs/SECURITY_TOOLING.md"
+      ]
+    },
+    {
+      "fact": "Dependabot schedule day",
+      "code": ".github/dependabot.yml",
+      "regex": "day: (monday)",
+      "docs": [
+        "docs/SECURITY_TOOLING.md"
+      ]
+    },
+    {
+      "fact": "Dependabot schedule time",
+      "code": ".github/dependabot.yml",
+      "regex": "time: \"([^\"]+)\"",
+      "docs": [
+        "docs/SECURITY_TOOLING.md"
+      ]
+    },
+    {
+      "fact": "Dependabot schedule timezone",
+      "code": ".github/dependabot.yml",
+      "regex": "timezone: (Etc/UTC)",
+      "docs": [
+        "docs/SECURITY_TOOLING.md"
+      ]
+    },
+    {
+      "fact": "Dependabot root npm open-pull-requests-limit",
+      "code": ".github/dependabot.yml",
+      "regex": "package-ecosystem: npm\\n    directory: \"/\"\\n[\\s\\S]*?open-pull-requests-limit: (10)",
+      "docs": [
+        "docs/SECURITY_TOOLING.md"
+      ]
+    },
+    {
+      "fact": "Dependabot electron npm open-pull-requests-limit",
+      "code": ".github/dependabot.yml",
+      "regex": "directory: \"/electron-client\"[\\s\\S]*?open-pull-requests-limit: (5)",
+      "docs": [
+        "docs/SECURITY_TOOLING.md"
+      ]
+    },
+    {
+      "fact": "Dependabot github-actions open-pull-requests-limit",
+      "code": ".github/dependabot.yml",
+      "regex": "package-ecosystem: github-actions[\\s\\S]*?open-pull-requests-limit: (5)",
+      "docs": [
+        "docs/SECURITY_TOOLING.md"
+      ]
+    },
+    {
+      "fact": "Dependabot cooldown default-days",
+      "code": ".github/dependabot.yml",
+      "regex": "(default-days: 7)",
+      "docs": [
+        "docs/SECURITY_TOOLING.md"
+      ]
+    },
+    {
+      "fact": "Dependabot cooldown semver-major-days",
+      "code": ".github/dependabot.yml",
+      "regex": "(semver-major-days: 14)",
+      "docs": [
+        "docs/SECURITY_TOOLING.md"
+      ]
+    },
+    {
+      "fact": "Dependabot cooldown semver-minor-days",
+      "code": ".github/dependabot.yml",
+      "regex": "(semver-minor-days: 7)",
+      "docs": [
+        "docs/SECURITY_TOOLING.md"
+      ]
+    },
+    {
+      "fact": "Dependabot cooldown semver-patch-days",
+      "code": ".github/dependabot.yml",
+      "regex": "(semver-patch-days: 3)",
+      "docs": [
+        "docs/SECURITY_TOOLING.md"
+      ]
+    },
+    {
+      "fact": "Dependabot security updates group selector",
+      "code": ".github/dependabot.yml",
+      "regex": "(applies-to: security-updates)",
+      "docs": [
+        "docs/SECURITY_TOOLING.md"
       ]
     }
   ]

@@ -491,7 +491,7 @@ test('recovery login UI: fresh profile recovers with the key, shows the new key 
     await loginUiWithPassword(pageA, server.origin, userA, PASSWORD);
     await pollUntil(async () => {
         const t = await pageA.$eval('#auth-error', (el) => el.textContent.trim()).catch(() => '');
-        return /invalid|incorrect/i.test(t) ? t : null;
+        return /invalid|incorrect|wrong/i.test(t) ? t : null;
     }, { timeout: 20000, what: 'old password to be refused' });
 
     await loginUiWithPassword(pageA, server.origin, userA, newPassword);

@@ -96,7 +96,7 @@ async function makeUser(name, isAdmin = false) {
     const hash = await hashPassword(authKey);
     const r = db.prepare(`
         INSERT INTO users (username, password_hash, is_admin, auth_scheme, kdf_salt, kdf_iterations, is_active, token_version)
-        VALUES (?, ?, ?, 2, ?, ?, 1, 0)
+        VALUES (?, ?, ?, 3, ?, ?, 1, 0)
     `).run(name, hash, isAdmin ? 1 : 0, salt, KDF_ITERATIONS);
     return { id: Number(r.lastInsertRowid), username: name, is_admin: isAdmin ? 1 : 0, token_version: 0, authKey };
 }
@@ -161,7 +161,7 @@ before(async () => {
         cliDb.pragma('foreign_keys = ON');
         const ins = cliDb.prepare(`
             INSERT INTO users (username, password_hash, is_admin, auth_scheme, kdf_salt, kdf_iterations, is_active, token_version)
-            VALUES (?, 'hash', ?, 1, 'salt', 600000, 1, 0)
+            VALUES (?, 'hash', ?, 3, 'salt', 600000, 1, 0)
         `);
         cliDb.prepare('DELETE FROM users').run();
         ins.run('cliadm', 1);

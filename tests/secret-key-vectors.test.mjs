@@ -1,7 +1,10 @@
-// ROADMAP 13.1: Secret Key derivation known-answer vectors.
+// ROADMAP 13.1/13.2a: scheme-3 derivation known-answer vectors.
 //
 // The frozen fixture tests/secret-key-vectors.json comes from
-// docs/SECRET_KEY_DESIGN.md §3 and §5.3/§5.4. This file re-derives every
+// docs/SECRET_KEY_DESIGN.md §3 and §5.3/§5.4 and is unchanged by 13.2a
+// (scheme 3 is now the only account scheme; the zero slot is every
+// account, the non-zero slot is future Secret Key verification). This
+// file re-derives every
 // expectation with three implementations that must agree:
 //   1. the browser WebCrypto module (public/js/crypto/credentials.js),
 //   2. the Node twin (utils/credentials.js), and
@@ -93,38 +96,35 @@ const SLOT_CASES = [
 /* ------------------------------------------------- precomputed shared derivations */
 
 const browserResult = {
-    zero: await creds.deriveCredentialsV3(D.password, D.saltBase64, D.iterations, null),
-    secret: await creds.deriveCredentialsV3(D.password, D.saltBase64, D.iterations, fromHex(D.slots.secret.secretKeyHex)),
+    zero: await creds.deriveCredentials(D.password, D.saltBase64, D.iterations, null),
+    secret: await creds.deriveCredentials(D.password, D.saltBase64, D.iterations, fromHex(D.slots.secret.secretKeyHex)),
 };
 const nodeResult = {
-    zero: nodeCreds.deriveCredentialsNodeV3(D.password, D.saltBase64, D.iterations, null),
-    secret: nodeCreds.deriveCredentialsNodeV3(D.password, D.saltBase64, D.iterations, fromHex(D.slots.secret.secretKeyHex)),
+    zero: nodeCreds.deriveCredentialsNode(D.password, D.saltBase64, D.iterations, null),
+    secret: nodeCreds.deriveCredentialsNode(D.password, D.saltBase64, D.iterations, fromHex(D.slots.secret.secretKeyHex)),
 };
-const scheme2Browser = await creds.deriveCredentials(D.password, D.saltBase64, D.iterations);
-const scheme2Node = nodeCreds.deriveCredentialsNode(D.password, D.saltBase64, D.iterations);
 
 /* ------------------------------------------------- constants and labels */
 
-test('labels and constants: scheme-3 names are SCHEME3_-prefixed and frozen in the fixture', () => {
-    assert.equal(creds.SCHEME3_KDF_NAME, D.labels.kdfName);
-    assert.equal(creds.SCHEME3_IDENTITY_VERSION, D.labels.identityVersion);
-    assert.equal(creds.SCHEME3_KDF_MIX_INFO, D.labels.kdfMixInfo);
-    assert.equal(creds.SCHEME3_AUTH_INFO, D.labels.authInfo);
-    assert.equal(creds.SCHEME3_WRAP_INFO, D.labels.wrapInfo);
-    assert.equal(creds.SCHEME3_SECRET_KEY_SLOT_BYTES, 16);
+test('labels and constants: final scheme-3 names match the frozen fixture', () => {
+    assert.equal(creds.KDF_NAME, D.labels.kdfName);
+    assert.equal(creds.IDENTITY_VERSION, D.labels.identityVersion);
+    assert.equal(creds.KDF_MIX_INFO, D.labels.kdfMixInfo);
+    assert.equal(creds.AUTH_INFO, D.labels.authInfo);
+    assert.equal(creds.WRAP_INFO, D.labels.wrapInfo);
+    assert.equal(creds.SECRET_KEY_SLOT_BYTES, 16);
 
-    assert.equal(nodeCreds.SCHEME3_KDF_NAME, D.labels.kdfName);
-    assert.equal(nodeCreds.SCHEME3_IDENTITY_VERSION, D.labels.identityVersion);
-    assert.equal(nodeCreds.SCHEME3_KDF_MIX_INFO, D.labels.kdfMixInfo);
-    assert.equal(nodeCreds.SCHEME3_AUTH_INFO, D.labels.authInfo);
-    assert.equal(nodeCreds.SCHEME3_WRAP_INFO, D.labels.wrapInfo);
-    assert.equal(nodeCreds.SCHEME3_SECRET_KEY_SLOT_BYTES, 16);
+    assert.equal(nodeCreds.KDF_NAME, D.labels.kdfName);
+    assert.equal(nodeCreds.IDENTITY_KDF_NAME, D.labels.kdfName);
+    assert.equal(nodeCreds.IDENTITY_VERSION, D.labels.identityVersion);
+    assert.equal(nodeCreds.KDF_MIX_INFO, D.labels.kdfMixInfo);
+    assert.equal(nodeCreds.AUTH_INFO, D.labels.authInfo);
+    assert.equal(nodeCreds.WRAP_INFO, D.labels.wrapInfo);
+    assert.equal(nodeCreds.SECRET_KEY_SLOT_BYTES, 16);
 
-    // Scheme 2's labels remain untouched while scheme 3 is additive.
-    assert.equal(creds.KDF_NAME, 'PBKDF2-SHA-256+HKDF-SHA-256');
-    assert.equal(creds.IDENTITY_VERSION, 2);
-    assert.equal(nodeCreds.IDENTITY_KDF_NAME, 'PBKDF2-SHA-256+HKDF-SHA-256');
-    assert.equal(nodeCreds.IDENTITY_VERSION, 2);
+    assert.equal(creds.KDF_NAME, 'PBKDF2-SHA-256+HKDF-SHA-256+SK-v1');
+    assert.equal(creds.IDENTITY_VERSION, 3);
+    assert.equal(nodeCreds.IDENTITY_VERSION, 3);
 });
 
 /* ------------------------------------------------- KAT: oracle vs fixture */
@@ -184,58 +184,29 @@ test('slot separation: a Secret Key changes both authKey and wrapKey; auth and w
     }
 });
 
-/* ------------------------------------------------- scheme 3 is additive, scheme 2 unchanged */
-
-test('scheme 3 differs from scheme 2 for the same password, salt and iterations', () => {
-    assert.equal(scheme2Browser.authKey, scheme2Node.authKey);
-    assert.equal(toHex(scheme2Browser.wrapKeyBytes), scheme2Node.wrapKey.toString('hex'));
-
-    // Zero-slot scheme 3 has a different label path than scheme 2.
-    assert.notEqual(browserResult.zero.authKey, scheme2Browser.authKey);
-    assert.notDeepEqual(browserResult.zero.wrapKeyBytes, scheme2Browser.wrapKeyBytes);
-    assert.notEqual(nodeResult.zero.authKey, scheme2Node.authKey);
-    assert.notDeepEqual(
-        Buffer.from(nodeResult.zero.wrapKey),
-        Buffer.from(scheme2Node.wrapKey)
-    );
-
-    // The scheme-2 function still produces its original values.
-    assert.equal(scheme2Browser.authKey, 'B4I6TyuqOFK2FiNjVIrUMfVvj4lM-zMQry3cIwe1ACk');
-});
-
 /* ------------------------------------------------- validation */
 
-test('validation: V3 matches deriveCredentials on password, iteration and salt errors', async () => {
+test('validation: browser and Node twins reject password, iteration and salt errors', async () => {
     const cases = [
-        ['weak iterations (1000)', () => creds.deriveCredentials('some password 1234', D.saltBase64, 1000), () => creds.deriveCredentialsV3('some password 1234', D.saltBase64, 1000)],
-        ['weak iterations (599999)', () => creds.deriveCredentials('some password 1234', D.saltBase64, 599999), () => creds.deriveCredentialsV3('some password 1234', D.saltBase64, 599999)],
-        ['empty password', () => creds.deriveCredentials('', D.saltBase64), () => creds.deriveCredentialsV3('', D.saltBase64)],
-        ['missing salt', () => creds.deriveCredentials('some password 1234'), () => creds.deriveCredentialsV3('some password 1234')],
-        ['short salt', () => creds.deriveCredentials('some password 1234', 'AAAA'), () => creds.deriveCredentialsV3('some password 1234', 'AAAA')],
-        ['malformed base64 salt', () => creds.deriveCredentials('some password 1234', '!!!!'), () => creds.deriveCredentialsV3('some password 1234', '!!!!')],
-        ['too-long salt', () => creds.deriveCredentials('some password 1234', Buffer.alloc(17).toString('base64')), () => creds.deriveCredentialsV3('some password 1234', Buffer.alloc(17).toString('base64'))],
+        ['weak iterations (1000)', () => creds.deriveCredentials('some password 1234', D.saltBase64, 1000)],
+        ['weak iterations (599999)', () => creds.deriveCredentials('some password 1234', D.saltBase64, 599999)],
+        ['empty password', () => creds.deriveCredentials('', D.saltBase64)],
+        ['missing salt', () => creds.deriveCredentials('some password 1234')],
+        ['short salt', () => creds.deriveCredentials('some password 1234', 'AAAA')],
+        ['malformed base64 salt', () => creds.deriveCredentials('some password 1234', '!!!!')],
+        ['too-long salt', () => creds.deriveCredentials('some password 1234', Buffer.alloc(17).toString('base64'))],
     ];
 
-    for (const [name, legacyCall, v3Call] of cases) {
-        let legacyError = null;
-        try {
-            await legacyCall();
-        } catch (error) {
-            legacyError = error;
-        }
-        assert.ok(legacyError, `${name}: deriveCredentials must reject`);
-        await assert.rejects(v3Call, (error) => {
-            assert.equal(error.message, legacyError.message, `${name}: same validation message`);
-            return true;
-        });
+    for (const [name, call] of cases) {
+        await assert.rejects(call, /required|weaker|Base64|salt length/, `${name}: browser rejects`);
     }
 
     // The Node twin rejects the same malformed inputs with matching messages.
     for (const [name, call] of [
-        ['weak iterations', () => nodeCreds.deriveCredentialsNodeV3('pw', D.saltBase64, 1000)],
-        ['empty password', () => nodeCreds.deriveCredentialsNodeV3('', D.saltBase64)],
-        ['short salt', () => nodeCreds.deriveCredentialsNodeV3('pw', 'AAAA')],
-        ['malformed base64 salt', () => nodeCreds.deriveCredentialsNodeV3('pw', '!!!!')],
+        ['weak iterations', () => nodeCreds.deriveCredentialsNode('pw', D.saltBase64, 1000)],
+        ['empty password', () => nodeCreds.deriveCredentialsNode('', D.saltBase64)],
+        ['short salt', () => nodeCreds.deriveCredentialsNode('pw', 'AAAA')],
+        ['malformed base64 salt', () => nodeCreds.deriveCredentialsNode('pw', '!!!!')],
     ]) {
         assert.throws(call, /required|weaker|Base64|salt/, `${name}: Node twin rejects`);
     }
@@ -244,38 +215,38 @@ test('validation: V3 matches deriveCredentials on password, iteration and salt e
 test('validation: wrong Secret Key slot types and lengths are refused before any derivation', async () => {
     for (const slot of [new Uint8Array(0), new Uint8Array(15), new Uint8Array(17), 'not bytes', [1, 2, 3], new Uint16Array(16)]) {
         await assert.rejects(
-            () => creds.deriveCredentialsV3('some password 1234', D.saltBase64, D.iterations, slot),
+            () => creds.deriveCredentials('some password 1234', D.saltBase64, D.iterations, slot),
             /Invalid Secret Key slot length/,
-            'browser V3 rejects bad slot'
+            'browser rejects bad slot'
         );
         assert.throws(
-            () => nodeCreds.deriveCredentialsNodeV3('some password 1234', D.saltBase64, D.iterations, slot),
+            () => nodeCreds.deriveCredentialsNode('some password 1234', D.saltBase64, D.iterations, slot),
             /Invalid Secret Key slot length/,
-            'Node V3 rejects bad slot'
+            'Node rejects bad slot'
         );
     }
 
     // The caller's slot buffer is never modified or zeroed by either twin.
     const key = fromHex(D.slots.secret.secretKeyHex);
     const keyCopy = new Uint8Array(key);
-    const browser = await creds.deriveCredentialsV3(D.password, D.saltBase64, D.iterations, key);
-    nodeCreds.deriveCredentialsNodeV3(D.password, D.saltBase64, D.iterations, key);
+    const browser = await creds.deriveCredentials(D.password, D.saltBase64, D.iterations, key);
+    nodeCreds.deriveCredentialsNode(D.password, D.saltBase64, D.iterations, key);
     assert.deepEqual(key, keyCopy);
     assert.equal(browser.authKey, D.slots.secret.authKeyBase64Url);
 });
 
 test('zero slot: null, omitted and an explicit 16-byte zero buffer produce the same keys', async () => {
-    const omitted = await creds.deriveCredentialsV3(D.password, D.saltBase64, D.iterations);
-    const nullSlot = await creds.deriveCredentialsV3(D.password, D.saltBase64, D.iterations, null);
-    const explicitZero = await creds.deriveCredentialsV3(D.password, D.saltBase64, D.iterations, new Uint8Array(16));
+    const omitted = await creds.deriveCredentials(D.password, D.saltBase64, D.iterations);
+    const nullSlot = await creds.deriveCredentials(D.password, D.saltBase64, D.iterations, null);
+    const explicitZero = await creds.deriveCredentials(D.password, D.saltBase64, D.iterations, new Uint8Array(16));
 
     for (const out of [omitted, nullSlot, explicitZero]) {
         assert.equal(out.authKey, D.slots.zero.authKeyBase64Url);
         assert.equal(toHex(out.wrapKeyBytes), D.slots.zero.wrapKeyHex);
     }
 
-    const nodeOmitted = nodeCreds.deriveCredentialsNodeV3(D.password, D.saltBase64, D.iterations);
-    const nodeExplicitZero = nodeCreds.deriveCredentialsNodeV3(D.password, D.saltBase64, D.iterations, new Uint8Array(16));
+    const nodeOmitted = nodeCreds.deriveCredentialsNode(D.password, D.saltBase64, D.iterations);
+    const nodeExplicitZero = nodeCreds.deriveCredentialsNode(D.password, D.saltBase64, D.iterations, new Uint8Array(16));
     assert.equal(nodeOmitted.authKey, D.slots.zero.authKeyBase64Url);
     assert.equal(nodeExplicitZero.authKey, D.slots.zero.authKeyBase64Url);
     assert.equal(toHex(nodeOmitted.wrapKey), D.slots.zero.wrapKeyHex);

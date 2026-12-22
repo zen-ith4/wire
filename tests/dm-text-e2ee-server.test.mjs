@@ -8,16 +8,18 @@
 //
 // This is not what stops a hostile server, which can write any row it likes. The
 // client rule is, and tests/dm-unencrypted-browser.test.mjs is where that is tested.
+//
+// Scheme-3 clean break: fresh database, accounts registered with scheme-3 auth_key
+// credentials (no legacy fixture, no scheme-1 login).
 
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { Database, assertFixtureUntouched, cleanupTmp, tmpDir, FIXTURE_DB } from './credentials/_fixture.mjs';
+import { Database, assertFixtureUntouched, cleanupTmp, tmpDir } from './credentials/_fixture.mjs';
 import { bootServer } from './credentials/_server.mjs';
-import { PASSWORD } from './_acceptance-harness.mjs';
+import { scheme3Credentials, KDF_ITERATIONS } from './helpers/scheme3.mjs';
 
-const { runMigrations } = await import('../database/migrations.js');
 
 const NOT_ENCRYPTED = 'DM_NOT_ENCRYPTED';
 
@@ -77,11 +79,12 @@ const NOT_ENVELOPES = [
 ];
 
 async function registered(srv, username) {
+    const c = scheme3Credentials('fresh-account-password');
     const reg = await srv.call('POST', '/api/auth/register', {
-        body: { username, email: `${username}@x.invalid`, password: PASSWORD },
+        body: { username, email: `${username}@x.invalid`, auth_key: c.authKey, kdf_salt: c.salt, kdf_iterations: KDF_ITERATIONS },
     });
     assert.equal(reg.status, 201, JSON.stringify(reg.body));
-    const login = await srv.call('POST', '/api/auth/login', { body: { username, password: PASSWORD } });
+    const login = await srv.call('POST', '/api/auth/login', { body: { username, auth_key: c.authKey } });
     assert.equal(login.status, 200, JSON.stringify(login.body));
     const { token } = login.body;
     return { token, id: JSON.parse(Buffer.from(token.split('.')[1], 'base64url')).id };
@@ -90,11 +93,6 @@ async function registered(srv, username) {
 async function serverOn(name, extraEnv = {}) {
     const dir = tmpDir();
     const dbPath = path.join(dir, `${name}.db`);
-    fs.copyFileSync(FIXTURE_DB, dbPath);
-    const db = new Database(dbPath, { readonly: false });
-    runMigrations(db);
-    db.close();
-
     const srv = await bootServer(dbPath, dir, extraEnv);
     const rowCount = () => {
         const reader = new Database(dbPath, { readonly: true });

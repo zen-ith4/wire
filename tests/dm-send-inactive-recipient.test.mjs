@@ -47,7 +47,7 @@ before(async () => {
   const db = getDb();
   const insert = (name, active) => Number(db.prepare(`
     INSERT INTO users (username, email, password_hash, auth_scheme, kdf_salt, kdf_iterations, is_admin, is_active, email_verified)
-    VALUES (?, ?, ?, 2, ?, 600000, 0, ?, 1)
+    VALUES (?, ?, ?, 3, ?, 600000, 0, ?, 1)
   `).run(name, `${name}@example.test`, HASH, KDF_SALT, active).lastInsertRowid);
 
   aliceId = insert('dmi_alice', 1);

@@ -37,7 +37,6 @@ mock.module(js('crypto/identity-service.js'), {
     createIdentity: async () => ({}),
     restoreIdentity: async () => ({}),
     restoreIdentityWithUnlockKey: async () => ({}),
-    migrateLegacyAccount: async () => ({ migrated: true }),
     prepareCredentialChange: async () => ({}),
     lockIdentity: () => { lockCalls.n++; },
   },

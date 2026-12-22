@@ -286,20 +286,6 @@ const ALLOWLIST = [
     "reason": "operator-explicit --to now (raw clock by design; the reset command)"
   },
   {
-    "file": "scripts/experiments/migration-timing.mjs",
-    "fn": "poll",
-    "kind": "Date.now",
-    "count": 2,
-    "reason": "experiment timing harness (elapsed measurement only, not server runtime)"
-  },
-  {
-    "file": "scripts/experiments/migration-timing.mjs",
-    "fn": "readScheme",
-    "kind": "Date.now",
-    "count": 1,
-    "reason": "experiment timing harness (elapsed measurement only, not server runtime)"
-  },
-  {
     "file": "scripts/tui/lib/checks.mjs",
     "fn": "runProdChecks",
     "kind": "new Date()",

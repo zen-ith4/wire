@@ -52,7 +52,20 @@ before(async () => {
     reports: R('services/report.service'),
   });
 
-  await userService.createAdmin('boss', 'correct-horse-battery');
+  // createAdmin was removed with the scheme 1/2 cleanup, and
+  // createUser always makes a normal user (the admin role moves only
+  // via transferAdmin/CLI), so seed the admin and promote directly.
+  await userService.createUser(
+    'boss',
+    'boss@x.invalid',
+    (() => {
+      const salt = credentials.newKdfSalt();
+      const { authKey } = credentials.deriveCredentialsNode('correct-horse-battery', salt, credentials.KDF_ITERATIONS);
+      return { authKey, kdfSalt: salt, kdfIterations: credentials.KDF_ITERATIONS };
+    })(),
+    false,
+  );
+  db.prepare("UPDATE users SET is_admin = 1 WHERE username = 'boss'").run();
   await userService.createUser(
     'bob',
     'bob@x.invalid',

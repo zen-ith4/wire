@@ -52,6 +52,18 @@ function importPatterns(filename) {
 const PRIMITIVE_IMPORT_PATTERNS = importPatterns('secret-key.js');
 const SERVICE_IMPORT_PATTERNS = importPatterns('secret-key-service.js');
 
+// Each additive derivation may appear only in the file that defines it.
+const REFERENCE_RULES = [
+    {
+        name: 'deriveCredentialsV3',
+        definer: 'public/js/crypto/credentials.js',
+    },
+    {
+        name: 'deriveCredentialsNodeV3',
+        definer: 'utils/credentials.js',
+    },
+];
+
 function walk(root, relativeDir, out) {
     const absDir = path.join(root, relativeDir);
     if (!fs.existsSync(absDir)) return;

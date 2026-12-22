@@ -173,7 +173,7 @@ test('createAdminUser stores browser-compatible credentials and the single admin
   assert.equal(user.email_verified, 1, 'verified immediately without email');
 
   const row = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
-  assert.equal(row.auth_scheme, 2);
+  assert.equal(row.auth_scheme, 3);
   assert.equal(row.kdf_iterations, KDF_ITERATIONS);
   assert.equal(typeof row.kdf_salt, 'string');
   assert.ok(row.kdf_salt.length > 0);

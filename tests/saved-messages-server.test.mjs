@@ -85,7 +85,7 @@ before(async () => {
   initDatabase();
   aliceId = Number(getDb().prepare(`
     INSERT INTO users (username, email, password_hash, auth_scheme, kdf_salt, kdf_iterations, is_admin, is_active, email_verified)
-    VALUES ('sm_alice', 'sm_alice@example.test', ?, 2, ?, 600000, 0, 1, 1)
+    VALUES ('sm_alice', 'sm_alice@example.test', ?, 3, ?, 600000, 0, 1, 1)
   `).run(HASH, KDF_SALT).lastInsertRowid);
 
   httpServer = http.createServer();
@@ -243,7 +243,7 @@ test('a self-conversation emits no FCM push', async () => {
 test('an ordinary DM still emits an FCM push (the guard is self-only)', async () => {
   const peerId = Number(getDb().prepare(`
     INSERT INTO users (username, email, password_hash, auth_scheme, kdf_salt, kdf_iterations, is_admin, is_active, email_verified)
-    VALUES ('sm_bob', 'sm_bob@example.test', ?, 2, ?, 600000, 0, 1, 1)
+    VALUES ('sm_bob', 'sm_bob@example.test', ?, 3, ?, 600000, 0, 1, 1)
   `).run(HASH, KDF_SALT).lastInsertRowid);
 
   pushCalls.length = 0;

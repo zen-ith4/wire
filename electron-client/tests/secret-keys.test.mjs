@@ -709,7 +709,11 @@ test('secret key storage: debugLog emits fixed reason tokens for every refusal a
       /^identity-(?:store-secret-key-false|get-secret-key-null|clear-secret-key-false) reason=[a-z-]+(?: (?:available=false|error=[A-Za-z][A-Za-z0-9_.-]*))?$/
     );
     assert.equal(line.includes('alice'), false);
-    assert.equal(line.includes(ORIGIN), false);
+    // Assert host/scheme markers separately: a URL substring assertion trips
+    // CodeQL's js/incomplete-url-substring-sanitization query even in tests
+    // (same pattern as unlock-key-null-reason.test.mjs).
+    assert.equal(line.includes('server'), false);
+    assert.equal(line.includes('://'), false);
     assert.equal(line.includes(KEY), false);
   }
 
@@ -760,7 +764,8 @@ test('secret key storage: sentinel Secret Key, username and ciphertext never app
     assert.equal(line.includes(SENTINEL_KEY), false);
     assert.equal(line.includes(SENTINEL_USER), false);
     assert.equal(line.includes(expectedCiphertext), false);
-    assert.equal(line.includes(ORIGIN), false);
+    assert.equal(line.includes('server'), false);
+    assert.equal(line.includes('://'), false);
   }
 
   // Malicious error name with a secret and whitespace falls back to 'unknown'.
@@ -791,7 +796,8 @@ test('secret key storage: sentinel Secret Key, username and ciphertext never app
     assert.equal(line.includes(SENTINEL_KEY), false);
     assert.equal(line.includes(SENTINEL_USER), false);
     assert.equal(line.includes(expectedCiphertext), false);
-    assert.equal(line.includes(ORIGIN), false);
+    assert.equal(line.includes('server'), false);
+    assert.equal(line.includes('://'), false);
   }
 
   // The successful get is the only place the key is returned, explicitly.

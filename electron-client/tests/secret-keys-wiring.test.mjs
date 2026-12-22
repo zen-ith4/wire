@@ -786,7 +786,9 @@ test('wiring: Secret Key refusal reasons go through e2eLog only when WIRE_E2E=1 
     assert.ok(Number.isInteger(elapsed) && elapsed >= 0);
     for (const line of secretLines) {
       assert.equal(line.includes(KEY), false, 'reason line leaks key');
-      assert.equal(line.includes(ORIGIN), false, 'reason line leaks origin');
+      // Host/scheme markers separately (CodeQL-safe, as in unlock-key tests).
+      assert.equal(line.includes('server'), false, 'reason line leaks origin host');
+      assert.equal(line.includes('://'), false, 'reason line leaks origin scheme');
       assert.equal(line.includes('alice'), false, 'reason line leaks username');
     }
 

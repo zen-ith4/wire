@@ -461,7 +461,8 @@ test('main.js logs null unlock-key reasons through e2eLog only when WIRE_E2E=1 a
   const ms = Number(reasonLines[0].match(/ms_since_app_ready=(\d+)$/)[1]);
   assert.ok(Number.isInteger(ms) && ms >= 0, 'app-ready elapsed ms is a non-negative integer');
   for (const line of reasonLines) {
-    assert.equal(line.includes(SERVER_ORIGIN), false, 'reason line has no origin');
+    assert.equal(line.includes('server'), false, 'reason line has no origin host');
+    assert.equal(line.includes('://'), false, 'reason line has no origin scheme');
     assert.equal(line.includes(MAIN_USER_ID), false, 'reason line has no user id');
     assert.equal(line.includes('untrusted.example'), false, 'reason line has no sender origin');
   }

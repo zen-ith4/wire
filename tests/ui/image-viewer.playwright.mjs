@@ -903,7 +903,9 @@ async function main() {
         })).page;
 
         await openMessagesTab(touch);
-        await touch.locator('#dm-conv-list .dm-conv').first().click();
+        // First row is the pinned Saved messages entry (R6.7) — open
+        // alice's DM by peer name instead.
+        await touch.locator('#dm-conv-list .dm-conv', { hasText: 'alice' }).first().click();
         await touch.waitForSelector('.dm-layout.showing-thread #dm-input', { timeout: 20000 });
         await touch.waitForSelector('.chat-attachment-image img.loaded', { timeout: 20000 });
 

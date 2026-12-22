@@ -339,6 +339,10 @@
   align-items: flex-end;
 }
 .grp-field-row .grp-field { flex: 1; min-width: 0; margin-bottom: calc(12px * var(--wire-density-scale)); }
+/* The dselect's 170px min-width would overflow a narrow field slot;
+   inside a dialog field it should fill the slot instead. */
+.grp-field .dselect { display: block; width: 100%; }
+.grp-field .dselect-trigger { min-width: 0; width: 100%; }
 
 .grp-mgmt-list { display: flex; flex-direction: column; gap: 8px; }
 .grp-mgmt-row {

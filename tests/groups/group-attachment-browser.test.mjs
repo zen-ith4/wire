@@ -364,7 +364,14 @@ test('4 no key / iv / hash / ciphertext material reaches the DOM, not even in a 
     assert.ok(engaged, 'the composer must enter reply mode for the attachment message');
     await w.alicePage.type('#group-input', 'a reply');
     await w.alicePage.evaluate(() => window.sendGroupMessage());
-    const quoted = await waitFor(() => w.alicePage.$('#group-messages .reply-quote'), 30000, 200);
+    // The pending-send preview renders a quote first; wait until the
+    // pending row is gone (the confirmed row replaced it) and the
+    // quote's TEXT carries the caption or file name — the reply_to
+    // decrypt lands asynchronously.
+    await waitFor(() => w.alicePage.evaluate(() => !document.querySelector('#group-messages .chat-msg.pending-send')
+        && [...document.querySelectorAll('#group-messages .reply-quote .reply-quote-text')]
+            .some((e) => /photo\.png|a picture/.test(e.textContent || ''))), 30000, 200);
+    const quoted = await w.alicePage.$('#group-messages .reply-quote');
     assert.ok(quoted, 'the reply must render a quote of the attachment message');
 
     const aliceHtml = await w.alicePage.evaluate(() => document.body.innerHTML);

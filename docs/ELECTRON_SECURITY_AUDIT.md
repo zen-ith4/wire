@@ -5,6 +5,59 @@
 **Method:** code reading. Items marked [NOT VERIFIED] were not confirmed by an experiment or by reading documentation in this session.
 **Severity** reflects what a malicious or compromised SERVER can do, not API deprecations.
 
+## 13.3a update — bundled Secret Key storage (dark; not a re-audit)
+
+The sections below are the Phase 1 audit of the server-loaded app and are kept
+as historical findings; Phase 2 and 13.3a changed the code. ROADMAP 13.3a adds
+a bundled-client Secret Key storage/IPC layer **dark**: no UI, no renderer
+caller and no `public/` change. Its inventory and rules:
+
+- **Storage inventory:** new `identity-secret-keys.json` in Electron `userData`
+  (separate from `identity-unlock-keys.json`), one base64 `safeStorage`
+  ciphertext per `<origin>::<trimmed lowercased username>`; handler module
+  `electron-client/secret-keys.js`, wired in `electron-client/main.js` through
+  the IPC channels `identity:store-secret-key`, `identity:get-secret-key` and
+  `identity:clear-secret-key`, exposed by
+  `electron-client/preload.js` as `electronAPI.storeSecretKey` /
+  `getSecretKey` / `clearSecretKey`, and included in the packaged
+  `build.files` list (`electron-client/package.json`).
+- **Trust gate (stricter than unlock-key):** `bundledSecretKeySenderIsTrusted`
+  in `electron-client/security-policy.js` accepts only the window's top frame
+  at the exact bundled app origin, and `main.js` passes the app origin only
+  while `BUNDLED_MODE` is on. The claimed origin must also equal the current
+  server origin (`getStoreOrigin`). Server pages, the connect screen, foreign
+  hosts/ports, subframes, malformed URLs and server-loaded mode are refused
+  before storage access. The preload still exposes `electronAPI` on
+  non-`file:` pages (including remote server pages in server-loaded mode and
+  bundled app pages), so the main-process gate — not preload secrecy — is what
+  refuses the three methods.
+- **Backend and validation:** protected `safeStorage` backend only; store/get
+  refuse on Linux `basic_text`/`unknown`, async-unavailable and Linux v10
+  ciphertext, and prune stale v10 records on load/read. Main validation is
+  shape-only (non-empty string of at most 64 characters from `[A-Za-z0-9-]`;
+  no checksum/parser, renderer parser authoritative); refused or failed writes
+  never overwrite an existing record. Clear is idempotent and works on
+  unprotected storage.
+- **Lifecycle / erase:** `server:erase-local-data` clears only the erased
+  origins' records via `clearSecretKeysForOrigin` (exact `<origin>::` prefix),
+  reports `removed_secret_keys` and leaves other origins and the unlock-key
+  file untouched; plain `server:forget` keeps records. Logout and plain forget
+  do not clear Secret Key records; the UI "Forget on this device" caller is
+  still 13.3.
+- **Logging / leakage:** debug lines are fixed reason tokens emitted only when
+  `WIRE_E2E=1` in an unpackaged build; error logs carry only a sanitized error
+  name. Key text, username, origin and ciphertext never appear in logs, errors
+  or non-get returns.
+- **Coverage and limits:** `electron-client/tests/secret-keys.test.mjs`,
+  `electron-client/tests/secret-keys-wiring.test.mjs` and
+  `tests/secret-key-storage-guard.test.mjs` (static scan of all `public/` text
+  with planted positive controls) pin the rules. **Real-`safeStorage`/
+  real-keyring E2E is NOT VERIFIED:** the harness has no bundled-mode E2E
+  session and no harness change was made; tests inject fake `safeStorage` and
+  run `main.js`/`preload.js` against the Electron mock. OS keyring strength
+  remains the protection boundary (same as the unlock key), and 13.3a has no
+  UI caller. A fresh audit of the final UI/real-keyring path remains for 13.3.
+
 ## a) Trust model today
 
 `main.js:380` loads the whole UI from the server (`mainWindow.loadURL(serverUrl)`), and `main.js:375` loads the local connect screen via `loadFile`. So all JavaScript that touches the E2EE identity is served by the server. A server (or anyone controlling it) can: read and write anything the page can; call every method that `preload.js` exposes to non-`file:` pages (`preload.js:15-` `electronAPI`: `isElectron`, `storeIdentityUnlockKey`, `getIdentityUnlockKey`, `clearIdentityUnlockKey`, `getHardwareAcceleration`, `setHardwareAcceleration`, `relaunchApp`, `showConnectScreen`, `onUpdateAvailable`, `showDmNotification`, `onDmNotificationClicked`); trigger `shell.openExternal` through navigation or `window.open`; and replace the client code at any time. The connect-screen API (`wireClient`) is exposed only when `window.location.protocol === 'file:'` (`preload.js:10-14`).

@@ -419,7 +419,12 @@ test('C3-12 (E): the file bytes ARE bound into the signature, ONE send module is
     // OFF unless an owner flips the constant.
     const flagPath = path.join(root, 'chat/group-attachments-flag.js');
     assert.ok(fs.existsSync(flagPath), 'the group attachment flag module must exist');
-    const flagSrc = fs.readFileSync(flagPath, 'utf8');
+    // The chat path is a re-export shim; follow it to the defining module.
+    let flagSrc = fs.readFileSync(flagPath, 'utf8');
+    const reexport = flagSrc.match(/export \* from '([^']+)'/);
+    if (reexport && !/GROUP_ATTACHMENTS_UI_ENABLED\s*=\s*false/.test(flagSrc)) {
+        flagSrc = fs.readFileSync(path.join(path.dirname(flagPath), reexport[1]), 'utf8');
+    }
     assert.ok(/GROUP_ATTACHMENTS_UI_ENABLED\s*=\s*false/.test(flagSrc), 'the flag must ship FALSE');
     assert.ok(/groupAttachmentsEnabled/.test(fs.readFileSync(path.join(root, 'chat/group.js'), 'utf8')),
         'group.js must gate the attach UI on the flag');

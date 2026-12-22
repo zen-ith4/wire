@@ -33,6 +33,10 @@ globalThis.Node = dom.window.Node;
 globalThis.HTMLElement = dom.window.HTMLElement;
 globalThis.Event = dom.window.Event;
 window.matchMedia = window.matchMedia || (() => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+// jsdom has no compositor: the thread paint now retries scroll-to-bottom
+// across animation frames, so run callbacks synchronously.
+globalThis.requestAnimationFrame = (cb) => setTimeout(() => cb(performance.now()), 0);
+window.requestAnimationFrame = globalThis.requestAnimationFrame;
 
 // ---------- Hostile corpus ----------
 const HOSTILE = [

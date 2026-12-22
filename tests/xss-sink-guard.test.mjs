@@ -1284,8 +1284,15 @@ const ALLOWLIST = [
     "file": "public/js/chat/dm.js",
     "fn": "loadRecentDm",
     "kind": "innerHTML",
-    "count": 3,
+    "count": 2,
     "reason": "escaped: subtitle goes through emptyState(), which escapes title/subtitle"
+  },
+  {
+    "file": "public/js/chat/dm.js",
+    "fn": "scrollToBottom",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: subtitle goes through emptyState(), which escapes title/subtitle (scrollToBottom closure inside loadRecentDm)"
   },
   {
     "file": "public/js/chat/dm.js",

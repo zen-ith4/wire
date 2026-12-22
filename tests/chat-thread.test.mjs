@@ -208,6 +208,9 @@ test('an intersecting row fires the loader callback once per entry', () => {
     container.appendChild(row);
     loader.observeRow(container);
 
+    // The loader arms on the first scroll event (the initial-paint
+    // intersection is not a scroll), so scroll before firing.
+    container.dispatchEvent(new dom.window.Event('scroll'));
     created[0].fire(row);
     assert.equal(calls, 1);
     created[0].fire(row, false); // not intersecting: no call

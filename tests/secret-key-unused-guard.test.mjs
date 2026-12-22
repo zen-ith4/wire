@@ -92,7 +92,10 @@ function scanProductionCode(root) {
         }
 
         for (const rule of REFERENCE_RULES) {
-            if (file === rule.definer) continue;
+            // electron-client/public is a verbatim mirror of public/; the
+            // definer exemption applies to the mirrored copy too.
+            const normalized = file.replace(/^electron-client\/public\//, 'public/');
+            if (normalized === rule.definer) continue;
             if (new RegExp(`\\b${rule.name}\\b`).test(source)) {
                 violations.push({
                     file,

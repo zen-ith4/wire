@@ -120,6 +120,11 @@ const dump = {};
 function recordBenign(name, html) { dump[name] = html; }
 
 // ---------- modules under test (real) ----------
+// Seed the English catalog: the placeholder under test went through
+// i18n extraction, so t() must resolve it instead of returning the key.
+const { seedCatalog } = await import(jsPath('core/i18n.js'));
+seedCatalog('en', JSON.parse(fs.readFileSync(new URL('../public/js/i18n/en.json', import.meta.url), 'utf8')));
+
 const settingsRender = await import(jsPath('settings/settings-render.js'));
 const appearanceCustom = await import(jsPath('settings/settings-appearance-custom.js'));
 const bubbleGradient = await import(jsPath('settings/settings-bubble-gradient.js'));
@@ -235,7 +240,13 @@ test('settings-render.js category row id / data-category / aria-label are attrib
     const cats = settingsRender.SETTINGS_CATEGORIES;
     const orig = { ...cats[0] };
     const run = (value) => {
-        Object.assign(cats[0], { id: value, label: value, sublabel: value });
+        // The row renders labels through t(labelKey), so inject via a
+        // seeded catalog entry under the category's own keys.
+        const cat = JSON.parse(fs.readFileSync(new URL('../public/js/i18n/en.json', import.meta.url), 'utf8'));
+        cat[cats[0].labelKey] = value;
+        cat[cats[0].sublabelKey] = value;
+        seedCatalog('en', cat);
+        Object.assign(cats[0], { id: value });
         const html = settingsRender.renderSettingsHtml({ me: { id: 1 }, security: {}, privacy: {}, hardwareAccelerationEnabled: true, activeCategoryId: null });
         Object.assign(cats[0], orig);
         return html;

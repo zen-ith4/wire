@@ -417,6 +417,13 @@ async function main() {
         assert.equal(await fresh.locator('#dm-messages .chat-msg', { hasText: 'bulk-00' }).count(), 0,
             'oldest messages are on the next page');
 
+        // Wait for the initial scroll-to-bottom to settle first: with
+        // content-visibility rows it lands across frames, and scrolling
+        // to the top before it settles gets undone by it.
+        await fresh.waitForFunction(() => {
+            const c = document.getElementById('dm-messages');
+            return c && c.scrollHeight - c.scrollTop - c.clientHeight < 120;
+        }, null, { timeout: 20000 });
         // Scrolling to the top auto-loads the older page.
         await fresh.evaluate(() => { document.getElementById('dm-messages').scrollTop = 0; });
         await bubbleWith(fresh, 'bulk-00');
@@ -440,7 +447,12 @@ async function main() {
     // ---------------------------------------------------------------- 10
     await step('hostile', async () => {
         const hostile = '<img src=x onerror="window.__dmXss=1"> see https://example.com/link';
-        await sendDm(alice, hostile);
+        // Not sendDm(): its exact-match bubble wait cannot see this
+        // message — the hostname chip (R6.5) is part of the bubble's
+        // textContent. The includes check below is the confirmation.
+        await alice.waitForSelector('#dm-input:not([disabled])');
+        await alice.fill('#dm-input', hostile);
+        await alice.click('[data-action="dm-send"]');
         await alice.waitForFunction(() => [...document.querySelectorAll('#dm-messages .chat-bubble')]
             .some((el) => el.textContent.includes('<img src=x onerror=')), null, { timeout: 20000 });
 

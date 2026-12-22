@@ -111,8 +111,19 @@ function describeOrigin(rawUrl) {
 }
 
 function e2eLog(line) {
-  if (e2eLoggingEnabled()) console.log('[e2e] ' + line);
+  if (e2eLoggingEnabled()) {
+    // Roadmap 14.3c: only the new async-unavailable reason line reports how
+    // long after app-ready it was observed; existing e2e lines are unchanged.
+    if (line.includes('reason=async-unavailable')) {
+      const elapsed = appReadyAtMs == null ? 'unknown' : String(Date.now() - appReadyAtMs);
+      line += ' ms_since_app_ready=' + elapsed;
+    }
+    console.log('[e2e] ' + line);
+  }
 }
+
+// Recorded when app.whenReady() resolves for the reason line above.
+let appReadyAtMs = null;
 
 // ---------------------------------------------------------------------------
 // Persisted config (just the server address — nothing else)
@@ -1082,6 +1093,7 @@ const unlockKeyHandlers = createUnlockKeyHandlers({
   getStoreOrigin: () => currentServerOrigin,
   isTrustedSender: (event) => senderIsTrusted(event, [currentServerOrigin].filter(Boolean), CONNECT_SCREEN_PATHNAME, bundledAppOrigin()),
   hasUnprotectedStorage,
+  debugLog: e2eLoggingEnabled() ? e2eLog : undefined,
 });
 
 ipcMain.handle('identity:store-unlock-key', async (event, claimedOrigin, userId, unlockKey) => {
@@ -1733,6 +1745,7 @@ if (!gotSingleInstanceLock) {
   });
 
   app.whenReady().then(() => {
+    appReadyAtMs = Date.now();
     e2eLog('app-name=' + app.getName());
     e2eLog('packaged=' + app.isPackaged);
     if (process.platform === 'linux') {

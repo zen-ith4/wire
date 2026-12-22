@@ -217,7 +217,7 @@ async function main() {
             .locator('[data-act="folder-delete"]').first();
         await del.click();
         await page.waitForFunction(() => document.getElementById('confirm-modal')?.classList.contains('active'));
-        assert.match(await page.textContent('#confirm-modal-message'), /Delete "Trash Me"/);
+        assert.match(await page.textContent('#confirm-modal-message'), /Delete “Trash Me”/);
         await page.click('#confirm-modal-cancel');
         await page.waitForFunction(() => !document.getElementById('confirm-modal')?.classList.contains('active'));
         assert.equal(await page.locator('#files-folder-list .files-folder', { hasText: 'Trash Me' }).count(), 1,

@@ -1,10 +1,10 @@
 module.exports = `
-// Multi-session tracking. One row per tracked session JWT (utils/jwt.js
-// `sid` claim). Timestamps are INTEGER epoch seconds on the effective
-// clock (utils/clock.js), so expiry and the last_seen_at throttle are
-// numeric comparisons. No IP address and no raw User-Agent is stored:
-// device_label is a coarse "Browser on OS" string (max 80 chars, plain
-// text) and client_kind is a coarse bucket. See services/sessions.service.js.
+-- Multi-session tracking. One row per tracked session JWT (utils/jwt.js
+-- sid claim). Timestamps are INTEGER epoch seconds on the effective
+-- clock (utils/clock.js), so expiry and the last_seen_at throttle are
+-- numeric comparisons. No IP address and no raw User-Agent is stored:
+-- device_label is a coarse "Browser on OS" string (max 80 chars, plain
+-- text) and client_kind is a coarse bucket. See services/sessions.service.js.
 CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY,
     user_id INTEGER NOT NULL,

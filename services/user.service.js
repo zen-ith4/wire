@@ -5,6 +5,7 @@ const { getDb } = require('../config/database');
 const { hashPassword } = require('../utils/password');
 const { effectiveIso, effectiveSqlTimestamp } = require('../utils/clock');
 const { recordSecurityEvent } = require('./securityEvents.service');
+const { revokeAllSessions } = require('./sessions.service');
 const {
   isValidPassword,
 } = require('../utils/validator');
@@ -714,6 +715,7 @@ async function changeCredentialsV3(
       // the event exists exactly when the new credentials committed (a
       // later failure rolls back the event together with the change).
       recordSecurityEvent(db, userId, 'password_changed');
+      revokeAllSessions(db, userId);
 
       if (!identity) {
         return { ok: true, tokenVersion };
@@ -773,6 +775,7 @@ function bumpTokenVersion(userId) {
     ).run(effectiveSqlTimestamp(), userId);
     if (r.changes !== 1) return null;
     recordSecurityEvent(db, userId, 'logout_all');
+    revokeAllSessions(db, userId);
     const row = db.prepare('SELECT token_version FROM users WHERE id = ?').get(userId);
     return row ? row.token_version : null;
   });

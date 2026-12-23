@@ -9,7 +9,7 @@
 // ticket or a session token, and none of them may be cached.
 
 const { disconnectUserSockets } = require('../services/socket.service');
-const { signToken } = require('../utils/jwt');
+const { issueSessionToken } = require('../services/sessions.service');
 const {
   startRecovery,
   verifySecondFactor,
@@ -77,12 +77,12 @@ async function recoveryComplete(req, res) {
     is_admin: result.is_admin,
     accent_color: result.accent_color,
     auth_scheme: 3,
-    token: signToken({
+    token: issueSessionToken({
       id: result.userId,
       username: result.username,
       is_admin: result.is_admin,
       token_version: result.tokenVersion,
-    }),
+    }, { userAgent: req.headers?.['user-agent'] || '' }).token,
   });
 }
 

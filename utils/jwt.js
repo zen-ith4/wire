@@ -44,13 +44,16 @@ function tokenVersionMatches(payload, row) {
 
 const SESSION_TOKEN_TTL_SECONDS = 24 * 60 * 60;
 
-function signToken(user) {
+function signToken(user, { sid } = {}) {
   return signWithTtl(
     {
       id: user.id,
       username: user.username,
       is_admin: !!user.is_admin,
       tv: requireTokenVersion(user),
+      // Multi-session tracking: present only on tracked session tokens.
+      // Legacy tokens (no sid) stay valid until expiry / token_version bump.
+      ...(sid ? { sid } : {}),
     },
     SESSION_TOKEN_TTL_SECONDS
   );

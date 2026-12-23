@@ -1,5 +1,6 @@
 const { Server } = require('socket.io');
 const { verifySessionToken, tokenVersionMatches } = require('../utils/jwt');
+const { checkSession } = require('../services/sessions.service');
 
 const { JWT_SECRET } = require('./constants');
 const { getDb } = require('./database');
@@ -124,6 +125,11 @@ function setupSocketIO(server) {
         return next(new Error('Invalid or expired token'));
       }
 
+      // Tracked sessions: revoked/expired/missing sid rows reject.
+      if (!checkSession(user, account.id).ok) {
+        return next(new Error('Invalid or expired token'));
+      }
+
       socket.user = user;
       next();
     } catch (err) {
@@ -142,6 +148,10 @@ function setupSocketIO(server) {
 
     socket.join(`user:${userId}`);
     socket.join('chat');
+    // Per-session room so revoking one session disconnects only it.
+    if (typeof socket.user.sid === 'string' && socket.user.sid) {
+      socket.join(`session:${socket.user.sid}`);
+    }
 
     console.log(`User ${userId} connected`);
 

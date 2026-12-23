@@ -31,6 +31,18 @@ function disconnectUserSockets(userId) {
   io.in(`user:${userId}`).disconnectSockets(true);
 }
 
+// Disconnect only the sockets of one session (the `session:<sid>` room
+// joined at connect, see config/socket.js). Used when a single session
+// is revoked so the user's other devices keep working.
+function disconnectSessionSockets(sid) {
+  if (!sid || typeof sid !== 'string') return;
+  try {
+    getIo().in(`session:${sid}`).disconnectSockets(true);
+  } catch {
+    // Socket.IO not initialised yet — nothing to disconnect.
+  }
+}
+
 function emitNewDirectMessage(message) {
   // R4.1, defence in depth: the DM send paths already refuse sends
   // into a block (dm.controller.js answers with the generic 'User not
@@ -310,4 +322,5 @@ module.exports = {
   emitConversationTimerUpdated,
   emitGroupChangesAfterUserDeletion,
   disconnectUserSockets,
+  disconnectSessionSockets,
 };

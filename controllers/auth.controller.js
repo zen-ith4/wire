@@ -153,7 +153,8 @@ async function login(req, res) {
       username,
       hasAuthKey
         ? { authKey }
-        : { password }
+        : { password },
+      req
     );
   } catch (error) {
     // Email 2FA just sent a code: refuse with 429 instead of a 500.
@@ -452,7 +453,7 @@ async function verifyEmail(req, res) {
 
 
   const session =
-    issueSession(user);
+    issueSession(user, req);
 
 
   return res.json({
@@ -763,7 +764,7 @@ async function verifyTwoFactor(req, res) {
   }
 
   const session =
-    issueSession(user);
+    issueSession(user, req);
 
 
   return res.json({

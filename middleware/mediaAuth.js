@@ -5,6 +5,7 @@ const {
   tokenVersionMatches,
 } = require('../utils/jwt');
 const { getDb } = require('../config/database');
+const { checkSession } = require('../services/sessions.service');
 
 /*
  * Media authentication
@@ -237,6 +238,10 @@ function loadActiveUser(userId, sessionPayload = null) {
   }
 
   if (sessionPayload && !tokenVersionMatches(sessionPayload, user)) {
+    return null;
+  }
+
+  if (sessionPayload && !checkSession(sessionPayload, user.id).ok) {
     return null;
   }
 

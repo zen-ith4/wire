@@ -35,6 +35,7 @@ const clock = require('../utils/clock');
 const sockets = require('./socket.service');
 const groupsService = require('./groups.service');
 const conversationTimers = require('./conversationTimers.service');
+const { purgeExpiredSessions } = require('./sessions.service');
 
 // Per-tick batch cap per table: one sweep can never hog the
 // transaction or the emit loop, and a backlog drains in bounded steps
@@ -167,6 +168,8 @@ function sweepGroupBatch() {
  * @returns {{dm: number, group: number}}
  */
 function sweepExpiredMessages(log = console.log) {
+  // Sessions: purge expired/revoked rows on the same periodic tick.
+  purgeExpiredSessions();
   const dm = sweepDmBatch();
   const group = sweepGroupBatch();
   if (dm > 0 || group > 0) {

@@ -20,6 +20,7 @@
 const crypto = require('crypto');
 
 const { getDb } = require('../config/database');
+const { revokeAllSessions } = require('./sessions.service');
 const constants = require('../config/constants');
 const {
   rawNowMs,
@@ -651,6 +652,7 @@ function resetTotpForUser(userId) {
     db.prepare('DELETE FROM email_2fa_codes WHERE user_id = ?').run(userId);
     db.prepare('UPDATE users SET totp_enabled = 0, email_2fa_enabled = 0, token_version = token_version + 1, updated_at = ? WHERE id = ?')
       .run(effectiveSqlTimestamp(), userId);
+    revokeAllSessions(db, userId);
   })();
   return { wasTotp: user.totp_enabled === 1, wasEmail: user.email_2fa_enabled === 1 };
 }

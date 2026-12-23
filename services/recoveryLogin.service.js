@@ -74,6 +74,7 @@ const {
 } = require('./email2fa.service');
 const { isEmailEnabled } = require('./email.service');
 const { recordSecurityEvent } = require('./securityEvents.service');
+const { revokeAllSessions } = require('./sessions.service');
 
 // Same shape/length as the TOTP login challenge token: 32 random bytes,
 // base64url, 43 chars.
@@ -822,6 +823,7 @@ async function completeRecovery(body) {
     db.prepare('DELETE FROM totp_challenges WHERE user_id = ?').run(user.id);
 
     recordSecurityEvent(db, user.id, 'recovered', effectiveSqlTimestamp());
+    revokeAllSessions(db, user.id);
     // Roadmap 13.2b: recovery of a Secret Key account installs a NEW Secret
     // Key in the same transaction; record that reset alongside `recovered`.
     if (payload.newSecretKey === true) {

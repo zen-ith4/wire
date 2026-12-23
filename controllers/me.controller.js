@@ -30,6 +30,7 @@ const { isOnline } = require('../services/presence.service');
 
 const { comparePassword } = require('../utils/password');
 const { signToken } = require('../utils/jwt');
+const { issueSessionToken } = require('../services/sessions.service');
 const {
   isValidAuthKey,
   isValidKdfSalt,
@@ -322,12 +323,12 @@ async function changePassword(req, res) {
 
   return res.json({
     success: true,
-    token: signToken({
+    token: issueSessionToken({
       id: req.user.id,
       username: req.user.username,
       is_admin: req.user.is_admin,
       token_version: result.tokenVersion
-    })
+    }, { userAgent: req.headers?.['user-agent'] || '' }).token
   });
 }
 
@@ -1757,12 +1758,12 @@ async function handleSecretKeyChange(req, res, mode) {
     is_admin: result.is_admin,
     accent_color: result.accent_color,
     auth_scheme: 3,
-    token: signToken({
+    token: issueSessionToken({
       id: result.userId,
       username: result.username,
       is_admin: result.is_admin,
       token_version: result.tokenVersion
-    })
+    }, { userAgent: req.headers?.['user-agent'] || '' }).token
   });
 }
 

@@ -4,7 +4,7 @@ const path = require('path');
 
 const constants = require('../config/constants');
 const { getDb } = require('../config/database');
-const { effectiveSqlTimestamp } = require('../utils/clock');
+const { effectiveSqlTimestamp, effectiveNowSeconds } = require('../utils/clock');
 const {
   getIdentityKeyHistory: readIdentityKeyHistory,
   canViewIdentityKeyHistory
@@ -1541,7 +1541,7 @@ function getSessions(req, res) {
   const list = rows.map((row) => sessionRowToApi(row, req.session?.sid || null));
   if (req.session?.legacy) {
     // Legacy token (no sid): one synthetic "Older session" row, current.
-    const iat = Number.isInteger(req.session.iat) ? req.session.iat : Math.floor(Date.now() / 1000);
+    const iat = Number.isInteger(req.session.iat) ? req.session.iat : effectiveNowSeconds();
     list.unshift({
       id: 'legacy',
       current: true,

@@ -96,7 +96,10 @@ function scanProductionCode(root) {
     for (const file of collectProductionFiles(root)) {
         const source = fs.readFileSync(path.join(root, ...file.split('/')), 'utf8');
 
-        if (!ALLOWED_PRIMITIVE_IMPORTERS.has(file) && PRIMITIVE_IMPORT_PATTERNS.some((pattern) => pattern.test(source))) {
+        // electron-client/public is a verbatim mirror of public/ (generated
+        // by electron-client/scripts/copy-public.js); treat it identically.
+        const normalizedFile = file.replace(/^electron-client\/public\//, 'public/');
+        if (!ALLOWED_PRIMITIVE_IMPORTERS.has(normalizedFile) && PRIMITIVE_IMPORT_PATTERNS.some((pattern) => pattern.test(source))) {
             violations.push({
                 file,
                 kind: 'primitive-import',

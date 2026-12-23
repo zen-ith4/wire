@@ -306,16 +306,19 @@ test('13.2b flag-off Secret Key: event kinds are the four 13.2b kinds and produc
             const posix = child.split(path.sep).join('/');
 
             // Removed 13.2a/design names must never come back anywhere.
+            // electron-client/public is a verbatim mirror of public/;
+            // allowlist membership is checked on the normalized path.
+            const normalized = posix.replace(/^electron-client\/public\//, 'public/');
             if (/new_secret_key_created|secretKeyCreated|secretKeyEnabled/.test(source)) {
                 offenders.push({ file: posix, reason: 'mentions a removed Secret Key design name' });
             }
-            if (/secret_key_enabled/.test(source) && !allowedFlagFiles.has(posix)) {
+            if (/secret_key_enabled/.test(source) && !allowedFlagFiles.has(normalized)) {
                 offenders.push({ file: posix, reason: 'mentions secret_key_enabled outside the 13.2b allowlist' });
             }
             if (/(secret_key_required|secret_key_not_enabled)/.test(source) && !allowedRecoveryCodeFiles.has(posix)) {
                 offenders.push({ file: posix, reason: 'mentions a 13.2b recovery refusal code outside the server recovery service' });
             }
-            if (/new_secret_key\b/.test(source) && !allowedNewSecretKeyFiles.has(posix)) {
+            if (/new_secret_key\b/.test(source) && !allowedNewSecretKeyFiles.has(normalized)) {
                 offenders.push({ file: posix, reason: 'mentions new_secret_key outside the server/client recovery services' });
             }
             if (posix.startsWith('routes/') && /secret[-_]?key/i.test(source) && posix !== 'routes/me.routes.js') {

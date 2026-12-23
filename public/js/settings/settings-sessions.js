@@ -10,6 +10,7 @@
 import { api } from '../core/api.js';
 import { t } from '../core/i18n.js';
 import { escapeHtml, showToast, loadingState, emptyState } from '../core/utils.js';
+import { ICONS } from '../icons.js';
 import { logout, setToken } from '../core/auth.js';
 import { reconnectSocket } from '../core/socket.js';
 import { registerActions } from '../ui/actions.js';
@@ -69,7 +70,7 @@ function renderList(list) {
   const root = document.getElementById('sessions-list');
   if (!root) return;
   if (!Array.isArray(list) || list.length === 0) {
-    root.innerHTML = emptyState('', t('settings.sessions.empty_title'), t('settings.sessions.empty_hint'));
+    root.innerHTML = emptyState(ICONS.empty, t('settings.sessions.empty_title'), t('settings.sessions.empty_hint'));
     return;
   }
   root.innerHTML = `

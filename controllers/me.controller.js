@@ -29,8 +29,7 @@ const {
 const { isOnline } = require('../services/presence.service');
 
 const { comparePassword } = require('../utils/password');
-const { signToken } = require('../utils/jwt');
-const { issueSessionToken } = require('../services/sessions.service');
+const { issueSessionToken, listActiveSessions, revokeSessionById, revokeAllSessions } = require('../services/sessions.service');
 const {
   isValidAuthKey,
   isValidKdfSalt,
@@ -42,6 +41,7 @@ const {
   emitProfileAvatarUpdate,
   emitProfileBannerUpdate,
   disconnectUserSockets,
+  disconnectSessionSockets,
 } = require('../services/socket.service');
 const {
   upsertPushToken,
@@ -1522,21 +1522,94 @@ async function removeRecoveryKey(req, res) {
 
 
 // ============================================================
+// Sessions (multi-session management)
+// ============================================================
 
-// Roadmap R7.1: sign out of all devices. Bumps token_version (every
-// session token minted before it is revoked), then mints a fresh token
+function sessionRowToApi(row, currentSid) {
+  return {
+    id: row.id,
+    current: row.id === currentSid,
+    device_label: row.device_label || '',
+    client_kind: row.client_kind || 'unknown',
+    created_at: new Date(row.created_at * 1000).toISOString(),
+    last_seen_at: new Date(row.last_seen_at * 1000).toISOString(),
+  };
+}
+
+function getSessions(req, res) {
+  const rows = listActiveSessions(req.user.id);
+  const list = rows.map((row) => sessionRowToApi(row, req.session?.sid || null));
+  if (req.session?.legacy) {
+    // Legacy token (no sid): one synthetic "Older session" row, current.
+    const iat = Number.isInteger(req.session.iat) ? req.session.iat : Math.floor(Date.now() / 1000);
+    list.unshift({
+      id: 'legacy',
+      current: true,
+      device_label: 'Older session',
+      client_kind: 'unknown',
+      created_at: new Date(iat * 1000).toISOString(),
+      last_seen_at: new Date(iat * 1000).toISOString(),
+    });
+  }
+  res.json(list);
+}
+
+function revokeSession(req, res) {
+  const id = req.params.id;
+  if (typeof id !== 'string' || !id || id === 'legacy') {
+    return res.status(404).json({ error: 'Session not found' });
+  }
+  const ok = revokeSessionById(req.user.id, id);
+  if (!ok) {
+    // Not yours, does not exist, or already revoked — same 404 (no enumeration).
+    return res.status(404).json({ error: 'Session not found' });
+  }
+  disconnectSessionSockets(id);
+  recordSecurityEvent(null, req.user.id, 'session_revoked');
+  res.json({ success: true });
+}
+
+function revokeOtherSessions(req, res) {
+  const userId = req.user.id;
+  if (req.session?.legacy) {
+    // A legacy caller has no sid row to spare: bump token_version to kill
+    // legacy tokens, revoke every tracked row, then re-issue a fresh
+    // tracked session for this device. Never leave it logged out.
+    const newVersion = bumpTokenVersion(userId);
+    if (newVersion == null) {
+      return res.status(404).json({ error: 'User not found' });
+    }
+    recordSecurityEvent(null, userId, 'sessions_revoked_others');
+    disconnectUserSockets(userId);
+    const user = getDb().prepare('SELECT id, username, is_admin, token_version FROM users WHERE id = ?').get(userId);
+    const issued = issueSessionToken(user, { userAgent: req.headers?.['user-agent'] || '' });
+    return res.json({ success: true, token: issued.token });
+  }
+  const others = listActiveSessions(userId).filter((row) => row.id !== req.session.sid);
+  revokeAllSessions(getDb(), userId, { exceptId: req.session.sid });
+  for (const row of others) disconnectSessionSockets(row.id);
+  recordSecurityEvent(null, userId, 'sessions_revoked_others');
+  res.json({ success: true });
+}
+
+// Roadmap R7.1, fixed: sign out of all devices. Bumps token_version
+// (every session token minted before it is revoked) and revokes every
+// sessions row (bumpTokenVersion), then mints a fresh tracked session
 // for THIS device so it stays signed in — the same contract as
-// changePassword.
+// changePassword. (The old handler called signToken() on findUserById,
+// which has no token_version, and 500'd after the bump committed.)
 async function logoutAll(req, res) {
   const newVersion = bumpTokenVersion(req.user.id);
   if (newVersion == null) {
     return res.status(404).json({ error: 'User not found' });
   }
-  const user = findUserById(req.user.id);
+  const user = getDb().prepare('SELECT id, username, is_admin, token_version FROM users WHERE id = ?').get(req.user.id);
   if (!user) {
     return res.status(404).json({ error: 'User not found' });
   }
-  res.json({ success: true, token: signToken(user) });
+  const issued = issueSessionToken(user, { userAgent: req.headers?.['user-agent'] || '' });
+  disconnectUserSockets(req.user.id);
+  res.json({ success: true, token: issued.token });
 }
 
 // Secret Key enable / rotate / disable (roadmap 13.2b, flag semantics 13.2c)
@@ -1831,5 +1904,8 @@ module.exports = {
   enableSecretKey,
   rotateSecretKey,
   disableSecretKey,
-  getSecurityEvents
+  getSecurityEvents,
+  getSessions,
+  revokeSession,
+  revokeOtherSessions
 };

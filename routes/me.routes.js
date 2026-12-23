@@ -10,7 +10,8 @@ const {
     identityHistoryRateLimiter,
     recoveryKeySettingsRateLimiter,
     secretKeySettingsRateLimiter,
-    securityEventsRateLimiter
+    securityEventsRateLimiter,
+    sessionsRateLimiter
 } = require('../middleware/rateLimiter');
 const constants = require('../config/constants');
 
@@ -52,6 +53,9 @@ const {
   deregisterPushToken,
   getConversationMutes,
   updateConversationMutes,
+  getSessions,
+  revokeSession,
+  revokeOtherSessions,
 } = require('../controllers/me.controller');
 
 
@@ -77,7 +81,31 @@ router.put(
 router.post(
   '/logout-all',
   authenticate,
+  sessionsRateLimiter,
   asyncHandler(logoutAll)
+);
+
+// Multi-session management. Literal segments before the generic
+// '/:userId' below. No re-authentication: the session token suffices.
+router.get(
+  '/sessions',
+  authenticate,
+  sessionsRateLimiter,
+  getSessions
+);
+
+router.delete(
+  '/sessions/:id',
+  authenticate,
+  sessionsRateLimiter,
+  revokeSession
+);
+
+router.post(
+  '/sessions/revoke-others',
+  authenticate,
+  sessionsRateLimiter,
+  revokeOtherSessions
 );
 
 router.post(

@@ -805,8 +805,19 @@ const securityEventsRateLimiter =
     message: 'Too many requests, please try again later'
   });
 
+// Session management (GET /me/sessions, DELETE /me/sessions/:id,
+// POST /me/sessions/revoke-others, POST /me/logout-all). Own namespace.
+const sessionsRateLimiter =
+  createRateLimiter({
+    windowMs: 10 * 60 * 1000,
+    max: 120,
+    keyFn: req => `sessions:${userOrIpKey(req)}`,
+    message: 'Too many requests, please try again later'
+  });
+
 module.exports = {
   securityEventsRateLimiter,
+  sessionsRateLimiter,
   identityRotateRateLimiter,
   identityHistoryRateLimiter,
   kdfParamsRateLimiter,

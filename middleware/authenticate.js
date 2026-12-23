@@ -74,7 +74,7 @@ function authenticate(req, res, next) {
         error: 'Unauthorized'
       });
     }
-    req.session = { sid: typeof payload.sid === 'string' ? payload.sid : null, legacy: sessionCheck.legacy };
+    req.session = { sid: typeof payload.sid === 'string' ? payload.sid : null, legacy: sessionCheck.legacy, iat: payload.iat };
 
     req.user = {
       id: user.id,
@@ -147,7 +147,7 @@ function authenticatePasswordChange(req, res, next) {
           error: 'Unauthorized'
         });
       }
-      req.session = { sid: typeof payload.sid === 'string' ? payload.sid : null, legacy: sessionCheck.legacy };
+      req.session = { sid: typeof payload.sid === 'string' ? payload.sid : null, legacy: sessionCheck.legacy, iat: payload.iat };
     }
 
     // A password-change token is only meaningful while a change is pending.

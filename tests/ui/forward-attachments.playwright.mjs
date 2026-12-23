@@ -9,7 +9,7 @@
 //   text-group — a text forward into a group still works unchanged
 //   over-limit — a DM target over the upload limit fails while a
 //                group target in the same forward succeeds
-//   poll-hidden — poll rows have no Forward button
+//   poll-forwardable — polls forward with their marker intact
 //
 //   CHROMIUM_DIR=/usr/lib/node_modules/playwright PW_USE_BUNDLED=1 \
 //     node --env-file=tests/test.env tests/ui/forward-attachments.playwright.mjs
@@ -176,7 +176,7 @@ async function main() {
         await waitForAttachment(bob, 'big.png');
     });
 
-    await step('poll-hidden', async () => {
+    await step('poll-forwardable', async () => {
         await openGroupsTab(alice);
         await openGroupByName(alice, 'fwd-group');
         await alice.click('[data-action="group-poll"]');
@@ -188,7 +188,23 @@ async function main() {
         await alice.click('.poll-submit');
         await alice.waitForSelector('.chat-poll-card', { timeout: 30000 });
         const pollRow = alice.locator('.chat-msg', { hasText: 'Poll?' }).first();
-        assert.equal(await pollRow.locator('.chat-msg-forward').count(), 0, 'poll rows have no Forward button');
+        assert.equal(await pollRow.locator('.chat-msg-forward').count(), 1, 'poll rows have a Forward button');
+        // Forward the poll to bob's DM; the poll card (not the raw marker)
+        // arrives intact. The action bar is hover-revealed — right-click
+        // opens it first.
+        await pollRow.locator('.chat-msg-content').click({ button: 'right' });
+        await alice.waitForSelector('.chat-msg.is-actions-open .chat-msg-actions-bar', { timeout: 10000 });
+        await pollRow.locator('.chat-msg-forward').click();
+        await alice.waitForSelector('.forward-picker-list', { timeout: 15000 });
+        await alice.locator(`.forward-picker-row[data-kind="dm"][data-id="${byName.bob}"]`).first().click();
+        await alice.click('#forward-send-btn');
+        await openMessagesTab(bob);
+        await startDmFromPicker(bob, 'alice');
+        await bob.waitForFunction(
+            () => [...document.querySelectorAll('#dm-messages .chat-poll-question')]
+                .some((e) => e.textContent.includes('Poll?')),
+            { timeout: 30000 }
+        );
     });
 
     await browser.close();

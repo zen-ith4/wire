@@ -1132,6 +1132,12 @@ async function decryptConversationPreview(
 
     await noteOpenedDmRow(peerId, { id: rowId });
 
+    // R6.8: a poll preview shows its question, a vote shows a generic
+    // label — never the raw marker (⟦poll⟧… / ⟦vote⟧…) in the list.
+    const { text: pollPreview, poll: pollPreviewMarker } = splitPollMarker(plaintext);
+    if (pollPreviewMarker) return pollPreview;
+    if (parseVoteMarker(plaintext)) return t('chat.dm.vote_preview');
+
     return plaintext;
   } catch (error) {
     console.error(
@@ -1443,7 +1449,9 @@ function paintConvRows(preparedConvs, filter = '') {
                 : ''
             }
             ${
-              c.unread_count > 0
+              // R6.7: Saved messages are your own messages — an unread
+              // count on them is meaningless (you are the sender).
+              !isSelf && c.unread_count > 0
                 ? `<span class="dm-unread-badge">${
                     c.unread_count > 99 ? '99+' : c.unread_count
                   }</span>`
@@ -3216,20 +3224,11 @@ function buildDmMessageEl(msg, currentUser) {
         <div class="chat-msg-actions-bar">
         ${undecryptable ? '' : `<button type="button" class="chat-msg-reply" title="${t('chat.messages.reply')}" aria-label="${t('chat.messages.reply')}" data-action="dm-reply-to" data-msg-id="${msg.id}">${ICONS.reply}</button>`}
         ${
-          // Forward: text or attachments (R3.3 extension); never polls,
-          // undecryptable or unreadable-attachment rows (decision 5).
-          (messageText || msg.has_attachment) && !undecryptable && !msg.attachment_unreadable && !messagePoll
+          // Forward: text, attachments and polls (R3.3 extension); never
+          // undecryptable or unreadable-attachment rows. Polls forward
+          // with their marker intact — the receiver re-parses it.
+          (messageText || msg.has_attachment) && !undecryptable && !msg.attachment_unreadable
             ? `<button type="button" class="chat-msg-forward" title="${t('chat.messages.forward')}" aria-label="${t('chat.messages.forward')}" data-action="dm-forward" data-msg-id="${msg.id}">${ICONS.forward}</button>`
-            : ''
-        }
-        ${
-          // R6.7: save this message to Saved messages. Text only, and
-          // attachment-less, matching forwarding's restriction
-          // (docs/SAVED_MESSAGES_DESIGN.md: saving attachments would
-          // need the attachment pipeline re-run against yourself —
-          // out of scope).
-          messageText && !undecryptable && !msg.has_attachment
-            ? `<button type="button" class="chat-msg-save" title="${t('chat.dm.save_to_saved')}" aria-label="${t('chat.dm.save_to_saved')}" data-action="dm-save-message" data-msg-id="${msg.id}">${ICONS.bookmark}</button>`
             : ''
         }
         ${
@@ -4281,19 +4280,6 @@ registerActions({
     const msg = dmEntry?.byId.get(id);
     if (!msg) return;
     void openForwardPicker(msg, 'dm');
-  },
-  // R6.7: save to Saved messages. The message body is already decrypted
-  // in this client's cache (it was just rendered), so saving re-encrypts
-  // the plaintext with the sender's own identity key and POSTs the normal
-  // v3 envelope to yourself — the same wire call as any DM send. No
-  // FORWARD_MARKER: a saved message is a real message from you, and the
-  // forward-marker convention is for actual forwards.
-  'dm-save-message': async (el) => {
-    const id = Number(el.dataset.msgId);
-    if (!Number.isFinite(id)) return;
-    const msg = dmEntry?.byId.get(id);
-    if (!msg) return;
-    await saveDmMessage(msg);
   },
   'dm-edit': (el) => {
     const id = Number(el.dataset.msgId);

@@ -161,13 +161,17 @@ test('the picker lists people and groups, minus the current user', async () => {
     await openPicker();
 
     assert.ok(modal(), 'no picker modal in the DOM');
-    assert.equal(rows().length, 3, 'expected bob, carol and team');
+    // Saved messages (the self-conversation) is a forward target too, so
+    // the current user IS listed once — as the pinned Saved entry.
+    assert.equal(rows().length, 4, 'expected Saved messages, bob, carol and team');
 
     const kinds = rows().map((r) => `${r.dataset.kind}:${r.dataset.id}`).sort();
-    assert.deepEqual(kinds, ['dm:2', 'dm:3', 'group:7']);
+    assert.deepEqual(kinds, ['dm:1', 'dm:2', 'dm:3', 'group:7']);
 
-    // The "me" filter: nobody forwards to themselves.
-    assert.equal(rows().some((r) => r.dataset.id === '1'), false);
+    const savedRow = rows().find((r) => r.dataset.id === '1');
+    assert.ok(savedRow, 'Saved messages entry present');
+    assert.match(savedRow.textContent, /Saved messages/);
+    assert.ok(savedRow.querySelector('.conv-avatar--saved'), 'Saved entry uses the bookmark avatar');
 
     // The search input and the send button exist with the right labels.
     const search = modal().querySelector('#forward-picker-search');

@@ -1,6 +1,6 @@
 import { api } from './api.js';
 import { escapeHtml } from './utils.js';
-import { t } from './i18n.js';
+import { t, loadCatalog, activeLang, DEFAULT_LANG } from './i18n.js';
 
 import {
   clearAllAttachmentSecrets
@@ -2760,6 +2760,12 @@ async function renderAuthCard(
 
   const authConfig =
     await loadAuthConfig();
+
+  // Wait for the string catalogs before building any HTML: t() falls
+  // back to the raw key while a catalog fetch is still in flight, so
+  // a first paint before this resolves would show "auth.card.login_title"
+  // and friends until a manual refresh. Both loads are cached promises.
+  await Promise.all([loadCatalog(DEFAULT_LANG), loadCatalog(activeLang())]);
 
   /*
    * Roadmap 07.3: closed mode refuses registration in the API. Say so

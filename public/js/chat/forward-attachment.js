@@ -116,7 +116,10 @@ export async function forwardAttachmentToTarget(target, file, descriptor, { sign
     const caption = forwardedCaption(descriptor.caption);
 
     if (target.kind === 'dm') {
-        const state = await assertCanSendTo(target.id);
+        // Forwarding to yourself (Saved messages) needs no peer-key gate.
+        const state = Number(target.id) === senderId
+            ? { state: 'ok' }
+            : await assertCanSendTo(target.id);
         if (state.state === 'no-key') {
             throwTargetError(target, t('chat.forward.target_no_signin', { name: target.name }), 0);
         }

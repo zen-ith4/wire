@@ -61,9 +61,11 @@ function forwardPickerRowHtml(u) {
                 aria-selected="${sel ? 'true' : 'false'}"
                 data-kind="${u.kind}"
                 data-id="${u.id}">
-            ${avatarHtml(u.id, u.name, 'chat-avatar', false, true)}
+            ${u.saved
+                ? `<div class="conv-avatar conv-avatar--saved" aria-hidden="true">${ICONS.bookmark}</div>`
+                : avatarHtml(u.id, u.name, 'chat-avatar', false, true)}
             <span class="forward-picker-name">${escapeHtml(u.name)}</span>
-            <span class="forward-picker-kind">${u.kind === 'group' ? 'Group' : 'Person'}</span>
+            <span class="forward-picker-kind">${u.saved ? '' : (u.kind === 'group' ? 'Group' : 'Person')}</span>
             <span class="forward-picker-check" aria-hidden="true">${sel ? ICONS.check : ''}</span>
         </button>
     `;
@@ -225,7 +227,10 @@ async function forwardOne(target, plaintext) {
     }
 
     if (target.kind === 'dm') {
-        const state = await assertCanSendTo(target.id);
+        // Forwarding to yourself (Saved messages) needs no peer-key gate.
+        const state = Number(target.id) === senderId
+            ? { state: 'ok' }
+            : await assertCanSendTo(target.id);
 
         if (state.state === 'no-key') {
             // R0.2: explain instead of failing generic.
@@ -369,6 +374,17 @@ export async function openForwardPicker(msg, scope = 'dm') {
     pickerState.users = (users.status === 'fulfilled' ? users.value : [])
         .filter((u) => Number(u.id) !== meId)
         .map((u) => ({ kind: 'dm', id: Number(u.id), name: u.username || t('chat.forward.user_fallback', { id: u.id }) }));
+    // R6.7: Saved messages (the self-conversation) is a forward target —
+    // forwarding to yourself re-encrypts to your own id, exactly like
+    // any other DM target. Pinned first, matching the conversation list.
+    if (Number.isInteger(meId) && meId > 0) {
+        pickerState.users.unshift({
+            kind: 'dm',
+            id: meId,
+            name: t('chat.saved.label'),
+            saved: true,
+        });
+    }
     pickerState.groups = (groups.status === 'fulfilled' ? groups.value : [])
         .map((g) => ({ kind: 'group', id: Number(g.id), name: g.name || t('chat.forward.group_fallback', { id: g.id }) }));
 

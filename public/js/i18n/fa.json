@@ -581,6 +581,7 @@
   "chat.dm.report": "گزارش {name}",
   "chat.saved.label": "پیام‌های ذخیره‌شده",
   "chat.dm.save_to_saved": "ذخیره در پیام‌های ذخیره‌شده",
+  "chat.dm.vote_preview": "رأی",
   "chat.dm.saved_confirmation": "ذخیره شد",
   "chat.dm.verify_keys": "تأیید",
   "chat.dm.safety_number": "شمارهٔ امنیتی",

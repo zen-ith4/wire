@@ -66,6 +66,8 @@ async function main() {
             assert.match(await row.locator('.dm-conv-name').textContent(), /Saved messages/i);
             // No avatar: the bookmark glyph stands in.
             assert.ok(await row.locator('.conv-avatar--saved').count(), 'bookmark glyph rendered');
+            // Saved messages are your own messages — never an unseen badge.
+            assert.equal(await row.locator('.dm-unread-badge').count(), 0, 'no unseen badge on the Saved row');
             await shot(alicePage, 'pinned-saved-row');
         });
 
@@ -77,21 +79,18 @@ async function main() {
             const bubble = alicePage.locator('#dm-messages .chat-msg', { hasText: 'a note to self in waiting' }).first();
             await bubble.waitFor({ timeout: 20000 });
 
-            // The action bar is hover/press-revealed: openRowActions in
-            // tests/ui/dm-chat.playwright.mjs right-clicks the bubble
-            // and waits for .is-actions-open. Same gesture here.
+            // Forwarding to Saved messages (the self-conversation) replaces
+            // the old Save button: open the Forward picker and pick the
+            // pinned Saved messages entry.
             await bubble.locator('.chat-msg-content').click({ button: 'right' });
             await alicePage.waitForSelector(
                 '.chat-msg.is-actions-open .chat-msg-actions-bar',
                 { timeout: 10000 }
             );
-            const saveBtn = bubble.locator('[data-action="dm-save-message"]');
-            await saveBtn.waitFor({ timeout: 10000 });
-            await saveBtn.click();
-
-            const toast = alicePage.locator('.toast.success');
-            await toast.waitFor({ timeout: 10000 });
-            assert.match(await toast.textContent(), /Saved/i);
+            await bubble.locator('.chat-msg-forward').click();
+            await alicePage.waitForSelector('.forward-picker-list', { timeout: 10000 });
+            await alicePage.locator('.forward-picker-row', { hasText: 'Saved messages' }).first().click();
+            await alicePage.click('#forward-send-btn');
 
             // A real server row now exists: the pinned synthetic row is
             // replaced by the server one on the next list load (which the

@@ -127,6 +127,10 @@ const sessionError = isSessionError(data, token);
 if (sessionError && !isHandlingUnauthorized) {
   isHandlingUnauthorized = true;
 
+  // This device's session was revoked (e.g. from another device's
+  // Sessions page): remember it so the login screen can say so.
+  try { sessionStorage.setItem('wire-signed-out-other-device', '1'); } catch { /* ignore */ }
+
   try {
     logout();
   } catch (error) {
@@ -236,6 +240,10 @@ const sessionError = isSessionError(data, token);
 
 if (sessionError && !isHandlingUnauthorized) {
   isHandlingUnauthorized = true;
+
+  // This device's session was revoked (e.g. from another device's
+  // Sessions page): remember it so the login screen can say so.
+  try { sessionStorage.setItem('wire-signed-out-other-device', '1'); } catch { /* ignore */ }
 
   try {
     logout();

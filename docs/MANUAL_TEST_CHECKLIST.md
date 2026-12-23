@@ -1077,6 +1077,29 @@ Receive-side only — no composer change needed. Send plain text with markers an
 
 ---
 
+## 41. Sessions (multi-session management)
+
+| Step | Expected |
+|------|----------|
+| Settings > Sessions (right after Security) with two signed-in devices | Both rows listed; current device badged "This device"; created/last-active relative time, exact time on hover |
+| Sign out one device | Confirm dialog; that device's next request 401s and it lands on the login screen with "You were signed out from another device"; the other device keeps working |
+| Sign out all other devices | Confirm; this device stays signed in; others are signed out |
+| Sign out everywhere | Confirm; this device returns to the login screen |
+| Change password on one device | All other devices are signed out; this device stays signed in with a fresh session |
+| Log in 21 times | Only the newest 20 sessions remain active; the oldest is revoked |
+
+### Automated
+
+| Check | Result |
+|-------|--------|
+| `node --env-file=tests/test.env --test tests/sessions-api.test.mjs tests/sessions-service.test.mjs tests/sessions-migration.test.mjs tests/logout-all-http.test.mjs` | all pass |
+| `CHROMIUM_DIR=... PW_USE_BUNDLED=1 node --env-file=tests/test.env tests/ui/sessions.playwright.mjs` | list / revoke-one / forced-signout-message / revoke-others / sign-out-everywhere all pass |
+| `npm run test:docs` | claims + facts citations resolve |
+
+☐ Chrome ☐ Firefox ☐ Safari ☐ APK ☐ Electron
+
+---
+
 ## Sign-off
 
 | Platform | Tester | Date | All checks passed? |

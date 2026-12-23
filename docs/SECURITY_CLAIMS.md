@@ -1678,6 +1678,46 @@ Rows are deleted with the account (foreign-key cascade).
 - `tests/secret-key-absence.test.mjs` — test `13.2b flag-off Secret Key: event kinds are the four 13.2b kinds and production mentions stay within their allowlists`
 
 
+## Multi-session tracking
+
+Every session JWT issued at login, after 2FA completion, after recovery
+login and after a password/credential change carries a `sid` claim backed
+by a row in the `sessions` table (`services/sessions.service.js`). The
+HTTP middleware, the media Bearer path and the Socket.IO handshake
+reject a token whose session row is missing, revoked or expired, while
+the `token_version` check is kept as-is. Legacy tokens without a `sid`
+are accepted until their normal expiry and die with `token_version`
+bumps; the Sessions page shows them as one "Older session" row. A user
+may hold at most 20 active sessions — beyond the cap the oldest active
+rows are revoked. `last_seen_at` is updated at most once per 5 minutes
+per session. Password change, credential change, 2FA reset and recovery
+keep their `token_version` semantics and additionally mark every session
+row revoked; the fresh token issued there gets a fresh session row.
+The sessions API (`GET /api/me/sessions`, `DELETE /api/me/sessions/:id`,
+`POST /api/me/sessions/revoke-others`, `POST /api/me/logout-all`) is
+rate limited, needs no re-authentication (the session token suffices —
+a deliberate default), and never enumerates another user's session ids
+(unknown or foreign ids return 404). Revoking a session disconnects only
+that session's sockets and records a `session_revoked` /
+`sessions_revoked_others` / `logout_all` security event. No IP address
+and no raw User-Agent is stored: only a coarse "Browser on OS" label
+(max 80 chars) and a `client_kind` bucket.
+
+- `services/sessions.service.js` — symbol `issueSessionToken`
+- `services/sessions.service.js` — symbol `checkSession`
+- `middleware/authenticate.js` — symbol `authenticate`
+- `config/socket.js` — symbol `setupSocketIO`
+- `tests/sessions-api.test.mjs` — test `two logins make two sessions; revoke one kills only its token`
+- `tests/sessions-api.test.mjs` — test `revoke-others keeps the caller authenticated`
+- `tests/sessions-api.test.mjs` — test `logout-all kills all sessions and returns a working fresh token`
+- `tests/sessions-api.test.mjs` — test `legacy (sid-less) token is accepted and shown as one Older session row`
+- `tests/sessions-api.test.mjs` — test `revoking a session disconnects its socket only`
+- `tests/sessions-service.test.mjs` — test `cap of 20 active sessions revokes the oldest`
+- `tests/sessions-service.test.mjs` — test `password change revokes every session row`
+- `tests/sessions-service.test.mjs` — test `no IP or raw User-Agent is stored`
+- `tests/sessions-migration.test.mjs` — test `runMigrations creates sessions on a pre-sessions database`
+- `tests/logout-all-http.test.mjs` — test `POST /api/me/logout-all returns 200 with a fresh token`
+
 ## What is not protected
 
 Metadata, a compromised endpoint, a server that serves modified client

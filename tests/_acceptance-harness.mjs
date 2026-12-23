@@ -24,6 +24,10 @@ const require = createRequire(import.meta.url);
 
 export const ROOT = path.resolve(import.meta.dirname, '..');
 export const PASSWORD = 'Passw0rd!x';
+export function registeredAuthKey(origin, username) {
+    const stored = registeredCredentials.get(`${origin}\0${String(username).toLowerCase()}`);
+    return stored?.authKey || null;
+}
 const registeredCredentials = new Map();
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const rand = () => crypto.randomBytes(5).toString('hex');

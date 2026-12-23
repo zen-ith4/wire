@@ -436,6 +436,13 @@ a byte-identical copy (classic script, no module loader), pinned by
 | createTotpController (marker; recovery-codes download handler inside it) | .href = | blob/media URL | href is a locally created object URL for the recovery-codes text download |
 | createRecoveryEnrolmentFlow (marker; Recovery Key download handler inside it) | .href = | blob/media URL | href is a locally created object URL for the one-time Recovery Key text download; never user/server text |
 
+## public/js/settings/settings-sessions.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| sessionRowHtml | .innerHTML (via template) | escaped | Every dynamic value (device_label, client_kind, ids, timestamps) passes through escapeHtml; static strings only otherwise |
+| renderList | .innerHTML | escaped | Composes sessionRowHtml output and static i18n strings only |
+
 ## public/js/settings/settings.js
 
 | Enclosing function | Sink | Class | Evidence |

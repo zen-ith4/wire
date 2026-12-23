@@ -3299,6 +3299,16 @@ async function renderAuthCard(
     return;
   }
 
+  // A session revoked from another device lands here after the 401
+  // handler logged this device out (core/api.js sets the flag).
+  try {
+    if (sessionStorage.getItem('wire-signed-out-other-device')) {
+      sessionStorage.removeItem('wire-signed-out-other-device');
+      const notice = document.getElementById('auth-error');
+      if (notice) notice.textContent = t('settings.sessions.signed_out_other');
+    }
+  } catch { /* storage unavailable: login still works */ }
+
   /* ---------------------------------------------------------
    * Submit
    * --------------------------------------------------------- */

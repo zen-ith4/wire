@@ -13,10 +13,9 @@
 // That is the accepted trade-off (roadmap R5.2: "no inline scripts
 // because of CSP: do it in an early-loaded module").
 //
-// R5.2 ships the mechanism only — the string catalog (R5.3) is what
-// turns a language choice into translated text. Until then switching
-// to Persian flips direction (and the RTL mirror rules in
-// public/css/rtl.css) without translating any string.
+// The string catalog (R5.3) translates the UI; switching reloads the
+// app (see settings-language.js) so the new language's catalog and
+// dir apply together instead of flipping direction alone.
 // ============================================================
 
 export const LANGS = Object.freeze({

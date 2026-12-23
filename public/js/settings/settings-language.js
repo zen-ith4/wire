@@ -3,10 +3,8 @@
 // ------------------------------------------------------------
 // Per-device interface language: the choice is stored in
 // localStorage (js/core/lang.js) and applied to <html lang/dir>.
-// R5.2 ships the mechanism plus the RTL mirror rules — the string
-// catalog (R5.3) is what actually translates the UI, so until
-// then picking Persian mirrors the layout without translating
-// any string. The row says so, on purpose.
+// Switching re-renders Settings through t() in the new language
+// (see bindLanguageSettings).
 // ============================================================
 
 import {
@@ -14,6 +12,9 @@ import {
   getLang,
   setLang
 } from '../core/lang.js';
+
+import { t, loadCatalog } from '../core/i18n.js';
+import { renderSettings } from './settings.js';
 
 
 // ============================================================
@@ -48,19 +49,18 @@ export function renderLanguageSettings() {
     <div class="settings-section" id="language-root">
 
       <div class="settings-section-title">
-        Language
+        ${t('settings.language.title')}
       </div>
 
       <div class="settings-row">
 
         <div>
           <div class="settings-row-label">
-            Interface language
+            ${t('settings.language.label')}
           </div>
 
           <div class="settings-row-sublabel">
-            Applied to this device only. Message text stays in the
-            current language until the translation catalog lands.
+            ${t('settings.language.hint')}
           </div>
         </div>
 
@@ -89,7 +89,7 @@ export function bindLanguageSettings() {
 
   if (!root) return;
 
-  root.addEventListener('click', (event) => {
+  root.addEventListener('click', async (event) => {
     const button =
       event.target.closest('[data-lang-id]');
 
@@ -100,18 +100,16 @@ export function bindLanguageSettings() {
 
     if (!setLang(id)) return;
 
-    // The flip itself is CSS (dir + rtl.css); repaint just the
-    // selected state so the group shows what is now active.
-    root.querySelectorAll('[data-lang-id]')
-      .forEach((option) => {
-        const on =
-          option.getAttribute('data-lang-id') === id;
+    // Fetch the new language's catalog first — otherwise t() falls
+    // back to whichever catalog is already loaded (English).
+    await loadCatalog(id);
 
-        option.classList.toggle('selected', on);
-        option.setAttribute(
-          'aria-pressed',
-          String(on)
-        );
-      });
+    // Re-render so every string resolves through t() in the new
+    // language. Without this the switch would only flip dir (the
+    // CSS mirror) while all text stays in the old language until a
+    // manual refresh — and a full reload would drop the in-memory
+    // unlock state. renderSettings() keeps the open category, so
+    // the Language screen itself repaints translated.
+    await renderSettings();
   });
 }

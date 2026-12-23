@@ -2682,11 +2682,48 @@ below remain 13.3.
   dark and tests them with injected/fake `safeStorage` plus main/preload
   wiring against the existing Electron mock (`electron-client/tests/
   secret-keys.test.mjs`, `secret-keys-wiring.test.mjs`); the real-OS-keyring
-  round trip through a bundled-mode E2E session was **not** run because the
-  harness has no bundled-mode session, and no E2E harness change was made. A
-  real `safeStorage` E2E check remains for 13.3. Those tests also pin the
-  protected-backend refusal, v10 pruning and trust gate; the UI callers do not
-  exist yet.
+  round trip through a bundled-mode E2E session was **not** run, and no E2E
+  harness change was made. A real `safeStorage` E2E check remains open. Those
+  tests also pin the protected-backend refusal, v10 pruning and trust gate.
+- **13.3b login surface real-keyring E2E is NOT VERIFIED (same accepted
+  limit).** The bundled login tests in `tests/secret-key-ui-browser.test.mjs`
+  use a fake `electronAPI`; the real-keyring harness
+  (`electron-client/e2e/run-e2e-test.js`, sessions E/F) runs real Electron
+  bundled mode under a throwaway gnome-keyring but only registers/logs out
+  ordinary accounts. It has no Secret Key-enabled account and 13.3c's enable
+  UI does not exist yet, so exercising real `safeStorage` would require
+  enabling `SECRET_KEY_UPGRADE_ENABLED`, creating a Recovery-Key-backed
+  account, enabling the Secret Key through `secret-key-service.js`/API, and
+  extending the CI keyring session list; no such scenario was added in 13.3b.
+  Exact human verification steps (throwaway HOME, userData and keyring only):
+  1. On a machine with a real protected backend (Linux
+     `gnome-keyring`/libsecret, macOS Keychain, Windows DPAPI), build the
+     bundled app from this branch and launch it with a fresh throwaway
+     `--user-data-dir` and HOME against a local server started with
+     `SECRET_KEY_UPGRADE_ENABLED=true`.
+  2. Register an account, set up a Recovery Key, and enable a Secret Key using
+     the 13.3c Settings flow once available; on a 13.3b-only build, call
+     `enableSecretKey({ password, token, userId, code, confirmSecretKey })`
+     from `public/js/crypto/secret-key-service.js` in the bundled renderer
+     (pass the session token/user id, the current TOTP code if enrolled, and a
+     `confirmSecretKey({ keyText })` callback that shows the generated key and
+     returns it re-typed). Note the Secret Key and sign out.
+  3. On the login form, type the username and confirm the §11.5 saved-key
+     indicator appears with its actions. Sign in with the saved key and
+     confirm the account unlocks; quit and relaunch, then repeat to prove the
+     record survives restart. Inspect `identity-secret-keys.json` under the
+     throwaway userData: only `<origin>::<username>` base64 ciphertext keys
+     may appear, never the typed key.
+  4. Type a different Secret Key to override the saved one and sign in; confirm
+     the record is replaced only after the full login succeeds. Then force a
+     failed login with the saved key: confirm the record is neither deleted nor
+     overwritten, both §11.5 fallback actions appear, the clearing note is
+     shown before clearing, and "Forget saved Secret Key" / "Sign in without
+     the saved Secret Key" remove the record and retry the zero-slot login.
+  5. Launch with `--password-store=basic` (Linux) and repeat login: confirm no
+     record is written, the key is required every launch/login, and the
+     bundled app does not claim the key is saved. Finally verify the web login
+     shows the §11.3 warning/label and writes nothing to browser storage.
 - **The saved record persists across sign-out**, unlike the unlock key; the
   "Forget on this device" button is the removal path.
 - **Web scope:** the Secret Key is typed at every login with a visible warning

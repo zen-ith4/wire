@@ -1101,8 +1101,9 @@ new `authKey`/wrapper were derived with a non-zero Secret Key slot; enable,
 rotate and the forced recovery reset are client-attested, backed by the new
 salt, wrapper and `authKey` the server does see (the client self-check is the
 only check available). The flag is off by default; there is no UI, no UI caller
-for the 13.3a dark storage layer, no `POST /api/me/reauth` and no
-`GET /api/me/secret-key` in 13.2b/13.2c (13.3). 13.2c's kill switch gates only
+for the 13.3a dark storage layer in 13.2b/13.2c (13.3b adds the login UI
+caller; see the next sections), no `POST /api/me/reauth` and no
+`GET /api/me/secret-key` in 13.2b/13.2c. 13.2c's kill switch gates only
 new exposure: turning it off does not
 revoke, disable or lock out existing Secret Key accounts, does not erase or
 rewrite their rows, and does not block login, recovery, identity rotation or
@@ -1125,7 +1126,8 @@ IPC, dark: `electron-client/secret-keys.js`, the three
 `identity:store-secret-key` / `identity:get-secret-key` /
 `identity:clear-secret-key` channels, the preload methods and
 `server:erase-local-data` cleanup. There is no UI, no renderer caller and no
-`public/` change; the renderer parser and all UI wiring remain 13.3.
+`public/` change in 13.3a; 13.3b adds the login caller described in the next
+section, while Settings/recovery UI remains 13.3c/13.3d.
 
 The store is one base64 `safeStorage` ciphertext per
 `<origin>::<trimmed lowercased username>` in `identity-secret-keys.json` under
@@ -1155,7 +1157,8 @@ from the claimed value. Server pages, the connect screen, foreign hosts/ports,
 subframes, malformed URLs and server-loaded (non-bundled) mode are all refused
 without store access. Clear is idempotent and works on unprotected storage;
 store/get do not. "Forget on this device", save-after-login and clear-on-disable
-callers remain 13.3 UI. The erase action removes only exact
+callers are 13.3 UI; 13.3b adds only the login read/save/forget caller (next
+section), while Settings and disable callers remain 13.3c/13.3d. The erase action removes only exact
 `<origin>::`-prefixed records for the erased origins, reports
 `removed_secret_keys`, and leaves the unlock-key file untouched; plain
 `server:forget` keeps stored Secret Key records. Debug log lines are fixed
@@ -1210,8 +1213,148 @@ has no bundled-mode E2E session and no E2E harness change was made, so the
 storage tests use injected/fake `safeStorage` and the wiring tests run
 `main.js`/`preload.js` against the existing Electron mock. Protection still
 depends on the OS backend (same rule and same risk as the unlock key), and
-13.3a is unreachable from UI because it is dark; the 13.3 login/Settings
-callers and a real-keyring bundled E2E remain open.
+13.3a was dark at its own landing; 13.3b adds the login caller (next section),
+while the Settings/disable callers and a real-keyring bundled E2E remain open.
+
+## Secret Key login surface (13.3b)
+
+ROADMAP 13.3b adds the login surface only, for web and bundled login.
+`public/js/core/secret-key-login.js` owns the always-present optional field,
+the local parser, the session-only real-key marker and the bundled saved-key
+read/store/clear helpers; `public/js/core/auth.js` threads the 16-byte slot
+from login through email verification / TOTP 2FA into the existing
+`initializeIdentity` call. There is no register-form field, no server route,
+request schema, response, crypto primitive or `SECRET_KEY_UPGRADE_ENABLED`
+change, and no enable/rotate/disable/Settings or recovery UI (13.3c/13.3d).
+A blank field parses to the all-zero slot, so an account with a Secret Key and
+one without see the same field and send the same `{username, auth_key}` login
+request shape; only the `auth_key` value differs, as it already did in 13.2.
+No account-state probe is added.
+
+- **Always present, web warning and every-login requirement.** The login form
+  (never registration) always renders the §11.3 label, `WSK1-...` placeholder,
+  hint, visible server-can-see warning body text and never-stores label;
+  nothing about the field's presence reveals account state. A keyed web
+  account must type the Secret Key at every sign-in: the field is blank on
+  each fresh login card, the browser stores nothing, and the warning/label
+  are shown as visible text, not a tooltip or hidden note. Pinned by
+  `tests/secret-key-ui-browser.test.mjs` — test `secret key UI: the web login
+  shows the visible server-can-see warning and requires the Secret Key every
+  login` and test `secret key UI: web storage contains no Secret Key material
+  after a keyed login`.
+- **Local parsing before any network request.** `parseLoginSecretKey` returns
+  the all-zero slot for an empty field, 16 key bytes for a valid `WSK1` key,
+  and a local error (no slot) for malformed input or a pasted Recovery Key.
+  On a local error the field is cleared and **no request at all** is sent —
+  not even `/api/auth/kdf-params` — so no login limiter budget is spent and
+  the server never sees the invalid text. Empty and valid-but-wrong keys
+  proceed to the unchanged login request and share the existing generic
+  server-failure message. A zero-slot account still logs in with its unchanged
+  `auth_key`, and the request body shape (`{username, auth_key}`) is identical
+  with and without a key. Pinned by `tests/secret-key-ui-browser.test.mjs` —
+  test `secret key UI: web local validation rejects malformed and Recovery Key
+  input with zero requests`.
+- **Slot threading and in-memory zeroing.** The same 16-byte slot reaches
+  `initializeIdentity` through both second-factor paths: email verification
+  (`renderVerification`) and TOTP/email 2FA (`renderTwoFactor`), including
+  wrong-code retries that stay on the same card. The key bytes live only in
+  module memory and are zeroed by `finalizeLoginSecretKey` (in a `finally`
+  block) after identity initialization, and by `clearPendingVerification` /
+  `zeroSecretKeySlot` on failure, back/cancel, forced-password-change, logout
+  and server switch. The typed input is cleared on submit. The session-only
+  "was a real Secret Key used?" marker is set through
+  `setSessionSecretKeyUsed` and is not persisted. Pinned by
+  `tests/secret-key-ui-browser.test.mjs` — tests `secret key UI: a web login
+  with a Secret Key carries the slot through TOTP to identity init` and
+  `secret key UI: a web login with a Secret Key carries the slot through email
+  verification to identity init`.
+- **No web persistence and no Secret Key material in requests.** The web
+  login never writes anything derived from the typed key to localStorage,
+  sessionStorage, cookies, IndexedDB or Cache, and the typed key text never
+  appears in the DOM/body, request URLs or request bodies; a sentinel scan
+  covers both the typed key's text/byte/encoded forms and the derived
+  `authKey`. Only the existing `auth_key` (already sent by scheme-3 login) is
+  transmitted. Pinned by `tests/secret-key-ui-browser.test.mjs` — test
+  `secret key UI: web storage contains no Secret Key material after a keyed
+  login`.
+- **Bundled saved-key login flow.** In bundled mode only, after a username is
+  known the controller calls `getSavedSecretKeyText` for that origin and
+  username. A saved record shows the §11.5 indicator with "Use a different
+  Secret Key" and "Forget saved Secret Key"; a typed key overrides the saved
+  record and is stored once after the whole login succeeds (identity
+  initialization included), while a saved key is never rewritten on use. A
+  key is stored through `storeSavedSecretKey` / `finalizeLoginSecretKey` only
+  after the full login succeeds — not while TOTP or email verification is
+  pending — and only for that username. A failed login with a saved key never
+  deletes or overwrites the record; it offers "Use a different Secret Key"
+  and "Sign in without the saved Secret Key", the latter showing the clearing
+  note before `clearSavedSecretKey` removes the record and retrying the login
+  with the zero slot. A username with no saved record shows the §11.5
+  "Nothing is saved" note. Changing the username drops the previous username's
+  loaded key, and a late read for the old username is ignored. Pinned by
+  `tests/secret-key-ui-browser.test.mjs` — tests `secret key UI: bundled login
+  uses the saved Secret Key and a typed key overrides it`, `secret key UI:
+  bundled login stores a typed Secret Key only after the whole login
+  succeeds`, `secret key UI: bundled login stores a typed Secret Key only
+  after email verification succeeds`, `secret key UI: bundled failed login
+  never deletes or overwrites the saved record and offers the fallback
+  choices`, and `secret key UI: a late saved-key read for a previous username
+  is ignored`.
+- **Guards stay narrow and positive controls remain.** The 13.3a storage guard
+  and the 13.2b unused-import guard each gain exactly one allow-list entry,
+  `public/js/core/secret-key-login.js`, so it is the only renderer file allowed
+  to reference the bundled Secret Key IPC/preload methods or import the
+  primitive; every existing positive control still plants tokens/imports in a
+  different file and is detected. Pinned by
+  `tests/secret-key-storage-guard.test.mjs` — tests `secret key storage guard:
+  public/ has no Secret Key storage IPC or preload API tokens (13.3a is dark)`
+  and `secret key storage guard positive controls: planted channel and preload
+  API tokens are detected`; and by `tests/secret-key-unused-guard.test.mjs` —
+  tests `unused guard: only the 13.2b modules import secret-key.js and nothing
+  imports secret-key-service.js` and `unused guard positive controls: a
+  planted primitive import and a planted service import are both detected`.
+
+Limits: **real-`safeStorage`/real-keyring bundled E2E remains NOT VERIFIED.**
+The bundled login tests drive a fake `electronAPI`, and the 13.3a storage tests
+use injected/fake `safeStorage`; no bundled-mode E2E session was added, and
+real storage protection still depends on the OS backend. Exact manual
+verification steps are recorded in `docs/SECRET_KEY_DESIGN.md` §14.1. On the
+web the login page is supplied by the server, so the visible warning is
+mandatory and a malicious server can still read a typed Secret Key; the feature protects
+account data in a database dump only. The server still cannot verify that a
+client used a non-zero Secret Key slot. 13.3b adds no enable/rotate/disable/
+show or Settings UI, no onboarding, no password-change/recovery-key/identity-
+rotation key prompts and no recovery-screen forced-key flow; those remain
+13.3c/13.3d. A local parse failure is a client-side message only: it sends no
+request and spends no login limiter budget.
+
+- `public/js/core/secret-key-login.js` — symbol `parseLoginSecretKey`
+- `public/js/core/secret-key-login.js` — symbol `createLoginSecretKeyController`
+- `public/js/core/secret-key-login.js` — symbol `finalizeLoginSecretKey`
+- `public/js/core/secret-key-login.js` — symbol `zeroSecretKeySlot`
+- `public/js/core/secret-key-login.js` — symbol `getSavedSecretKeyText`
+- `public/js/core/secret-key-login.js` — symbol `storeSavedSecretKey`
+- `public/js/core/secret-key-login.js` — symbol `clearSavedSecretKey`
+- `public/js/core/secret-key-login.js` — symbol `setSessionSecretKeyUsed`
+- `public/js/core/auth.js` — symbol `renderVerification`
+- `public/js/core/auth.js` — symbol `renderTwoFactor`
+- `public/js/core/auth.js` — symbol `clearPendingVerification`
+- `public/js/core/auth.js` — symbol `initializeIdentity`
+- `public/js/core/auth.js` — symbol `logout`
+- `tests/secret-key-ui-browser.test.mjs` — test `secret key UI: the web login shows the visible server-can-see warning and requires the Secret Key every login`
+- `tests/secret-key-ui-browser.test.mjs` — test `secret key UI: web local validation rejects malformed and Recovery Key input with zero requests`
+- `tests/secret-key-ui-browser.test.mjs` — test `secret key UI: a web login with a Secret Key carries the slot through TOTP to identity init`
+- `tests/secret-key-ui-browser.test.mjs` — test `secret key UI: a web login with a Secret Key carries the slot through email verification to identity init`
+- `tests/secret-key-ui-browser.test.mjs` — test `secret key UI: web storage contains no Secret Key material after a keyed login`
+- `tests/secret-key-ui-browser.test.mjs` — test `secret key UI: bundled login uses the saved Secret Key and a typed key overrides it`
+- `tests/secret-key-ui-browser.test.mjs` — test `secret key UI: bundled login stores a typed Secret Key only after the whole login succeeds`
+- `tests/secret-key-ui-browser.test.mjs` — test `secret key UI: bundled login stores a typed Secret Key only after email verification succeeds`
+- `tests/secret-key-ui-browser.test.mjs` — test `secret key UI: bundled failed login never deletes or overwrites the saved record and offers the fallback choices`
+- `tests/secret-key-ui-browser.test.mjs` — test `secret key UI: a late saved-key read for a previous username is ignored`
+- `tests/secret-key-storage-guard.test.mjs` — test `secret key storage guard: public/ has no Secret Key storage IPC or preload API tokens (13.3a is dark)`
+- `tests/secret-key-storage-guard.test.mjs` — test `secret key storage guard positive controls: planted channel and preload API tokens are detected`
+- `tests/secret-key-unused-guard.test.mjs` — test `unused guard: only the 13.2b modules import secret-key.js and nothing imports secret-key-service.js`
+- `tests/secret-key-unused-guard.test.mjs` — test `unused guard positive controls: a planted primitive import and a planted service import are both detected`
 
 ## Security events (11.3)
 
@@ -1261,12 +1404,17 @@ per-message forward secrecy are out of scope, as is any mobile
 (Capacitor/APK) pinning claim. The historical document records the longer
 argument; `docs/TLS_PINNING_DESIGN.md` tabulates, per adversary, exactly what
 a pin does and does not change. The 13.2b/13.2c Secret Key feature and the
-13.3a storage layer are dark by default and have no UI; the kill switch gates
-only new exposure and does not revoke or lock out existing Secret Key accounts
-when turned off. 13.3a's storage tests use fake/injected `safeStorage` and an
-Electron mock; the real-OS-keyring E2E was not run in a bundled-mode session
-(NOT VERIFIED), and storage security still depends on the OS backend. The
-server cannot verify that a client actually used a non-zero Secret Key slot,
+13.3a storage layer are dark by default; 13.3b adds the login surface only
+(optional field, web warning/label, bundled saved-key login), while
+enable/rotate/disable/show, Settings and recovery screens remain 13.3c/13.3d.
+The kill switch gates only new exposure and does not revoke or lock out
+existing Secret Key accounts when turned off. 13.3a's storage tests use
+fake/injected `safeStorage` and an Electron mock, and 13.3b's bundled login
+tests use a fake `electronAPI`; the real-OS-keyring E2E was not run in a
+bundled-mode session (NOT VERIFIED), and storage security still depends on the
+OS backend. On the web the login page is supplied by the server, which can
+read a typed Secret Key; the visible warning says so. The server cannot
+verify that a client actually used a non-zero Secret Key slot,
 and the 409 `secret_key_required` reveals that state only to a holder of a
 valid recovery ticket + Recovery Key + second factor (§ "Secret Key server
 enforcement and client service"). Those are limits, not additional protection.

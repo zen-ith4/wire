@@ -11,7 +11,7 @@
 // localStorage convention as every other device-only preference —
 // see safeGetStorage/safeSetStorage in settings/theme.js).
 //
-// Keep this proportional: four defaults today. Adding a new
+// Keep this proportional: five nav defaults today. Adding a new
 // shortcut later is one entry in DEFAULT_SHORTCUTS, nothing else.
 // ============================================================
 
@@ -27,8 +27,8 @@ const STORAGE_KEY = 'wire-keyboard-shortcuts';
 // Alt+digit rather than Ctrl/Cmd+digit: Ctrl/Cmd+1-9 is already
 // the browser's own tab-switcher in Chrome and Firefox, and this
 // app runs in a plain browser tab as well as Electron/Capacitor.
-// These four mirror the four persistent nav items (see
-// core/app.js's NAV_ITEMS) — not invented, just exposed.
+// These five mirror the five persistent nav items (see
+// core/app.js's NAV_ITEMS + GROUPS_NAV_ITEM) — not invented, just exposed.
 // ------------------------------------------------------------
 
 export const DEFAULT_SHORTCUTS = [
@@ -52,6 +52,13 @@ export const DEFAULT_SHORTCUTS = [
     sublabel: 'Switch to the Settings tab',
     combo: { ctrl: false, alt: true, shift: false, meta: false, code: 'Digit3' },
     action: () => navigate('settings'),
+  },
+  {
+    id: 'nav-groups',
+    label: 'Go to Groups',
+    sublabel: 'Switch to the Groups tab',
+    combo: { ctrl: false, alt: true, shift: false, meta: false, code: 'Digit4' },
+    action: () => navigate('groups'),
   },
   // Roadmap R7.4: in-chat shortcuts.
   {

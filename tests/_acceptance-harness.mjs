@@ -335,9 +335,7 @@ export function browserEngineTapLine(launched) {
  */
 export async function launchBrowser(extraArgs = []) {
     const engineName = process.env.WIRE_TEST_BROWSER || 'chromium';
-    // Default to the repo's own node_modules (@sparticuz/chromium and
-    // puppeteer-core are devDependencies); CHROMIUM_DIR overrides it.
-    const dir = process.env.CHROMIUM_DIR || path.resolve(import.meta.dirname, '..', 'node_modules');
+    const dir = process.env.CHROMIUM_DIR || '/tmp/browser-check';
 
     if (engineName === 'webkit') {
         const reason = 'webkit engine not implemented in this harness (use manual Safari checklist)';

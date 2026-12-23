@@ -100,6 +100,12 @@ jobs:
             tests/ci-workflow-guard.test.mjs \
             2>&1 | tee artifacts/fast-guards.log
 
+      - name: Run AppImage content policy unit tests
+        run: |
+          set -euo pipefail
+          node --test tests/appimage-content-policy.test.mjs \
+            2>&1 | tee artifacts/fast-appimage-content-policy.log
+
       - name: Audit production dependencies (blocking on high and above)
         run: |
           set -euo pipefail

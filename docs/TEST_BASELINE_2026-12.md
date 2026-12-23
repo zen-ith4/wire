@@ -525,3 +525,91 @@ measurements above. Raw evidence is in
   recurs, capture the full pinning/e2e logs and page/console diagnostics;
   do not change tests or product code to hide it. No security finding is
   associated with it.
+
+## Roadmap 14.3 — AppImage local baseline (2026-12-21)
+
+Local validation used the clean sibling worktree `roadmap/14-3-appimage-ci` on
+Linux x86_64 (CachyOS), Node `v22.23.2`, npm `10.9.8`, Electron `45.4.1`, and
+electron-builder `26.18.0`. The root `npm ci` wall time was 16s and
+`electron-client npm ci` was 3s. With an isolated, initially empty Electron /
+electron-builder cache, the AppImage build took 56s (public-asset materialization
+was not timed separately). Its build log recorded downloads of the Electron zip,
+`appimage-12.0.1.7z`, and `7zip-linux-x64.tar.gz`. The packaged smoke took 5s.
+The measured local install + build + smoke total was about 80s, excluding
+GitHub-runner `apt-get` and setup overhead. This supports running on every PR;
+the cloud-run timing is recorded in the cloud baseline below.
+
+The locally built image extracted with `--appimage-extract`; `npx --no-install
+asar list` returned 259 entries. The content-policy command passed with all 9
+required shell/connect/bundled-client entries and no forbidden package paths.
+The packaged smoke launched the AppImage with `APPIMAGE_EXTRACT_AND_RUN=1`, a
+throwaway HOME/userData directory, a private D-Bus session and unlocked
+gnome-keyring under `xvfb-run -a`; it observed
+`document.documentElement.dataset.connectReady === "1"`.
+
+**Sandbox evidence on this local host only:** `unshare -Ur true` succeeded; the
+extracted electron-builder `AppRun` therefore did not pass `--no-sandbox`. The
+renderer process had `--enable-sandbox`, `/proc/<renderer>/status` reported
+`Seccomp: 2`, and its user namespace differed from the actual Chromium browser
+process (the outer AppImage launcher is reported separately). The local
+finding is **sandbox enabled**. GitHub-hosted runner evidence is recorded in the
+cloud baseline below; the generated `AppRun` is host-dependent and adds
+`--no-sandbox` when its user-namespace probe fails.
+
+**Negative control:** a separate throwaway AppImage was built while the
+generated `electron-client/public` directory was absent. Its `app.asar` listing
+had 20 entries; the smoke exited 1 before launch because `/public/index.html`,
+`/public/js/core/app.js`, and `/public/css/main.css` were missing (6/9 required
+entries remained). The generated `electron-client/public` directory was
+restored after the negative build and was removed again before the root suite.
+
+## Roadmap 14.3 — AppImage cloud baseline (2026-12-21)
+
+The first AppImage cloud run was `50724271516` (`pull_request`, head `b6f01f7`,
+run wall `03:53:53Z`–`03:55:34Z` = 101s) on `ubuntu-latest` with Node
+`v22.23.2` and Electron `45.4.1`:
+
+| job | wall (incl. setup) | key steps |
+|---|---|---|
+| `build-and-smoke` | 68s | apt-get 19s, root `npm ci` 3s, Electron `npm ci` 2s, AppImage build 14s, extract + asar list 2s, packaged smoke 9s, artifact upload 5s |
+| `verify-uploaded-checksum` | 6s | artifact download 3s, `sha256sum -c SHA256SUMS` 0s |
+
+Both jobs and the run succeeded. The extracted `app.asar` had **259 entries**;
+the content policy printed `PASS` with 9/9 required client entries. The
+packaged smoke printed the connect readiness marker
+(`document.documentElement.dataset.connectReady === "1"`) and
+`AppImage smoke: PASS`.
+
+**Runner sandbox finding:** on the GitHub-hosted runner the `AppRun` probe
+`unshare -Ur true` was **unavailable**. `AppRun` therefore added `--no-sandbox`:
+the Chromium browser and renderer both had `--no-sandbox=true`, the renderer
+reported `Seccomp=0` and the same user namespace as the browser, and the smoke
+printed `Chromium sandbox finding: DISABLED (--no-sandbox observed)`. The smoke
+reports this and does not fail on it, so **runner sandbox isolation is NOT
+VERIFIED**; the local host finding (sandbox enabled) is recorded above and does
+not transfer to the runner. The generated `AppRun` is host-dependent.
+
+**Artifact equality and retention:** the artifact was created at `03:55:16Z`
+and expires `2026-12-28T03:55:12Z` (7 days, as intended for PR runs). Locally,
+`gh run download 50724271516 -n wire-appimage` plus
+`sha256sum -c SHA256SUMS` printed `Wire-1.0.0.AppImage: OK` for the uploaded
+bytes (`3e00bb29…`). The local build hash was `fb0f01fe…`, so builds are not
+bit-reproducible; the checksum proves upload/download integrity only.
+
+**Other CI observations on the same PR head:** the required `CI` workflow run
+`50724271238` passed `fast`, `server` and all four `browser` shards; the
+`electron` job failed 2 of 112 e2e checks in the no-keyring section
+(`nokeyring:preload — window.electronAPI is missing` and
+`nokeyring:v10-record-deleted`), so the `CI` aggregate failed. The electron e2e
+harness (`electron-client/e2e/run-e2e-test.js`, `no-keyring-checks.js`) is
+unchanged by this PR, and the same `electron` job passed on `e14638b3`; the
+failure was recorded and not rerun. A local root suite run (`npm test` with
+`electron-client/public` absent) passed 1795/1811 with one failure in
+`tests/invites-ui-browser.test.mjs`
+(`admin panel: set invite mode, create an invite (code shown once + local QR),
+then revoke it`, `Cannot set properties of null (setting 'value')`). That test
+reproduces intermittently in isolation (1 of 3 runs) and is a pre-existing
+browser-timing race in code untouched by this PR: the admin panel re-renders
+after the mode save, while the test polls the database and can type into the
+stale DOM. No product code or existing test was changed, and no retry or
+allowlist was added.

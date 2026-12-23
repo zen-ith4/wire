@@ -6,12 +6,13 @@ into `main`, every push to `main`, and manual `workflow_dispatch` runs. It
 replaces the never-executed draft in `docs/ci/linux-tests.yml`; that file is
 kept only as history and marked superseded.
 
-**Scope:** CI only. Deployment and release builds are deliberately not part of
-this workflow. Roadmap 14.2 adds **separate** CodeQL, Dependency Review and
-Dependabot configuration in other files; they are documented in
-`docs/SECURITY_TOOLING.md` and are not jobs in this workflow or in the `CI`
-aggregate gate (see "What 14.2 added and what 14.3 adds" below). No secrets are
-used anywhere in the workflow.
+**Scope:** `.github/workflows/ci.yml` remains the full-suite CI gate; deployment
+and release jobs are deliberately not part of it. Roadmap 14.2 adds **separate**
+CodeQL, Dependency Review and Dependabot configuration. Roadmap 14.3 adds a
+separate AppImage build/test/artifact workflow; it does not deploy or release the
+binary and is not part of the `CI` aggregate gate. These capabilities are
+documented in `docs/SECURITY_TOOLING.md`. No repository secrets are referenced
+by the CI or AppImage workflows.
 
 ## Required check and job names
 
@@ -19,7 +20,7 @@ The stable job names are the contract with branch protection:
 
 | job id | display name | what it proves |
 |---|---|---|
-| `fast` | `fast` | docs tests, service-worker manifest, five fast security guards (including the Actions workflow guard), production audit, absence of generated `electron-client/public` |
+| `fast` | `fast` | docs tests, service-worker manifest, five fast security guards (including the Actions workflow guard), AppImage content-policy unit tests, production audit, absence of generated `electron-client/public` |
 | `server` | `server` | all non-browser root tests serially, then the blackout set |
 | `browser` | `browser (1/4)` ... `browser (4/4)` | the browser root tests, split into four deterministic shards |
 | `electron` | `electron` | Electron unit tests, real-Electron e2e, and the SPKI-pinning e2e |
@@ -29,6 +30,8 @@ The stable job names are the contract with branch protection:
 has `needs: [fast, server, browser, electron]` and `if: always()`, so a failed or
 cancelled dependency makes `CI` fail even though the gate job itself runs. A
 new required job must be added to that `needs` list as well as to the workflow.
+The AppImage workflow is intentionally **not** a required check; it does not
+change this aggregate or its `needs` list.
 
 ## Triggers, permissions, and concurrency
 
@@ -49,12 +52,15 @@ new required job must be added to that `needs` list as well as to the workflow.
 
 ## Pinned actions
 
-Every third-party `uses:` is pinned to a full 40-character commit SHA with the
-release version in a trailing comment: `actions/checkout`, `actions/setup-node`,
-and `actions/upload-artifact`. To update one, resolve the tag through the
-GitHub API (`repos/<owner>/<repo>/git/ref/tags/<tag>`, dereferencing annotated
-tags), replace the SHA, update the comment, and run the workflow again. Do not
-use floating major tags.
+Every third-party `uses:` in `ci.yml` and `appimage.yml` is pinned to a full
+40-character commit SHA with the release version in a trailing comment. Both
+workflows pin `actions/checkout`, `actions/setup-node`, and
+`actions/upload-artifact`; the AppImage workflow additionally pins
+`actions/download-artifact` v8.0.2
+(`9000827ccba6bdab643e8b6fd33ac0654aef8333`). To update one, resolve the tag
+through the GitHub API (`repos/<owner>/<repo>/git/ref/tags/<tag>`, dereferencing
+annotated tags), replace the SHA, update the comment, and run the workflow again.
+Do not use floating major tags.
 
 ## What each job runs
 
@@ -81,11 +87,14 @@ use floating major tags.
    violation in a temp copy`. The same non-browser file also runs in `server`
    with the rest of the root suite; it is listed explicitly here so `fast`
    alone gates it.
-7. Blocking `npm audit --omit=dev --audit-level=high`. A finding at high or
-   critical fails the job. The production dependency tree currently reports
-   only moderate `semver`; that is below this gate and is not ignored in the
-   log.
-8. A separate **non-blocking** `npm audit --audit-level=high` step prints the
+ 7. The separate AppImage content-policy unit-test step runs
+    `tests/appimage-content-policy.test.mjs` against synthetic listings. The
+    same non-browser test also runs in `server` with the root suite.
+ 8. Blocking `npm audit --omit=dev --audit-level=high`. A finding at high or
+    critical fails the job. The production dependency tree currently reports
+    only moderate `semver`; that is below this gate and is not ignored in the
+    log.
+ 9. A separate **non-blocking** `npm audit --audit-level=high` step prints the
    full audit. The known dev-only findings (19 on 2026-12-20: 11 moderate,
    6 high, 2 critical) are accepted debt; the step keeps them visible and never
    hides them, but does not fail CI. The blocking production audit above is the
@@ -168,6 +177,82 @@ generated by the Electron copy test cannot contaminate a root-suite job; the
 `fast`, `server`, and `browser` jobs assert it is absent and untracked before
 running root tests.
 
+## AppImage build workflow (roadmap 14.3)
+
+`.github/workflows/appimage.yml` is separate from the full-suite `CI` workflow
+and is deliberately not a required check. It runs on pull requests to `main`,
+pushes to `main`, and `workflow_dispatch`. The measured local root/client
+`npm ci`, AppImage build with an isolated cold electron-builder cache, and
+packaged smoke took about 80 seconds in total (16s + 3s + 56s + 5s; excluding
+untimed public-asset generation and runner apt/setup overhead). The first
+cloud run (`50724271516` on `b6f01f7`) took 68s for `build-and-smoke` and 6s
+for `verify-uploaded-checksum`, 101s wall for the whole run: 19s apt-get, 3s
+root `npm ci`, 2s Electron `npm ci`, 14s AppImage build, 9s packaged smoke and
+5s artifact upload. The workflow therefore runs on every PR rather than using
+a content-path filter. The full breakdown is in `docs/TEST_BASELINE_2026-12.md`.
+
+The `build` job installs from both committed lockfiles, materializes
+`electron-client/public`, then runs
+`./node_modules/.bin/electron-builder --linux AppImage --publish never`. It does
+not publish a release. The job extracts the generated file with
+`--appimage-extract`, lists `resources/app.asar` with `npx --no-install asar
+list`, and runs `scripts/check-appimage-content.mjs` against that real listing.
+The `fast` job separately runs synthetic positive/negative policy fixtures.
+The policy requires the Electron shell, connect-screen entries and bundled
+website entries, and rejects environment/key material, TLS material, local
+databases, Git metadata, tests/docs and server entry/source paths. Its sole
+server.js exception is the exact bundled client module
+`public/js/core/server.js`, which is browser-side API code rather than the Node
+server entry point.
+
+The packaged smoke runs the AppImage itself, not the source Electron tree. It
+uses `APPIMAGE_EXTRACT_AND_RUN=1` (no FUSE mount), `xvfb-run -a`, a temporary
+HOME/userData directory, a private D-Bus session and a throwaway unlocked
+gnome-keyring. It waits for the connect screen's `data-connect-ready` marker.
+The smoke also records the renderer's sandbox-related switches and `/proc`
+Seccomp/user-namespace evidence against the actual Chromium browser process (not
+the outer AppImage launcher). It does not add `--no-sandbox`; the generated
+`AppRun` has a host-dependent `unshare -Ur true` probe and may add that switch
+when the probe fails. The observed result is reported by the packaged smoke and
+is not a pass/fail gate: on the local host `unshare -Ur true` succeeded and the
+finding was sandbox enabled; on the GitHub-hosted runner the probe was
+unavailable, `AppRun` added `--no-sandbox`, and the smoke reported
+**DISABLED** while still passing. GitHub-hosted runner sandbox isolation is
+therefore **NOT VERIFIED** by this workflow.
+
+The `verify-artifact` job separately downloads the uploaded AppImage and runs
+`sha256sum -c SHA256SUMS`; on run `50724271516` it printed
+`Wire-1.0.0.AppImage: OK`. The artifact is retained for **7 days on PR runs**
+and **30 days on main/manual runs** (run `50724271516` artifact created
+`03:55:16Z`, expires `2026-12-28T03:55:12Z`). Upload uses `overwrite: true` so
+an intentional rerun of a completed workflow can replace the same-named
+artifact; the checksum job validates the bytes uploaded in each attempt.
+
+**No provenance attestation is emitted** (the optional attestation step was
+omitted). GitHub requires a `workflow_dispatch` workflow file to exist on the
+default branch before it can be manually dispatched, so the manual-dispatch
+path could not be exercised before merge without violating the no-merge gate;
+the attestation path is therefore reported as **NOT RUN / OMITTED**, not
+claimed. See the [GitHub event
+documentation](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch).
+The checksum verifies artifact integrity after download; it does not prove
+publisher identity or provide an OS code signature. The local AppImage hash
+(`fb0f01fe…`) differs from the uploaded artifact hash (`3e00bb29…`): builds are
+not reproducible, and the checksum proves the uploaded bytes were not altered
+between upload and download.
+
+**The AppImage is unsigned, is not a release, is not deployed, and is not
+auto-updated.** To retrieve it manually: GitHub → **Actions** → **AppImage** →
+open the completed run → **Artifacts** → download `wire-appimage` and unzip it.
+From the extracted artifact directory, run `sha256sum -c SHA256SUMS`. This
+workflow has no provenance attestation or signature verification step.
+
+The build is lockfile-based, but electron-builder downloads the Electron binary
+and AppImage tooling at build time (the local cold build downloaded the Electron
+zip, `appimage-12.0.1.7z`, and `7zip-linux-x64.tar.gz`). Those downloads are a
+known supply-chain surface; the workflow deliberately does not cache them and
+does not claim that they are separately pinned or signed by this project.
+
 ## Node, Chromium, and native dependencies
 
 - Node is pinned by the checked-in `.node-version`; `setup-node` reads it with
@@ -234,6 +319,11 @@ allowlist. A flaky failure stays red and visible; a human reruns the job and
 records whether it reproduces. See `docs/TEST_BASELINE_2026-12.md` for the
 three-run measurement and failure classification.
 
+The separate `appimage.yml` workflow uploads the unsigned AppImage plus
+`SHA256SUMS` as `wire-appimage`; the retention period is shorter for PRs and
+longer for main/manual runs as documented above. It is an Actions artifact only,
+not a release asset or deployment.
+
 ## Local reproduction
 
 Set up Chromium once outside the repo per `docs/ci/RUN_ON_LINUX.md` (a0), then:
@@ -252,6 +342,7 @@ node --experimental-test-module-mocks --env-file=tests/test.env \
   tests/secret-key-writer-guard.test.mjs \
   tests/database/scheme3-startup-guard.test.mjs \
   tests/ci-workflow-guard.test.mjs
+node --test tests/appimage-content-policy.test.mjs
 npm audit --omit=dev --audit-level=high
 
 # server job
@@ -273,6 +364,24 @@ cd electron-client && npm ci
 xvfb-run -a npm test
 bash e2e/run-with-keyring.sh 1
 env -u APPIMAGE npm run test:e2e:pinning
+```
+
+For a local AppImage build and smoke (after any root test run, because
+`electron-client/public` is generated):
+
+```bash
+npm ci --prefix electron-client
+npm run build:public --prefix electron-client
+(cd electron-client && ./node_modules/.bin/electron-builder --linux AppImage --publish never)
+APPIMAGE_FILES=(electron-client/dist/*.AppImage)
+APPIMAGE="$(realpath "${APPIMAGE_FILES[0]}")"
+EXTRACT_DIR="$(mktemp -d /tmp/wire-appimage-extract-XXXXXX)"
+ASAR_LIST="$(mktemp /tmp/wire-appimage-list-XXXXXX.txt)"
+(cd "$EXTRACT_DIR" && "$APPIMAGE" --appimage-extract)
+(cd electron-client && npx --no-install asar list \
+  "$EXTRACT_DIR/squashfs-root/resources/app.asar") > "$ASAR_LIST"
+node scripts/check-appimage-content.mjs --listing "$ASAR_LIST"
+bash electron-client/e2e/run-appimage-smoke.sh "$APPIMAGE" "$ASAR_LIST"
 ```
 
 Do not create `electron-client/public` before running root tests; if it exists,

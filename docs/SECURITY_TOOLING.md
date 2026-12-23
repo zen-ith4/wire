@@ -1,18 +1,21 @@
-# Security tooling (roadmap 14.2)
+# Security tooling and build artifacts (roadmap 14.2 / 14.3)
 
-Status: **2026-12-20 (first cloud run complete)**. This document records what
-roadmap 14.2 adds for repository security tooling, what each capability
-requires in repository settings, and what is actually verified versus still
-blocked by a disabled setting. The first PR #42 cloud run is recorded below:
+Status: **2026-12-21 (14.2 first cloud run complete; 14.3 AppImage CI first cloud run green)**.
+This document records what roadmaps 14.2 and 14.3 add for repository security
+tooling and build artifacts, what each capability requires in repository
+settings, and what is actually verified versus still blocked by a disabled
+setting. The first PR #42 cloud run is recorded below:
 CodeQL passed with 0 alerts, the CI workflow finished green after rerunning one
 transient Electron failure, and Dependency Review is red because the
 repository's dependency graph is disabled. It is not a claim that a disabled
 setting is active.
 
-Constraints kept in this change: no product code, crypto, protocol, AAD or
-schema change; no edits to existing tests; no secrets; no `pull_request_target`;
-no suppression/ignore/path filters; no auto-merge; no repository settings
-changed through the API (read-only GETs only). Branch protection and settings
+Roadmap 14.2 changed no product code, crypto, protocol, AAD, schema or existing
+tests. Roadmap 14.3 likewise changes no product code or crypto/protocol behavior;
+it extends only the Actions workflow guard and adds new AppImage content-policy
+tests. No existing product tests are edited. Neither change adds secrets,
+`pull_request_target`, suppression/ignore/path filters or auto-merge. Repository
+settings were not changed through the API; branch protection and settings
 remain manual owner actions.
 
 ## Files added or changed
@@ -21,16 +24,19 @@ remain manual owner actions.
 |---|---|---|
 | `.github/workflows/codeql.yml` | new | CodeQL advanced setup for `javascript-typescript` |
 | `.github/workflows/dependency-review.yml` | new | Dependency Review on pull requests |
+| `.github/workflows/appimage.yml` | new | Separate AppImage build, packaged smoke and artifact/checksum verification |
 | `.github/dependabot.yml` | new | Weekly version and security update configuration |
 | `tests/ci-workflow-guard.test.mjs` | new | Static Actions-hardening guard with positive controls |
-| `.github/workflows/ci.yml` | modified | `fast` guard list now includes the workflow guard test; no job logic changed |
+| `tests/appimage-content-policy.test.mjs` and `scripts/check-appimage-content.mjs` | new | Synthetic and real AppImage package-content policy checks |
+| `electron-client/e2e/run-appimage-smoke.sh` and `electron-client/e2e/smoke-packaged-appimage.mjs` | new | Packaged AppImage smoke with connect-ready and sandbox evidence |
+| `.github/workflows/ci.yml` | modified | `fast` job runs AppImage content-policy unit tests; the required `CI` aggregate job is unchanged |
 | `docs/DEPENDENCY_POLICY.md` | new | AGPL-3.0-only license policy, derivation and allow-list reasons |
 | `docs/CODEQL_TRIAGE_2026-12.md` | new | Every CodeQL alert from the first run, classified |
 | `docs/SECURITY_TOOLING.md` | new | This verification record and manual settings runbook |
 | `SECURITY.md` | new | Private vulnerability reporting instructions and supported versions |
-| `docs/CI.md` | modified | Points at 14.2 tooling and the updated `fast` guard list |
-| `docs/TEST_BASELINE_2026-12.md` | modified | Appends the measured PR #42 cloud run; keeps earlier 14.1 measurements |
-| `docs/facts.json` | modified | Locks pinned SHAs, CodeQL schedule and Dependency Review constants to code |
+| `docs/CI.md` | modified | Documents 14.2 tooling, the AppImage artifact workflow, checksum verification and owner download steps |
+| `docs/TEST_BASELINE_2026-12.md` | modified | Keeps earlier 14.1/14.2 evidence and appends AppImage local/cloud timing and smoke evidence |
+| `docs/facts.json` | modified | Locks pinned SHAs, CodeQL schedule, Dependency Review constants and AppImage retention days to code |
 
 `docs/SECURITY_CLAIMS.md`, `docs/DEPENDENCY_AUDIT_2026-12.md`,
 `THIRD_PARTY_NOTICES.md`, `public/js/vendor/` and `package-lock.json` are not
@@ -58,10 +64,26 @@ Status terms:
 | Secret scanning | no repository file (GitHub setting only); `ci-workflow-guard` forbids secrets in workflows | Current: `secret_scanning.status` = `disabled`; `GET secret-scanning/alerts` = 404 "Secret scanning is disabled on this repository." Enable under Settings → Security and quality → Advanced Security → Secret Protection. | After enabling: Settings state/API reports `enabled` and alerts endpoint returns HTTP 200 with no alerts; do not commit a test secret. | **NOT VERIFIED YET — setting disabled** |
 | Push protection | no repository file (GitHub setting only) | Current: `secret_scanning_push_protection.status` = `disabled`. Requires Secret scanning/Secret Protection; then enable Push protection on the same settings page. | After enabling: `GET repos/zen-ith4/wire` reports `secret_scanning_push_protection.status = enabled`; do not push a test secret to verify (read-only state check). | **NOT VERIFIED YET — setting disabled** |
 | Private vulnerability reporting | `SECURITY.md` | Current: `GET private-vulnerability-reporting` = `{enabled:false}`. Enable under Settings → Security and quality → Advanced Security → Private vulnerability reporting. | After enabling: GET reports `{enabled:true}`; the repository Security tab shows **Report a vulnerability**; no fake report is submitted. | **NOT VERIFIED YET — setting disabled** |
-| Pinned action provenance | all three workflow files | None. | `git ls-remote` against every upstream tag; all six `uses:` match today's tag commit (details below; output saved at `/home/arman/kossher/ci-evidence/action-pins-2026-12-20.txt`). All three workflows' checkout/setup steps also passed in the 2026-12-20 cloud runs using these pins. | **VERIFIED 2026-12-20T02:53:55Z** |
+| Pinned action provenance | all four workflow files | None. | 14.2: `git ls-remote` against every upstream tag; six `uses:` matched the tag commits (details below; output saved at `/home/arman/kossher/ci-evidence/action-pins-2026-12-20.txt`). 14.3: `gh api repos/actions/<repo>/git/ref/tags/<tag>` for the four action pins in `appimage.yml` (checkout v7.0.1, setup-node v7.2.0, upload-artifact v7.0.2, download-artifact v8.0.2) returned the pinned commits; output saved at `/home/arman/kossher/ci-evidence/action-pins-2026-12-21.txt`. All four workflows' checkout/setup steps passed in their 2026-12-20/21 cloud runs using these pins. | **VERIFIED 2026-12-21T04:08:14Z** |
 | License allow list and full-tree derivation | `.github/workflows/dependency-review.yml`, `docs/DEPENDENCY_POLICY.md` | Dependency graph for the live action. | Derivation from both lockfiles and installed metadata: union of allowed SPDX tokens is exactly the 13 allow-list entries; four missing metadata fields and two `SEE LICENSE` values recorded in the policy (`/home/arman/kossher/ci-evidence/license-derivation-2026-12-20.txt`). Static derivation verified; the live Dependency Review action is blocked by the disabled graph (row above), so enforcement did not run. | **VERIFIED statically; live enforcement BLOCKED** |
 | Existing workflow audit | `.github/workflows/*.yml`, `docs/ci/linux-tests.yml` (inactive) | None. | Guard + actionlint + manual review below. `zizmor` is not installed, so it was not run. | **VERIFIED with stated tool gap** |
 | Auto-merge / token baseline | no change | Current: `allow_auto_merge=false`, `delete_branch_on_merge=false`, default workflow permissions `read`, `can_approve_pull_request_reviews=false`. | Read-only GET; manual owner checks below. No auto-merge workflow or action exists. | **VERIFIED current state; keep manually** |
+
+## Roadmap 14.3 AppImage verification matrix
+
+Each row names one verification method. Local evidence is recorded below; the
+first cloud AppImage run (`50724271516` on `b6f01f7`, 2026-12-21) is recorded in
+`docs/TEST_BASELINE_2026-12.md` and summarized here.
+
+| Capability | Files | Verification method and evidence | Status |
+|---|---|---|---|
+| Synthetic AppImage content policy | `scripts/check-appimage-content.mjs`, `tests/appimage-content-policy.test.mjs` | `node --test tests/appimage-content-policy.test.mjs` → 12/12 passed, including synthetic forbidden `.env`, TLS, key, database, `.git*`, tests, docs and server-code cases. Cloud `fast` job ran the same test file in run `50724271238` and passed. | **VERIFIED LOCALLY AND CLOUD** |
+| Real AppImage package content | `.github/workflows/appimage.yml`, `scripts/check-appimage-content.mjs` | Locally: `npx --no-install asar list` on the built AppImage → 259 entries; policy `PASS`, 9/9 required client entries, no forbidden entries. Cloud run `50724271516`: `asar entries: 259`, `AppImage content policy: PASS`, required 9/9. | **VERIFIED LOCALLY AND CLOUD** |
+| Packaged AppImage smoke and sandbox | `electron-client/e2e/run-appimage-smoke.sh`, `electron-client/e2e/smoke-packaged-appimage.mjs` | Local: connect screen ready, `--enable-sandbox` on the renderer, `Seccomp=2`, renderer user namespace distinct from the actual Chromium browser process, no `--no-sandbox` → finding **enabled** (5s). Cloud run `50724271516`: connect marker observed and `AppImage smoke: PASS` (9s), but `unshare -Ur true` was unavailable, `AppRun` added `--no-sandbox`, renderer `Seccomp=0` and same user namespace → finding **DISABLED**. The smoke reports this and does not gate on it. | **SMOKE VERIFIED LOCALLY AND CLOUD; runner sandbox isolation NOT VERIFIED** |
+| Missing-public negative control | same smoke files and content-policy files | Throwaway AppImage built without generated `electron-client/public`; smoke exited 1 before launch and reported missing `/public/index.html`, `/public/js/core/app.js`, and `/public/css/main.css` (6/9 required entries present). | **VERIFIED LOCALLY** |
+| Downloaded artifact checksum | `.github/workflows/appimage.yml` | Cloud run `50724271516`: `verify-uploaded-checksum` downloaded `wire-appimage` and `sha256sum -c SHA256SUMS` printed `Wire-1.0.0.AppImage: OK` (6s job). Local `gh run download 50724271516 -n wire-appimage` + `sha256sum -c` also printed `OK`; artifact created `03:55:16Z`, expires `2026-12-28T03:55:12Z` (7 days). | **VERIFIED LOCALLY AND CLOUD** |
+| Optional provenance attestation | `.github/workflows/appimage.yml` | No verification method is available pre-merge: GitHub requires a manually dispatched workflow to exist on the default branch. The no-merge gate remains active, so provenance was intentionally omitted rather than claimed. | **NOT RUN / OMITTED** |
+| Workflow hardening guard | `tests/ci-workflow-guard.test.mjs`, `.github/workflows/appimage.yml` | `node --test tests/ci-workflow-guard.test.mjs` → 2/2 passed locally (guard + positive controls); the whole workflow directory, including `appimage.yml`, is scanned for unpinned actions, broad permissions and missing timeouts. Cloud `fast` job ran the guard in run `50724271238` and passed. `actionlint`/`yamllint`/`shellcheck` are not installed in this environment, so they were **NOT RUN** on `appimage.yml`. | **VERIFIED LOCALLY AND CLOUD; linters NOT RUN** |
 
 ### Dependency graph blocker (observed 2026-12-20)
 
@@ -347,17 +369,20 @@ was cancelled after. Evidence: `control-3-fast-job.log`.
 Limits of the guard: it is an indentation-aware plain-text scanner, not a
 general YAML/AST validator; it does not inspect `.github/dependabot.yml` or
 `docs/ci/linux-tests.yml`; it intentionally does not forbid harmless contexts
-(`matrix.*`). `actionlint` 1.7.12 was run separately on all three active
-workflows and exited 0. `zizmor` is not installed in this environment, so no
-`zizmor` run or claim is made; adding it is a follow-up. `shellcheck` and
-`yamllint` are not installed either; actionlint still parses all workflows and
-checks workflow syntax/expressions.
+(`matrix.*`). `actionlint` 1.7.12 was run separately on the three active
+workflows that existed for roadmap 14.2 and exited 0. `zizmor` is not installed
+in this environment, so no `zizmor` run or claim is made; adding it is a
+follow-up. `shellcheck` and `yamllint` are not installed either. For roadmap
+14.3, `actionlint`, `shellcheck` and `yamllint` were still not installed, so
+`appimage.yml` was **NOT RUN** through those linters; the repo's Actions
+hardening guard and the cloud run are its syntax/execution evidence.
 
 | Workflow file | Triggers | Permissions | Pinned `uses:` | Secrets | Untrusted `run:` input | Timeout / checkout | Guard + actionlint |
 |---|---|---|---|---|---|---|---|
 | `ci.yml` (existing) | `pull_request`, `push`, `workflow_dispatch` | top-level `contents: read`; no job grants | checkout v7.0.1, setup-node v7.2.0, upload-artifact v7.0.2 | none | none; values reach scripts via env/shell | every job timeout; checkout `persist-credentials: false` | pass / pass |
 | `codeql.yml` (new) | `pull_request`, `push`, schedule, `workflow_dispatch` | top-level `contents: read`; job adds `security-events: write` only | checkout v7.0.1; CodeQL init/analyze v4.39.7 | none | no `run:` steps | job 45 min; checkout `persist-credentials: false` | pass / pass |
 | `dependency-review.yml` (new) | `pull_request` only | top-level `contents: read`; no job grants | checkout v7.0.1; dependency-review v5.0.1 | none | no `run:` steps | job 15 min; checkout `persist-credentials: false` | pass / pass |
+| `appimage.yml` (new, 14.3) | `pull_request`, `push`, `workflow_dispatch` | top-level `contents: read`; no job grants | checkout v7.0.1, setup-node v7.2.0, upload-artifact v7.0.2, download-artifact v8.0.2 | none | none; `github.event_name` is only compared inside `retention-days`, never interpolated into a `run:` script | jobs 30 min / 10 min; checkout `persist-credentials: false` | pass / **NOT RUN** (not installed) |
 | `docs/ci/linux-tests.yml` (existing, **inactive**) | `push`, `pull_request` if copied | none declared | **unpinned** `actions/checkout@v4`, `actions/setup-node@v4` | none | historical recipe; not reviewed as live | 60 min job; no persist setting | not in `.github/workflows`; docs/CI.md documents it as superseded/never executed. Do not reactivate without pinning and guard review. |
 
 Manual audit notes on existing `ci.yml`: it already uses full-SHA pins,
@@ -377,14 +402,17 @@ git ls-remote https://github.com/<owner>/<repo>.git 'refs/tags/<tag>' 'refs/tags
 
 Full output is saved at
 `/home/arman/kossher/ci-evidence/action-pins-2026-12-20.txt`. Every `uses:` in
-the three workflows is listed; each SHA matches the resolved tag (`^{}`
-dereferences annotated tags):
+the three 14.2 workflows is listed; each SHA matches the resolved tag (`^{}`
+dereferences annotated tags). The 14.3 `appimage.yml` pins were re-verified on
+2026-12-21 with `gh api repos/actions/<repo>/git/ref/tags/<tag> --jq
+.object.sha`; all four matched (`/home/arman/kossher/ci-evidence/action-pins-2026-12-21.txt`):
 
 | Action | Version | Pinned SHA | `ls-remote` result |
 |---|---|---|---|
-| `actions/checkout` (ci, codeql, dependency-review) | v7.0.1 | `3d3c42e5aac5ba805825da76410c181273ba90b1` | en-dash lightweight `refs/tags/v7.0.1` = `3d3c42e5aac5ba805825da76410c181273ba90b1` |
-| `actions/setup-node` (ci) | v7.2.0 | `8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce` | `refs/tags/v7.2.0` = `8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce` |
-| `actions/upload-artifact` (ci) | v7.0.2 | `cf430e030ddbb5b0abf93d22962f4752f3646cd9` | `refs/tags/v7.0.2` = `cf430e030ddbb5b0abf93d22962f4752f3646cd9` |
+| `actions/checkout` (ci, codeql, dependency-review, appimage) | v7.0.1 | `3d3c42e5aac5ba805825da76410c181273ba90b1` | lightweight `refs/tags/v7.0.1` = `3d3c42e5aac5ba805825da76410c181273ba90b1`; 2026-12-21 `gh api` matched |
+| `actions/setup-node` (ci, appimage) | v7.2.0 | `8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce` | `refs/tags/v7.2.0` = `8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce`; 2026-12-21 `gh api` matched |
+| `actions/upload-artifact` (ci, appimage) | v7.0.2 | `cf430e030ddbb5b0abf93d22962f4752f3646cd9` | `refs/tags/v7.0.2` = `cf430e030ddbb5b0abf93d22962f4752f3646cd9`; 2026-12-21 `gh api` matched |
+| `actions/download-artifact` (appimage) | v8.0.2 | `9000827ccba6bdab643e8b6fd33ac0654aef8333` | 2026-12-21 `gh api` `refs/tags/v8.0.2` = `9000827ccba6bdab643e8b6fd33ac0654aef8333` |
 | `github/codeql-action/init` (codeql) | v4.39.7 | `536ab0cf61cdc964bbc218ac93b5274e7c297b2c` | annotated tag: `refs/tags/v4.39.7` = `faf3e3d1797bc5b1e86869552ce4a683cbc8d678`; dereferenced `refs/tags/v4.39.7^{}` = `536ab0cf61cdc964bbc218ac93b5274e7c297b2c` |
 | `github/codeql-action/analyze` (codeql) | v4.39.7 | `536ab0cf61cdc964bbc218ac93b5274e7c297b2c` | same annotated tag dereference |
 | `actions/dependency-review-action` (dependency-review) | v5.0.1 | `bbc44d14a204704ccc493733616cd1e93a0321ec` | `refs/tags/v5.0.1` = `bbc44d14a204704ccc493733616cd1e93a0321ec` |
@@ -392,7 +420,7 @@ dereferences annotated tags):
 Update procedure: resolve the upstream tag with the command above (dereference
 annotated tags), replace the SHA and trailing version comment together, then
 run the guard, actionlint and `npm run test:docs`. `docs/facts.json` locks all
-six pinned SHAs to the workflow files so stale documentation fails the docs
+seven pinned SHAs to the workflow files so stale documentation fails the docs
 tests. The three pre-existing pins were re-verified here too.
 
 ## CodeQL triage procedure

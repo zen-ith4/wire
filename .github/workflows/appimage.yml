@@ -1,0 +1,149 @@
+name: AppImage
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build-and-smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node from .node-version
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            electron-client/package-lock.json
+
+      - name: Install Electron runtime libraries, keyring, and build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential python3 xvfb \
+            libnss3 libatk1.0-0t64 libatk-bridge2.0-0t64 libatspi2.0-0t64 \
+            libcups2t64 libdrm2 libgbm1 libxkbcommon0 libxcomposite1 libxdamage1 \
+            libxfixes3 libxrandr2 libx11-xcb1 libxcb-dri3-0 \
+            libpango-1.0-0 libcairo2 libasound2t64 fonts-liberation \
+            libgtk-3-0t64 libnotify4 xdg-utils libxss1 libxtst6 \
+            gnome-keyring dbus-x11 dbus-daemon libsecret-1-0 \
+            openssl libnss3-tools
+
+      - name: Install root dependencies from lockfile
+        run: npm ci
+
+      - name: Check root native dependency
+        run: |
+          set -euo pipefail
+          BIN=node_modules/better-sqlite3/build/Release/better_sqlite3.node
+          SIZE=$(stat -c%s "$BIN" 2>/dev/null || echo 0)
+          echo "better-sqlite3 native size: $SIZE bytes"
+          if [ "$SIZE" -eq 0 ]; then
+            npm rebuild better-sqlite3
+            SIZE=$(stat -c%s "$BIN" 2>/dev/null || echo 0)
+            echo "better-sqlite3 native size after rebuild: $SIZE bytes"
+          fi
+          [ "$SIZE" -gt 0 ]
+          node -e "require('better-sqlite3')(':memory:'); console.log('better-sqlite3 load OK')"
+
+      - name: Install Electron client dependencies from lockfile
+        working-directory: electron-client
+        run: npm ci
+
+      - name: Materialize packaged public assets
+        working-directory: electron-client
+        run: npm run build:public
+
+      - name: Build AppImage without publishing
+        working-directory: electron-client
+        run: ./node_modules/.bin/electron-builder --linux AppImage --publish never
+
+      - name: Locate AppImage
+        run: |
+          set -euo pipefail
+          APPIMAGE_PATH="$(node -e "const p=require('./electron-client/package.json'); process.stdout.write('electron-client/dist/' + p.build.productName + '-' + p.version + '.AppImage')")"
+          test -s "$APPIMAGE_PATH"
+          chmod +x "$APPIMAGE_PATH"
+          echo "APPIMAGE_PATH=$APPIMAGE_PATH" >> "$GITHUB_ENV"
+          echo "AppImage path: $APPIMAGE_PATH"
+          stat -c 'AppImage size: %s bytes; mode: %a' "$APPIMAGE_PATH"
+
+      - name: Extract AppImage and list app.asar
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/appimage-extract
+          (cd artifacts/appimage-extract && "$GITHUB_WORKSPACE/$APPIMAGE_PATH" --appimage-extract)
+          APPDIR="$GITHUB_WORKSPACE/artifacts/appimage-extract/squashfs-root"
+          test -s "$APPDIR/resources/app.asar"
+          echo "Extracted app.asar: $(stat -c%s "$APPDIR/resources/app.asar") bytes"
+          stat -c 'chrome-sandbox mode: %a (%n)' "$APPDIR/chrome-sandbox"
+          echo 'AppRun sandbox-related lines:'
+          grep -n -E 'unshare -Ur true|NO_SANDBOX|--no-sandbox' "$APPDIR/AppRun" || true
+          (cd electron-client && npx --no-install asar list "$APPDIR/resources/app.asar") \
+            > artifacts/app.asar-list.txt
+          echo "asar entries: $(wc -l < artifacts/app.asar-list.txt)"
+
+      - name: Enforce AppImage package content policy
+        run: |
+          set -euo pipefail
+          node scripts/check-appimage-content.mjs --listing artifacts/app.asar-list.txt \
+            2>&1 | tee artifacts/appimage-content-policy.log
+
+      - name: Smoke-test packaged AppImage connect screen
+        run: |
+          set -euo pipefail
+          # Do not pass --no-sandbox here: the packaged AppRun detects host
+          # user-namespace availability and chooses its own launch behavior.
+          bash electron-client/e2e/run-appimage-smoke.sh \
+            "$APPIMAGE_PATH" artifacts/app.asar-list.txt \
+            2>&1 | tee artifacts/appimage-smoke.log
+
+      - name: Stage AppImage and checksums
+        run: |
+          set -euo pipefail
+          mkdir -p appimage-artifact
+          cp -- "$APPIMAGE_PATH" appimage-artifact/
+          (cd appimage-artifact && sha256sum "$(basename "$APPIMAGE_PATH")" > SHA256SUMS)
+          cat appimage-artifact/SHA256SUMS
+
+      - name: Upload unsigned AppImage artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wire-appimage
+          path: appimage-artifact/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: ${{ github.event_name == 'pull_request' && 7 || 30 }}
+
+  verify-artifact:
+    name: verify-uploaded-checksum
+    runs-on: ubuntu-latest
+    needs: [build]
+    timeout-minutes: 10
+    steps:
+      - name: Download AppImage artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wire-appimage
+          path: downloaded-appimage
+
+      - name: Verify downloaded AppImage checksum
+        run: |
+          set -euo pipefail
+          cd downloaded-appimage
+          ls -lh
+          sha256sum -c SHA256SUMS

@@ -447,8 +447,9 @@ function fixture(overrides = {}) {
 test('Actions hardening guard: every workflow under .github/workflows passes', () => {
     const files = listWorkflowFiles(WORKFLOW_DIR);
     assert.ok(
-        files.includes('ci.yml') && files.includes('codeql.yml') && files.includes('dependency-review.yml'),
-        `expected ci.yml, codeql.yml and dependency-review.yml, found: ${files.join(', ')}`,
+        files.includes('ci.yml') && files.includes('codeql.yml') &&
+            files.includes('dependency-review.yml') && files.includes('appimage.yml'),
+        `expected ci.yml, codeql.yml, dependency-review.yml and appimage.yml, found: ${files.join(', ')}`,
     );
     const findings = auditWorkflowDirectory(WORKFLOW_DIR);
     assert.deepEqual(findings, [], `workflow findings:\n${formatFindings(findings)}`);

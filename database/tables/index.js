@@ -22,5 +22,6 @@ module.exports = [
   require('./conversationMutes.tabels'),
   require('./conversationTimers.tabels'),
   require('./blocks.tabels'),
-  require('./reports.tabels')
+  require('./reports.tabels'),
+  require('./sessions.tabels')
 ];

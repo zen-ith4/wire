@@ -221,6 +221,34 @@ function runMigrations(db) {
   // databases never had the column and skip this. See
   // dropDmE2eeMinVersionColumn below.
   dropDmE2eeMinVersionColumn(db);
+
+  // Multi-session tracking: upgrade path for databases created before
+  // the sessions table existed (both main and this branch's shape have
+  // no such table). CREATE TABLE IF NOT EXISTS makes this a no-op on
+  // fresh databases (tables/index.js already created it) and an
+  // idempotent create on upgrades. Kept here — not only in the table
+  // file — so runMigrations() alone (migration tests, pre-ensureSchema
+  // callers) also brings an old database up to date.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS sessions (
+        id TEXT PRIMARY KEY,
+        user_id INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        last_seen_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        revoked_at INTEGER,
+        device_label TEXT NOT NULL DEFAULT '',
+        client_kind TEXT NOT NULL DEFAULT 'unknown'
+            CHECK (client_kind IN ('web', 'electron', 'android', 'unknown')),
+        FOREIGN KEY (user_id)
+            REFERENCES users(id)
+            ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_sessions_user_id
+    ON sessions(user_id);
+    CREATE INDEX IF NOT EXISTS idx_sessions_expires_at
+    ON sessions(expires_at);
+  `);
 }
 
 /*

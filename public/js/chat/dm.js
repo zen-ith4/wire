@@ -1138,6 +1138,12 @@ async function decryptConversationPreview(
     if (pollPreviewMarker) return pollPreview;
     if (parseVoteMarker(plaintext)) return t('chat.dm.vote_preview');
 
+    // An empty caption is the only way a message decrypts to '' —
+    // attachment/voice sends always carry a (possibly empty) caption
+    // envelope, and text sends require non-empty text. Show a generic
+    // attachment label instead of "No messages yet" for those rows.
+    if (!plaintext) return t('chat.messages.kind_attachment');
+
     return plaintext;
   } catch (error) {
     console.error(

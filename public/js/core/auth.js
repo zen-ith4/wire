@@ -14,7 +14,8 @@ import {
 import {
   getServerEndpoint,
   setServerEndpoint,
-  isNativeApp
+  isNativeApp,
+  isRemoteServerMode
 } from './server.js';
 
 import {
@@ -398,6 +399,19 @@ function isElectron() {
       window.electronAPI.isElectron
     )
   );
+}
+
+/*
+ * True only for the bundled Electron client.
+ *
+ * preload.js exposes electronAPI on both bundled and server-loaded Electron
+ * pages, but exposes window.wireHost only when main passed the bundled
+ * --wire-server-endpoint argument AND the page is wire-bundled:. Server-loaded
+ * Electron has electronAPI but no wireHost, so the Secret Key surface must
+ * treat it exactly like web.
+ */
+function isBundledClient() {
+  return isElectron() && isRemoteServerMode();
 }
 
 /*
@@ -1373,7 +1387,7 @@ function renderVerification(
 
         if (loginSecretKey) {
           await finalizeLoginSecretKey({
-            electronApp: isElectron(),
+            electronApp: isBundledClient(),
             origin: getServerEndpoint(),
             username: verification.username,
             slot: loginSecretKey.slot,
@@ -1868,7 +1882,7 @@ function renderTwoFactor(
 
             if (pendingSecretKey) {
               await finalizeLoginSecretKey({
-                electronApp: isElectron(),
+                electronApp: isBundledClient(),
                 origin: getServerEndpoint(),
                 username: verified.username,
                 slot: pendingSecretKey.slot,
@@ -2897,8 +2911,17 @@ async function renderAuthCard(
   const nativeApp =
     isNativeApp();
 
-  const electronApp =
+  /*
+   * Any Electron window (server-loaded or bundled) still has the native
+   * connect screen for the server selector below. The Secret Key surface
+   * uses the narrower bundled-client helper so server-loaded Electron gets
+   * the web warning/label and never touches saved-key IPC.
+   */
+  const electronWindow =
     isElectron();
+
+  const bundledClient =
+    isBundledClient();
 
   wrap.innerHTML = `
 <div class="card login-card">
@@ -3269,7 +3292,7 @@ async function renderAuthCard(
   }
 
   ${
-    !isRegister && electronApp
+    !isRegister && electronWindow
       ? `
         <div
           class="auth-server-row auth-server-row--electron"
@@ -3440,7 +3463,7 @@ async function renderAuthCard(
    * --------------------------------------------------------- */
 
   if (
-    electronApp &&
+    electronWindow &&
     !isRegister
   ) {
     const changeButton =
@@ -3494,7 +3517,7 @@ async function renderAuthCard(
 
   const secretKeyController = !isRegister
     ? createLoginSecretKeyController({
-        electronApp,
+        electronApp: bundledClient,
         electronAPI:
           typeof window !== 'undefined'
             ? window.electronAPI

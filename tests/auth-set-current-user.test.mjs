@@ -48,6 +48,7 @@ mock.module(js('core/server.js'), {
         getServerEndpoint: () => 'http://localhost',
         setServerEndpoint: () => {},
         isNativeApp: () => false,
+        isRemoteServerMode: () => false,
     },
 });
 mock.module(js('crypto/identity-service.js'), {

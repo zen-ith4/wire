@@ -2466,6 +2466,13 @@ covered by `electron-client/tests/secret-keys.test.mjs`,
   malformed/Recovery Key), the same slot threaded through login → email
   verification / 2FA → identity init, in-memory zeroing, the bundled saved-key
   login indicator/actions, the §11.3 web warning/label/hint and §11.5 copy.
+- **Unreported fix in `renderVerification` (13.3b):** on `main` it referenced
+  the undeclared `twoFactor` (a parameter only of `renderTwoFactor`), so
+  submitting an email-verification code threw before `verifyEmail`; 13.3b
+  validates the six-digit email code directly. Covered by
+  `tests/secret-key-ui-browser.test.mjs` — test `secret key UI: a web login
+  with a Secret Key carries the slot through email verification to identity
+  init`.
 - **13.3c (not built):** Settings Secret Key section, onboarding,
   enable/rotate/disable/show, web credential prompts, storage-dependent "shown
   again from Settings" copy on those screens, and the lost-response tests for

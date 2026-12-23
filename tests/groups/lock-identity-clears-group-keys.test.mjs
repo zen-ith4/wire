@@ -36,7 +36,7 @@ mock.module(jsPath('crypto/account-kdf.js'), {
     namedExports: { fetchOwnKdfParams: async () => ({ scheme: 3, salt: 'test-salt', iterations: 1000 }) },
 });
 mock.module(jsPath('core/server.js'), {
-    namedExports: { resolveServerUrl: (u) => u },
+    namedExports: { resolveServerUrl: (u) => u, isRemoteServerMode: () => false },
 });
 mock.module(jsPath('crypto/groups/local-wrap-key.js'), {
     namedExports: { clearLocalWrapKeyCache: () => { calls.wrap++; } },

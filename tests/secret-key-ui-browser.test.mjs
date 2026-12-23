@@ -11,11 +11,15 @@
 //   3. The in-memory slot survives TOTP and email verification and reaches
 //      identity initialization.
 //   4. Web storage, the DOM and network bodies contain no Secret Key material.
-//   5. Bundled mode (fake preload electronAPI): saved key used, typed key
+//   5. Bundled mode (fake preload electronAPI + real wireHost host contract):
+//      saved key used, typed key
 //      overrides, a key is stored only after the whole login succeeded,
 //      failed saved-key attempts never delete/overwrite and offer the two
 //      fallbacks, and a late saved-key read for a previous username is
 //      ignored.
+//   6. Server-loaded Electron (electronAPI but no bundled wireHost): exactly
+//      like web — the warning and never-store label are visible and there are
+//      zero get/store/clear calls, including after a successful keyed login.
 //
 // Real Electron safeStorage is NOT exercised here (the fake preload only
 // models the renderer contract); see the report's manual steps.
@@ -464,18 +468,37 @@ function captureRequests(page) {
     return requests;
 }
 
-async function openPage({ electron = false, seed = null } = {}) {
+async function openPage({ electron = false, bundled = false, seed = null } = {}) {
+    assert.equal(bundled && !electron, false, 'bundled mode requires electron: true');
     const { page, browser } = await newUserPage({
         viewport: { width: 1280, height: 900 },
         timeout: 30000,
         onNewDocument: electron ? installFakeElectron : undefined,
     });
+    if (electron && bundled) {
+        /*
+         * The real bundled signal (preload.js): a frozen wireHost host
+         * contract. Tests load from the real HTTP origin, so inject the same
+         * contract before the app's modules evaluate; server-loaded Electron
+         * deliberately gets electronAPI without wireHost.
+         */
+        await page.evaluateOnNewDocument((endpoint) => {
+            window.wireHost = Object.freeze({ serverEndpoint: endpoint });
+        }, origin);
+    }
     await page.goto(`${origin}/`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('#auth-secret-key', { timeout: 20000 });
     await page.waitForFunction(() => {
         const el = document.getElementById('auth-secret-key-label');
         return !!el && el.textContent.trim().length > 0;
     });
+    if (electron && bundled) {
+        assert.equal(
+            await page.evaluate(() => window.wireHost && window.wireHost.serverEndpoint),
+            origin,
+            'bundled test page must receive the real wireHost signal'
+        );
+    }
     if (electron && seed) {
         await page.evaluate((values) => {
             Object.assign(window.__skSeed, values);
@@ -1163,6 +1186,7 @@ test('secret key UI: bundled login uses the saved Secret Key and a typed key ove
     /* --- saved key used with an empty field --- */
     const first = await openPage({
         electron: true,
+        bundled: true,
         seed: { [seedKey(accounts.alice.username)]: accounts.alice.secretKeyText },
     });
     try {
@@ -1197,6 +1221,7 @@ test('secret key UI: bundled login uses the saved Secret Key and a typed key ove
     /* --- typed key overrides a different saved record --- */
     const second = await openPage({
         electron: true,
+        bundled: true,
         seed: { [seedKey(accounts.alice.username)]: wrongKeyText },
     });
     try {
@@ -1232,7 +1257,7 @@ test('secret key UI: bundled login uses the saved Secret Key and a typed key ove
  * ========================================================= */
 
 test('secret key UI: bundled login stores a typed Secret Key only after the whole login succeeds', async () => {
-    const session = await openPage({ electron: true });
+    const session = await openPage({ electron: true, bundled: true });
     const { page, requests } = session;
     try {
         await fillLogin(page, { username: accounts.totp.username, password: PASSWORD, secretKey: '' });
@@ -1289,7 +1314,7 @@ test('secret key UI: bundled login stores a typed Secret Key only after the whol
 test('secret key UI: bundled login stores a typed Secret Key only after email verification succeeds', async () => {
     const account = accounts.emailStore;
     const expected = await expectedAuthKeyFor(account.username, account.secretKeyBytes);
-    const session = await openPage({ electron: true });
+    const session = await openPage({ electron: true, bundled: true });
     const { page, requests } = session;
     try {
         await fillLogin(page, {
@@ -1360,6 +1385,7 @@ test('secret key UI: bundled failed login never deletes or overwrites the saved 
     const key = seedKey(accounts.zero.username);
     const session = await openPage({
         electron: true,
+        bundled: true,
         seed: { [key]: wrongKeyText },
     });
     const { page, requests } = session;
@@ -1466,6 +1492,7 @@ test('secret key UI: a late saved-key read for a previous username is ignored', 
     /* --- switching username drops a loaded record --- */
     const first = await openPage({
         electron: true,
+        bundled: true,
         seed: {
             [seedKey(accounts.alice.username)]: accounts.alice.secretKeyText,
         },
@@ -1495,6 +1522,7 @@ test('secret key UI: a late saved-key read for a previous username is ignored', 
     /* --- a late get() result for the old username is ignored --- */
     const second = await openPage({
         electron: true,
+        bundled: true,
         seed: { [seedKey(accounts.alice.username)]: accounts.alice.secretKeyText },
     });
     try {
@@ -1534,5 +1562,123 @@ test('secret key UI: a late saved-key read for a previous username is ignored', 
         assert.equal(calls.filter((c) => c.op === 'store').length, 0);
     } finally {
         await second.close();
+    }
+});
+
+/* =========================================================
+ * 10. Server-loaded Electron is web, not bundled
+ * ========================================================= */
+
+test('secret key UI: server-loaded Electron shows the warning and label and makes zero get, store or clear calls, including after a keyed login', async () => {
+    async function assertServerLoadedWebSurface(page, label) {
+        assert.equal(
+            await page.evaluate(() => Boolean(window.electronAPI && window.electronAPI.isElectron)),
+            true,
+            `${label}: Electron preload API is present (as in server-loaded mode)`
+        );
+        assert.equal(
+            await page.evaluate(() => typeof window.wireHost),
+            'undefined',
+            `${label}: no bundled wireHost host contract`
+        );
+        await waitVisible(page, '#auth-secret-key-web');
+        assert.equal(await textOf(page, '#auth-secret-key-warning'), WEB_WARNING);
+        assert.equal(await textOf(page, '#auth-secret-key-never-store'), WEB_NEVER_STORE);
+        assert.equal(await isVisible(page, '#auth-secret-key-saved'), false, `${label}: no saved-key indicator`);
+        assert.equal(await isVisible(page, '#auth-secret-key-empty'), false, `${label}: no saved-key empty note`);
+        assert.deepEqual(await skCalls(page), [], `${label}: no get/store/clear before login`);
+    }
+
+    async function assertNoSecretKeyIpc(page, label) {
+        assert.deepEqual(await skCalls(page), [], `${label}: zero get/store/clear calls`);
+    }
+
+    async function sessionUsedRealKey(page) {
+        return page.evaluate(async () => {
+            const m = await import('/js/core/secret-key-login.js');
+            return m.sessionUsedRealSecretKey();
+        });
+    }
+
+    /* --- plain keyed login: renderLogin controller path --- */
+    const simple = await openPage({ electron: true });
+    try {
+        const { page, requests } = simple;
+        await assertServerLoadedWebSurface(page, 'simple');
+        await fillLogin(page, {
+            username: accounts.alice.username,
+            password: PASSWORD,
+            secretKey: accounts.alice.secretKeyText,
+        });
+        await assertNoSecretKeyIpc(page, 'simple after typing username and key');
+        assert.equal(await isVisible(page, '#auth-secret-key-saved'), false, 'simple: saved-key UI stays hidden');
+        requests.length = 0;
+        await submitLogin(page);
+        await waitApp(page);
+        assert.equal(await sessionUsedRealKey(page), true, 'simple: keyed login succeeded');
+        await assertNoSecretKeyIpc(page, 'simple after successful keyed login');
+    } finally {
+        await simple.close();
+    }
+
+    /* --- email-verification keyed login: renderVerification finalize path --- */
+    dbExec('DELETE FROM email_verification_codes WHERE user_id = (SELECT id FROM users WHERE username = ?)', accounts.email.username);
+    dbExec('UPDATE users SET email_verified = 0 WHERE username = ?', accounts.email.username);
+    const email = await openPage({ electron: true });
+    try {
+        const { page, requests } = email;
+        await assertServerLoadedWebSurface(page, 'email');
+        await fillLogin(page, {
+            username: accounts.email.username,
+            password: PASSWORD,
+            secretKey: accounts.email.secretKeyText,
+        });
+        requests.length = 0;
+        await submitLogin(page);
+        await page.waitForSelector('#verification-form', { timeout: 20000 });
+        await assertNoSecretKeyIpc(page, 'email before verification');
+
+        const emailsBefore = sink.messages.length;
+        await page.click('#resend-verification');
+        await pollUntil(
+            () => (sink.messages.length > emailsBefore ? codeFromLastEmail() : null),
+            { timeout: 15000, what: 'resent email verification code' }
+        );
+        const correctCode = codeFromLastEmail();
+        assert.match(correctCode || '', /^\d{6}$/, 'resent verification code captured');
+
+        requests.length = 0;
+        await setInput(page, '#verification-code', correctCode);
+        await page.click('#verification-form button[type="submit"]');
+        await waitApp(page);
+        assert.equal(await sessionUsedRealKey(page), true, 'email: keyed login succeeded');
+        await assertNoSecretKeyIpc(page, 'email after successful keyed login');
+    } finally {
+        await email.close();
+    }
+
+    /* --- TOTP keyed login: renderTwoFactor finalize path --- */
+    const totpSession = await openPage({ electron: true });
+    try {
+        const { page, requests } = totpSession;
+        await assertServerLoadedWebSurface(page, 'totp');
+        await fillLogin(page, {
+            username: accounts.totp.username,
+            password: PASSWORD,
+            secretKey: accounts.totp.secretKeyText,
+        });
+        requests.length = 0;
+        await submitLogin(page);
+        await page.waitForSelector('#two-factor-form', { timeout: 20000 });
+        await assertNoSecretKeyIpc(page, 'totp before verification');
+
+        const correctCode = await freshTotpCode(accounts.totp.username, accounts.totp.totpSecretBase32);
+        await setInput(page, '#two-factor-code', correctCode);
+        await page.click('#two-factor-form button[type="submit"]');
+        await waitApp(page);
+        assert.equal(await sessionUsedRealKey(page), true, 'totp: keyed login succeeded');
+        await assertNoSecretKeyIpc(page, 'totp after successful keyed login');
+    } finally {
+        await totpSession.close();
     }
 });

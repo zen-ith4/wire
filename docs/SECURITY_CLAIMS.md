@@ -1263,7 +1263,11 @@ No account-state probe is added.
   `zeroSecretKeySlot` on failure, back/cancel, forced-password-change, logout
   and server switch. The typed input is cleared on submit. The session-only
   "was a real Secret Key used?" marker is set through
-  `setSessionSecretKeyUsed` and is not persisted. Pinned by
+  `setSessionSecretKeyUsed` and is not persisted. `renderVerification`
+  validates the six-digit email code directly and no longer references the
+  undeclared `twoFactor` (a parameter only of `renderTwoFactor`); on `main`
+  that reference threw when the email-verification code was submitted. Pinned
+  by
   `tests/secret-key-ui-browser.test.mjs` — tests `secret key UI: a web login
   with a Secret Key carries the slot through TOTP to identity init` and
   `secret key UI: a web login with a Secret Key carries the slot through email
@@ -1300,6 +1304,22 @@ No account-state probe is added.
   never deletes or overwrites the saved record and offers the fallback
   choices`, and `secret key UI: a late saved-key read for a previous username
   is ignored`.
+- **Bundled means the bundled Electron client; server-loaded Electron is
+  web.** `isBundledClient()` is `isElectron() && isRemoteServerMode()`:
+  `electron-client/preload.js` exposes `electronAPI` on both bundled and
+  server-loaded Electron pages, but exposes `window.wireHost` only when
+  `electron-client/main.js` supplied `--wire-server-endpoint` and the page is
+  `wire-bundled:`. The Secret Key surface uses this helper for the login
+  controller and both `finalizeLoginSecretKey` calls, so a server-loaded
+  Electron window shows the §11.3 warning and never-stores label and makes
+  zero `getSecretKey` / `storeSecretKey` / `clearSecretKey` calls, including
+  after a successful keyed login; it behaves exactly like web. Pinned by
+  `tests/secret-key-ui-browser.test.mjs` — test `secret key UI: server-loaded
+  Electron shows the warning and label and makes zero get, store or clear
+  calls, including after a keyed login`; and by
+  `electron-client/tests/preload-wirehost.test.mjs` — tests `preload: bundled
+  page gets a frozen wireHost from the main-supplied argument` and `preload:
+  no wireHost on a non-bundled page even with the argument`.
 - **Guards stay narrow and positive controls remain.** The 13.3a storage guard
   and the 13.2b unused-import guard each gain exactly one allow-list entry,
   `public/js/core/secret-key-login.js`, so it is the only renderer file allowed
@@ -1319,7 +1339,8 @@ The bundled login tests drive a fake `electronAPI`, and the 13.3a storage tests
 use injected/fake `safeStorage`; no bundled-mode E2E session was added, and
 real storage protection still depends on the OS backend. Exact manual
 verification steps are recorded in `docs/SECRET_KEY_DESIGN.md` §14.1. On the
-web the login page is supplied by the server, so the visible warning is
+web (including server-loaded Electron) the login page is supplied by the
+server, so the visible warning is
 mandatory and a malicious server can still read a typed Secret Key; the feature protects
 account data in a database dump only. The server still cannot verify that a
 client used a non-zero Secret Key slot. 13.3b adds no enable/rotate/disable/
@@ -1341,6 +1362,7 @@ request and spends no login limiter budget.
 - `public/js/core/auth.js` — symbol `clearPendingVerification`
 - `public/js/core/auth.js` — symbol `initializeIdentity`
 - `public/js/core/auth.js` — symbol `logout`
+- `public/js/core/auth.js` — symbol `isBundledClient`
 - `tests/secret-key-ui-browser.test.mjs` — test `secret key UI: the web login shows the visible server-can-see warning and requires the Secret Key every login`
 - `tests/secret-key-ui-browser.test.mjs` — test `secret key UI: web local validation rejects malformed and Recovery Key input with zero requests`
 - `tests/secret-key-ui-browser.test.mjs` — test `secret key UI: a web login with a Secret Key carries the slot through TOTP to identity init`
@@ -1351,6 +1373,9 @@ request and spends no login limiter budget.
 - `tests/secret-key-ui-browser.test.mjs` — test `secret key UI: bundled login stores a typed Secret Key only after email verification succeeds`
 - `tests/secret-key-ui-browser.test.mjs` — test `secret key UI: bundled failed login never deletes or overwrites the saved record and offers the fallback choices`
 - `tests/secret-key-ui-browser.test.mjs` — test `secret key UI: a late saved-key read for a previous username is ignored`
+- `tests/secret-key-ui-browser.test.mjs` — test `secret key UI: server-loaded Electron shows the warning and label and makes zero get, store or clear calls, including after a keyed login`
+- `electron-client/tests/preload-wirehost.test.mjs` — test `preload: bundled page gets a frozen wireHost from the main-supplied argument`
+- `electron-client/tests/preload-wirehost.test.mjs` — test `preload: no wireHost on a non-bundled page even with the argument`
 - `tests/secret-key-storage-guard.test.mjs` — test `secret key storage guard: public/ has no Secret Key storage IPC or preload API tokens (13.3a is dark)`
 - `tests/secret-key-storage-guard.test.mjs` — test `secret key storage guard positive controls: planted channel and preload API tokens are detected`
 - `tests/secret-key-unused-guard.test.mjs` — test `unused guard: only the 13.2b modules import secret-key.js and nothing imports secret-key-service.js`

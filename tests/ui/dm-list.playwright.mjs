@@ -94,6 +94,11 @@ async function main() {
         const row = page.locator('#dm-conv-list .dm-conv[data-peer="1"]');
         await row.waitFor({ timeout: 25000 });
         assert.match(await row.locator('.dm-conv-name').textContent(), /alice/i, 'row shows the peer name');
+        // The preview decrypts asynchronously; wait for the text, not the row.
+        await page.waitForFunction(
+            () => document.querySelector('#dm-conv-list .dm-conv[data-peer="1"] .dm-conv-preview')?.textContent.includes('hello bob'),
+            null, { timeout: 15000 }
+        );
         assert.match(await row.locator('.dm-conv-preview').textContent(), /hello bob/, 'row shows the decrypted preview');
         assert.ok((await row.locator('.conv-time').textContent()).trim(), 'row shows a timestamp');
         assert.match(await row.locator('.dm-unread-badge').textContent(), /^\d+$/, 'row shows an unread badge');

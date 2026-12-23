@@ -75,13 +75,13 @@ async function main() {
         await openSettingsTab(page);
 
         const rows = page.locator('#settings-category-list .settings-category-row');
-        assert.equal(await rows.count(), 8, 'eight settings categories');
+        assert.equal(await rows.count(), 9, 'nine settings categories (Sessions added after Security)');
 
         const ids = await rows.evaluateAll((els) => els.map((el) => el.dataset.category));
         assert.deepEqual(ids.sort(), [
             'account', 'appearance', 'keyboard-shortcuts', 'language',
-            'message-sounds', 'notifications', 'profile', 'security',
-        ], 'the eight SETTINGS_CATEGORIES, in render order');
+            'message-sounds', 'notifications', 'profile', 'security', 'sessions',
+        ], 'the nine SETTINGS_CATEGORIES, in render order');
 
         const labels = await rows.evaluateAll((els) =>
             els.map((el) => ({

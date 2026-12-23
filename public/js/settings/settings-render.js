@@ -52,6 +52,7 @@ import { getLinkPreviewsEnabled } from '../chat/link-preview.js';
 import { renderMessageSounds } from './settings-message-sounds.js';
 import { renderShortcuts } from './settings-shortcuts.js';
 import { renderLanguageSettings } from './settings-language.js';
+import { renderSessionsSettings } from './settings-sessions.js';
 
 
 // ============================================================
@@ -1428,15 +1429,6 @@ function renderSecurity(security, privacy, blocks) {
 
         </button>
 
-        <button
-          type="button"
-          class="btn btn-ghost btn-sm settings-self-start"
-          data-action="settings-logout-all"
-         >
-
-          ${t('settings.security.logout_all')}
-
-        </button>
 
       </div>
 
@@ -2236,6 +2228,12 @@ export const SETTINGS_CATEGORIES = [
     icon: ICONS.shield || ''
   },
   {
+    id: 'sessions',
+    labelKey: 'settings.categories.sessions',
+    sublabelKey: 'settings.categories.sessions_sublabel',
+    icon: ICONS.devices || ''
+  },
+  {
     id: 'keyboard-shortcuts',
     labelKey: 'settings.categories.shortcuts',
     sublabelKey: 'settings.categories.shortcuts_sublabel',
@@ -2378,6 +2376,9 @@ export function renderCategoryBodyHtml(
 
     case 'security':
       return renderSecurity(security, privacy, blocks);
+
+    case 'sessions':
+      return renderSessionsSettings();
 
     case 'keyboard-shortcuts':
       return renderShortcuts();

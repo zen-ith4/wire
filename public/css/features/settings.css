@@ -1575,3 +1575,15 @@
    banner at the top of the main column, same non-blocking shape as the
    Recovery Key offer. */
 .security-notice{margin:0 12px;border:1px solid var(--border);border-radius:var(--radius-lg);padding:20px;background:rgba(var(--ink2-rgb),.92);}
+
+/* Sessions page (multi-session management). Logical properties only;
+   flex-wrap so rows stack cleanly at 360px with no horizontal overflow. */
+.sessions-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;}
+.sessions-row-main{flex:1 1 200px;min-width:0;}
+.sessions-this-device{margin-inline-start:8px;font-size:12px;opacity:.85;}
+.sessions-honesty{margin-block-start:12px;font-size:12px;opacity:.85;}
+.sessions-actions{display:flex;flex-wrap:wrap;gap:12px;margin-block-start:12px;}
+.sessions-alert{padding:12px;border:1px solid var(--border);border-radius:var(--radius-lg);margin-block-end:12px;}
+@media (max-width: 480px){
+  .sessions-actions .btn{flex:1 1 100%;}
+}

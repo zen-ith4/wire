@@ -1635,32 +1635,7 @@ async function unblockUserFromSettings(el) {
   }
 }
 
-// Roadmap R7.1: sign out of all devices. The server bumps
-// token_version (revoking every other session) and returns a fresh
-// token for this device, which stays signed in.
-async function logoutAllDevices() {
-  const ok = await showConfirm(t('settings.security.logout_all_confirm'), {
-    confirmText: t('settings.security.logout_all'),
-    danger: true,
-  });
-  if (!ok) return;
-  try {
-    const res = await api('/api/me/logout-all', { method: 'POST' });
-    if (res && res.token) {
-      setToken(res.token);
-      await reconnectSocket().catch((err) => {
-        console.error('[Settings] Socket reconnection failed after logout-all:', err);
-      });
-    }
-    showToast(t('settings.security.toast.logout_all'), 'success');
-  } catch (error) {
-    console.error('[Settings] Logout-all failed:', error);
-    showToast(error.message || t('settings.security.error.logout_all_failed'), 'error');
-  }
-}
-
 registerActions({
-  'settings-logout-all': () => logoutAllDevices(),
   'settings-change-password': () => changePassword(),
   'settings-unblock-user': (el) => unblockUserFromSettings(el),
 });

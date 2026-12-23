@@ -712,9 +712,18 @@
   "chat.timers.notice_group": "Messages in this group disappear after {duration}",
   "chat.timers.expires_in": "Expires in {duration}",
   "chat.timers.update_failed": "Could not update disappearing messages",
-  "chat.timers.for_n_hours": { "one": "{count} hour", "other": "{count} hours" },
-  "chat.timers.for_n_minutes": { "one": "{count} minute", "other": "{count} minutes" },
-  "chat.timers.for_n_days": { "one": "{count} day", "other": "{count} days" },
+  "chat.timers.for_n_hours": {
+    "one": "{count} hour",
+    "other": "{count} hours"
+  },
+  "chat.timers.for_n_minutes": {
+    "one": "{count} minute",
+    "other": "{count} minutes"
+  },
+  "chat.timers.for_n_days": {
+    "one": "{count} day",
+    "other": "{count} days"
+  },
   "chat.search.scope": "Search messages in {where}",
   "chat.search.this_conversation": "this conversation",
   "chat.search.no_messages": "No messages",
@@ -1092,5 +1101,29 @@
   "ui.fab.new_message": "New message",
   "ui.fab.new_message_sub": "Private chat with one person",
   "ui.fab.new_group_sub": "Encrypted chat with several people",
-  "ui.fab.label": "New chat"
+  "ui.fab.label": "New chat",
+  "settings.categories.sessions": "Sessions",
+  "settings.categories.sessions_sublabel": "Devices signed in to your account",
+  "settings.sessions.title": "Sessions",
+  "settings.sessions.this_device": "This device",
+  "settings.sessions.unknown_device": "Unknown device",
+  "settings.sessions.kind": "Kind: {kind}",
+  "settings.sessions.created": "Created {when}",
+  "settings.sessions.last_active": "Last active {when}",
+  "settings.sessions.sign_out": "Sign out",
+  "settings.sessions.sign_out_aria": "Sign out {device}",
+  "settings.sessions.sign_out_confirm": "Sign out this device? It will be signed out immediately.",
+  "settings.sessions.sign_out_others": "Sign out all other devices",
+  "settings.sessions.sign_out_others_confirm": "Sign out all other devices? This device stays signed in.",
+  "settings.sessions.sign_out_everywhere": "Sign out everywhere",
+  "settings.sessions.sign_out_everywhere_confirm": "Sign out everywhere, including this device? You will need to sign in again.",
+  "settings.sessions.signed_out_one": "Device signed out",
+  "settings.sessions.signed_out_others": "Signed out of all other devices",
+  "settings.sessions.signed_out_everywhere": "Signed out everywhere",
+  "settings.sessions.signed_out_other": "You were signed out from another device",
+  "settings.sessions.empty_title": "No sessions",
+  "settings.sessions.empty_hint": "No devices are signed in.",
+  "settings.sessions.error": "Could not load sessions. Try again.",
+  "settings.sessions.retry": "Retry",
+  "settings.sessions.honesty": "Signing a device out stops it from using your account on the server. Data already stored on that device is not erased remotely."
 }

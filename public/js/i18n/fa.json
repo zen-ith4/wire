@@ -712,9 +712,18 @@
   "chat.timers.notice_group": "پیام‌های این گروه پس از {duration} ناپدید می‌شوند",
   "chat.timers.expires_in": "انقضای پس از {duration}",
   "chat.timers.update_failed": "نتوانست تنظیم پیام‌های ناپدیدشونده را به‌روزرسانی کند",
-  "chat.timers.for_n_hours": { "one": "{count} ساعت", "other": "{count} ساعت" },
-  "chat.timers.for_n_minutes": { "one": "{count} دقیقه", "other": "{count} دقیقه" },
-  "chat.timers.for_n_days": { "one": "{count} روز", "other": "{count} روز" },
+  "chat.timers.for_n_hours": {
+    "one": "{count} ساعت",
+    "other": "{count} ساعت"
+  },
+  "chat.timers.for_n_minutes": {
+    "one": "{count} دقیقه",
+    "other": "{count} دقیقه"
+  },
+  "chat.timers.for_n_days": {
+    "one": "{count} روز",
+    "other": "{count} روز"
+  },
   "chat.search.scope": "جستجو در پیام‌های {where}",
   "chat.search.this_conversation": "این گفتگو",
   "chat.search.no_messages": "پیامی نیست",
@@ -1092,5 +1101,29 @@
   "ui.fab.new_message": "پیام جدید",
   "ui.fab.new_message_sub": "گفتگوی خصوصی با یک نفر",
   "ui.fab.new_group_sub": "گفتگوی رمزنگاری‌شده با چند نفر",
-  "ui.fab.label": "گفتگوی جدید"
+  "ui.fab.label": "گفتگوی جدید",
+  "settings.categories.sessions": "نشست‌ها",
+  "settings.categories.sessions_sublabel": "دستگاه‌هایی که وارد حساب شما شده‌اند",
+  "settings.sessions.title": "نشست‌ها",
+  "settings.sessions.this_device": "این دستگاه",
+  "settings.sessions.unknown_device": "دستگاه ناشناس",
+  "settings.sessions.kind": "نوع: {kind}",
+  "settings.sessions.created": "ایجاد شده {when}",
+  "settings.sessions.last_active": "آخرین فعالیت {when}",
+  "settings.sessions.sign_out": "خروج",
+  "settings.sessions.sign_out_aria": "خروج از {device}",
+  "settings.sessions.sign_out_confirm": "از این دستگاه خارج شوید؟ بلافاصله خارج خواهد شد.",
+  "settings.sessions.sign_out_others": "خروج از همه دستگاه‌های دیگر",
+  "settings.sessions.sign_out_others_confirm": "از همه دستگاه‌های دیگر خارج شوید؟ این دستگاه وارد می‌ماند.",
+  "settings.sessions.sign_out_everywhere": "خروج از همه‌جا",
+  "settings.sessions.sign_out_everywhere_confirm": "از همه‌جا، از جمله این دستگاه، خارج شوید؟ باید دوباره وارد شوید.",
+  "settings.sessions.signed_out_one": "دستگاه خارج شد",
+  "settings.sessions.signed_out_others": "از همه دستگاه‌های دیگر خارج شدید",
+  "settings.sessions.signed_out_everywhere": "از همه‌جا خارج شدید",
+  "settings.sessions.signed_out_other": "از دستگاه دیگری خارج شدید",
+  "settings.sessions.empty_title": "نشستی نیست",
+  "settings.sessions.empty_hint": "هیچ دستگاهی وارد نشده است.",
+  "settings.sessions.error": "بارگذاری نشست‌ها انجام نشد. دوباره تلاش کنید.",
+  "settings.sessions.retry": "تلاش دوباره",
+  "settings.sessions.honesty": "خروج از یک دستگاه جلوی استفاده آن دستگاه از حساب شما در سرور را می‌گیرد. داده‌هایی که قبلاً روی آن دستگاه ذخیره شده‌اند، از راه دور پاک نمی‌شوند."
 }

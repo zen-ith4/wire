@@ -58,6 +58,10 @@ import {
 } from './settings-language.js';
 
 import {
+  bindSessionsSettings
+} from './settings-sessions.js';
+
+import {
   initAccent
 } from './theme.js';
 
@@ -415,6 +419,10 @@ export async function renderSettings(opts) {
             security,
             privacy
           });
+          break;
+
+        case 'sessions':
+          bindSessionsSettings();
           break;
 
         case 'notifications':

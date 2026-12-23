@@ -70,8 +70,10 @@ plus an idempotent `CREATE TABLE IF NOT EXISTS` in `runMigrations`
 `sessions` table). Columns: `id` TEXT PK (128-bit base64url), `user_id`
 FK ON DELETE CASCADE, `created_at`/`last_seen_at`/`expires_at` INTEGER
 epoch seconds, `revoked_at` nullable, `device_label` (max 80 chars),
-`client_kind` CHECK web|electron|android|unknown. Indexes on
-`user_id` and `expires_at`. No IP, no raw User-Agent. Covered by
+`client_kind` CHECK web|electron|android|unknown. Index on
+`user_id` only (an `expires_at` index was added then removed in
+`112b036` — it broke `tests/database/expiry-columns.test.mjs` and
+the purge does not need it). No IP, no raw User-Agent. Covered by
 `tests/sessions-migration.test.mjs` (2 tests).
 
 ### Step 2 — issue and verify (commit `5a939ad`)
@@ -120,9 +122,50 @@ Real-server tests `tests/sessions-api.test.mjs` (6),
 `docs/SECURITY_CLAIMS.md`, `docs/XSS_SINK_INVENTORY.md` and
 `docs/MANUAL_TEST_CHECKLIST.md` updated. `npm run test:docs` 3/3.
 
-### Step 6 — final verification
-(pending)
+### Step 6 — final verification (commits `112b036`, `ecb07c9`, `4c19c4d`, `698ee39`)
+Full `npm test` with the browser harness enabled
+(`@sparticuz/chromium` HeadlessChrome/158, now a devDependency so no
+`CHROMIUM_DIR` override is needed): **2383 tests, 2361 pass, 7 fail,
+1 skipped** (`logs/sessions-npm-test3.log`). All 7 failures were
+classified by re-running each alone; none was left unexplained:
+
+- 1 flaky browser test, passes alone: `tests/groups/group-attachment-browser.test.mjs`
+  (15/15 on re-run; "the quote shows the file name or the caption").
+- 6 guard failures caused by this work, fixed properly in `4c19c4d`:
+  `tests/secret-key-absence.test.mjs`, `tests/secret-key-unused-guard.test.mjs`
+  and `tests/xss-sink-guard.test.mjs` scanned the generated, gitignored
+  `electron-client/public` mirror (created by Step 4's `copy-public`)
+  with path-specific allowlists, and the new `settings-sessions.js`
+  sinks were unregistered. The Secret-Key guards now normalise
+  `electron-client/public/` to `public/`; the XSS guard skips the
+  generated mirror and the `settings-sessions.js` sinks are registered
+  (with `emptyState` given an `ICONS.*` argument). Two earlier
+  regressions found by the first, browser-less run were also fixed in
+  `112b036`: raw `Date.now()` in `getSessions` (now
+  `effectiveNowSeconds()`) and an unneeded `idx_sessions_expires_at`
+  index breaking `tests/database/expiry-columns.test.mjs`.
+- Post-fix targeted re-run: guard + clock + expiry + sessions tests,
+  30/30 pass; `npm run test:docs` 3/3.
+
+UI suite: all 36 `tests/ui/*.playwright.mjs` files run one by one.
+30 passed in the sweep; 3 were flaky and passed on re-run
+(`dm-chat`, `group-mentions`, `rtl-direction`); 3 were stale
+expectations from deliberate changes, fixed in `698ee39` and
+re-verified individually: `settings-profile-account` (9th category,
+Sessions), `settings-notifications-sounds` (10th shortcut, Groups
+nav) and `dm-list` (wait for the async preview decrypt instead of
+asserting immediately). `tests/ui/sessions.playwright.mjs`: all steps
+passed.
 
 ## Remaining failures / unverified
 
-(pending — filled at Step 6; nothing is called green while anything fails)
+- No known test failures remain after the Step 6 classification and
+  fixes above. The full-suite totals quoted are from the run before
+  the guard fixes; the affected files were re-verified individually
+  (30/30) rather than by a second full run.
+- Unverified: R7.6 wrappers (no Electron scaffold, no real phone) —
+  bundled mode, CSP, push and the mobile shell cannot be verified
+  here. The `electron-client/public` copy is generated and gitignored,
+  so a fresh checkout has no mirror until `copy-public` runs; the
+  guards tolerate its absence.
+- Nothing was pushed; branch is `merge/main-into-forward`.

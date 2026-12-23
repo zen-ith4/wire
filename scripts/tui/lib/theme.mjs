@@ -32,17 +32,19 @@ const TRUECOLOR = {
 };
 
 const FALLBACK = {
-  accent: 'brightBlue',
+  accent: 'blueBright',
   accentDim: 'blue',
-  ok: 'brightGreen',
-  warn: 'brightYellow',
-  error: 'brightRed',
+  ok: 'greenBright',
+  warn: 'yellowBright',
+  error: 'redBright',
   info: 'cyan',
   text: 'white',
   dim: 'gray',
   border: 'white',
-  highlightBg: 'bgBlue',
-  overlayBg: 'bgBlack',
+  // Base names only: ink derives bg* from these for backgroundColor, so
+  // 'bgBlue' would double-prefix to 'bgBgBlue'.
+  highlightBg: 'blue',
+  overlayBg: 'black',
 };
 
 export function palette() {

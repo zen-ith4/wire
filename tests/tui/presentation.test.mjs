@@ -53,8 +53,9 @@ test('truecolor advertises hex and other terminals use bright-16 names', () => {
     assert.match(palette().accent, /^#[0-9A-F]{6}$/i);
   });
   withEnv({ NO_COLOR: undefined, COLORTERM: '' }, () => {
-    assert.equal(palette().accent, 'brightBlue');
-    assert.equal(palette().ok, 'brightGreen');
+    // chalk 5 names: blueBright/greenBright, not brightBlue/brightGreen.
+    assert.equal(palette().accent, 'blueBright');
+    assert.equal(palette().ok, 'greenBright');
   });
 });
 

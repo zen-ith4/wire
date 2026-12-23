@@ -141,8 +141,9 @@ export async function startUiServer() {
 // ---------------------------------------------------------------- browser
 
 export async function launchBrowser() {
-  const dir = process.env.CHROMIUM_DIR;
-  if (!dir) throw new Error('CHROMIUM_DIR must point at a directory (outside the repo) with @sparticuz/chromium and puppeteer-core installed');
+  // Default to the repo's own node_modules (@sparticuz/chromium and
+  // puppeteer-core are devDependencies); CHROMIUM_DIR overrides it.
+  const dir = process.env.CHROMIUM_DIR || path.resolve(import.meta.dirname, '..', 'node_modules');
   const req = createRequire(path.join(dir, 'noop.js'));
   const chromium = (await import(pathToFileURL(req.resolve('@sparticuz/chromium')).href)).default;
   const puppeteer = (await import(pathToFileURL(req.resolve('puppeteer-core')).href)).default;

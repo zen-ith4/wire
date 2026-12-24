@@ -10,14 +10,14 @@ import assert from 'node:assert/strict';
 const js = (rel) => new URL(`../public/js/${rel}`, import.meta.url).href;
 const {
     POLL_MARKER, VOTE_MARKER, splitPollMarker, parseVoteMarker,
-    buildPollContent, buildVoteContent, aggregatePolls, pollCounts,
+    buildPollContent, buildVoteContent, buildRetractContent, aggregatePolls, pollCounts,
     pollCardHtml,
 } = await import(js('chat/poll.js'));
 
 test('splitPollMarker: round-trip with a valid marker', () => {
     const { text, poll } = splitPollMarker(buildPollContent('Lunch?', ['Pizza', 'Salad']));
     assert.equal(text, 'Lunch?');
-    assert.deepEqual(poll, { options: ['Pizza', 'Salad'] });
+    assert.deepEqual(poll, { options: ['Pizza', 'Salad'], anonymous: false, locked: false, quiz: false, correct: null });
 });
 
 test('splitPollMarker: too few or too many options are stripped', () => {
@@ -32,7 +32,7 @@ test('splitPollMarker: malformed markers are stripped silently', () => {
 });
 
 test('parseVoteMarker: valid vote and rejected shapes', () => {
-    assert.deepEqual(parseVoteMarker(buildVoteContent(42, 1)), { pollId: 42, option: 1 });
+    assert.deepEqual(parseVoteMarker(buildVoteContent(42, 1)), { pollId: 42, option: 1, retract: false });
     assert.equal(parseVoteMarker(buildVoteContent(0, 0)), null);
     assert.equal(parseVoteMarker(buildVoteContent(5, -1)), null);
     assert.equal(parseVoteMarker('not a vote'), null);
@@ -53,6 +53,36 @@ test('aggregatePolls: latest vote per sender wins, unknown polls dropped', () =>
     const entry = polls.get(10);
     assert.deepEqual(pollCounts(entry), [0, 2]);
     assert.equal(entry.votes.get(2), 1, 'sender 2 changed their vote');
+});
+
+test('modes: quiz forces lock, invalid quiz payloads rejected', () => {
+    const { poll } = splitPollMarker(buildPollContent('Q?', ['A', 'B'], { quiz: true, correct: 1 }));
+    assert.equal(poll.quiz, true);
+    assert.equal(poll.locked, true, 'quiz forces locked');
+    assert.equal(poll.correct, 1);
+    assert.equal(splitPollMarker('Q?' + POLL_MARKER + JSON.stringify({ options: ['A', 'B'], quiz: true })).poll, null);
+    assert.equal(splitPollMarker('Q?' + POLL_MARKER + JSON.stringify({ options: ['A', 'B'], quiz: true, correct: 5 })).poll, null);
+});
+
+test('aggregatePolls: locked polls keep first vote, retractions ignored', () => {
+    const messages = [
+        { id: 10, sender_id: 1, content: buildPollContent('Pick?', ['A', 'B'], { locked: true }) },
+        { id: 11, sender_id: 2, content: buildVoteContent(10, 0) },
+        { id: 12, sender_id: 2, content: buildVoteContent(10, 1) },
+        { id: 13, sender_id: 2, content: buildRetractContent(10) },
+    ];
+    const entry = aggregatePolls(messages).get(10);
+    assert.equal(entry.votes.get(2), 0);
+});
+
+test('aggregatePolls: unlocked retract removes the vote', () => {
+    const messages = [
+        { id: 10, sender_id: 1, content: buildPollContent('Pick?', ['A', 'B']) },
+        { id: 11, sender_id: 2, content: buildVoteContent(10, 1) },
+        { id: 12, sender_id: 2, content: buildRetractContent(10) },
+    ];
+    const entry = aggregatePolls(messages).get(10);
+    assert.deepEqual(pollCounts(entry), [0, 0]);
 });
 
 test('pollCardHtml: escapes hostile options and marks the current vote', () => {

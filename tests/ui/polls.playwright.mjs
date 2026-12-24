@@ -43,7 +43,7 @@ async function waitForCount(page, optionIndex, count) {
         ([idx, want]) => {
             const btn = document.querySelector(
                 `.chat-poll-option[data-option-index="${idx}"] .chat-poll-option-count`);
-            return btn && btn.textContent.trim() === String(want);
+            return btn && Number.parseInt(btn.textContent, 10) === want;
         },
         [optionIndex, count],
         { timeout: 30000 }
@@ -52,6 +52,28 @@ async function waitForCount(page, optionIndex, count) {
 
 async function vote(page, optionIndex) {
     await page.locator(`.chat-poll-option[data-option-index="${optionIndex}"]`).first().click();
+}
+
+// Vote / count on the most recently created card (earlier polls stay in the thread).
+async function voteLast(page, optionIndex) {
+    await page.locator('.chat-poll-card').last()
+        .locator(`.chat-poll-option[data-option-index="${optionIndex}"]`).click();
+}
+async function waitLastCount(page, optionIndex, count) {
+    await page.waitForFunction(
+        ([idx, want]) => {
+            const cards = document.querySelectorAll('.chat-poll-card');
+            const el = cards[cards.length - 1]?.querySelector(
+                `.chat-poll-option[data-option-index="${idx}"] .chat-poll-option-count`);
+            return el && Number.parseInt(el.textContent, 10) === want;
+        },
+        [optionIndex, count],
+        { timeout: 30000 }
+    );
+}
+async function waitLastCard(page, question) {
+    await page.locator('.chat-poll-card', { hasText: question }).last()
+        .waitFor({ state: 'visible', timeout: 30000 });
 }
 
 async function main() {
@@ -80,10 +102,13 @@ async function main() {
 
         await createPoll(alice, 'group-poll', 'Lunch?', ['Pizza', 'Salad']);
         await page_waitCard(bob);
-        await waitForCount(bob, 0, 0);
+        // Results stay hidden until a vote: no counts yet.
+        assert.equal(await bob.locator('.chat-poll-option-count').count(), 0, 'results hidden before voting');
 
         await vote(alice, 0);
-        await waitForCount(bob, 0, 1);
+        // Bob sees no counts until he votes himself.
+        assert.equal(await bob.locator('.chat-poll-option-count').count(), 0, 'results hidden until vote');
+        await waitForCount(alice, 0, 1);
 
         await vote(bob, 0);
         await waitForCount(alice, 0, 2);
@@ -97,17 +122,49 @@ async function main() {
         await waitForCount(bob, 1, 1);
     });
 
-    await step('dm-poll', async () => {
+    await step('dm-no-poll-creation', async () => {
+        // Poll creation is group-only now; old DM polls still render.
         await openMessagesTab(alice);
         await startDmFromPicker(alice, 'bob');
-        await openMessagesTab(bob);
-        await startDmFromPicker(bob, 'alice');
+        assert.equal(await alice.locator('[data-action="dm-poll"]').count(), 0, 'DM composer has no poll button');
+    });
 
-        await createPoll(alice, 'dm-poll', 'Ship it?', ['Yes', 'No']);
-        await page_waitCard(bob);
-        await vote(bob, 0);
-        await waitForCount(alice, 0, 1);
-        await waitForCount(bob, 0, 1);
+    await step('locked-and-retract', async () => {
+        await openGroupsTab(alice);
+        await openGroupByName(alice, 'polls');
+        await alice.click('[data-action="group-poll"]');
+        await alice.waitForSelector('.poll-dialog', { timeout: 15000 });
+        await alice.fill('.poll-question-input', 'Locked?');
+        const inputs = alice.locator('.poll-option-input');
+        await inputs.nth(0).fill('A'); await inputs.nth(1).fill('B');
+        await alice.check('.poll-mode-locked');
+        await alice.click('.poll-submit');
+        await waitLastCard(alice, 'Locked?');
+        await voteLast(alice, 0);
+        await waitLastCount(alice, 0, 1);
+        // Locked: second vote ignored by aggregation (option is disabled).
+        await alice.locator('.chat-poll-card').last()
+            .locator('.chat-poll-option[data-option-index="1"]').evaluate(el => el.click());
+        await alice.waitForTimeout(1500);
+        await waitLastCount(alice, 0, 1);
+    });
+
+    await step('anonymous-and-quiz', async () => {
+        await openGroupsTab(alice);
+        await openGroupByName(alice, 'polls');
+        await alice.waitForTimeout(2000);
+        await alice.click('[data-action="group-poll"]');
+        await alice.waitForSelector('.poll-dialog', { timeout: 15000 });
+        await alice.fill('.poll-question-input', 'Quiz?');
+        const inputs = alice.locator('.poll-option-input');
+        await inputs.nth(0).fill('Right'); await inputs.nth(1).fill('Wrong');
+        await alice.check('.poll-mode-quiz');
+        await alice.evaluate(() => { const r = document.querySelector('.poll-correct-radio'); r.checked = true; r.dispatchEvent(new Event('change', { bubbles: true })); });
+        await alice.click('.poll-submit');
+        await waitLastCard(alice, 'Quiz?');
+        await voteLast(alice, 0);
+        await alice.locator('.chat-poll-card', { hasText: 'Quiz?' }).last()
+            .locator('.chat-poll-quiz-result').waitFor({ state: 'visible', timeout: 30000 });
     });
 
     await step('phone', async () => {

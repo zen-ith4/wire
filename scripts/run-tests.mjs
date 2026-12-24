@@ -186,7 +186,17 @@ function main() {
         // config/constants.js (ALLOWED_SUBNET / SETUP_COMPLETED) for every
         // test that imports it. Pin development here so `npm test` is
         // hermetic regardless of the caller's environment.
-        { cwd: ROOT, stdio: 'inherit', env: { ...process.env, NODE_ENV: 'development' } }
+        {
+            cwd: ROOT, stdio: 'inherit',
+            env: {
+                ...process.env,
+                NODE_ENV: 'development',
+                // Browser tests resolve @sparticuz/chromium via
+                // CHROMIUM_DIR (default /tmp/browser-check); point it at
+                // this repo's node_modules when the caller did not set it.
+                CHROMIUM_DIR: process.env.CHROMIUM_DIR || path.join(ROOT, 'node_modules'),
+            },
+        }
     );
     process.exit(r.status ?? 1);
 }

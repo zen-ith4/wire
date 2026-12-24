@@ -81,11 +81,34 @@
    Group dialogs (create group, members / add member)
    ================================================================ */
 
+/* Settings dialog: wider than the generic 520px card so two-column
+   field rows have room on PC; the phone sheet stays full-width. */
+.files-dialog--modal.grp-dialog {
+  width: min(680px, calc(100vw - 32px));
+}
 .files-dialog--modal .files-dialog-panel.grp-dialog-panel {
   padding: calc(20px * var(--wire-density-scale));
   overflow-y: auto;
   overscroll-behavior: contain;
   display: block;
+}
+/* Sticky identity header and footer: the panel scrolls, the header
+   and actions stay reachable while the (long) settings body moves. */
+.grp-settings-header {
+  position: sticky;
+  top: calc(-20px * var(--wire-density-scale));
+  z-index: 2;
+  margin: calc(-20px * var(--wire-density-scale)) calc(-20px * var(--wire-density-scale)) calc(16px * var(--wire-density-scale));
+  padding: calc(20px * var(--wire-density-scale)) calc(20px * var(--wire-density-scale)) calc(12px * var(--wire-density-scale));
+  background: var(--ink2);
+}
+.grp-settings-footer {
+  position: sticky;
+  bottom: calc(-20px * var(--wire-density-scale));
+  z-index: 2;
+  margin: calc(16px * var(--wire-density-scale)) calc(-20px * var(--wire-density-scale)) calc(-20px * var(--wire-density-scale));
+  padding: calc(14px * var(--wire-density-scale)) calc(20px * var(--wire-density-scale)) calc(20px * var(--wire-density-scale));
+  background: var(--ink2);
 }
 
 .grp-dialog-title {
@@ -268,7 +291,33 @@
 .grp-transfer-help strong { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
 
 /* ---- add-member section + footer ---- */
-.grp-section { margin-bottom: calc(14px * var(--wire-density-scale)); }
+/* Every settings block is a bordered card with its own heading, so the
+   page reads as a stack of sections instead of one long form. */
+.grp-section {
+  margin-bottom: calc(16px * var(--wire-density-scale));
+  padding: calc(14px * var(--wire-density-scale));
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  min-width: 0;
+}
+.grp-section-title {
+  margin: 0;
+  font-size: calc(14px * var(--wire-font-scale));
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+.grp-section-head {
+  margin: 0 0 calc(12px * var(--wire-density-scale));
+  padding-bottom: calc(10px * var(--wire-density-scale));
+  border-bottom: 1px solid var(--border);
+}
+/* Danger zone gets a red-tinted card so destructive actions read as
+   deliberately separated, not as another settings block. */
+.grp-danger-zone {
+  border-color: rgba(var(--red), .35);
+  background: rgba(var(--red), .04);
+}
 .grp-add-btn { width: 100%; }
 .grp-settings-footer {
   display: flex;
@@ -285,6 +334,16 @@
   }
   .grp-picker-list { max-height: 34vh; }
   .grp-dialog-actions .btn { flex: 1; }
+  /* Phone: two-column field rows become a single column so nothing
+     is squeezed, and every control gets a full-width tap target. */
+  .grp-field-row { flex-direction: column; align-items: stretch; }
+  .grp-field-row .grp-field { width: 100%; }
+  .grp-settings-actions .btn,
+  .grp-rename-actions .btn,
+  .grp-settings-footer .btn { min-height: 44px; }
+  .grp-mgmt-create .btn { width: 100%; min-height: 44px; }
+  .grp-settings-footer .btn { flex: 1; }
+  .grp-member-row { gap: 8px; }
 }
 
 
@@ -327,15 +386,31 @@
   align-items: baseline;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: calc(6px * var(--wire-density-scale));
 }
-.grp-section-head .grp-dialog-title {
-  margin: 0;
-  font-size: calc(14.5px * var(--wire-font-scale));
+/* `.input` is used by the invite-link form and description field but
+   had no rule, so the controls rendered as unstyled native widgets.
+   Give every settings input the app's themed treatment. */
+.grp-field .input,
+.grp-mgmt-create .input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 40px;
+  padding: calc(9px * var(--wire-density-scale)) calc(12px * var(--wire-density-scale));
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--ink2);
+  color: var(--text);
+  font-family: inherit;
+  font-size: calc(13px * var(--wire-font-scale));
+  outline: none;
+  transition: border-color var(--ease-fast);
 }
+.grp-field .input:focus,
+.grp-mgmt-create .input:focus { border-color: var(--muted2); }
+
 .grp-field-row {
   display: flex;
-  gap: 10px;
+  gap: 12px;
   align-items: flex-end;
 }
 .grp-field-row .grp-field { flex: 1; min-width: 0; margin-bottom: calc(12px * var(--wire-density-scale)); }

@@ -336,7 +336,7 @@ export async function openGroupSettings(groupId, {
         return `
             <div class="grp-section">
                 <div class="grp-section-head">
-                    <h4 class="grp-dialog-title">${t('chat.group.invites_title')}</h4>
+                    <h4 class="grp-section-title">${t('chat.group.invites_title')}</h4>
                 </div>
                 <p class="grp-transfer-help">${t('chat.group.invites_hint')}</p>
                 <div id="grp-link-create-slot"></div>
@@ -344,7 +344,7 @@ export async function openGroupSettings(groupId, {
             </div>
             <div class="grp-section">
                 <div class="grp-section-head">
-                    <h4 class="grp-dialog-title">${t('chat.group.requests_title')}</h4>
+                    <h4 class="grp-section-title">${t('chat.group.requests_title')}</h4>
                 </div>
                 <div id="grp-requests-body" class="grp-mgmt-list"></div>
             </div>
@@ -408,7 +408,10 @@ export async function openGroupSettings(groupId, {
             </div>
             ${transferTarget ? transferConfirmHtml() : ''}
             ${descriptionSectionHtml()}
-            <h3 class="grp-dialog-title">${t('chat.group.members')} <span class="grp-dialog-sub">${members.length}</span></h3>
+            <div class="grp-section grp-members-section">
+            <div class="grp-section-head">
+                <h3 class="grp-section-title">${t('chat.group.members')} <span class="grp-dialog-sub">${members.length}</span></h3>
+            </div>
             <div class="member-list grp-member-list">
                 ${members
                     .map((m) => {
@@ -437,10 +440,13 @@ export async function openGroupSettings(groupId, {
                     })
                     .join('')}
             </div>
+            </div>
             ${canManage
                 ? `
                     <div class="grp-section">
-                        <div class="grp-picker-label">${t('chat.group.add_people_label')} <span class="grp-picker-count" id="add-member-count"></span></div>
+                        <div class="grp-section-head">
+                            <h4 class="grp-section-title">${t('chat.group.add_people_label')} <span class="grp-picker-count" id="add-member-count"></span></h4>
+                        </div>
                         ${pickerHtml('add-member')}
                         <button type="button" class="btn btn-primary grp-add-btn" id="add-member-btn" disabled${addable.length ? '' : ' hidden'}>${pending.add ? t('chat.group.adding') : t('files.add')}</button>
                     </div>
@@ -450,7 +456,9 @@ export async function openGroupSettings(groupId, {
             ${myRole() === 'owner' && !deleting
                 ? `
                     <div class="grp-section grp-danger-zone">
-                        <div class="grp-picker-label">${t('chat.group.danger_zone')}</div>
+                        <div class="grp-section-head">
+                            <h4 class="grp-section-title">${t('chat.group.danger_zone')}</h4>
+                        </div>
                         <p class="grp-transfer-help">${t('chat.group.danger_hint')}</p>
                         <button type="button" class="btn btn-danger" id="grp-delete-start"${pending.delete ? ' disabled' : ''}>${t('chat.group.delete_group')}</button>
                     </div>

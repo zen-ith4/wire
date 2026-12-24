@@ -54,8 +54,5 @@
   },
   "allowScripts": {
     "better-sqlite3@11.10.0": true
-  },
-  "overrides": {
-    "ws": "8.23.1"
   }
 }

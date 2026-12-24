@@ -92,7 +92,7 @@ sandbox uses. The production scoped run above is clean.
 
 ## `overrides.ws` pin and removal reminder
 
-`package.json` now pins:
+At the time of this audit, `package.json` pinned:
 
 ```json
 "overrides": {
@@ -110,6 +110,21 @@ override, even when the pinned version satisfies the parent's range.
 **REMOVAL REMINDER: remove the `overrides.ws` pin and re-run `npm audit fix`
 after 2026-12-23 (8.23.2 passes 14 days).** An exact `ws` pin is a maintenance
 trap: left in place it would silently block every future `ws` security release.
+
+**Removal (2026-12-24):** removed the `overrides.ws` block in a separate cleanup
+PR. `npm install` left `package-lock.json` unchanged and `ws` stayed at
+`8.23.1` (published 2026-11-27, 27 days old and inside the parents'
+`^8.23.0` range); no newer `ws` (`8.23.2`, `8.23.3` or `8.23.4`) was pulled in.
+`npm ls ws` before the change marked the node `overridden`; after removal it
+resolves normally. Re-running `npm audit fix` without a scope would have moved
+unrelated dev/build packages, including releases younger than the 14-day gate,
+so the fix was scoped to production (`npm audit fix --omit=dev`, never
+`--force`): only production `semver` moved `7.8.5 -> 7.8.6` (published
+2026-11-02) for `GHSA-rfgr-cjwv-66j6` (moderate). Production `npm audit
+--omit=dev` went from 1 moderate vulnerability to 0. Full `npm audit` went from
+21 vulnerabilities (10 moderate, 9 high, 2 critical; dev debt had grown from the
+18 recorded above) to 20 (9 moderate, 9 high, 2 critical); the remaining
+dev-only findings are accepted debt and were left unchanged by this cleanup.
 
 Still flagged after the move, because no older safe version exists:
 `engine.io-client@6.6.9` is 2 days old and `websocket-driver@0.8.3` is 12 days

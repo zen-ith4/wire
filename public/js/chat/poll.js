@@ -25,9 +25,16 @@ export const POLL_MAX_OPTION = 120;
 function isValidPollShape(parsed) {
     if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.options)) return false;
     if (parsed.options.length < POLL_MIN_OPTIONS || parsed.options.length > POLL_MAX_OPTIONS) return false;
-    return parsed.options.every(
+    if (!parsed.options.every(
         (o) => typeof o === 'string' && o.length >= 1 && o.length <= POLL_MAX_OPTION
-    );
+    )) return false;
+    for (const flag of ['anonymous', 'locked', 'quiz']) {
+        if (parsed[flag] !== undefined && typeof parsed[flag] !== 'boolean') return false;
+    }
+    if (parsed.quiz === true) {
+        if (!Number.isInteger(parsed.correct) || parsed.correct < 0 || parsed.correct >= parsed.options.length) return false;
+    } else if (parsed.correct !== undefined) return false;
+    return true;
 }
 
 /**
@@ -43,13 +50,23 @@ export function splitPollMarker(text) {
     try {
         const parsed = JSON.parse(raw.slice(idx + POLL_MARKER.length));
         if (isValidPollShape(parsed) && body.length >= 1 && body.length <= POLL_MAX_QUESTION) {
-            return { text: body, poll: { options: parsed.options } };
+            return {
+                text: body,
+                poll: {
+                    options: parsed.options,
+                    anonymous: parsed.anonymous === true,
+                    // Quiz always locks.
+                    locked: parsed.quiz === true || parsed.locked === true,
+                    quiz: parsed.quiz === true,
+                    correct: parsed.quiz === true ? parsed.correct : null,
+                },
+            };
         }
     } catch { /* malformed marker: stripped, no card */ }
     return { text: body, poll: null };
 }
 
-/** Parses a vote message. Returns `{ pollId, option }` or null. */
+/** Parses a vote message. Returns `{ pollId, option, retract }` or null. */
 export function parseVoteMarker(text) {
     const raw = text == null ? '' : String(text);
     if (!raw.startsWith(VOTE_MARKER)) return null;
@@ -57,16 +74,21 @@ export function parseVoteMarker(text) {
         const parsed = JSON.parse(raw.slice(VOTE_MARKER.length));
         if (!parsed || typeof parsed !== 'object') return null;
         if (!Number.isInteger(parsed.poll) || parsed.poll < 1) return null;
+        if (parsed.retract === true) return { pollId: parsed.poll, option: null, retract: true };
         if (!Number.isInteger(parsed.option) || parsed.option < 0) return null;
-        return { pollId: parsed.poll, option: parsed.option };
+        return { pollId: parsed.poll, option: parsed.option, retract: false };
     } catch {
         return null;
     }
 }
 
 /** Builds the content of a poll creation message. */
-export function buildPollContent(question, options) {
-    return `${question}${POLL_MARKER}${JSON.stringify({ options })}`;
+export function buildPollContent(question, options, modes = {}) {
+    const payload = { options };
+    if (modes.anonymous) payload.anonymous = true;
+    if (modes.quiz) { payload.quiz = true; payload.correct = modes.correct; payload.locked = true; }
+    else if (modes.locked) payload.locked = true;
+    return `${question}${POLL_MARKER}${JSON.stringify(payload)}`;
 }
 
 /** Builds the content of a vote message. */
@@ -74,11 +96,19 @@ export function buildVoteContent(pollId, optionIndex) {
     return `${VOTE_MARKER}${JSON.stringify({ poll: pollId, option: optionIndex })}`;
 }
 
+/** Builds the content of a vote retraction message. */
+export function buildRetractContent(pollId) {
+    return `${VOTE_MARKER}${JSON.stringify({ poll: pollId, retract: true })}`;
+}
+
 /**
  * Aggregates poll state from decrypted messages. Returns a Map
  * keyed by the poll creation message id:
- * `{ question, options, votes: Map<senderId, optionIndex> }`.
- * Per sender the latest vote (highest message id) wins; votes for
+ * `{ question, options, anonymous, locked, quiz, correct,
+ *    votes: Map<senderId, optionIndex> }`.
+ * Locked (and quiz) polls: the FIRST valid vote per sender wins —
+ * later votes and retractions are ignored. Unlocked polls: the
+ * latest vote wins and a retraction removes the vote. Votes for
  * unknown polls or out-of-range options are dropped.
  */
 export function aggregatePolls(messages) {
@@ -93,14 +123,24 @@ export function aggregatePolls(messages) {
         }
         const { text, poll } = splitPollMarker(m.content);
         if (poll && Number.isInteger(m.id)) {
-            polls.set(m.id, { question: text, options: poll.options, votes: new Map() });
+            polls.set(m.id, {
+                question: text, options: poll.options,
+                anonymous: poll.anonymous, locked: poll.locked,
+                quiz: poll.quiz, correct: poll.correct,
+                votes: new Map(),
+            });
         }
     }
     votes.sort((a, b) => (a.id ?? 0) - (b.id ?? 0));
     for (const v of votes) {
         const poll = polls.get(v.pollId);
         if (!poll) continue;
+        if (v.retract) {
+            if (!poll.locked) poll.votes.delete(v.senderId);
+            continue;
+        }
         if (v.option >= poll.options.length) continue;
+        if (poll.locked && poll.votes.has(v.senderId)) continue;
         poll.votes.set(v.senderId, v.option);
     }
     return polls;

@@ -13,6 +13,7 @@
 // ============================================================
 
 import { escapeHtml } from '../core/utils.js';
+import { t } from '../core/i18n.js';
 
 export const POLL_MARKER = '\u27E6poll\u27E7';
 export const VOTE_MARKER = '\u27E6vote\u27E7';
@@ -118,7 +119,7 @@ export function aggregatePolls(messages) {
         if (!m || typeof m.content !== 'string') continue;
         const vote = parseVoteMarker(m.content);
         if (vote) {
-            votes.push({ ...vote, senderId: m.sender_id, id: m.id });
+            votes.push({ ...vote, senderId: m.sender_id, id: m.id, username: m.sender_username || m.username || null });
             continue;
         }
         const { text, poll } = splitPollMarker(m.content);
@@ -128,6 +129,7 @@ export function aggregatePolls(messages) {
                 anonymous: poll.anonymous, locked: poll.locked,
                 quiz: poll.quiz, correct: poll.correct,
                 votes: new Map(),
+                voterNames: new Map(),
             });
         }
     }
@@ -142,6 +144,7 @@ export function aggregatePolls(messages) {
         if (v.option >= poll.options.length) continue;
         if (poll.locked && poll.votes.has(v.senderId)) continue;
         poll.votes.set(v.senderId, v.option);
+        if (v.username) poll.voterNames.set(v.senderId, v.username);
     }
     return polls;
 }
@@ -154,26 +157,45 @@ export function pollCounts(entry) {
 }
 
 /**
- * The poll card below a bubble. `myId` highlights the current user's
- * vote; `pollId` is the creation message id, used for data-poll-id so
- * click handlers can send a vote. All text is escaped.
+ * The poll card below a bubble. Results stay hidden until the viewer
+ * has voted (or is the creator); locked/quiz polls disable further
+ * voting once voted. All text is escaped.
  */
-export function pollCardHtml(entry, { pollId, myId = null, scope = '' } = {}) {
+export function pollCardHtml(entry, { pollId, myId = null, scope = '', isCreator = false } = {}) {
     if (!entry || !Array.isArray(entry.options)) return '';
     const counts = pollCounts(entry);
     const total = counts.reduce((a, b) => a + b, 0);
     const mine = myId != null ? entry.votes.get(myId) : undefined;
-    const optionsHtml = entry.options.map((opt, i) => `
-        <button type="button" class="chat-poll-option${mine === i ? ' is-mine' : ''}"
-          role="radio" aria-checked="${mine === i ? 'true' : 'false'}"
+    const showResults = isCreator || mine !== undefined;
+    const typeLabel = entry.quiz ? t('chat.poll.type_quiz')
+        : entry.anonymous ? t('chat.poll.type_anonymous')
+        : entry.locked ? t('chat.poll.type_locked')
+        : t('chat.poll.type_open');
+    const optionsHtml = entry.options.map((opt, i) => {
+        const pct = total ? Math.round((counts[i] / total) * 100) : 0;
+        const quizMark = entry.quiz && showResults && i === entry.correct
+            ? ` <span class="chat-poll-correct" aria-label="${escapeHtml(t('chat.poll.correct'))}">✓</span>` : '';
+        const quizWrong = entry.quiz && showResults && mine === i && i !== entry.correct
+            ? ` <span class="chat-poll-wrong" aria-label="${escapeHtml(t('chat.poll.wrong'))}">✗</span>` : '';
+        const disabled = entry.locked && mine !== undefined && mine !== i;
+        return `
+        <button type="button" class="chat-poll-option${mine === i ? ' is-mine' : ''}${disabled ? ' is-disabled' : ''}"
+          role="radio" aria-checked="${mine === i ? 'true' : 'false'}"${disabled ? ' aria-disabled="true"' : ''}
           data-action="poll-vote" data-scope="${escapeHtml(scope)}"
           data-poll-id="${pollId}" data-option-index="${i}">
-          <span class="chat-poll-option-text">${escapeHtml(opt)}</span>
-          <span class="chat-poll-option-count">${counts[i]}</span>
-        </button>`).join('');
+          <span class="chat-poll-option-text">${escapeHtml(opt)}${quizMark}${quizWrong}</span>
+          ${showResults ? `<span class="chat-poll-option-bar" style="--pct:${pct}%"></span>
+          <span class="chat-poll-option-count">${counts[i]} · ${pct}%</span>` : ''}
+        </button>`; }).join('');
+    const actions = [];
+    if (!entry.anonymous) actions.push(`<button type="button" class="btn btn-ghost chat-poll-view-votes" data-action="poll-view-votes" data-poll-id="${pollId}" data-scope="${escapeHtml(scope)}">${escapeHtml(t('chat.poll.view_votes'))}</button>`);
+    if (mine !== undefined && !entry.locked) actions.push(`<button type="button" class="btn btn-ghost chat-poll-retract" data-action="poll-retract" data-poll-id="${pollId}" data-scope="${escapeHtml(scope)}">${escapeHtml(t('chat.poll.retract'))}</button>`);
     return `<div class="chat-poll-card">
+      <div class="chat-poll-type">${escapeHtml(typeLabel)}</div>
       <div class="chat-poll-question">${escapeHtml(entry.question)}</div>
       <div class="chat-poll-options" role="radiogroup" aria-label="${escapeHtml(entry.question)}">${optionsHtml}</div>
-      <div class="chat-poll-total">${total} ${total === 1 ? 'vote' : 'votes'}</div>
+      ${showResults ? `<div class="chat-poll-total">${total} ${total === 1 ? 'vote' : 'votes'}</div>` : ''}
+      ${entry.quiz && showResults && mine !== undefined ? `<div class="chat-poll-quiz-result">${mine === entry.correct ? escapeHtml(t('chat.poll.quiz_correct')) : escapeHtml(t('chat.poll.quiz_wrong'))}</div>` : ''}
+      ${actions.length ? `<div class="chat-poll-actions">${actions.join('')}</div>` : ''}
     </div>`;
 }

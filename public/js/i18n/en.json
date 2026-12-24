@@ -1126,5 +1126,21 @@
   "settings.sessions.empty_hint": "No devices are signed in.",
   "settings.sessions.error": "Could not load sessions. Try again.",
   "settings.sessions.retry": "Retry",
-  "settings.sessions.honesty": "Signing a device out stops it from using your account on the server. Data already stored on that device is not erased remotely."
+  "settings.sessions.honesty": "Signing a device out stops it from using your account on the server. Data already stored on that device is not erased remotely.",
+  "chat.poll.type_open": "Open poll",
+  "chat.poll.type_anonymous": "Anonymous poll",
+  "chat.poll.type_locked": "Locked poll",
+  "chat.poll.type_quiz": "Quiz",
+  "chat.poll.correct": "Correct answer",
+  "chat.poll.wrong": "Not correct",
+  "chat.poll.quiz_correct": "✓ Correct!",
+  "chat.poll.quiz_wrong": "✗ Wrong answer",
+  "chat.poll.view_votes": "View votes",
+  "chat.poll.retract": "Retract vote",
+  "chat.poll.no_votes": "No votes yet",
+  "chat.poll.anonymous_help": "Counts only — no one sees who voted.",
+  "chat.poll.locked_help": "First vote counts; votes cannot be changed or retracted.",
+  "chat.poll.quiz_help": "Mark one correct answer. Voting locks and reveals the answer.",
+  "chat.poll.discard_confirm": "Discard your poll?",
+  "chat.poll.mark_correct": "Correct answer"
 }

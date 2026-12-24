@@ -29,7 +29,8 @@ import { t } from '../core/i18n.js';
 import { openForwardPicker } from './forward.js';
 import { splitForwardedText } from './forward-marker.js';
 import { splitPreviewMarker, attachPreviewMarker } from './link-preview.js';
-import { splitPollMarker, parseVoteMarker, aggregatePolls, pollCardHtml, buildVoteContent } from './poll.js';
+import { splitPollMarker, parseVoteMarker, aggregatePolls, pollCardHtml, buildVoteContent, buildRetractContent } from './poll.js';
+import { openPollVotes } from './poll-votes.js';
 import { pollPreviewText } from './poll-preview.js';
 import { announceIncoming } from './announce.js';
 // R4.2: report dialog (D4: reason + optional free text only, no
@@ -2560,11 +2561,21 @@ thread.innerHTML = `
   // strip belongs to swipe-back, so it is not started here.
   bindDmMessageActions(container);
 
-  // R6.8: poll option clicks send a vote through the normal send path.
+  // Poll option clicks send a vote through the normal send path;
+  // retract / view-votes use the same actions (old DM polls keep
+  // rendering with the same card).
   container.addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-action="poll-vote"]');
+    const btn = e.target.closest('[data-action="poll-vote"], [data-action="poll-retract"], [data-action="poll-view-votes"]');
     if (!btn || !dmComposer) return;
-    dmComposer.setInputText(buildVoteContent(Number(btn.dataset.pollId), Number(btn.dataset.optionIndex)));
+    if (btn.dataset.action === 'poll-vote') {
+      dmComposer.setInputText(buildVoteContent(Number(btn.dataset.pollId), Number(btn.dataset.optionIndex)));
+    } else if (btn.dataset.action === 'poll-retract') {
+      dmComposer.setInputText(buildRetractContent(Number(btn.dataset.pollId)));
+    } else {
+      const entry = dmPollState.get(Number(btn.dataset.pollId));
+      if (entry) openPollVotes(entry);
+      return;
+    }
     dmComposer.send();
   });
 
@@ -3217,8 +3228,8 @@ function buildDmMessageEl(msg, currentUser) {
           : ''
       }
       ${messagePoll ? pollCardHtml(
-        dmPollState.get(Number(msg.id)) ?? { question: pollText, options: messagePoll.options, votes: new Map() },
-        { pollId: Number(msg.id), myId: currentUser?.id ?? null, scope: 'dm' }
+        dmPollState.get(Number(msg.id)) ?? { question: pollText, options: messagePoll.options, anonymous: messagePoll.anonymous, locked: messagePoll.locked, quiz: messagePoll.quiz, correct: messagePoll.correct, votes: new Map(), voterNames: new Map() },
+        { pollId: Number(msg.id), myId: currentUser?.id ?? null, scope: 'dm', isCreator: Number(msg.sender_id) === Number(currentUser?.id) }
       ) : ''}
       ${msg.has_attachment ? renderAttachment(msg, 'dm') : ''}
       ${msg.not_encrypted ? notEncryptedMarkHtml() : ''}

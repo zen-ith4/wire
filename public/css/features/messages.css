@@ -2393,6 +2393,19 @@ input.conv-search-input:focus{
   font-size:calc(11.5px * var(--wire-font-scale));
 }
 
+.chat-poll-type{font-size:calc(11px * var(--wire-font-scale));color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin-bottom:2px;}
+.chat-poll-option{position:relative;overflow:hidden;}
+.chat-poll-option-bar{position:absolute;inset-inline:0;top:0;bottom:0;width:var(--pct);background:rgba(var(--ink-rgb),.08);z-index:0;}
+.chat-poll-option-text,.chat-poll-option-count{position:relative;z-index:1;}
+@media (prefers-reduced-motion: no-preference){
+  .chat-poll-option-bar{transition:width .3s ease;}
+}
+.chat-poll-option.is-disabled{opacity:.55;cursor:default;}
+.chat-poll-actions{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;}
+.poll-votes-group{margin-bottom:8px;}
+.poll-votes-option{font-weight:600;}
+.poll-votes-voter{padding-inline-start:12px;color:var(--muted);}
+
 /* Poll creation dialog */
 .poll-dialog-backdrop{
   position:fixed;

@@ -39,7 +39,8 @@ import { ICONS } from '../icons.js';
 // the api/crypto/send stack (see forward-marker.js).
 import { splitForwardedText } from './forward-marker.js';
 import { splitPreviewMarker } from './link-preview.js';
-import { splitPollMarker, parseVoteMarker, aggregatePolls, pollCardHtml, buildVoteContent } from './poll.js';
+import { splitPollMarker, parseVoteMarker, aggregatePolls, pollCardHtml, buildVoteContent, buildRetractContent } from './poll.js';
+import { openPollVotes } from './poll-votes.js';
 import { pollPreviewText } from './poll-preview.js';
 import { announceIncoming } from './announce.js';
 import { avatarHtml } from '../ui/avatar.js';
@@ -365,6 +366,18 @@ export function createMessageThread(config) {
         composer.send();
     }
 
+    function sendRetract(pollId) {
+        const composer = getComposer();
+        if (!composer) return;
+        composer.setInputText(buildRetractContent(pollId));
+        composer.send();
+    }
+
+    function showPollVotes(pollId) {
+        const entry = pollState.get(Number(pollId));
+        if (entry) openPollVotes(entry);
+    }
+
     // R3.2: the shared auto-load observer (moved from dm.js) and the
     // scroll-position tracker both hang off this thread; see
     // createLoadMoreAutoLoader's doc above for the IntersectionObserver
@@ -480,8 +493,8 @@ export function createMessageThread(config) {
                 ${isForwarded ? `<div class="chat-msg-forwarded">${t('chat.messages.forwarded')}</div>` : ''}
                 ${pollText ? messageBodyHtml(pollText, { memberIndex: msg.__mentionIndex, preview: messagePreview }) : ''}
                 ${messagePoll ? pollCardHtml(
-                    pollState.get(Number(msg.id)) ?? { question: pollText, options: messagePoll.options, votes: new Map() },
-                    { pollId: Number(msg.id), myId: currentUser?.id ?? null, scope }
+                    pollState.get(Number(msg.id)) ?? { question: pollText, options: messagePoll.options, anonymous: messagePoll.anonymous, locked: messagePoll.locked, quiz: messagePoll.quiz, correct: messagePoll.correct, votes: new Map() },
+                    { pollId: Number(msg.id), myId: currentUser?.id ?? null, scope, isCreator: Number(msg.sender_id) === Number(currentUser?.id) }
                 ) : ''}
                 ${msg.has_attachment ? (msg.__groupAttachmentHtml || unsupportedAttachmentHtml(msg)) : ''}
                 <div class="chat-msg-actions" role="toolbar" aria-label="${t('chat.messages.actions_aria')}">
@@ -1267,6 +1280,8 @@ export function createMessageThread(config) {
         sendVote(pollId, optionIndex) {
             sendVote(pollId, optionIndex);
         },
+        sendRetract(pollId) { sendRetract(pollId); },
+        showPollVotes(pollId) { showPollVotes(pollId); },
 
         // Copies the decrypted plain text of one message (never ids, names
         // or timestamps), same behaviour as the DM copy button.
@@ -1391,11 +1406,15 @@ window.threadDelete = function (scope, id) {
 // be inert in a real browser (audit CSP finding). Delegated instead,
 // like dm.js/reactions.js/reply.js.
 if (typeof document !== 'undefined') document.addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-action="thread-reply"], [data-action="thread-delete"], [data-action="thread-copy"], [data-action="thread-forward"], [data-action="poll-vote"]');
+    const btn = e.target.closest('[data-action="thread-reply"], [data-action="thread-delete"], [data-action="thread-copy"], [data-action="thread-forward"], [data-action="poll-vote"], [data-action="poll-retract"], [data-action="poll-view-votes"]');
     if (!btn) return;
     const { action, scope, msgId } = btn.dataset;
     if (action === 'poll-vote') {
         registry.get(scope)?.sendVote(Number(btn.dataset.pollId), Number(btn.dataset.optionIndex));
+    } else if (action === 'poll-retract') {
+        registry.get(scope)?.sendRetract(Number(btn.dataset.pollId));
+    } else if (action === 'poll-view-votes') {
+        registry.get(scope)?.showPollVotes(Number(btn.dataset.pollId));
     } else if (action === 'thread-reply') window.threadReply(scope, Number(msgId));
     else if (action === 'thread-copy') void registry.get(scope)?.copyMessageText(Number(msgId), btn);
     else if (action === 'thread-forward') window.threadForward?.(scope, Number(msgId));

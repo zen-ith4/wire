@@ -707,7 +707,10 @@ function groupLastMessage(groupId) {
     for (let i = msgs.length - 1; i >= 0; i--) {
         const m = msgs[i];
         if (m.__placeholder) continue;
-        const text = m.content == null ? '' : String(m.content).replace(/\s+/g, ' ').trim();
+        // Polls preview as "📊 Poll: <question>"; votes/retractions
+        // preview as nothing, so fall through to the previous message.
+        const text = pollPreviewText(m.content == null ? '' : String(m.content))
+            .replace(/\s+/g, ' ').trim();
         if (!text && !m.has_attachment) continue;
         const own = Number(m.sender_id) === Number(getCurrentUser()?.id);
         const who = own ? t('files.you') : (m.sender_username || '');

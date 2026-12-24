@@ -378,18 +378,28 @@ A poll is a marker inside the encrypted content of the creation
 message; a vote is a whole-content encrypted message through the
 normal send path. Nothing about polls touches the envelope, key
 material, AAD, or signatures, and the server never sees poll
-content. Aggregation is client-side and per-sender latest-wins, so
-two clients that have seen different vote sets show different
-counts — inherent to "votes are messages". Vote messages paint no
-row; only the poll card updates. A malformed marker is stripped
-silently and renders no card.
+content. Aggregation is client-side, so two clients that have seen
+different vote sets show different counts — inherent to "votes
+are messages". Unlocked polls are per-sender latest-wins; a
+retraction message removes the vote. Locked (and quiz) polls keep
+the first vote per sender: later votes and retractions are
+ignored. Creation is group-only; old DM polls still render.
+"Anonymous" is presentation only — vote messages still carry the
+sender's identity, and the poll card merely hides names. A
+modified client can read a quiz's correct answer from the
+creation message, so quizzes are self-grading aids, not
+proctoring. Vote messages paint no row; only the poll card
+updates. A malformed marker is stripped silently and renders
+no card.
 
 - `public/js/chat/poll.js` — symbol `aggregatePolls`
 - `public/js/chat/poll.js` — symbol `splitPollMarker`
 - `tests/polls.test.mjs` — test `aggregatePolls: latest vote per sender wins, unknown polls dropped`
 - `tests/polls.test.mjs` — test `splitPollMarker: malformed markers are stripped silently`
 - `tests/ui/polls.playwright.mjs` — test `create-vote` (acceptance step: votes and vote changes update both clients)
-- `tests/ui/polls.playwright.mjs` — test `dm-poll` (acceptance step: a DM poll works the same way)
+- `tests/ui/polls.playwright.mjs` — test `dm-no-poll-creation` (acceptance step: DM has no poll creation)
+- `tests/ui/polls.playwright.mjs` — test `locked-and-retract` (acceptance step: locked polls keep the first vote)
+- `tests/ui/polls.playwright.mjs` — test `anonymous-and-quiz` (acceptance step: quiz feedback shows after voting)
 
 ## Group notifications: announce only verified messages
 

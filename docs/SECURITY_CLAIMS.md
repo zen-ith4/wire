@@ -1381,6 +1381,39 @@ request and spends no login limiter budget.
 - `tests/secret-key-unused-guard.test.mjs` — test `unused guard: only the 13.2b modules import secret-key.js and nothing imports secret-key-service.js`
 - `tests/secret-key-unused-guard.test.mjs` — test `unused guard positive controls: a planted primitive import and a planted service import are both detected`
 
+## Electron unlock-key cache concurrency (13.3e)
+
+The remembered unlock-key cache (`identity-unlock-keys.json`, one record per
+`<origin>::<userId>`) preserves clears and origin-record erases that race an
+in-flight store or re-encryption. In
+`electron-client/identity-unlock-keys.js`, `storeUnlockKey` encrypts with
+`safeStorage.encryptStringAsync` before loading the store, re-checks after
+that await that the sender is still trusted and the current server origin is
+unchanged, and then loads, prunes, sets and saves with no await between them.
+A clear or origin-record erase that completes while encryption is pending is
+therefore not undone by a stale store copy, and an origin change or lost
+sender trust during the pending encryption returns the existing `Origin
+mismatch` refusal without accessing the store. A `shouldReEncrypt` write in
+`getUnlockKey` happens only when the latest stored record still equals the
+exact ciphertext that was read before decrypting, so it cannot recreate a
+cleared record or overwrite a replacement written while re-encryption was
+pending.
+
+- `electron-client/identity-unlock-keys.js` — symbol `storeUnlockKey`
+- `electron-client/identity-unlock-keys.js` — symbol `getUnlockKey`
+- `electron-client/tests/unlock-key-concurrency.test.mjs` — test `unlock key storage: clear during a pending store does not bring the cleared record back`
+- `electron-client/tests/unlock-key-concurrency.test.mjs` — test `unlock key storage: origin-record erase during a pending store does not resurrect erased records`
+- `electron-client/tests/unlock-key-concurrency.test.mjs` — test `unlock key storage: clear during a pending re-encrypt does not recreate the cleared record`
+- `electron-client/tests/unlock-key-concurrency.test.mjs` — test `unlock key storage: re-encrypt does not overwrite a record replaced while its write was pending`
+- `electron-client/tests/unlock-key-concurrency.test.mjs` — test `unlock key storage: origin change during a pending store writes nothing`
+- `electron-client/tests/unlock-key-concurrency.test.mjs` — test `unlock key storage: sender becoming untrusted during a pending store writes nothing`
+
+Limits: these write-ordering tests use injected fake `safeStorage` and an
+in-memory store, not a real OS keyring. They cover the store and re-encrypt
+await windows in the single main process; they do not claim that a
+`getUnlockKey` call that already read a record withholds the decrypted key
+from its caller when a clear races the decrypt.
+
 ## Security events (11.3)
 
 Each account has its own small security-event log, readable by that

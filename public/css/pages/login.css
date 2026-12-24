@@ -437,8 +437,8 @@
 .login-card #auth-secret-key{
   font-size:calc(11px * var(--wire-font-scale));
   letter-spacing:0;
-  padding-left:calc(10px * var(--wire-density-scale));
-  padding-right:calc(10px * var(--wire-density-scale));
+  padding-inline-start:calc(10px * var(--wire-density-scale));
+  padding-inline-end:calc(10px * var(--wire-density-scale));
 }
 
 .login-card #auth-secret-key::placeholder{

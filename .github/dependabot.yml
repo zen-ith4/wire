@@ -11,9 +11,9 @@ version: 2
 #   security-updates).
 # - There is NO auto-merge workflow and no auto-merge setting: a human reviews
 #   and merges only after the CI gate is green.
-# - Known blocker: package.json "overrides": {"ws": "8.23.1"} stops Dependabot
-#   from moving ws until the override is removed after 2026-12-23 (see
-#   docs/SECURITY_TOOLING.md, "ws override").
+# - The temporary package.json "overrides": {"ws": "8.23.1"} pin was removed on
+#   2026-12-24 after 8.23.2 passed the 14-day gate; Dependabot can move ws again
+#   (see docs/SECURITY_TOOLING.md, "ws override").
 
 updates:
   - package-ecosystem: npm

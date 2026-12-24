@@ -129,12 +129,14 @@ Other gates and gaps:
 
 ## `overrides.ws` interaction
 
-`package.json` pins `"overrides": {"ws": "8.23.1"}`. This pin is deliberate
-short-term remediation recorded in `docs/DEPENDENCY_AUDIT_2026-12.md`; it can
-prevent Dependabot version updates for `ws`, and its removal reminder is after
-2026-12-23 in a separate PR followed by re-running `npm audit fix`. 14.2 does
-not change that override. Until it is removed, treat `ws` security releases as
-manually tracked rather than assuming Dependabot will move past the pin.
+`package.json` no longer pins `ws`. The temporary `"overrides": {"ws": "8.23.1"}`
+was deliberate short-term remediation recorded in
+`docs/DEPENDENCY_AUDIT_2026-12.md`; it prevented Dependabot version updates for
+`ws` while it was in place. It was removed on 2026-12-24 in a separate cleanup
+PR after 2026-12-23, when `8.23.2` passed the 14-day gate, and `npm audit fix`
+was re-run (production-scoped; see the audit record). The lockfile still
+resolves `ws@8.23.1` within the parents' `^8.23.0` range, so Dependabot is no
+longer blocked from moving `ws`.
 
 ## Adding or changing a dependency
 

@@ -53,7 +53,7 @@ Status terms:
 | CodeQL code scanning (advanced setup) | `.github/workflows/codeql.yml` | Actions enabled; CodeQL default setup must be off (`GET code-scanning/default-setup` = `not-configured`). No GitHub Advanced Security licence is needed for a public repository. | PR #42 run `50573937614` (`CodeQL`, `pull_request`); `CodeQL (javascript-typescript)` job `156051937627` passed in 1m26s; analysis `2445344376`, `results_count: 0`, `rules_count: 103`, ref `refs/pull/42/merge`; alert API returned `[]`; `gh pr checks` showed `CodeQL` pass. Every alert is listed in `docs/CODEQL_TRIAGE_2026-12.md`. | **VERIFIED 2026-12-20** |
 | Dependency Review | `.github/workflows/dependency-review.yml` | **Dependency graph must be enabled.** No direct setting field was exposed: `GET dependency-graph/sbom` = 404, `GET dependency-graph/compare/main...main` = 403, GraphQL `dependencyGraphManifests.totalCount` = 0 at `02:57Z` and `03:08:36Z`; a public control repo returns 9 manifests for the same query. This confirms the graph is disabled/unpopulated and needs manual enablement. Also `pull_request` workflow access. | PR #42 run `50573937639` failed in 7s with `Forbidden` on the dependency-review API; control PR #44 run `50574254789` failed the same way. The action never reached the dependency diff, so neither license nor vulnerability detection was exercised. Manual step 1 below is required, then rerun. Evidence: `dependency-graph-probe-2026-12-20.txt`, `dep-review-run-50573937639.log`, `control-2-dep-review.log`. | **BLOCKED 2026-12-20 — dependency graph disabled; not verified** |
 | Dependabot version updates | `.github/dependabot.yml` | Config is read from the **default branch** (`main`), so it cannot run from an unmerged PR branch. Actions enabled. No auto-merge. | Local YAML parse and semantic key review against the official options reference (`dependabot-validation-2026-12-20.txt`); after merge, first scheduled check at Monday 2026-12-21 03:30 UTC, or earlier via the Dependabot page; inspect PRs for labels, commit prefixes, groups and limits. | **CONFIG REVIEWED; NOT VERIFIED LIVE** |
-| Dependabot security updates | `.github/dependabot.yml` (`applies-to: security-updates` groups) | Dependabot alerts + Dependabot security updates + Dependency graph must be enabled. Current: `GET vulnerability-alerts` = 404 "Vulnerability alerts are disabled"; `GET automated-security-fixes` = `{enabled:false}`; `GET -/wire` `security_and_analysis.dependabot_security_updates.status` = `disabled`. | Enable the settings below; after a vulnerability affects a default-branch dependency, verify the Dependabot alert and security-update PR. Not testable by a PR-only change. `package.json` `overrides.ws` blocks updates for `ws` until removed after 2026-12-23. | **NOT VERIFIED YET — setting disabled** |
+| Dependabot security updates | `.github/dependabot.yml` (`applies-to: security-updates` groups) | Dependabot alerts + Dependabot security updates + Dependency graph must be enabled. Current: `GET vulnerability-alerts` = 404 "Vulnerability alerts are disabled"; `GET automated-security-fixes` = `{enabled:false}`; `GET -/wire` `security_and_analysis.dependabot_security_updates.status` = `disabled`. | Enable the settings below; after a vulnerability affects a default-branch dependency, verify the Dependabot alert and security-update PR. Not testable by a PR-only change. The temporary `package.json` `overrides.ws` pin was removed on 2026-12-24 after `8.23.2` passed the 14-day gate, so it no longer blocks updates for `ws`. | **NOT VERIFIED YET — setting disabled** |
 | Actions hardening guard | `tests/ci-workflow-guard.test.mjs`, `.github/workflows/ci.yml` | None beyond the `fast` job running. | Local `node --test tests/ci-workflow-guard.test.mjs` → 2/2 pass; `actionlint` 1.7.12 on all three workflows → exit 0; cloud `fast` job `156051937770` (run `50573937562`) passed in 34s with the five guard files 18/18; positive-control PR #45 fast job `156053096378` failed as expected with four findings on `control-unpinned.yml`. Evidence below. | **VERIFIED locally and cloud 2026-12-20** |
 | Secret scanning | no repository file (GitHub setting only); `ci-workflow-guard` forbids secrets in workflows | Current: `secret_scanning.status` = `disabled`; `GET secret-scanning/alerts` = 404 "Secret scanning is disabled on this repository." Enable under Settings → Security and quality → Advanced Security → Secret Protection. | After enabling: Settings state/API reports `enabled` and alerts endpoint returns HTTP 200 with no alerts; do not commit a test secret. | **NOT VERIFIED YET — setting disabled** |
 | Push protection | no repository file (GitHub setting only) | Current: `secret_scanning_push_protection.status` = `disabled`. Requires Secret scanning/Secret Protection; then enable Push protection on the same settings page. | After enabling: `GET repos/zen-ith4/wire` reports `secret_scanning_push_protection.status = enabled`; do not push a test secret to verify (read-only state check). | **NOT VERIFIED YET — setting disabled** |
@@ -272,11 +272,12 @@ GitHub UI wording is from the docs fetched 2026-12-20: Settings sidebar
   reviewed lockfile diff, and a human merge commit. Major PRs are reviewed one
   at a time. No auto-merge, no bypass. If CI is red, fix/close the PR; do not
   ignore the dependency, add a suppression or merge red.
-- `ws` override blocker: `package.json` `"overrides": {"ws": "8.23.1"}` pins
-  `ws`; Dependabot cannot move `ws` past that pin while the override remains.
-  `docs/DEPENDENCY_AUDIT_2026-12.md` records the removal reminder: remove the
-  override in a separate PR after **2026-12-23** and re-run `npm audit fix`.
-  14.2 does not touch the override.
+- `ws` override history: the temporary `package.json` `"overrides": {"ws":
+  "8.23.1"}` pin was removed on **2026-12-24** in a separate cleanup PR after
+  `8.23.2` passed the 14-day gate; 14.2 did not touch the override. The lockfile
+  resolves `ws@8.23.1` within its parents' `^8.23.0` range, so Dependabot can
+  move `ws` again. `docs/DEPENDENCY_AUDIT_2026-12.md` records the rationale and
+  the removal result.
 
 ## Actions hardening guard and workflow audit
 
@@ -524,7 +525,8 @@ verification/timing flake, not a security finding. Evidence:
 - Enable the manual settings above; they are disabled today.
 - `zizmor` and `shellcheck` are not installed; no claim is made that they ran.
   Add them later without making them silent bypasses.
-- Remove the `overrides.ws` pin in a separate PR after 2026-12-23.
+- ~~Remove the `overrides.ws` pin in a separate PR after 2026-12-23.~~ Done
+  2026-12-24 in a separate cleanup PR; see `docs/DEPENDENCY_AUDIT_2026-12.md`.
 - Re-vendoring `public/js/vendor/socket.io-client.js` should also update the
   stale `engine.io-client` version statement in `THIRD_PARTY_NOTICES.md`; see
   the reconciliation in `docs/DEPENDENCY_POLICY.md`.

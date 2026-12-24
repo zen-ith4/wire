@@ -35,6 +35,23 @@ export async function startTestServer() {
     app.use('/api/auth', require('../../routes/auth.routes'));
     app.use('/api/me', require('../../routes/me.routes'));
     app.use('/api/groups', require('../../routes/groups.routes'));
+    // The DM routes exist in server.js unconditionally; the R3.3
+    // forwarding tests drive a real DM send/receive through them, so
+    // they need the real mount instead of a silent 404.
+    app.use('/api/dm', require('../../routes/dm.routes'));
+    // server.js mounts this unconditionally; the group settings dialog's
+    // add-people picker fetches /api/share/users, so a test that drives the
+    // picker needs the real route instead of a silent 404.
+    app.use('/api/share', require('../../routes/share.routes'));
+    // R4.1: block management — group-block tests drive a real block
+    // list through it (the picker hides blocked users, the settings
+    // list renders, unblocking resumes DMs).
+    app.use('/api/blocks', require('../../routes/blocks.routes'));
+    // R4.2: report filing (POST /api/reports) and the admin-only
+    // list/resolve surface behind admin.routes.js's authenticate +
+    // adminOnly gate — group-report tests drive both through here.
+    app.use('/api/reports', require('../../routes/reports.routes'));
+    app.use('/api/admin', require('../../routes/admin.routes'));
 
     app.use((req, res) => res.status(404).json({ error: 'Not found' }));
     app.use(errorHandler);

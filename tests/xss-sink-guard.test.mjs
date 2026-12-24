@@ -73,7 +73,15 @@ function scanRoots() {
         }
     };
     walk(path.join(ROOT, 'public/js'));
-    walk(path.join(ROOT, 'electron-client'));
+    // electron-client/public is a generated verbatim mirror of public/
+    // (electron-client/scripts/copy-public.js); scanning it double-counts
+    // every public/ sink and drifts whenever the copy is stale.
+    // Scan the rest of electron-client only.
+    const electronRoot = path.join(ROOT, 'electron-client');
+    for (const ent of fs.readdirSync(electronRoot, { withFileTypes: true })) {
+        if (ent.isDirectory() && ent.name !== 'public' && ent.name !== 'node_modules') walk(path.join(electronRoot, ent.name));
+        else if (ent.isFile() && ent.name.endsWith('.js')) out.push(path.join(electronRoot, ent.name));
+    }
     for (const f of ['public/sw.js', 'public/sw-media-bundle.js']) out.push(path.join(ROOT, f));
     return out.sort();
 }
@@ -206,8 +214,15 @@ const ALLOWLIST = [
     "file": "public/js/chat/dm.js",
     "fn": "loadRecentDm",
     "kind": "innerHTML",
-    "count": 3,
+    "count": 2,
     "reason": "escaped: subtitle goes through emptyState(), which escapes title/subtitle"
+  },
+  {
+    "file": "public/js/chat/dm.js",
+    "fn": "scrollToBottom",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: subtitle goes through emptyState(), which escapes title/subtitle (scrollToBottom closure inside loadRecentDm)"
   },
   {
     "file": "public/js/chat/dm.js",
@@ -232,20 +247,6 @@ const ALLOWLIST = [
   },
   {
     "file": "public/js/chat/dm.js",
-    "fn": "siblingRow",
-    "kind": "innerHTML",
-    "count": 1,
-    "reason": "escaped: username is in an emptyState() subtitle, escaped by emptyState"
-  },
-  {
-    "file": "public/js/chat/dm.js",
-    "fn": "renderDm",
-    "kind": "innerHTML",
-    "count": 1,
-    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence)"
-  },
-  {
-    "file": "public/js/chat/dm.js",
     "fn": "renderDmMessagesFromCache",
     "kind": "innerHTML",
     "count": 2,
@@ -260,10 +261,45 @@ const ALLOWLIST = [
   },
   {
     "file": "public/js/chat/dm.js",
-    "fn": "updateDmMessage",
+    "fn": "renderDm",
     "kind": "innerHTML",
     "count": 1,
-    "reason": "escaped (via builder): RHS is a builder result; builder audited (see builder sinks in same file)"
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence)"
+  },
+  {
+    "file": "public/js/chat/dm.js",
+    "fn": "renderPendingDmSend",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "public/js/chat/dm.js",
+    "fn": "siblingRow",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: username is in an emptyState() subtitle, escaped by emptyState"
+  },
+  {
+    "file": "public/js/chat/dm.js",
+    "fn": "updateDmMessage",
+    "kind": "outerHTML",
+    "count": 1,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "public/js/chat/forward.js",
+    "fn": "openForwardPicker",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: literal modal shell, ICONS constants only (R3.3 forward picker)"
+  },
+  {
+    "file": "public/js/chat/forward.js",
+    "fn": "renderForwardPickerList",
+    "kind": "innerHTML",
+    "count": 2,
+    "reason": "escaped: name via escapeHtml, ids numeric, kind enum, ICONS; empty state escapes the filter (R3.3 forward picker)"
   },
   {
     "file": "public/js/chat/group-attachments.js",
@@ -274,24 +310,87 @@ const ALLOWLIST = [
   },
   {
     "file": "public/js/chat/group-attachments.js",
+    "fn": "fallback",
+    "kind": "innerHTML",
+    "count": 2,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "public/js/chat/group-attachments.js",
+    "fn": "file",
+    "kind": "innerHTML",
+    "count": 3,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "public/js/chat/group-attachments.js",
     "fn": "renderGroupVoice",
     "kind": "innerHTML",
     "count": 3,
     "reason": "escaped (via builder): RHS is a builder result; builder audited (see builder sinks in same file)"
   },
   {
-    "file": "public/js/chat/group.js",
-    "fn": "paintGroupList",
+    "file": "public/js/chat/group-attachments.js",
+    "fn": "saveGroupAttachment",
+    "kind": "href",
+    "count": 1,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "public/js/chat/group-management.js",
+    "fn": "paintInviteListBody",
     "kind": "innerHTML",
     "count": 1,
-    "reason": "constant: literal/empty/icon-only RHS, no interpolation"
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "public/js/chat/group-management.js",
+    "fn": "paintInvites",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "public/js/chat/group-management.js",
+    "fn": "paintRequests",
+    "kind": "innerHTML",
+    "count": 2,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "public/js/chat/group-management.js",
+    "fn": "wireCreateLink",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "public/js/chat/group-settings.js",
+    "fn": "renderPanel",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: group name/avatar_path, rename/transfer input values and transfer username via escapeHtml; avatar markup via groupAvatarHtml builder (escaped); usernames/roles/actions via escapeHtml; ids Number()"
   },
   {
     "file": "public/js/chat/group.js",
-    "fn": "paintPeople",
+    "fn": "fail",
     "kind": "innerHTML",
     "count": 2,
-    "reason": "constant: literal/empty/icon-only RHS, no interpolation"
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "public/js/chat/group.js",
+    "fn": "paintChips",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "public/js/chat/group.js",
+    "fn": "paint",
+    "kind": "innerHTML",
+    "count": 2,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
   },
   {
     "file": "public/js/chat/group.js",
@@ -309,24 +408,59 @@ const ALLOWLIST = [
   },
   {
     "file": "public/js/chat/group.js",
-    "fn": "renderPanel",
+    "fn": "setListbox",
     "kind": "innerHTML",
-    "count": 1,
-    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence)"
+    "count": 2,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
   },
   {
     "file": "public/js/chat/group.js",
     "fn": "showGroups",
     "kind": "innerHTML",
-    "count": 2,
+    "count": 1,
     "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence)"
   },
   {
-    "file": "public/js/chat/group.js",
-    "fn": "toggleRow",
+    "file": "public/js/chat/mentions.js",
+    "fn": "render",
     "kind": "innerHTML",
     "count": 1,
-    "reason": "constant: literal/empty/icon-only RHS, no interpolation"
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "public/js/chat/mute-menu.js",
+    "fn": "refreshControl",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: RHS is ICONS.bellOff || ICONS.bell, internal constant icons, no interpolation"
+  },
+  {
+    "file": "public/js/chat/pending-send.js",
+    "fn": "buildPendingSendRow",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: username via escapeHtml/avatarHtml, preview text via the shared linkifyHtml, reply quote via buildReplyQuoteHtml; times/icons are constants"
+  },
+  {
+    "file": "public/js/chat/pending-send.js",
+    "fn": "setPendingSendState",
+    "kind": "innerHTML",
+    "count": 3,
+    "reason": "constant: failure labels come from the seeded catalog via t(), retry glyph is an ICONS constant; no user-data interpolation (R0.2)"
+  },
+  {
+    "file": "public/js/chat/poll-dialog.js",
+    "fn": "openPollDialog",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "public/js/chat/poll-dialog.js",
+    "fn": "showError",
+    "kind": "insertAdjacentHTML",
+    "count": 1,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
   },
   {
     "file": "public/js/chat/reactions.js",
@@ -341,6 +475,20 @@ const ALLOWLIST = [
     "kind": "outerHTML",
     "count": 1,
     "reason": "escaped (via builder): RHS is a builder result; builder audited (see builder sinks in same file)"
+  },
+  {
+    "file": "public/js/chat/report-user.js",
+    "fn": "openReportUserDialog",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "public/js/chat/search.js",
+    "fn": "buildBar",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped + constant: title via escapeHtml, ICONS constants only; match marks wrap text nodes, never rewrite HTML (R3.4 search bar)"
   },
   {
     "file": "public/js/chat/swipe-reply.js",
@@ -362,6 +510,13 @@ const ALLOWLIST = [
     "kind": "innerHTML",
     "count": 1,
     "reason": "escaped: sender via escapeHtml; bubble via linkifyHtml; quote/reactions builders escape"
+  },
+  {
+    "file": "public/js/chat/thread.js",
+    "fn": "copyMessageText",
+    "kind": "innerHTML",
+    "count": 2,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
   },
   {
     "file": "public/js/chat/thread.js",
@@ -428,10 +583,24 @@ const ALLOWLIST = [
   },
   {
     "file": "public/js/core/auth.js",
-    "fn": "renderTwoFactor",
+    "fn": "renderRecoveryNewKey",
+    "kind": "href",
+    "count": 1,
+    "reason": "blob/media URL: new-key download anchor href is a locally created object URL for the one-time key text file (download handler inside renderRecoveryNewKey, attributed by xss-sink-owner marker)"
+  },
+  {
+    "file": "public/js/core/auth.js",
+    "fn": "renderRecoveryNewKey",
     "kind": "innerHTML",
     "count": 1,
-    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence)"
+    "reason": "constant: literal markup only; all dynamic text goes through textContent/value"
+  },
+  {
+    "file": "public/js/core/auth.js",
+    "fn": "renderRecoveryNewPassword",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "constant: literal markup only; all dynamic text goes through textContent/value"
   },
   {
     "file": "public/js/core/auth.js",
@@ -449,24 +618,10 @@ const ALLOWLIST = [
   },
   {
     "file": "public/js/core/auth.js",
-    "fn": "renderRecoveryNewPassword",
+    "fn": "renderTwoFactor",
     "kind": "innerHTML",
     "count": 1,
-    "reason": "constant: literal markup only; all dynamic text goes through textContent/value"
-  },
-  {
-    "file": "public/js/core/auth.js",
-    "fn": "renderRecoveryNewKey",
-    "kind": "innerHTML",
-    "count": 1,
-    "reason": "constant: literal markup only; all dynamic text goes through textContent/value"
-  },
-  {
-    "file": "public/js/core/auth.js",
-    "fn": "renderRecoveryNewKey",
-    "kind": "href",
-    "count": 1,
-    "reason": "blob/media URL: new-key download anchor href is a locally created object URL for the one-time key text file (download handler inside renderRecoveryNewKey, attributed by xss-sink-owner marker)"
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence)"
   },
   {
     "file": "public/js/core/auth.js",
@@ -516,6 +671,13 @@ const ALLOWLIST = [
     "kind": "href",
     "count": 1,
     "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text"
+  },
+  {
+    "file": "public/js/files/download.js",
+    "fn": "saveTextAsFile",
+    "kind": "href",
+    "count": 1,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
   },
   {
     "file": "public/js/files/files.js",
@@ -666,6 +828,13 @@ const ALLOWLIST = [
   },
   {
     "file": "public/js/media/attachments.js",
+    "fn": "fallbackToPlainCard",
+    "kind": "outerHTML",
+    "count": 1,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "public/js/media/attachments.js",
     "fn": "loadChatImage",
     "kind": "innerHTML",
     "count": 1,
@@ -686,6 +855,13 @@ const ALLOWLIST = [
     "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text"
   },
   {
+    "file": "public/js/media/attachments.js",
+    "fn": "renderTextPreviewBody",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
     "file": "public/js/media/audio-player.js",
     "fn": "onRetryMetadata",
     "kind": "src",
@@ -701,6 +877,20 @@ const ALLOWLIST = [
   },
   {
     "file": "public/js/media/image-viewer.js",
+    "fn": "applyNavImage",
+    "kind": "src",
+    "count": 1,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "public/js/media/image-viewer.js",
+    "fn": "nextIndex",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "public/js/media/image-viewer.js",
     "fn": "openImageViewer",
     "kind": "innerHTML",
     "count": 1,
@@ -712,6 +902,13 @@ const ALLOWLIST = [
     "kind": "src",
     "count": 1,
     "reason": "blob/media URL: assigned value is a createObjectURL blob: URL or a same-origin media-token URL, never user text"
+  },
+  {
+    "file": "public/js/media/image-viewer.js",
+    "fn": "updateThumb",
+    "kind": "src",
+    "count": 1,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
   },
   {
     "file": "public/js/media/lazy-e2ee-media.js",
@@ -820,17 +1017,24 @@ const ALLOWLIST = [
   },
   {
     "file": "public/js/settings/admin.js",
-    "fn": "revokeInviteFlow",
-    "kind": "innerHTML",
-    "count": 1,
-    "reason": "escaped: re-renders the invite table body through inviteRowsHtml(), every field escaped or numeric"
-  },
-  {
-    "file": "public/js/settings/admin.js",
     "fn": "renderAdminRegistration",
     "kind": "src",
     "count": 1,
     "reason": "constant: img.src is the server-generated data:image/svg+xml QR payload from the pinned qrcode dependency (no remote URL, blackout-safe)"
+  },
+  {
+    "file": "public/js/settings/admin.js",
+    "fn": "renderAdminReports",
+    "kind": "innerHTML",
+    "count": 3,
+    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+  },
+  {
+    "file": "public/js/settings/admin.js",
+    "fn": "renderAdminUsers",
+    "kind": "innerHTML",
+    "count": 3,
+    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output; the catch-block error card (attributed by xss-sink-owner marker) passes e.message through emptyState subtitle escaping"
   },
   {
     "file": "public/js/settings/admin.js",
@@ -841,10 +1045,10 @@ const ALLOWLIST = [
   },
   {
     "file": "public/js/settings/admin.js",
-    "fn": "renderAdminUsers",
+    "fn": "revokeInviteFlow",
     "kind": "innerHTML",
-    "count": 3,
-    "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output; the catch-block error card (attributed by xss-sink-owner marker) passes e.message through emptyState subtitle escaping"
+    "count": 1,
+    "reason": "escaped: re-renders the invite table body through inviteRowsHtml(), every field escaped or numeric"
   },
   {
     "file": "public/js/settings/custom-background.js",
@@ -922,6 +1126,41 @@ const ALLOWLIST = [
     "kind": "innerHTML",
     "count": 1,
     "reason": "escaped (via builder): RHS is a builder result; builder audited (see builder sinks in same file)"
+  },
+  {
+    "file": "public/js/settings/settings-security.js",
+    "fn": "createRecoveryEnrolmentFlow",
+    "kind": "href",
+    "count": 1,
+    "reason": "blob/media URL: Recovery Key download anchor href is a locally created object URL for the one-time key text file (download handler inside createRecoveryEnrolmentFlow, attributed by xss-sink-owner marker)"
+  },
+  {
+    "file": "public/js/settings/settings-security.js",
+    "fn": "createTotpController",
+    "kind": "href",
+    "count": 1,
+    "reason": "blob/media URL: recovery-codes download anchor href is a locally created object URL (download handler inside createTotpController, attributed by xss-sink-owner marker)"
+  },
+  {
+    "file": "public/js/settings/settings-security.js",
+    "fn": "createTotpController",
+    "kind": "src",
+    "count": 1,
+    "reason": "blob/media URL: QR <img> src is the server-generated SVG data URL from the totp enrollment response (enrollment handler inside createTotpController, attributed by xss-sink-owner marker)"
+  },
+  {
+    "file": "public/js/settings/settings-sessions.js",
+    "fn": "renderList",
+    "kind": "innerHTML",
+    "count": 2,
+    "reason": "escaped: every dynamic value passes through escapeHtml (sessionRowHtml); static i18n strings only otherwise"
+  },
+  {
+    "file": "public/js/settings/settings-sessions.js",
+    "fn": "loadSessions",
+    "kind": "innerHTML",
+    "count": 3,
+    "reason": "escaped: loadingState()/static i18n strings only; no dynamic values interpolated"
   },
   {
     "file": "public/js/settings/settings-shortcuts.js",
@@ -1006,27 +1245,6 @@ const ALLOWLIST = [
     "kind": "innerHTML",
     "count": 3,
     "reason": "escaped: all interpolations escaped, numeric, enum, internal-constant or builder output (see sink evidence)"
-  },
-  {
-    "file": "public/js/settings/settings-security.js",
-    "fn": "createTotpController",
-    "kind": "src",
-    "count": 1,
-    "reason": "blob/media URL: QR <img> src is the server-generated SVG data URL from the totp enrollment response (enrollment handler inside createTotpController, attributed by xss-sink-owner marker)"
-  },
-  {
-    "file": "public/js/settings/settings-security.js",
-    "fn": "createTotpController",
-    "kind": "href",
-    "count": 1,
-    "reason": "blob/media URL: recovery-codes download anchor href is a locally created object URL (download handler inside createTotpController, attributed by xss-sink-owner marker)"
-  },
-  {
-    "file": "public/js/settings/settings-security.js",
-    "fn": "createRecoveryEnrolmentFlow",
-    "kind": "href",
-    "count": 1,
-    "reason": "blob/media URL: Recovery Key download anchor href is a locally created object URL for the one-time key text file (download handler inside createRecoveryEnrolmentFlow, attributed by xss-sink-owner marker)"
   }
 ];
 

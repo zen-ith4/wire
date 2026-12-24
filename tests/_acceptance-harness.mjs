@@ -24,9 +24,53 @@ const require = createRequire(import.meta.url);
 
 export const ROOT = path.resolve(import.meta.dirname, '..');
 export const PASSWORD = 'Passw0rd!x';
+export function registeredAuthKey(origin, username) {
+    const stored = registeredCredentials.get(`${origin}\0${String(username).toLowerCase()}`);
+    return stored?.authKey || null;
+}
 const registeredCredentials = new Map();
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const rand = () => crypto.randomBytes(5).toString('hex');
+
+/**
+ * Click/type that survives a re-render detaching the element between the
+ * selector lookup and the action (puppeteer's "Node is detached from
+ * document"). Retries against a fresh lookup instead of failing the
+ * whole scenario; the selector is re-awaited each attempt.
+ */
+export async function clickReady(page, selector, opts = {}) {
+    const deadline = Date.now() + (opts.timeout ?? 20000);
+    for (;;) {
+        try {
+            await page.waitForSelector(selector, { timeout: Math.max(1000, deadline - Date.now()) });
+            await page.click(selector);
+            return;
+        } catch (err) {
+            if (/detached from document/i.test(err.message) && Date.now() < deadline) {
+                await sleep(300);
+                continue;
+            }
+            throw err;
+        }
+    }
+}
+
+export async function typeReady(page, selector, text, opts = {}) {
+    const deadline = Date.now() + (opts.timeout ?? 20000);
+    for (;;) {
+        try {
+            await page.waitForSelector(selector, { timeout: Math.max(1000, deadline - Date.now()) });
+            await page.type(selector, text);
+            return;
+        } catch (err) {
+            if (/detached from document/i.test(err.message) && Date.now() < deadline) {
+                await sleep(300);
+                continue;
+            }
+            throw err;
+        }
+    }
+}
 
 export async function waitFor(fn, ms, step = 250) {
     const end = Date.now() + ms;
@@ -161,6 +205,12 @@ export function serverEnv({
         // override variables already present in the environment.
         DEFAULT_ADMIN_USER: '',
         DEFAULT_ADMIN_PASS: '',
+        // Test servers always start with group attachments OFF and no TLS
+        // certs on disk, so a developer's local .env / tls/ directory cannot
+        // change what the server reports (tests that need either set them
+        // explicitly via extraEnv, which spreads last below).
+        GROUP_ATTACHMENTS_UI_ENABLED: 'false',
+        WIRE_TLS_DIR: path.join(dirs.tmp, 'tls'),
         // --- the eight, always, from `dirs`
         DB_PATH: path.join(dirs.db, 'wire.db'),
         USER_DATA_ROOT: dirs.ud,
@@ -546,9 +596,9 @@ export async function loginUi(page, origin, username) {
     await page.evaluate(() => { localStorage.clear(); sessionStorage.clear(); });
     await page.goto(`${origin}/`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('#auth-username');
-    await page.type('#auth-username', username);
-    await page.type('#auth-password', PASSWORD);
-    await page.click('#auth-form button');
+    await typeReady(page, '#auth-username', username);
+    await typeReady(page, '#auth-password', PASSWORD);
+    await clickReady(page, '#auth-form button');
     await page.waitForSelector('.nav-link', { timeout: 30000 });
     await waitFor(() => page.evaluate(() => !!localStorage.getItem('token') || !!localStorage.getItem(`token::${location.origin}`)), 15000, 50);
 }
@@ -559,9 +609,9 @@ export async function socketConnected(page) {
 
 /** Open a group with a real click on its list row (stable hook: group.js `.group-row[data-group-id]`). */
 export async function openGroupUi(page, gid) {
-    await page.click('.nav-link[data-view="groups"]');
+    await clickReady(page, '.nav-link[data-view="groups"]');
     await page.waitForSelector(`.group-row[data-group-id="${gid}"]`, { timeout: 20000 });
-    await page.click(`.group-row[data-group-id="${gid}"]`);
+    await clickReady(page, `.group-row[data-group-id="${gid}"]`);
     await page.waitForSelector('#group-input', { timeout: 20000 });
 }
 
@@ -580,8 +630,8 @@ export async function sendGroupTextUi(page, api, gid, memberIds, text) {
             const m = await import('/js/crypto/messages/group-message-crypto.js');
             await m.ensureSenderKeyForGroup(g, ids, ep);
         }, gid, memberIds, epoch).catch(() => {});
-        if (!(await page.$eval('#group-input', (e) => e.value))) await page.type('#group-input', text);
-        await page.click('[data-action="group-send"]');
+        if (!(await page.$eval('#group-input', (e) => e.value))) await typeReady(page, '#group-input', text);
+        await clickReady(page, '[data-action="group-send"]');
         await sleep(1500);
         return (await page.$$eval('.chat-msg', (e) => e.length)) > before;
     }, 45000, 100);
@@ -590,7 +640,7 @@ export async function sendGroupTextUi(page, api, gid, memberIds, text) {
 
 /** Open the DM thread through the app's own function (what the DM list row calls). */
 export async function openDmUi(page, peerId, peerName) {
-    await page.click('.nav-link[data-view="messages"]');
+    await clickReady(page, '.nav-link[data-view="messages"]');
     // wait for the Messages view to be mounted before calling the app's own opener (it dereferences its layout)
     await page.waitForSelector('.dm-layout #dm-conv-list', { timeout: 20000 });
     await sleep(600);
@@ -602,7 +652,7 @@ export async function openDmUi(page, peerId, peerName) {
 /** Type in the DM composer and send (Enter; if the text is still there, what the Send button calls). */
 export async function sendDmTextUi(page, text) {
     const before = await page.$$eval('#dm-thread .chat-msg', (e) => e.length);
-    await page.type('#dm-input', text);
+    await typeReady(page, '#dm-input', text);
     await page.keyboard.press('Enter');
     if (await waitFor(async () => (await page.$eval('#dm-input', (e) => e.value)) !== '', 1500, 150)) await page.evaluate(() => window.sendDm());
     const ok = await waitFor(async () => (await page.$$eval('#dm-thread .chat-msg', (e) => e.length)) > before, 20000, 200);

@@ -18,8 +18,11 @@ guessed at two things that turned out to matter:
    `FirebaseMessagingService`. It doesn't: sending the FCM message
    with a `notification` block (title/body) makes Android's own OS
    auto-display it whenever the app isn't in the foreground —
-   backgrounded *or* killed, no app code involved at all. No native
-   Kotlin/Java was written for this.
+   backgrounded *or* killed, no app code involved at all. (Since
+   then, native Java has been written — `WireFirebaseMessagingService`
+   and `WireNotificationBridgePlugin` — for tap routing and
+   foreground suppression; see "R2.3 — group push and server-side
+   mute" below and the class comments.)
 
 ## What's actually implemented
 
@@ -66,6 +69,44 @@ held in `pendingNotificationTarget` and delivered once
 own plugin listener registration already buffers an event fired
 before a JS listener existed, and this adds a second buffer on top for
 the "listener registered, but no session yet" gap in between.
+
+## R2.3 — group push and server-side mute
+
+Three things landed together:
+
+1. **Group FCM push.** `services/push.service.js`'s `sendGroupPush({
+   groupId, message, memberUserIds })` mirrors `sendDmPush`: same
+   `notification`-block-plus-`data`-block shape, same content-free
+   `buildSafePushPreview()` (group `content` is Sender-Key ciphertext
+   the server cannot read — no better preview exists at this layer),
+   same invalid-token cleanup. It is hooked fire-and-forget into
+   `socket.service.js`'s `emitNewGroupMessage`, excludes the sender,
+   and reuses the `wire-dm` channel. The `data` block carries
+   `conversationType: 'group'` plus the GROUP id as `conversationId`
+   — the exact shape `routeNotificationClick()` already branches on,
+   so a tap lands in the group thread with no JS routing change.
+2. **Server-side mute.** `services/push.service.js` consults
+   `services/conversationMutes.service.js`'s `isConversationMuted()`
+   before enqueueing: a member who muted a conversation gets no push
+   even with the app backgrounded/killed, when no client is around to
+   decide. The store is a per-user mirror of `chat/mute.js`
+   (`conversation_mutes` table, `GET`/`PUT /api/me/conversation-mutes`),
+   synced by the client on every local change (pull-then-push) and
+   pulled at login (`core/app.js`'s `startApplication`). Known
+   limitation, pinned by tests: an unmute propagates as a deletion to
+   devices that pull again, but a device that never pulls again keeps
+   its stale local mute.
+3. **Native tap routing for groups.** `WireFirebaseMessagingService`
+   reads `conversationType` from the FCM data block, puts it in the
+   tap PendingIntent as `wire_conversation_type`, and
+   `WireNotificationBridgePlugin.extractTarget()` copies it into the
+   JS tap target. Absent, it stays absent — DM taps keep their
+   pre-R2.3 routing. Electron is unaffected: it never registers FCM
+   tokens, so its group notifications remain renderer-decided (and
+   already gated by `shouldNotifyGroup`'s mute check).
+
+Push remains inert without `GOOGLE_APPLICATION_CREDENTIALS`, exactly
+as before; nothing here changes Socket.IO delivery.
 
 ## Duplicate notifications — what's actually guaranteed vs. best-effort
 

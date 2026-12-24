@@ -25,7 +25,12 @@
 //   "wire-group-msg-sig/v1", groupId, senderKeyId, counter, iv (12 raw bytes),
 //   ciphertext (raw bytes incl. the GCM tag, i.e. the DECODED bytes, never the
 //   base64 text, which is not canonical), replyToId (decimal text, or the
-//   raw-empty field for "no reply"), attachment (raw bytes, empty today).
+//   raw-empty field for "no reply"), attachment (raw bytes, empty today), and
+//   — ONLY when the message mentions someone — mentions (decimal user ids
+//   joined by commas, e.g. "5,12"). The mentions field is conditionally
+//   appended: absent means it is not there at all, so a message without
+//   mentions keeps byte-identical signed bytes to every message signed
+//   before mentions existed (see docs/GROUP_MENTIONS_DESIGN.md).
 //
 // The attachment slot binds an attachment to its message: when a group
 // attachment is present the slot carries 40 bytes (SHA-256(attIv ||
@@ -64,6 +69,29 @@ function isPositiveSafeInt(n) {
 }
 
 /**
+ * Canonicalises a mentions list: returns a new array of positive safe-integer
+ * user ids, deduplicated and sorted ascending, or null when there are no
+ * mentions (absent, null, or an empty array). Throws SigningFormatError for
+ * anything else (non-array, non-integer, non-positive element), so both the
+ * signer and the verifier canonicalise identically and the wire value and
+ * the signed value can never disagree.
+ *
+ * @param {unknown} mentions
+ * @returns {number[]|null}
+ */
+export function normalizeMentions(mentions) {
+    if (mentions === null || mentions === undefined) return null;
+    if (!Array.isArray(mentions)) throw new SigningFormatError('Invalid mentions');
+    const ids = [];
+    for (const id of mentions) {
+        if (!isPositiveSafeInt(id)) throw new SigningFormatError('Invalid mentions');
+        ids.push(id);
+    }
+    const sorted = [...new Set(ids)].sort((a, b) => a - b);
+    return sorted.length ? sorted : null;
+}
+
+/**
  * Canonical, unambiguous byte string that is signed / verified.
  * Throws SigningFormatError on any field that is not exactly of the expected shape.
  *
@@ -75,6 +103,9 @@ function isPositiveSafeInt(n) {
  * @param {Uint8Array} f.ciphertext raw decoded ciphertext (non-empty)
  * @param {number|null} [f.replyToId] positive integer, or null for "not a reply"
  * @param {Uint8Array} [f.attachment] 40-byte attachment binding, or empty/absent
+ * @param {number[]|null} [f.mentions] mentioned user ids (see normalizeMentions);
+ *   appended as a final field ONLY when non-empty — absent means the field is
+ *   not there at all, so messages without mentions keep byte-identical bytes.
  * @returns {Uint8Array}
  */
 export function encodeSignedBytes(f) {
@@ -83,6 +114,7 @@ export function encodeSignedBytes(f) {
     const { groupId, senderKeyId, counter, iv, ciphertext } = f;
     const replyToId = f.replyToId === undefined ? null : f.replyToId;
     const attachment = f.attachment === undefined ? EMPTY : f.attachment;
+    const mentions = normalizeMentions(f.mentions);
 
     if (!isPositiveSafeInt(groupId)) throw new SigningFormatError('Invalid groupId');
     if (typeof senderKeyId !== 'string' || !senderKeyId) throw new SigningFormatError('Invalid senderKeyId');
@@ -92,7 +124,7 @@ export function encodeSignedBytes(f) {
     if (replyToId !== null && !isPositiveSafeInt(replyToId)) throw new SigningFormatError('Invalid reply_to_id');
     if (!(attachment instanceof Uint8Array)) throw new SigningFormatError('Invalid attachment slot');
 
-    return encodeFields(
+    const fields = [
         SIG_LABEL,
         groupId,
         senderKeyId,
@@ -102,8 +134,14 @@ export function encodeSignedBytes(f) {
         // "no reply" is a RAW empty field (type byte 1), a reply is decimal TEXT
         // (type byte 0): the two can never encode to the same bytes.
         replyToId === null ? EMPTY : String(replyToId),
-        attachment
-    );
+        attachment,
+    ];
+    // Conditionally appended: present only when someone is mentioned, so a
+    // message without mentions produces byte-identical bytes to the
+    // pre-mentions format (the known-answer vectors depend on this).
+    if (mentions !== null) fields.push(mentions.join(','));
+
+    return encodeFields(...fields);
 }
 
 /**

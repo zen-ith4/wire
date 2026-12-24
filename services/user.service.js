@@ -5,6 +5,7 @@ const { getDb } = require('../config/database');
 const { hashPassword } = require('../utils/password');
 const { effectiveIso, effectiveSqlTimestamp } = require('../utils/clock');
 const { recordSecurityEvent } = require('./securityEvents.service');
+const { revokeAllSessions } = require('./sessions.service');
 const {
   isValidPassword,
 } = require('../utils/validator');
@@ -714,6 +715,7 @@ async function changeCredentialsV3(
       // the event exists exactly when the new credentials committed (a
       // later failure rolls back the event together with the change).
       recordSecurityEvent(db, userId, 'password_changed');
+      revokeAllSessions(db, userId);
 
       if (!identity) {
         return { ok: true, tokenVersion };
@@ -757,6 +759,28 @@ async function changeCredentialsV3(
   return transaction();
 }
 
+
+/**
+ * Roadmap R7.1: "Sign out of all devices". Bumps `token_version`, which
+ * revokes every session token minted before it (see verifyToken's
+ * token-version check); the caller hands the current device a fresh
+ * token so it stays signed in. Recorded as a security event in the
+ * same transaction.
+ */
+function bumpTokenVersion(userId) {
+  const db = getDb();
+  const transaction = db.transaction(() => {
+    const r = db.prepare(
+      'UPDATE users SET token_version = token_version + 1, updated_at = ? WHERE id = ?'
+    ).run(effectiveSqlTimestamp(), userId);
+    if (r.changes !== 1) return null;
+    recordSecurityEvent(db, userId, 'logout_all');
+    revokeAllSessions(db, userId);
+    const row = db.prepare('SELECT token_version FROM users WHERE id = ?').get(userId);
+    return row ? row.token_version : null;
+  });
+  return transaction();
+}
 
 // Best-effort disk cleanup helper — mirrors the fire-and-forget
 // fs.unlink(path, err => {...}) pattern already used elsewhere in
@@ -1017,17 +1041,28 @@ function listUsers() {
 
 
 function listUsersExcept(userId) {
-
+  // R4.1: the directory / new-chat picker excludes BOTH directions of
+  // a block — people this user has blocked AND people who have
+  // blocked this user — so neither side can discover from the list
+  // whether they were blocked. The send-side refusal
+  // (controllers/dm.controller.js's generic 'User not found') stays
+  // as the backstop.
   return getDb()
     .prepare(`
       SELECT
-        id,
-        username
-      FROM users
-      WHERE id != ?
-      ORDER BY username
+        u.id,
+        u.username
+      FROM users u
+      LEFT JOIN blocks b1
+        ON b1.blocker_id = u.id AND b1.blocked_id = ?
+      LEFT JOIN blocks b2
+        ON b2.blocked_id = u.id AND b2.blocker_id = ?
+      WHERE u.id != ?
+        AND b1.blocker_id IS NULL
+        AND b2.blocked_id IS NULL
+      ORDER BY u.username
     `)
-    .all(userId);
+    .all(userId, userId, userId);
 }
 
 
@@ -1054,6 +1089,7 @@ module.exports = {
   updateAvatar,
   updateBanner,
   changeCredentialsV3,
+  bumpTokenVersion,
 
   getStorageUsage,
 

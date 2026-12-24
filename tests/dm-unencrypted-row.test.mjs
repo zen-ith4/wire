@@ -14,6 +14,9 @@ import { test, beforeEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { IDBDatabase, IDBFactory } from 'fake-indexeddb';
+import { seedEnglish } from './_i18n-seed.mjs';
+
+seedEnglish();
 
 const js = (rel) => new URL(`../public/js/${rel}`, import.meta.url).href;
 
@@ -52,7 +55,6 @@ const trust = await import(js('crypto/keys/peer-trust.js'));
 const rows = await import(js('chat/dm-unencrypted.js'));
 
 const {
-    HIDDEN_UNENCRYPTED_TEXT,
     isUnencryptedDmRow,
     firstSealedRowIndex,
     noteOpenedDmRow,
@@ -343,7 +345,7 @@ test('a plaintext quote above the line: hidden, none of it carried', async () =>
         },
     });
 
-    assert.equal(out.content, HIDDEN_UNENCRYPTED_TEXT);
+    assert.equal(out.content, rows.hiddenUnencryptedText());
     assert.equal(out.has_attachment, false);
     assert.ok(!JSON.stringify(out).includes('I agree to pay you'));
     assert.ok(!JSON.stringify(out).includes('proof.pdf'));
@@ -359,7 +361,7 @@ test('a quote claiming a low id the row itself does not point at: hidden', async
         reply_to: { id: 1, username: 'bob', content: 'I agree to pay you', has_attachment: false },
     });
 
-    assert.equal(out.content, HIDDEN_UNENCRYPTED_TEXT);
+    assert.equal(out.content, rows.hiddenUnencryptedText());
 });
 
 test('a real envelope quoted beside an unsealed file: the envelope never reaches the screen', async () => {
@@ -405,7 +407,7 @@ test('list preview: marked on a contact with no opened row', async () => {
 test('list preview: hidden once a row has opened, because the preview is the newest row', async () => {
     const peer = await peerWithFloor(500);
 
-    assert.equal(await unencryptedPreview(peer, 'send me the code'), HIDDEN_UNENCRYPTED_TEXT);
+    assert.equal(await unencryptedPreview(peer, 'send me the code'), rows.hiddenUnencryptedText());
 });
 
 test('list preview: the labels the server writes for a file with no caption pass through', async () => {
@@ -415,14 +417,14 @@ test('list preview: the labels the server writes for a file with no caption pass
     // them would put "Not encrypted" on every encrypted file.
     assert.equal(await unencryptedPreview(peer, '🎤 Voice message'), '🎤 Voice message');
     assert.equal(await unencryptedPreview(peer, '📎 Attachment'), '📎 Attachment');
-    assert.equal(await unencryptedPreview(peer, '📎 Attachment!'), HIDDEN_UNENCRYPTED_TEXT, 'an exact match only');
+    assert.equal(await unencryptedPreview(peer, '📎 Attachment!'), rows.hiddenUnencryptedText(), 'an exact match only');
 });
 
 test('list preview: nobody signed in means hidden', async () => {
     const peer = await pinnedPeer();
     currentUser = null;
 
-    assert.equal(await unencryptedPreview(peer, 'hello'), HIDDEN_UNENCRYPTED_TEXT);
+    assert.equal(await unencryptedPreview(peer, 'hello'), rows.hiddenUnencryptedText());
 });
 
 /* ---------------------------------------------------------------- wiring */

@@ -24,7 +24,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const publicDir = resolve(dirArg !== -1 ? args[dirArg + 1] : join(here, '..', 'public'));
 
 // Static application assets only. Never user data, never the worker itself.
-const INCLUDE_EXT = new Set(['.html', '.css', '.js', '.mjs', '.svg', '.png', '.jpg', '.jpeg', '.webp', '.gif', '.ico', '.woff', '.woff2', '.ttf']);
+const INCLUDE_EXT = new Set(['.html', '.css', '.js', '.mjs', '.json', '.svg', '.png', '.jpg', '.jpeg', '.webp', '.gif', '.ico', '.woff', '.woff2', '.ttf']);
 const EXCLUDE = new Set(['/sw.js', '/sw-manifest.js']);
 
 function walk(dir) {

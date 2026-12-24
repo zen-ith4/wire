@@ -11,12 +11,13 @@
 // localStorage convention as every other device-only preference —
 // see safeGetStorage/safeSetStorage in settings/theme.js).
 //
-// Keep this proportional: four defaults today. Adding a new
+// Keep this proportional: five nav defaults today. Adding a new
 // shortcut later is one entry in DEFAULT_SHORTCUTS, nothing else.
 // ============================================================
 
 import { navigate } from './router.js';
 import { safeGetStorage, safeSetStorage } from '../settings/theme.js';
+import { closeEmojiPicker } from '../ui/emoji-picker.js';
 
 const STORAGE_KEY = 'wire-keyboard-shortcuts';
 
@@ -26,8 +27,8 @@ const STORAGE_KEY = 'wire-keyboard-shortcuts';
 // Alt+digit rather than Ctrl/Cmd+digit: Ctrl/Cmd+1-9 is already
 // the browser's own tab-switcher in Chrome and Firefox, and this
 // app runs in a plain browser tab as well as Electron/Capacitor.
-// These four mirror the four persistent nav items (see
-// core/app.js's NAV_ITEMS) — not invented, just exposed.
+// These five mirror the five persistent nav items (see
+// core/app.js's NAV_ITEMS + GROUPS_NAV_ITEM) — not invented, just exposed.
 // ------------------------------------------------------------
 
 export const DEFAULT_SHORTCUTS = [
@@ -52,7 +53,71 @@ export const DEFAULT_SHORTCUTS = [
     combo: { ctrl: false, alt: true, shift: false, meta: false, code: 'Digit3' },
     action: () => navigate('settings'),
   },
+  {
+    id: 'nav-groups',
+    label: 'Go to Groups',
+    sublabel: 'Switch to the Groups tab',
+    combo: { ctrl: false, alt: true, shift: false, meta: false, code: 'Digit4' },
+    action: () => navigate('groups'),
+  },
+  // Roadmap R7.4: in-chat shortcuts.
+  {
+    id: 'focus-search',
+    label: 'Focus conversation search',
+    sublabel: 'Open in-thread search and focus its input',
+    combo: { ctrl: true, alt: false, shift: false, meta: false, code: 'KeyK' },
+    action: () => {
+      const input = document.getElementById('thread-search-input');
+      if (input) { input.focus(); return; }
+      document.querySelector('[data-action="dm-search"], [data-action="group-search"]')?.click();
+    },
+  },
+  {
+    id: 'prev-conversation',
+    label: 'Previous conversation',
+    sublabel: 'Move focus to the previous conversation row',
+    combo: { ctrl: false, alt: true, shift: false, meta: false, code: 'ArrowUp' },
+    action: () => stepConversationRow(-1),
+  },
+  {
+    id: 'next-conversation',
+    label: 'Next conversation',
+    sublabel: 'Move focus to the next conversation row',
+    combo: { ctrl: false, alt: true, shift: false, meta: false, code: 'ArrowDown' },
+    action: () => stepConversationRow(1),
+  },
+  {
+    id: 'close-reply',
+    label: 'Close reply',
+    sublabel: 'Cancel the reply being composed',
+    combo: { ctrl: true, alt: false, shift: true, meta: false, code: 'KeyR' },
+    action: () => document.querySelectorAll('[data-action="composer-reply-close"]')
+      .forEach((b) => b.click()),
+  },
+  {
+    id: 'close-emoji',
+    label: 'Close emoji picker',
+    sublabel: 'Dismiss the emoji picker',
+    combo: { ctrl: false, alt: true, shift: false, meta: false, code: 'KeyE' },
+    action: () => closeEmojiPicker(),
+  },
+  {
+    id: 'shortcuts-help',
+    label: 'Keyboard shortcuts',
+    sublabel: 'Open Settings to view and edit shortcuts',
+    combo: { ctrl: true, alt: false, shift: false, meta: false, code: 'Slash' },
+    action: () => navigate('settings'),
+  },
 ];
+
+/** Move keyboard focus to the previous/next conversation row. */
+function stepConversationRow(dir) {
+  const rows = [...document.querySelectorAll('.conv-row, .group-row')];
+  if (!rows.length) return;
+  const idx = rows.indexOf(document.activeElement);
+  const next = idx === -1 ? (dir > 0 ? rows[0] : rows[rows.length - 1]) : rows[idx + dir];
+  next?.focus();
+}
 
 // ------------------------------------------------------------
 // Persistence — only overrides are stored; defaults stay in code.

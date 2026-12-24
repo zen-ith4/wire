@@ -83,9 +83,13 @@
       "fact": "CLOCK_AHEAD_WARN_MS",
       "code": "utils/clock.js",
       "regex": "CLOCK_AHEAD_WARN_MS = (\\d+);",
-      "docs": [
-        "docs/CLOCK_MODEL.md"
-      ]
+      "docs": ["docs/CLOCK_MODEL.md"]
+    },
+    {
+      "fact": "TUI_LOG_RING_CAPACITY",
+      "code": "scripts/tui/lib/logstream.mjs",
+      "regex": "DEFAULT_RING_CAPACITY = (\\d+);",
+      "docs": ["docs/TUI.md"]
     },
     {
       "fact": "TOTP_STEP_SECONDS",
@@ -152,6 +156,24 @@
       "regex": "INVITE_CODE_BYTES = (\\d+);",
       "docs": [
         "docs/INVITES_DESIGN.md",
+        "docs/SECURITY_CLAIMS.md"
+      ]
+    },
+    {
+      "fact": "GROUP_INVITE_CODE_LENGTH",
+      "code": "services/groupInvite.service.js",
+      "regex": "GROUP_INVITE_CODE_PATTERN = /\\^\\[A-Za-z0-9_-\\]\\{(\\d+)\\}\\$/",
+      "docs": [
+        "docs/GROUP_INVITES_DESIGN.md",
+        "docs/SECURITY_CLAIMS.md"
+      ]
+    },
+    {
+      "fact": "GROUP_MENTION_MAX",
+      "code": "public/js/crypto/groups/message-crypto.js",
+      "regex": "GROUP_MENTION_MAX = (\\d+);",
+      "docs": [
+        "docs/GROUP_MENTIONS_DESIGN.md",
         "docs/SECURITY_CLAIMS.md"
       ]
     },
@@ -401,6 +423,22 @@
       "regex": "RECOVERY_CIPHERTEXT_MAX_BYTES = (\\d+);",
       "docs": [
         "docs/RECOVERY_KEY_DESIGN.md"
+      ]
+    },
+    {
+      "fact": "MAX_ENTRIES_PER_USER",
+      "code": "services/conversationMutes.service.js",
+      "regex": "MAX_ENTRIES_PER_USER = (\\d+);",
+      "docs": [
+        ".claude/skills/group-e2ee-sender-keys/references/implementation-map.md"
+      ]
+    },
+    {
+      "fact": "REPORT_RETENTION_DAYS",
+      "code": "services/report.service.js",
+      "regex": "REPORT_RETENTION_DAYS = (\\d+);",
+      "docs": [
+        "docs/SECURITY_CLAIMS.md"
       ]
     },
     {

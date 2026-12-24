@@ -108,7 +108,36 @@ export async function createScenario(names) {
             assert.ok(input, `${u.n}: composer input not rendered`);
             input.value = text;
             await u.actor.window.sendGroupMessage();
-            return input.value === ''; // composer only clears on success
+            // The composer clears its input the MOMENT a send starts
+            // (before any network call), so "the input was cleared" is no
+            // longer a success signal. Wait for the OUTCOME instead:
+            //   true  - a rendered message row carries the text
+            //   false - the optimistic row flipped to its failed state
+            //   null  - neither within the wait
+            // (polled inline, not via waitFor(): waitFor returns the first
+            // TRUTHY value, which would swallow the `false` failure case.)
+            const end = Date.now() + 4000;
+            while (Date.now() < end) {
+                u.actor.use();
+                const doc = u.actor.window.document;
+
+                const sent = [...doc.querySelectorAll(
+                    '#group-messages .chat-msg[data-msg-id]'
+                )].some((el) => el.textContent.includes(text));
+
+                if (sent) return true;
+
+                // Scoped to rows carrying THIS send's text, so a failed
+                // row left behind by an earlier refused send cannot match.
+                const failed = [...doc.querySelectorAll(
+                    '#group-messages .chat-msg.pending-send.is-failed'
+                )].some((el) => el.textContent.includes(text));
+
+                if (failed) return false;
+
+                await sleep(40);
+            }
+            return null;
         },
 
         async waitFor(u, fn, ms = 6000) {

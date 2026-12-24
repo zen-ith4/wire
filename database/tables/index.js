@@ -12,9 +12,16 @@ module.exports = [
   require('./groupMembers.tabels'),
   require('./groupMessages.tabels'),
   require('./groupKeyDistributions.tabels'),
+  require('./groupInvites.tabels'),
+  require('./groupJoinRequests.tabels'),
   require('./adminAuditLog.tabels'),
   require('./totp.tabels'),
   require('./serverClock.tabels'),
   require('./serverSettings.tabels'),
-  require('./invites.tabels')
+  require('./invites.tabels'),
+  require('./conversationMutes.tabels'),
+  require('./conversationTimers.tabels'),
+  require('./blocks.tabels'),
+  require('./reports.tabels'),
+  require('./sessions.tabels')
 ];

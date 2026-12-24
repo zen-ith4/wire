@@ -113,7 +113,8 @@ mock.module(jsPath('chat/group.js'), {
         hideGroupTyping: () => {}, clearAllGroupTyping: () => {},
         applyGroupReactionUpdate: () => {}, handleGroupMembershipChanged: () => {},
         handleGroupKdmDelivered: () => {}, handleGroupUpdated: () => {},
-        handleGroupSocketConnected: () => {}, getActiveGroupId: () => null,
+        handleGroupSocketConnected: () => {}, handleGroupJoinRequest: () => {},
+        getActiveGroupId: () => null,
     },
 });
 mock.module(jsPath('chat/presence.js'), {

@@ -19,10 +19,14 @@ export function isVideo(mime) {
 // VIDEO PLAYER
 // ======================================================
 
+// `preResolved` ({ src, isBlob }): the caller already holds the playable source
+// (group attachments: the DECRYPTED blob of the file, whole, no streaming).
+// When absent the DM/E2EE default (resolveMediaSrc) applies, exactly as before.
 export async function renderVideo(
   msg,
   scope,
-  containerEl
+  containerEl,
+  preResolved = null
 ) {
   const messageId = String(msg.id);
   const escapedMessageId = CSS.escape(messageId);
@@ -68,10 +72,12 @@ export async function renderVideo(
       // no source yet; just let the caller attach the container
       await waitUntilAttached(container);
     } else {
-    const resolved = await resolveMediaSrc(
-      msg,
-      scope
-    );
+    const resolved = preResolved && preResolved.src
+      ? { src: preResolved.src, isBlob: !!preResolved.isBlob }
+      : await resolveMediaSrc(
+          msg,
+          scope
+        );
 
     if (!resolved || !resolved.src) {
       throw new Error('No media source');

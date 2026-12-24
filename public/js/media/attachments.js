@@ -26,6 +26,19 @@ import {
   sanitizeFilename,
   resolveNativeDestination
 } from '../files/downloadDestination.js';
+import {
+  isTextPreviewable,
+  textPreviewCardHtml,
+  readTextPreview,
+  TEXT_PREVIEW_MAX_BYTES
+} from './text-preview.js';
+import {
+  detectLanguage,
+  highlightSource
+} from './syntax-highlight.js';
+import {
+  ensureExpandedCardVisible
+} from '../chat/message-body.js';
 
 // Track pending loads: key = `${prefix}-${id}`, value = { promise, controller }
 const pendingLoads = new Map();
@@ -35,6 +48,19 @@ const pendingLoads = new Map();
 const imageBlobCache = new Map();
 const MAX_CACHED_IMAGES = 80;
 
+// Blob URLs dropped by the LRU eviction below but still referenced by
+// a rendered <img> (its data-blob-url). Revoking those live URLs would
+// break the image viewer — openImageViewer() opens src straight from
+// the dataset — so they stay alive and get swept by cleanupImageUrls()
+// once the DOM no longer references them.
+const evictedBlobUrls = new Set();
+
+function isBlobUrlReferenced(url) {
+  // Blob URLs are "blob:<uuid>" — safe inside a quoted attribute value.
+  return !!document.querySelector(
+    `img[data-blob-url="${url}"]`
+  );
+}
 
 /* =========================================================
  * SHARED DOWNLOAD PROGRESS UI
@@ -611,12 +637,18 @@ function cacheImageUrl(
       oldestKey
     );
 
-    if (
-      oldestUrl
-    ) {
-      URL.revokeObjectURL(
-        oldestUrl
-      );
+    if (oldestUrl) {
+      if (isBlobUrlReferenced(oldestUrl)) {
+        // Still on screen (a long conversation evicts its oldest
+        // images while they are visible): revoking would break the
+        // rendered <img>'s data-blob-url — and the image viewer opens
+        // src straight from that dataset. The blob's decoded bitmap is
+        // resident anyway, so keep it alive and let cleanupImageUrls()
+        // sweep it once the DOM stops referencing it.
+        evictedBlobUrls.add(oldestUrl);
+      } else {
+        URL.revokeObjectURL(oldestUrl);
+      }
     }
   }
 }
@@ -924,6 +956,20 @@ export function renderAttachment(
     </div>`;
   }
 
+  // Text-ish attachments (.txt/.md/.json/source/...) get an inline
+  // readable preview card instead of the plain download card — see
+  // media/text-preview.js for what counts as previewable and why.
+  if (isTextPreviewable(msg)) {
+    return textPreviewCardHtml(msg, scope);
+  }
+
+  return plainAttachmentCardHtml(msg, scope);
+}
+
+// The plain download card: the fallback for every attachment that is
+// neither an image, media (audio/video/voice, mounted separately by
+// mountAttachmentMedia) nor a text preview.
+function plainAttachmentCardHtml(msg, scope) {
   return `
   <div
     class="chat-attachment"
@@ -976,6 +1022,12 @@ export async function loadChatImage(
     return;
   }
 
+  // Group images are decrypted by chat/group-attachments.js and carry
+  // their own blob URL; there is nothing to fetch from the chat endpoint.
+  if (scope === 'group') {
+    return el.dataset.blobUrl || undefined;
+  }
+
   const cachedUrl =
     getCachedImageUrl(
       key
@@ -1002,7 +1054,10 @@ export async function loadChatImage(
     el.dataset.blobUrl =
       cachedUrl;
 
-    return;
+    // Resolve with the URL even when the element is gone — callers
+    // that only needed the URL (the image viewer's thumbnail strip)
+    // rely on this; the cache-hit branch must not resolve undefined.
+    return cachedUrl;
   }
 
   if (
@@ -1071,7 +1126,12 @@ export async function loadChatImage(
             liveEl
           )
         ) {
-          return;
+          // The element the caller rendered this for is gone, but the
+          // blob is now cached — hand the URL back anyway so callers
+          // that only wanted the URL (the image viewer's thumbnail
+          // strip) don't lose it, and the next render of that message
+          // hits the cache instead of re-fetching.
+          return objectURL;
         }
 
         liveEl.innerHTML =
@@ -1141,6 +1201,8 @@ export async function loadChatImage(
           img
         );
 
+        return objectURL;
+
       } catch (e) {
         if (
           e.name ===
@@ -1189,6 +1251,347 @@ export async function loadChatImage(
   return loadPromise;
 }
 
+/* =========================================================
+ * TEXT ATTACHMENT PREVIEW
+ * ========================================================= */
+
+// In-flight text-preview fetches and decoded previews, keyed by the
+// same `dm-txt-${id}` / `att-txt-${id}` id the preview card carries.
+// A preview that is already rendering is never re-fetched; a failed
+// one is dropped from pending so a later render can retry.
+const pendingTextLoads = new Map();
+
+// Decoded previews, keyed the same way. Bounded: each preview is at
+// most TEXT_PREVIEW_MAX_BYTES, and the cap bounds how much decoded
+// text can sit in memory across conversations. Oldest entries are
+// evicted first (Map iteration order is insertion order).
+const TEXT_PREVIEW_CACHE_LIMIT = 8;
+const textPreviewCache = new Map();
+
+function textPreviewKey(
+  scope,
+  id
+) {
+  return `${
+    scope === 'dm'
+      ? 'dm-txt'
+      : 'att-txt'
+  }-${id}`;
+}
+
+// A preview that cannot be shown (too large, not really text, failed
+// fetch) reverts to the plain download card — the same card the
+// attachment would have had without the preview feature.
+function fallbackToPlainCard(
+  card,
+  msg,
+  scope
+) {
+  if (
+    !card ||
+    !document.body.contains(
+      card
+    )
+  ) {
+    return;
+  }
+
+  card.outerHTML =
+    plainAttachmentCardHtml(
+      msg,
+      scope
+    );
+}
+
+function renderTextPreviewBody(
+  card,
+  body,
+  text,
+  msg
+) {
+  // Recognised source languages get syntax highlighting; anything else
+  // (and anything over the highlighter's size cap) stays plain escaped
+  // text. The highlighter escapes every character, so the rendered
+  // body is inert HTML either way.
+  const language = msg
+    ? detectLanguage(msg.attachment_name, msg.attachment_mime)
+    : null;
+
+  // Capture the reader's scroll position BEFORE the content lands: the
+  // full text grows the card by far more than the "Loading preview…"
+  // placeholder did, and the expand-into-view guard must judge the
+  // reader's position from before that growth (see ensureExpandedCardVisible).
+  const container = card.closest('.chat-messages');
+  const nearBottomBefore =
+    container
+      ? container.scrollHeight -
+          container.scrollTop -
+          container.clientHeight <= 80
+      : null;
+
+  body.innerHTML = text
+    ? language
+      ? highlightSource(text, language)
+      : escapeHtml(text)
+    : '<span class="chat-text-card-empty">Empty file</span>';
+
+  const meta =
+    card.querySelector(
+      '.chat-text-card-meta'
+    );
+
+  if (meta) {
+    const bytes =
+      new TextEncoder()
+        .encode(text).length;
+    const lines = text
+      ? text.split(/\r\n|\n|\r/).length
+      : 0;
+
+    meta.textContent =
+      `${formatBytes(bytes)} · ${lines} ` +
+      `${lines === 1 ? 'line' : 'lines'}`;
+  }
+
+  // The preview content lands asynchronously — a reader can expand the
+  // card while "Loading preview…" is still showing, and the full text
+  // then grows the card by far more than the loading placeholder did.
+  // Re-apply the expand-into-view adjustment once the real content
+  // is in (no-op while the card is collapsed), judging the reader's
+  // position from before the growth.
+  if (
+    card.classList.contains(
+      'is-expanded'
+    )
+  ) {
+    ensureExpandedCardVisible(card, nearBottomBefore);
+  }
+}
+
+/**
+ * Loads and renders the inline preview of a text-ish attachment.
+ * Mirror of loadChatImage(): dedupes in-flight loads, fetches through
+ * the attachment's own E2EE path, and bails out silently when the
+ * card has already been torn down. Called from the message render
+ * path (queueMicrotask) exactly like the image loader is.
+ */
+export async function loadTextPreview(
+  msg,
+  scope
+) {
+  if (!isTextPreviewable(msg)) {
+    return;
+  }
+
+  const key =
+    textPreviewKey(
+      scope,
+      msg.id
+    );
+
+  const pending =
+    pendingTextLoads.get(
+      key
+    );
+
+  if (pending) {
+    return pending.promise;
+  }
+
+  const card =
+    document.getElementById(
+      key
+    );
+
+  if (
+    !card ||
+    !document.body.contains(
+      card
+    )
+  ) {
+    return;
+  }
+
+  const body =
+    card.querySelector(
+      '.chat-text-card-body'
+    );
+
+  if (
+    !body ||
+    body.dataset.loaded === '1'
+  ) {
+    return;
+  }
+
+  const cached =
+    textPreviewCache.get(
+      key
+    );
+
+  if (cached !== undefined) {
+    renderTextPreviewBody(
+      card,
+      body,
+      cached,
+      msg
+    );
+    return;
+  }
+
+  const controller =
+    new AbortController();
+
+  const loadPromise =
+    (async () => {
+      try {
+        // Same fetch path as loadChatImage(): E2EE attachments come
+        // through the per-file key, plain ones download directly.
+        const blob =
+          getAttachmentSecret(
+            scope,
+            msg.id
+          )
+            ? await fetchDecryptedAttachment(
+                scope,
+                msg.id,
+                {
+                  signal:
+                    controller.signal
+                }
+              )
+            : await fetchBlob(
+                scope === 'dm'
+                  ? `/api/dm/attachments/${msg.id}`
+                  : `/api/chat/attachments/${msg.id}`,
+                {
+                  signal:
+                    controller.signal
+                }
+              );
+
+        // The declared size can lie; the bytes get the final say.
+        if (
+          blob.size >
+          TEXT_PREVIEW_MAX_BYTES
+        ) {
+          fallbackToPlainCard(
+            card,
+            msg,
+            scope
+          );
+          return;
+        }
+
+        const result =
+          await readTextPreview(
+            blob
+          );
+
+        if (!result.ok) {
+          // Not really text (or unreadable bytes): the plain card is
+          // the honest fallback.
+          fallbackToPlainCard(
+            card,
+            msg,
+            scope
+          );
+          return;
+        }
+
+        textPreviewCache.set(
+          key,
+          result.text
+        );
+
+        while (
+          textPreviewCache.size >
+          TEXT_PREVIEW_CACHE_LIMIT
+        ) {
+          textPreviewCache.delete(
+            textPreviewCache
+              .keys()
+              .next()
+              .value
+          );
+        }
+
+        // The card may have been replaced (edit, re-render, message
+        // removal) while the fetch was in flight.
+        const liveCard =
+          document.getElementById(
+            key
+          );
+
+        const liveBody =
+          liveCard?.querySelector(
+            '.chat-text-card-body'
+          );
+
+        if (
+          !liveCard ||
+          !liveBody ||
+          !document.body.contains(
+            liveCard
+          )
+        ) {
+          return;
+        }
+
+        liveBody.dataset.loaded =
+          '1';
+
+        renderTextPreviewBody(
+          liveCard,
+          liveBody,
+          result.text,
+          msg
+        );
+
+      } catch (e) {
+        if (
+          e.name ===
+          'AbortError'
+        ) {
+          return;
+        }
+
+        console.error(
+          `Failed to load text attachment preview for ${scope} attachment ${msg.id}:`,
+          e
+        );
+
+        fallbackToPlainCard(
+          card,
+          msg,
+          scope
+        );
+      } finally {
+        if (
+          pendingTextLoads.get(
+            key
+          )?.controller ===
+            controller
+        ) {
+          pendingTextLoads.delete(
+            key
+          );
+        }
+      }
+    })();
+
+  pendingTextLoads.set(
+    key,
+    {
+      promise:
+        loadPromise,
+      controller
+    }
+  );
+
+  return loadPromise;
+}
+
 export function cleanupImageUrls(
   container,
   scope
@@ -1203,6 +1606,18 @@ export function cleanupImageUrls(
     scope === 'dm'
       ? 'dm-att'
       : 'att';
+
+  // LRU-evicted blob URLs kept alive because a rendered <img> still
+  // referenced them: this container's images are about to leave the
+  // DOM, so revoke whatever the DOM no longer references.
+  if (evictedBlobUrls.size > 0) {
+    for (const url of evictedBlobUrls) {
+      if (!isBlobUrlReferenced(url)) {
+        URL.revokeObjectURL(url);
+        evictedBlobUrls.delete(url);
+      }
+    }
+  }
 
   container
     .querySelectorAll(
@@ -1232,6 +1647,34 @@ export function cleanupImageUrls(
             key
           );
         }
+      }
+    );
+
+  // Text previews carry their key in the card's own id (dm-txt-/att-txt-).
+  container
+    .querySelectorAll(
+      '.chat-text-card[data-msg-id]'
+    )
+    .forEach(
+      el => {
+        const entry =
+          pendingTextLoads.get(
+            el.id
+          );
+
+        if (
+          entry
+        ) {
+          entry.controller.abort();
+
+          pendingTextLoads.delete(
+            el.id
+          );
+        }
+
+        textPreviewCache.delete(
+          el.id
+        );
       }
     );
 }
@@ -1317,6 +1760,30 @@ export function revokeAttachmentImage(
       url
     );
   }
+
+  // The matching text preview, if any: same id, different prefix.
+  const textKey =
+    textPreviewKey(
+      scope,
+      id
+    );
+
+  const textEntry =
+    pendingTextLoads.get(
+      textKey
+    );
+
+  if (textEntry) {
+    textEntry.controller.abort();
+
+    pendingTextLoads.delete(
+      textKey
+    );
+  }
+
+  textPreviewCache.delete(
+    textKey
+  );
 }
 
 export function cancelAllAttachmentLoads() {
@@ -1328,6 +1795,42 @@ export function cancelAllAttachmentLoads() {
   }
 
   pendingLoads.clear();
+}
+
+/**
+ * Drops every cached attachment artifact for a logged-out session:
+ * the decrypted-image blob URLs, the decoded text previews, and any
+ * in-flight fetches. This is the session boundary — everything here is
+ * decrypted content belonging to the signed-in identity and must not
+ * outlive the session. Wired to the global wire:logout event (see the
+ * listener at the bottom of this file), mirroring clearAllAttachmentSecrets()
+ * / clearMediaTokenCache() in auth.js's logout sequence.
+ */
+export function clearAttachmentImageCache() {
+  cancelAllAttachmentLoads();
+
+  for (const entry of pendingTextLoads.values()) {
+    try {
+      entry.controller.abort();
+    } catch (e) {
+      // abort() does not throw; defensive only.
+    }
+  }
+  pendingTextLoads.clear();
+  textPreviewCache.clear();
+
+  for (const url of imageBlobCache.values()) {
+    URL.revokeObjectURL(url);
+  }
+  imageBlobCache.clear();
+
+  // Evicted-but-still-referenced URLs held back from revocation earlier
+  // (see cacheImageUrl): none of their images survive a logout, so all
+  // of them can go now.
+  for (const url of evictedBlobUrls) {
+    URL.revokeObjectURL(url);
+  }
+  evictedBlobUrls.clear();
 }
 
 
@@ -2003,6 +2506,20 @@ async function downloadEncryptedAttachment(
   }
 }
 
+// Scopes whose files never live on the server as a fetchable attachment
+// (group attachments: the bytes are decrypted client-side and held in
+// memory). Such a scope registers its own saver here; downloadAttachment()
+// hands the request over instead of hitting /api/chat/attachments/:id.
+const scopeDownloaders = new Map();
+
+export function registerScopeDownloader(scope, fn) {
+  if (typeof fn === 'function') {
+    scopeDownloaders.set(scope, fn);
+  } else {
+    scopeDownloaders.delete(scope);
+  }
+}
+
 export async function downloadAttachment(
   id,
   name,
@@ -2013,6 +2530,38 @@ export async function downloadAttachment(
     sanitizeFilename(
       name
     );
+
+  const scopeDownloader =
+    scopeDownloaders.get(
+      scope
+    );
+
+  if (
+    scopeDownloader
+  ) {
+    try {
+      await scopeDownloader(
+        id,
+        filename
+      );
+    } catch (e) {
+      console.error(
+        '[Download] Failed:',
+        e
+      );
+
+      showToast(
+        'Download failed: ' +
+          (
+            e?.message ||
+            'Unknown error'
+          ),
+        'error'
+      );
+    }
+
+    return;
+  }
 
   const downloadId =
     `attachment-${scope}-${id}-${Date.now()}-${Math.random()
@@ -2159,3 +2708,18 @@ registerActions({
     downloadAttachment(msgId, filename, scope, mime);
   },
 });
+
+// Session boundary: every cached image blob, decoded text preview and
+// in-flight fetch belongs to the signed-in identity and must not outlive
+// the session. Logout fires wire:logout (core/auth.js), which clears the
+// attachment secrets and media-token cache too — the decrypted media
+// cache is the same boundary. Mirrors voice-waveform.js's listener.
+if (
+  typeof window !== 'undefined' &&
+  typeof window.addEventListener === 'function'
+) {
+  window.addEventListener(
+    'wire:logout',
+    clearAttachmentImageCache
+  );
+}

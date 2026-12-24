@@ -14,6 +14,10 @@
   backdrop-filter:var(--sf-card-filter,blur(12px));-webkit-backdrop-filter:var(--sf-card-filter,blur(12px));
   border:1px solid var(--border);
   border-radius:var(--radius-lg);
+  /* First step of the elevation system: panels sit one hair above the
+     page; pickers/menus use --shadow-2 and modals --shadow-3, so
+     depth now encodes what a thing is instead of being absent. */
+  box-shadow:var(--shadow-1);
   padding:calc(24px * var(--wire-density-scale));
 }
 .card + .card{margin-top:calc(16px * var(--wire-density-scale));}

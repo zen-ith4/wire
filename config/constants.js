@@ -282,6 +282,16 @@ const constants = {
   // client service ships from 13.2b; the UI lands in 13.3.
   SECRET_KEY_UPGRADE_ENABLED: secretKeyUpgradeEnabled,
 
+  // Group attachments use the same routes whether or not this is set; it only
+  // gates the composer's attach/voice controls. Off by default: GET /api/me
+  // reports group_attachments_enabled=false and the shipped client constant
+  // (public/js/chat/group-attachments-flag.js) stays false, so a tree with no
+  // .env entry behaves exactly as before. Set GROUP_ATTACHMENTS_UI_ENABLED=true
+  // to show the controls; the operator owns that decision, no page code can
+  // flip it.
+  GROUP_ATTACHMENTS_UI_ENABLED:
+    process.env.GROUP_ATTACHMENTS_UI_ENABLED === 'true',
+
   GROUP_UPLOAD_DIR:
     process.env.GROUP_UPLOAD_DIR ||
     path.join(__dirname, '..', 'group-uploads'),

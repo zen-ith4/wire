@@ -32,6 +32,12 @@ mock.module(js('media/voice-message.js'), {
     namedExports: { isVoiceMessage: (message) => !!message.is_voice_message },
 });
 
+// R2.2: notification-manager consults the mute store; this suite tests
+// the DM decision rules, not muting.
+mock.module(js('chat/mute.js'), {
+    namedExports: { isMuted: () => false },
+});
+
 mock.module(js('ui/avatar.js'), {
     namedExports: { getAvatarUrl: async () => null },
 });

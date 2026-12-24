@@ -23,6 +23,7 @@
 //   }
 // ============================================================
 
+import { t } from '../core/i18n.js';
 import { ICONS, fileIcon } from '../icons.js';
 import { escapeHtml, formatBytes, formatDate } from '../core/utils.js';
 import { openDialog } from './dialog.js';
@@ -46,7 +47,7 @@ export function openViewer({ items, index = 0 }) {
 
   const { dialog, panel, close } = openDialog({
     variant: 'viewer',
-    label: 'File preview',
+    label: t('files.file_preview'),
     className: 'files-viewer',
     onClose: () => {
       closed = true;
@@ -67,7 +68,7 @@ export function openViewer({ items, index = 0 }) {
 
   panel.innerHTML = `
     <header class="fv-bar">
-      <button type="button" class="fv-btn fv-close" aria-label="Close preview" autofocus>
+      <button type="button" class="fv-btn fv-close" aria-label="${t('files.close_preview')}" autofocus>
         ${ICONS.close}
       </button>
       <div class="fv-title">
@@ -75,10 +76,10 @@ export function openViewer({ items, index = 0 }) {
         <div class="fv-meta"></div>
       </div>
       <div class="fv-actions">
-        <button type="button" class="fv-btn fv-zoom hidden" aria-pressed="false" aria-label="Show actual size" title="Actual size">
+        <button type="button" class="fv-btn fv-zoom hidden" aria-pressed="false" aria-label="${t('files.show_actual_size')}" title="${t('files.actual_size')}">
           <span class="fv-zoom-label">1:1</span>
         </button>
-        <button type="button" class="fv-btn fv-download" aria-label="Download" title="Download">
+        <button type="button" class="fv-btn fv-download" aria-label="${t('files.download')}" title="${t('files.download')}">
           ${ICONS.download}
         </button>
       </div>
@@ -86,8 +87,8 @@ export function openViewer({ items, index = 0 }) {
 
     <div class="fv-stage" tabindex="-1"></div>
 
-    <button type="button" class="fv-nav fv-prev" aria-label="Previous file" title="Previous (PageUp)">${ICONS.chevronLeft}</button>
-    <button type="button" class="fv-nav fv-next" aria-label="Next file" title="Next (PageDown)">${ICONS.chevronRight}</button>
+    <button type="button" class="fv-nav fv-prev" aria-label="${t('files.previous_file')}" title="${t('files.previous_pageup')}">${ICONS.chevronLeft}</button>
+    <button type="button" class="fv-nav fv-next" aria-label="${t('files.next_file')}" title="${t('files.next_pagedown')}">${ICONS.chevronRight}</button>
   `;
 
   dialog.setAttribute('aria-labelledby', 'fv-name');
@@ -147,7 +148,7 @@ export function openViewer({ items, index = 0 }) {
     stage.innerHTML = `
       <div class="fv-state" role="status">
         <span class="spin" aria-hidden="true"></span>
-        <span class="fv-state-text">Loading…</span>
+        <span class="fv-state-text">${t('files.loading')}</span>
       </div>
     `;
   }
@@ -158,11 +159,11 @@ export function openViewer({ items, index = 0 }) {
     stage.innerHTML = `
       <div class="fv-state fv-state--error" role="alert">
         <div class="fv-state-icon" aria-hidden="true">${fileIcon(item.name, 'file')}</div>
-        <div class="fv-state-title">Can't preview this file</div>
-        <div class="fv-state-text">${escapeHtml(message || 'Something went wrong while loading it.')}</div>
+        <div class="fv-state-title">${t('files.preview_failed_title')}</div>
+        <div class="fv-state-text">${escapeHtml(message || t('files.preview_failed_text'))}</div>
         <div class="fv-state-actions">
-          <button type="button" class="btn btn-primary" data-act="download">${ICONS.download} Download</button>
-          <button type="button" class="btn" data-act="retry">Try again</button>
+          <button type="button" class="btn btn-primary" data-act="download">${ICONS.download} ${t('files.download')}</button>
+          <button type="button" class="btn" data-act="retry">${t('files.try_again')}</button>
         </div>
       </div>
     `;
@@ -210,7 +211,7 @@ export function openViewer({ items, index = 0 }) {
     }, { signal });
 
     img.addEventListener('error', () => {
-      showError(item, 'The image could not be loaded.');
+      showError(item, t('files.image_load_failed'));
     }, { signal });
 
     img.src = media.url;
@@ -334,7 +335,7 @@ export function openViewer({ items, index = 0 }) {
       if (seq !== loadSeq || closed) return;
 
       if (!hasLoaded || recoveries >= MAX_RECOVERIES) {
-        showError(item, "The file couldn't be played. It may be unsupported by this device.");
+        showError(item, t('files.playback_unsupported'));
         return;
       }
 
@@ -390,14 +391,28 @@ export function openViewer({ items, index = 0 }) {
   prevBtn.addEventListener('click', () => go(-1));
   nextBtn.addEventListener('click', () => go(1));
 
-  zoomBtn.addEventListener('click', () => {
+  function toggleZoom() {
+    // Only images can be zoomed: the button is hidden for every other
+    // kind, and a double-click on audio/video must not hijack it.
+    if (zoomBtn.classList.contains('hidden')) return;
+
     zoomed = !zoomed;
     stage.classList.toggle('is-zoomed', zoomed);
     zoomBtn.setAttribute('aria-pressed', String(zoomed));
-    zoomBtn.setAttribute('aria-label', zoomed ? 'Fit to screen' : 'Show actual size');
-    zoomBtn.title = zoomed ? 'Fit to screen' : 'Actual size';
-    zoomBtn.querySelector('.fv-zoom-label').textContent = zoomed ? 'Fit' : '1:1';
-  });
+    zoomBtn.setAttribute('aria-label', zoomed ? t('files.fit_to_screen') : t('files.show_actual_size'));
+    zoomBtn.title = zoomed ? t('files.fit_to_screen') : t('files.actual_size');
+    zoomBtn.querySelector('.fv-zoom-label').textContent = zoomed ? t('files.fit') : '1:1';
+  }
+
+  zoomBtn.addEventListener('click', toggleZoom);
+
+  // Double-click (desktop) / double-tap (mobile browsers synthesize
+  // dblclick) toggles fit <-> actual size, the same gesture the chat
+  // image viewer uses. The swipe handler above ignores mouse pointers
+  // and only reacts to swipes > 60px, so a double-tap never conflicts
+  // with paging; while zoomed the wheel/touch scrolls the oversized
+  // image instead (`.is-zoomed` sets overflow:auto).
+  stage.addEventListener('dblclick', () => toggleZoom());
 
   stage.addEventListener('click', (event) => {
     const act = event.target.closest('[data-act]')?.dataset.act;

@@ -30,12 +30,12 @@ UNION ALL
 SELECT 'groups', COUNT(*) FROM groups;
 ```
 
-## 2. Group attachments (should be 0 while the group attachments UI flag is off)
+## 2. Group attachments (should be 0 unless the operator turned the UI on)
 
-The group attachments UI is behind `GROUP_ATTACHMENTS_UI_ENABLED` in
-`public/js/chat/group-attachments-flag.js`, which is `false` on this branch.
-Nothing should be able to create `group_messages` attachment rows through the
-shipped UI while it stays false.
+The group attachments UI is behind the operator switch
+`GROUP_ATTACHMENTS_UI_ENABLED` in `.env` (off by default; `GET /api/me`
+reports it as `group_attachments_enabled`). Nothing should be able to create
+`group_messages` attachment rows through the shipped UI while it is off.
 
 ```sql
 -- Group messages that carry an attachment file

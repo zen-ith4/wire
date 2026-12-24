@@ -2,7 +2,9 @@ function sanitizePath(req) {
   // Log only the URL pathname.
   // Query strings may contain filenames, paths, tokens, IDs,
   // search terms, or other user-controlled/private data.
-  return req.path || '/';
+  // Strip control characters: Express decodes %0a etc. into the path,
+  // which would otherwise let a request forge extra log lines.
+  return String(req.path || '/').replace(/[\u0000-\u001f\u007f]/g, '_');
 }
 
 

@@ -112,8 +112,25 @@ function resolveLinkHref(rawUrl) {
   return parsed.href;
 }
 
-export function linkifyHtml(text) {
+/**
+ * Turn http(s)/www URLs in plain text into links. Everything else
+ * is escaped exactly as typed.
+ *
+ * @param {string} text
+ * @param {object} [opts]
+ * @param {boolean} [opts.hostChip]      emit a hostname chip after
+ *   each link so the destination is visible without hovering (R6.5).
+ * @param {function|null} [opts.suspiciousHosts]  hostname -> boolean;
+ *   flagged links get a delegated confirmation action instead of
+ *   navigating on click (R6.5 — see chat/link-safety.js). The
+ *   predicate is called with the RESOLVED url's hostname.
+ * @returns {string} escaped HTML
+ */
+export function linkifyHtml(text, opts = {}) {
   if (!text) return '';
+
+  const hostChip = Boolean(opts.hostChip);
+  const suspiciousHosts = typeof opts.suspiciousHosts === 'function' ? opts.suspiciousHosts : null;
 
   let result = '';
   let lastIndex = 0;
@@ -136,7 +153,27 @@ export function linkifyHtml(text) {
       // scheme-completed. escapeHtml() on both keeps this safe even
       // though URL_REGEX already excludes the characters that would
       // matter for breaking out of the href attribute.
-      result += `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer" class="chat-link">${escapeHtml(trimmedUrl)}</a>`;
+      let hostname = '';
+      try {
+        hostname = new URL(href).hostname;
+      } catch { /* resolved hrefs are always parseable; defensive */ }
+
+      const suspicious = suspiciousHosts && hostname && suspiciousHosts(hostname);
+      const linkAttrs = `href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer"`;
+      const suspiciousAttrs = suspicious
+        ? ` data-action="chat-link-confirm" data-href="${escapeHtml(href)}" data-host="${escapeHtml(hostname)}"`
+        : '';
+      const linkClass = suspicious ? 'chat-link chat-link-suspicious' : 'chat-link';
+
+      result += `<a ${linkAttrs}${suspiciousAttrs} class="${linkClass}">${escapeHtml(trimmedUrl)}</a>`;
+
+      if (hostChip && hostname) {
+        // dir=ltr isolates the Latin hostname inside RTL bubbles
+        // (R5.4 convention); the chip never carries user markup —
+        // the hostname comes from the parsed URL.
+        result += `<span class="chat-link-host" dir="ltr">${escapeHtml(hostname)}</span>`;
+      }
+
       result += escapeHtml(suffix);
     } else {
       // Matched the shape of a URL but didn't resolve to a safe

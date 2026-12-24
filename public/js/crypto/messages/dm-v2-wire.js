@@ -21,6 +21,10 @@ import { bytesToBase64, base64ToBytes } from '../keys/peer-trust.js';
 import {
     DM_V3_VERSION,
     DM_V2_IV_LENGTH,
+    DM_V2_TAG_LENGTH,
+    DM_V2_FINGERPRINT_LENGTH,
+    DM_V3_PAYLOAD_PREFIX_LENGTH,
+    buildDmV3Envelope,
     deriveDmV2Key,
     senderKeyFingerprint,
     encryptDm,
@@ -90,6 +94,59 @@ export function assertDmV2ContentFits(contentChars) {
         throw new DmV2TooLargeError(contentChars);
     }
     return Number(contentChars);
+}
+
+/**
+ * The largest plaintext, in UTF-8 BYTES, that still fits under the server's
+ * DM_MAX_CONTENT_CHARS cap once encrypted as the v3 envelope the DM sender
+ * actually emits, between these two ids. This is assertDmV2ContentFits
+ * inverted: it lets the client decide "this message can never travel as
+ * text" BEFORE encrypting, so a send can be rerouted (DM turns it into an
+ * attachment) instead of dying at the guard with an error the user cannot
+ * act on.
+ *
+ * The overhead is measured against the REAL envelope builder rather than a
+ * hand-counted JSON shape, so a change in the envelope shape moves the budget
+ * with it - the unit test asserts the boundary against a real envelope. The
+ * text sender never adds an ephemeral key (message-crypto.js v3SenderOptions
+ * validates only the revision), so the probed default keyMaterial is the one
+ * always sent and the envelope size is deterministic for a pair of ids.
+ *
+ * The v3 ciphertext carries a fixed DM_V3_PAYLOAD_PREFIX_LENGTH-byte prefix
+ * (16-byte msgId, u32be revision, flags byte) around the plaintext body, so
+ * the budget subtracts that prefix on top of the GCM tag.
+ *
+ * Bytes, not characters: one non-BMP character consumes four bytes.
+ */
+export function maxDmTextPlaintextBytes(senderId, recipientId) {
+    // The envelope with a ciphertext of exactly the GCM tag: every other
+    // field has a fixed width for a given pair of ids, so this JSON length
+    // plus the base64 of the real ciphertext is the real envelope length.
+    const tagBytes = DM_V2_TAG_LENGTH / 8;
+    const tagChars = 4 * Math.ceil(tagBytes / 3);
+    const overhead = JSON.stringify(
+        buildDmV3Envelope({
+            ciphertext: 'A'.repeat(tagChars),
+            iv: new Uint8Array(DM_V2_IV_LENGTH),
+            senderFp: new Uint8Array(DM_V2_FINGERPRINT_LENGTH),
+            senderId: Number(senderId),
+            recipientId: Number(recipientId),
+        })
+    ).length;
+
+    // The room for the REAL ciphertext (payload prefix + tag + plaintext)
+    // is the overhead minus the probe ciphertext's own base64, subtracted
+    // from the cap.
+    const room = DM_V2_MAX_CONTENT_CHARS - (overhead - tagChars);
+    if (room <= 0) {
+        return 0;
+    }
+
+    // Ciphertext base64 for b plaintext bytes is
+    // 4 * ceil((b + prefix + tag) / 3) characters; invert that at the cap:
+    // 4 * ceil((b + prefix + tag)/3) <= room holds exactly while
+    // b + prefix + tag <= 3 * floor(room / 4).
+    return Math.max(0, Math.floor(room / 4) * 3 - tagBytes - DM_V3_PAYLOAD_PREFIX_LENGTH);
 }
 
 // v2 = keyed by the AAD-bound iv. The old `wire.dm.v2.replay` key holds

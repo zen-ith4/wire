@@ -1,5 +1,6 @@
 import { api } from './api.js';
 import { escapeHtml } from './utils.js';
+import { t, loadCatalog, activeLang, DEFAULT_LANG } from './i18n.js';
 
 import {
   clearAllAttachmentSecrets
@@ -46,6 +47,8 @@ import {
   idbGetUnlockKey,
   idbClearUnlockKey
 } from '../crypto/keys/unlock-key-store.js';
+
+import { applyServerGroupAttachmentsFlag } from './group-attachments-flag.js';
 
 import {
   zeroSecretKeySlot,
@@ -223,6 +226,16 @@ export function getCurrentUser() {
 export function setCurrentUser(user) {
   currentUser = user;
 
+  // The operator's group-attachments switch (GROUP_ATTACHMENTS_UI_ENABLED in
+  // .env) arrives with GET /api/me. Apply it whenever that payload is already
+  // in hand (app.js startup, settings saves); hand-built login responses omit
+  // it and are backfilled below. Signing out restores the shipped default.
+  if (!user) {
+    applyServerGroupAttachmentsFlag(false);
+  } else if (typeof user.group_attachments_enabled === 'boolean') {
+    applyServerGroupAttachmentsFlag(user.group_attachments_enabled);
+  }
+
   // Login responses are hand-built field-by-field (see login()/
   // verifyTwoFactor() etc. below) and don't carry groups_enabled the way
   // GET /api/me does -- refresh just that flag here instead of touching
@@ -233,10 +246,13 @@ export function setCurrentUser(user) {
   if (user && typeof user.groups_enabled !== 'boolean') {
     api('/api/me')
       .then((me) => {
-        // Only patch the flag -- a slower-resolving response here must
+        // Only patch the flags -- a slower-resolving response here must
         // never clobber a newer currentUser set in the meantime (e.g. a
         // fast logout/login).
-        if (currentUser) currentUser.groups_enabled = !!me.groups_enabled;
+        if (currentUser) {
+          currentUser.groups_enabled = !!me.groups_enabled;
+          applyServerGroupAttachmentsFlag(me.group_attachments_enabled === true);
+        }
       })
       .catch(() => {}); // best-effort; nav just stays without Groups
   }
@@ -364,7 +380,7 @@ async function changeNativeServer(rawAddress, errorElement = null) {
     if (errorElement) {
       errorElement.textContent =
         error?.message ||
-        'Failed to change server';
+        t('auth.server.change_failed');
     }
 
     throw error;
@@ -982,7 +998,7 @@ export async function register(
     password.length < MIN_PASSWORD_LENGTH
   ) {
     throw new Error(
-      `Password must be at least ${MIN_PASSWORD_LENGTH} characters`
+      t('auth.forced_password.error_min', { min: MIN_PASSWORD_LENGTH })
     );
   }
 
@@ -1176,7 +1192,7 @@ export async function resendVerification(
     data.success !== true
   ) {
     throw new Error(
-      'Failed to resend verification code'
+      t('auth.verification.resend_failed')
     );
   }
 
@@ -1219,11 +1235,11 @@ function renderVerification(
   </div>
 
   <h1>
-    Verify your email
+    ${t('auth.verification.title')}
   </h1>
 
   <p class="hint">
-    We sent a 6-digit verification code to
+    ${t('auth.verification.hint_sent')}
     <strong>${escapeHtml(verification.email)}</strong>
   </p>
 
@@ -1236,7 +1252,7 @@ function renderVerification(
       autocomplete="one-time-code"
       maxlength="6"
       pattern="[0-9]{6}"
-      placeholder="Verification code"
+      placeholder="${t('auth.verification.code_placeholder')}"
       required
     >
 
@@ -1244,7 +1260,7 @@ function renderVerification(
       type="submit"
       class="btn btn-primary"
     >
-      Verify email
+      ${t('auth.verification.submit')}
     </button>
 
   </form>
@@ -1255,15 +1271,14 @@ function renderVerification(
   ></div>
 
   <div class="auth-switch">
-    Didn't receive the code?
-
+    ${t('auth.verification.didnt_receive')}
     <button
       type="button"
       id="resend-verification"
       class="btn btn-ghost btn-sm auth-link-btn"
      
     >
-      Resend
+      ${t('auth.verification.resend')}
     </button>
   </div>
 
@@ -1273,7 +1288,7 @@ function renderVerification(
       id="back-to-login"
       class="btn btn-ghost btn-sm"
     >
-      Back to login
+      ${t('auth.verification.back_login')}
     </button>
   </div>
 
@@ -1314,8 +1329,9 @@ function renderVerification(
 
       if (!/^\d{6}$/.test(code)) {
         if (errorEl) {
-          errorEl.textContent =
-            'Enter the 6-digit verification code';
+          errorEl.textContent = isTotp
+            ? t('auth.verification.error_totp')
+            : t('auth.verification.error_code');
         }
 
         codeInput?.focus();
@@ -1442,7 +1458,7 @@ function renderVerification(
         if (errorEl) {
           errorEl.textContent =
             error?.message ||
-            'Email verification failed';
+            t('auth.verification.failed');
         }
 
         if (button) {
@@ -1472,7 +1488,7 @@ function renderVerification(
 
         if (errorEl) {
           errorEl.textContent =
-            'A new verification code has been sent.';
+            t('auth.verification.resend_ok');
         }
 
       } catch (error) {
@@ -1484,7 +1500,7 @@ function renderVerification(
         if (errorEl) {
           errorEl.textContent =
             error?.message ||
-            'Failed to resend verification code';
+            t('auth.verification.resend_failed');
         }
 
       } finally {
@@ -1500,6 +1516,16 @@ function renderVerification(
       clearPendingVerification();
       renderLogin(onSuccess);
     };
+  }
+
+  const clockDiffEl = document.getElementById('two-factor-clock-diff');
+  if (clockDiffEl && twoFactor.serverRawMs) {
+    const diffSec = Math.round((Number(twoFactor.serverRawMs) - Date.now()) / 1000);
+    clockDiffEl.textContent = Math.abs(diffSec) < 2
+      ? t('auth.clock.ok')
+      : diffSec > 0
+        ? t('auth.clock.ahead', { sec: diffSec })
+        : t('auth.clock.behind', { sec: -diffSec });
   }
 
   codeInput?.focus();
@@ -1543,14 +1569,13 @@ function renderForcedPasswordChange(
   </div>
 
   <h1>
-    Choose a new password
+    ${t('auth.forced_password.title')}
   </h1>
 
   <p class="hint">
-    An administrator set a temporary password for
-    <strong>${escapeHtml(username)}</strong>.
-    Choose your own (at least ${MIN_PASSWORD_LENGTH} characters) to continue.
-    It also protects your encryption keys and cannot be recovered.
+    ${t('auth.forced_password.hint_before')}
+    <strong><bdi>${escapeHtml(username)}</bdi></strong>.
+    ${t('auth.forced_password.hint_after', { min: MIN_PASSWORD_LENGTH })}
   </p>
 
   <form id="forced-change-form">
@@ -1558,7 +1583,7 @@ function renderForcedPasswordChange(
     <input
       type="password"
       id="forced-new-password"
-      placeholder="New password"
+      placeholder="${t('auth.forced_password.new_placeholder')}"
       autocomplete="new-password"
       required
     >
@@ -1566,7 +1591,7 @@ function renderForcedPasswordChange(
     <input
       type="password"
       id="forced-new-password-confirm"
-      placeholder="Confirm new password"
+      placeholder="${t('auth.forced_password.confirm_placeholder')}"
       autocomplete="new-password"
       required
     >
@@ -1575,7 +1600,7 @@ function renderForcedPasswordChange(
       type="submit"
       class="btn btn-primary"
     >
-      Change password
+      ${t('auth.forced_password.submit')}
     </button>
 
   </form>
@@ -1620,19 +1645,19 @@ function renderForcedPasswordChange(
 
     if (next.length < MIN_PASSWORD_LENGTH) {
       errorEl.textContent =
-        `Password must be at least ${MIN_PASSWORD_LENGTH} characters`;
+        t('auth.forced_password.error_min', { min: MIN_PASSWORD_LENGTH });
       return;
     }
 
     if (next !== confirmation) {
       errorEl.textContent =
-        'Passwords do not match';
+        t('auth.forced_password.error_mismatch');
       return;
     }
 
     if (next === temporaryPassword) {
       errorEl.textContent =
-        'Choose a password different from the temporary one';
+        t('auth.forced_password.error_same');
       return;
     }
 
@@ -1686,7 +1711,7 @@ function renderForcedPasswordChange(
 
       errorEl.textContent =
         error.message ||
-        'Failed to change password';
+        t('auth.forced_password.failed');
 
       button.disabled = false;
     }
@@ -1753,7 +1778,7 @@ function renderTwoFactor(
       inputmode="text"
       autocomplete="one-time-code"
       maxlength="19"
-      placeholder="Verification code"
+      placeholder="${t('auth.verification.code_placeholder')}"
       required
     >
 
@@ -1761,7 +1786,7 @@ function renderTwoFactor(
       type="submit"
       class="btn btn-primary"
     >
-      Verify
+      ${t('auth.verification.totp_submit')}
     </button>
 
   </form>
@@ -1777,7 +1802,7 @@ function renderTwoFactor(
       id="two-factor-back"
       class="btn btn-ghost btn-sm"
     >
-      Back to login
+      ${t('auth.verification.back_login')}
     </button>
   </div>
 
@@ -1818,8 +1843,8 @@ function renderTwoFactor(
       if (!codeOk) {
         if (errorEl) {
           errorEl.textContent = isTotp
-            ? 'Enter the 6-digit code or a recovery code'
-            : 'Enter the 6-digit verification code';
+            ? t('auth.verification.error_totp')
+            : t('auth.verification.error_code');
         }
 
         codeInput?.focus();
@@ -1855,7 +1880,12 @@ function renderTwoFactor(
         if (verified.recoveryCodeUsed) {
           try {
             const { showToast } = await import('./utils.js');
-            showToast(`Recovery code used. ${verified.recoveryCodesRemaining ?? 0} recovery codes remaining.`, 'success');
+            showToast(
+              t('toasts.recovery_remaining', {
+                count: verified.recoveryCodesRemaining ?? 0
+              }),
+              'success'
+            );
           } catch { /* toast is cosmetic */ }
         }
 
@@ -1941,7 +1971,7 @@ function renderTwoFactor(
         if (errorEl) {
           errorEl.textContent =
             error?.message ||
-            'Two-factor authentication failed';
+            t('auth.two_factor.failed');
         }
 
         if (button) {
@@ -1967,10 +1997,10 @@ function renderTwoFactor(
   if (clockDiffEl && twoFactor.serverRawMs) {
     const diffSec = Math.round((Number(twoFactor.serverRawMs) - Date.now()) / 1000);
     clockDiffEl.textContent = Math.abs(diffSec) < 2
-      ? 'Server clock matches your device clock.'
+      ? t('auth.clock.ok')
       : diffSec > 0
-        ? `Server clock is about ${diffSec}s ahead of your device clock.`
-        : `Server clock is about ${-diffSec}s behind your device clock.`;
+        ? t('auth.clock.ahead', { sec: diffSec })
+        : t('auth.clock.behind', { sec: -diffSec });
   }
 
   codeInput?.focus();
@@ -2854,6 +2884,12 @@ async function renderAuthCard(
   const authConfig =
     await loadAuthConfig();
 
+  // Wait for the string catalogs before building any HTML: t() falls
+  // back to the raw key while a catalog fetch is still in flight, so
+  // a first paint before this resolves would show "auth.card.login_title"
+  // and friends until a manual refresh. Both loads are cached promises.
+  await Promise.all([loadCatalog(DEFAULT_LANG), loadCatalog(activeLang())]);
+
   /*
    * Roadmap 07.3: closed mode refuses registration in the API. Say so
    * plainly here instead of showing a form the server would reject — and
@@ -2873,11 +2909,10 @@ async function renderAuthCard(
     />
   </div>
 
-  <h1>Registration is closed</h1>
+  <h1>${t('auth.closed_title')}</h1>
 
   <p class="hint">
-    This server is not accepting new accounts.
-    Ask an admin for an account.
+    ${t('auth.closed_hint')}
   </p>
 
   <div class="auth-switch">
@@ -2887,7 +2922,7 @@ async function renderAuthCard(
       id="switch-auth"
       class="btn btn-ghost btn-sm auth-link-btn"
     >
-      Sign in
+      ${t('auth.switch.sign_in')}
     </button>
 
   </div>
@@ -2936,13 +2971,13 @@ async function renderAuthCard(
   <h1>
     ${
       isRegister
-        ? 'Create your Wire account'
-        : 'Sign in to Wire'
+        ? t('auth.card.create_title')
+        : t('auth.card.login_title')
     }
   </h1>
 
   <p class="hint">
-    Your private drive over WireGuard
+    ${t('auth.card.tagline')}
   </p>
 
   <form id="auth-form">
@@ -2953,7 +2988,7 @@ async function renderAuthCard(
           <input
             type="text"
             id="auth-invite"
-            placeholder="Invite code"
+            placeholder="${t('auth.invite.placeholder')}"
             autocomplete="off"
             spellcheck="false"
             value="${escapeHtml(initialInviteCode)}"
@@ -2966,7 +3001,7 @@ async function renderAuthCard(
     <input
       type="text"
       id="auth-username"
-      placeholder="Username"
+      placeholder="${t('auth.username.placeholder')}"
       autocomplete="username"
       required
     >
@@ -2977,11 +3012,7 @@ async function renderAuthCard(
           <input
             type="email"
             id="auth-email"
-            placeholder="${
-              authConfig.email_required
-                ? 'Email'
-                : 'Email (optional)'
-            }"
+            placeholder="${authConfig.email_required ? t('auth.email.placeholder') : t('auth.email_optional.placeholder')}"
             autocomplete="email"
             ${authConfig.email_required ? 'required' : ''}
           >
@@ -2991,13 +3022,7 @@ async function renderAuthCard(
               ? ''
               : `
                 <p class="hint auth-email-hint">
-                  This server has email turned off, so an address is
-                  optional. Without one there is no email-based password
-                  recovery. An administrator cannot reset your password
-                  or restore your encrypted keys and message history.
-                  After you sign up, set up a Recovery Key in Settings
-                  (Security) — it is shown once, and without it there is
-                  no way back in if you forget your password.
+                  ${t('auth.email_optional_hint')}
                 </p>
               `
           }
@@ -3008,7 +3033,7 @@ async function renderAuthCard(
     <input
       type="password"
       id="auth-password"
-      placeholder="Password"
+      placeholder="${t('auth.password.placeholder')}"
       autocomplete="${
         isRegister
           ? 'new-password'
@@ -3023,7 +3048,7 @@ async function renderAuthCard(
           <input
             type="password"
             id="auth-password-confirm"
-            placeholder="Confirm password"
+            placeholder="${t('auth.confirm_password.placeholder')}"
             autocomplete="new-password"
             required
           >
@@ -3137,9 +3162,13 @@ async function renderAuthCard(
             <input
               type="checkbox"
               id="auth-remember-me"
+              aria-describedby="auth-remember-hint"
             >
-            Remember me on this device
+            ${t('auth.remember')}
           </label>
+          <span class="auth-remember-hint" id="auth-remember-hint">
+            ${t('auth.remember_disclosure')}
+          </span>
         `
         : ''
     }
@@ -3181,28 +3210,26 @@ async function renderAuthCard(
     ${
       isRegister
         ? `
-          Already have an account?
-
+          ${t('auth.register.have_account')}
           <button
             type="button"
             id="switch-auth"
             class="btn btn-ghost btn-sm auth-link-btn"
            
           >
-            Sign in
+            ${t('auth.switch.sign_in')}
           </button>
         `
         : authConfig.registration_open
         ? `
-          Don't have an account?
-
+          ${t('auth.register.no_account')}
           <button
             type="button"
             id="switch-auth"
             class="btn btn-ghost btn-sm auth-link-btn"
            
           >
-            Create account
+            ${t('auth.register.create_account')}
           </button>
         `
         : `
@@ -3226,14 +3253,14 @@ async function renderAuthCard(
           <div class="auth-server-head"
            
           >
-            <span>Server</span>
+            <span>${t('auth.unlock.server')}</span>
 
             <button
               type="button"
               id="auth-server-change"
               class="auth-server-change-btn"
             >
-              Change
+              ${t('auth.unlock.change')}
             </button>
           </div>
 
@@ -3266,7 +3293,7 @@ async function renderAuthCard(
                 class="btn btn-primary auth-flex-1"
                
               >
-                Connect
+                ${t('auth.unlock.connect')}
               </button>
 
               <button
@@ -3275,7 +3302,7 @@ async function renderAuthCard(
                 class="btn btn-ghost auth-flex-1"
                
               >
-                Cancel
+                ${t('auth.unlock.cancel')}
               </button>
             </div>
 
@@ -3300,7 +3327,7 @@ async function renderAuthCard(
          
         >
 
-          <span>Server:</span>
+          <span>${t('auth.unlock.server')}: </span>
 
           <span
             class="auth-server-value auth-server-value--electron"
@@ -3314,7 +3341,7 @@ async function renderAuthCard(
             id="auth-server-change"
             class="auth-server-change-btn"
           >
-            Change
+            ${t('auth.unlock.change')}
           </button>
 
         </div>
@@ -3503,6 +3530,16 @@ async function renderAuthCard(
     return;
   }
 
+  // A session revoked from another device lands here after the 401
+  // handler logged this device out (core/api.js sets the flag).
+  try {
+    if (sessionStorage.getItem('wire-signed-out-other-device')) {
+      sessionStorage.removeItem('wire-signed-out-other-device');
+      const notice = document.getElementById('auth-error');
+      if (notice) notice.textContent = t('settings.sessions.signed_out_other');
+    }
+  } catch { /* storage unavailable: login still works */ }
+
   /* ---------------------------------------------------------
    * Secret Key login field (ROADMAP 13.3b)
    *
@@ -3668,7 +3705,7 @@ async function renderAuthCard(
           password !== confirmPassword
         ) {
           throw new Error(
-            'Passwords do not match'
+            t('auth.forced_password.error_mismatch')
           );
         }
 
@@ -3747,8 +3784,7 @@ async function renderAuthCard(
 
           if (retryErrorEl) {
             retryErrorEl.textContent =
-              "Your account was created, but we couldn't finish " +
-              'setting up encryption. Please sign in to try again.';
+              t('auth.account_retry_hint');
           }
 
           return;
@@ -3991,8 +4027,8 @@ async function renderAuthCard(
           error?.message ||
           (
             isRegister
-              ? 'Registration failed'
-              : 'Login failed'
+              ? t('auth.register_failed')
+              : t('auth.login_failed')
           );
       }
 
@@ -4077,12 +4113,11 @@ export function renderUnlock(
   </div>
 
   <h1>
-    Welcome back, ${escapeHtml(user?.username || '')}
+    ${t('auth.unlock.hello', { username: `<bdi>${escapeHtml(user?.username || '')}</bdi>` })}
   </h1>
 
   <p class="hint">
-    Enter your password to unlock your encrypted messages
-    on this device.
+    ${t('auth.unlock.hint')}
   </p>
 
   <form id="unlock-form">
@@ -4090,7 +4125,7 @@ export function renderUnlock(
     <input
       type="password"
       id="unlock-password"
-      placeholder="Password"
+      placeholder="${t('auth.password.placeholder')}"
       autocomplete="current-password"
       required
     >
@@ -4099,15 +4134,19 @@ export function renderUnlock(
       <input
         type="checkbox"
         id="unlock-remember-me"
+        aria-describedby="unlock-remember-hint"
       >
-      Remember me on this device
+      ${t('auth.remember')}
     </label>
+    <span class="auth-remember-hint" id="unlock-remember-hint">
+      ${t('auth.remember_disclosure')}
+    </span>
 
     <button
       type="submit"
       class="btn btn-primary"
     >
-      Unlock
+      ${t('auth.unlock.submit')}
     </button>
 
   </form>
@@ -4123,7 +4162,7 @@ export function renderUnlock(
       id="unlock-sign-out"
       class="btn btn-ghost btn-sm"
     >
-      Not you? Sign out
+      ${t('auth.unlock.sign_out')}
     </button>
   </div>
 
@@ -4139,14 +4178,14 @@ export function renderUnlock(
           <div class="auth-server-head"
            
           >
-            <span>Server</span>
+            <span>${t('auth.unlock.server')}</span>
 
             <button
               type="button"
               id="unlock-server-change"
               class="auth-server-change-btn"
             >
-              Change
+              ${t('auth.unlock.change')}
             </button>
           </div>
 
@@ -4180,7 +4219,7 @@ export function renderUnlock(
                 class="btn btn-primary auth-flex-1"
                
               >
-                Connect
+                ${t('auth.unlock.connect')}
               </button>
 
               <button
@@ -4189,7 +4228,7 @@ export function renderUnlock(
                 class="btn btn-ghost auth-flex-1"
                
               >
-                Cancel
+                ${t('auth.unlock.cancel')}
               </button>
 
             </div>
@@ -4336,7 +4375,7 @@ export function renderUnlock(
       if (!password) {
         if (errorEl) {
           errorEl.textContent =
-            'Enter your password';
+            t('auth.unlock.error_empty');
         }
 
         return;
@@ -4380,7 +4419,7 @@ export function renderUnlock(
         if (errorEl) {
           errorEl.textContent =
             error?.message ||
-            'Incorrect password';
+            t('auth.unlock.error_incorrect');
         }
 
         if (button) {

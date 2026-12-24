@@ -4,6 +4,7 @@ const {
   verifySessionOrPasswordChangeToken,
   tokenVersionMatches
 } = require('../utils/jwt');
+const { checkSession } = require('../services/sessions.service');
 
 
 function authenticate(req, res, next) {
@@ -65,6 +66,15 @@ function authenticate(req, res, next) {
       });
     }
 
+    // Tracked sessions: a token with a sid dies when its row is
+    // revoked/expired/missing. Legacy tokens (no sid) pass through.
+    const sessionCheck = checkSession(payload, user.id);
+    if (!sessionCheck.ok) {
+      return res.status(401).json({
+        error: 'Unauthorized'
+      });
+    }
+    req.session = { sid: typeof payload.sid === 'string' ? payload.sid : null, legacy: sessionCheck.legacy, iat: payload.iat };
 
     req.user = {
       id: user.id,
@@ -128,6 +138,16 @@ function authenticatePasswordChange(req, res, next) {
       return res.status(401).json({
         error: 'Unauthorized'
       });
+    }
+
+    if (!isPasswordChangeToken) {
+      const sessionCheck = checkSession(payload, user.id);
+      if (!sessionCheck.ok) {
+        return res.status(401).json({
+          error: 'Unauthorized'
+        });
+      }
+      req.session = { sid: typeof payload.sid === 'string' ? payload.sid : null, legacy: sessionCheck.legacy, iat: payload.iat };
     }
 
     // A password-change token is only meaningful while a change is pending.

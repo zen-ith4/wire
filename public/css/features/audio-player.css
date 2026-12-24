@@ -162,6 +162,16 @@
   cursor: pointer;
 
   background: var(--border-soft);
+
+  /*
+   * Pointer-events based seeking (audio-player.js) needs the touch
+   * drag to stay with the player: without this the browser treats a
+   * finger drag across the bar as a scroll of the chat list instead.
+   * user-select keeps a stray double-tap from selecting text.
+   */
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .audio-player-canvas {
@@ -287,7 +297,7 @@
 
   height: 12px;
 
-  margin-left: 0;
+  margin-inline-start: 0;
 
   flex: 0 0 0;
 
@@ -307,7 +317,7 @@
     min-width 240ms cubic-bezier(0.22, 1, 0.36, 1),
     max-width 240ms cubic-bezier(0.22, 1, 0.36, 1),
     flex-basis 240ms cubic-bezier(0.22, 1, 0.36, 1),
-    margin-left 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    margin-inline-start 240ms cubic-bezier(0.22, 1, 0.36, 1),
     opacity 160ms ease,
     transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -324,7 +334,7 @@
 
   flex-basis: 55px;
 
-  margin-left: calc(6px * var(--wire-density-scale));
+  margin-inline-start: calc(6px * var(--wire-density-scale));
 
   opacity: 1;
 
@@ -579,7 +589,10 @@
     height: 32px;
   }
 
+  /* A finger is a worse pointer than a mouse: give the seek bar a
+     bit more vertical room on phones (still inside the 32px control
+     row). The fill/track stay proportional inside it. */
   .audio-player-waveform {
-    height: 15px;
+    height: 20px;
   }
 }

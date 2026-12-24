@@ -445,6 +445,26 @@ const chatWriteLimiter =
   });
 
 
+// Roadmap R4.2: report submissions. Tighter than chat sends — a report
+// is a rare, deliberate action, and the limit exists so a broken or
+// hostile client cannot flood the reports table (which the admin list
+// reads on every visit).
+const reportLimiter =
+  createRateLimiter({
+    windowMs:
+      60 * 1000,
+
+    max:
+      10,
+
+    keyFn:
+      userOrIpKey,
+
+    message:
+      'Too many reports, please slow down'
+  });
+
+
 // File uploads.
 const uploadLimiter =
   createRateLimiter({
@@ -459,6 +479,24 @@ const uploadLimiter =
 
     message:
       'Too many uploads, please slow down'
+  });
+
+
+// Link previews (R6.6): a fetch proxy, so tighter than chat writes —
+// a broken or hostile client must not turn it into a scraping relay.
+const previewLimiter =
+  createRateLimiter({
+    windowMs:
+      60 * 1000,
+
+    max:
+      30,
+
+    keyFn:
+      userOrIpKey,
+
+    message:
+      'Too many preview requests, please slow down'
   });
 
 
@@ -767,8 +805,19 @@ const securityEventsRateLimiter =
     message: 'Too many requests, please try again later'
   });
 
+// Session management (GET /me/sessions, DELETE /me/sessions/:id,
+// POST /me/sessions/revoke-others, POST /me/logout-all). Own namespace.
+const sessionsRateLimiter =
+  createRateLimiter({
+    windowMs: 10 * 60 * 1000,
+    max: 120,
+    keyFn: req => `sessions:${userOrIpKey(req)}`,
+    message: 'Too many requests, please try again later'
+  });
+
 module.exports = {
   securityEventsRateLimiter,
+  sessionsRateLimiter,
   identityRotateRateLimiter,
   identityHistoryRateLimiter,
   kdfParamsRateLimiter,
@@ -789,7 +838,9 @@ module.exports = {
   clearRegisterAttempts,
   apiLimiter,
   chatWriteLimiter,
+  reportLimiter,
   uploadLimiter,
+  previewLimiter,
   shareLinkLimiter,
   pushTokenLimiter
 };

@@ -8,7 +8,11 @@
 // Usage: const ok = await showConfirm('Delete this message?');
 // ============================================================
 
+import { t } from '../core/i18n.js';
+import { trapFocus } from './focus-trap.js';
+
 let resolvePending = null;
+let releaseFocus = null;
 
 let bound = false;
 
@@ -28,9 +32,9 @@ function bindOnce(modal) {
 
 export function showConfirm(message, opts = {}) {
   const {
-    title = 'Are you sure?',
-    confirmText = 'Delete',
-    cancelText = 'Cancel',
+    title = t('ui.confirm.title_default'),
+    confirmText = t('ui.confirm.delete'),
+    cancelText = t('ui.confirm.cancel'),
     danger = true,
   } = opts;
 
@@ -61,6 +65,11 @@ export function showConfirm(message, opts = {}) {
 
   modal.classList.add('active');
 
+  // Roadmap R7.3: keep Tab inside the dialog; focus returns to the
+  // opener when it settles.
+  releaseFocus?.();
+  releaseFocus = trapFocus(modal, { onEscape: () => settle(false) });
+
   return new Promise((resolve) => {
     resolvePending = resolve;
   });
@@ -69,10 +78,25 @@ export function showConfirm(message, opts = {}) {
 function settle(result) {
   const modal = document.getElementById('confirm-modal');
   if (modal) modal.classList.remove('active');
+  releaseFocus?.();
+  releaseFocus = null;
   if (resolvePending) {
     resolvePending(result);
     resolvePending = null;
   }
+}
+
+// Settle a confirmation that is still pending as cancelled, exactly once.
+// Used when a dialog hosting a moved-in #confirm-modal is closed before its
+// question is answered (group-settings.js: closeOpenGroupSettings), so the
+// awaiting caller resolves instead of leaking a promise forever, and a
+// later confirm() is not confused by a stale resolver. Inert when nothing
+// is pending -- it never touches (and therefore never cancels) a confirm
+// that is not the one currently outstanding.
+export function cancelPendingConfirm() {
+  if (!resolvePending) return false;
+  settle(false);
+  return true;
 }
 
 // Legacy hooks from when index.html used inline onclick="" handlers. Nothing in the

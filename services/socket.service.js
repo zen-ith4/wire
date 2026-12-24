@@ -1,6 +1,7 @@
 let ioInstance = null;
 
-const { sendDmPush } = require('./push.service');
+const { sendDmPush, sendGroupPush } = require('./push.service');
+const { isBlocked } = require('./block.service');
 
 function setIo(io) {
   ioInstance = io;
@@ -30,29 +31,65 @@ function disconnectUserSockets(userId) {
   io.in(`user:${userId}`).disconnectSockets(true);
 }
 
+// Disconnect only the sockets of one session (the `session:<sid>` room
+// joined at connect, see config/socket.js). Used when a single session
+// is revoked so the user's other devices keep working.
+function disconnectSessionSockets(sid) {
+  if (!sid || typeof sid !== 'string') return;
+  try {
+    getIo().in(`session:${sid}`).disconnectSockets(true);
+  } catch {
+    // Socket.IO not initialised yet — nothing to disconnect.
+  }
+}
+
 function emitNewDirectMessage(message) {
+  // R4.1, defence in depth: the DM send paths already refuse sends
+  // into a block (dm.controller.js answers with the generic 'User not
+  // found' 404), so this guard should never fire on its own — it
+  // covers any future delivery path that reaches a DM row. The
+  // recipient's room gets nothing (and no push) when the recipient
+  // has blocked the sender; the sender's own room still gets the echo
+  // (blocking never hides a message the blocker themselves sent).
+  const blockedRecipient = isBlocked(
+    message.recipient_id,
+    message.sender_id
+  );
+
   emit(
     `user:${message.sender_id}`,
     'new-dm-message',
     message
   );
 
-  emit(
-    `user:${message.recipient_id}`,
-    'new-dm-message',
-    message
-  );
+  if (!blockedRecipient) {
+    emit(
+      `user:${message.recipient_id}`,
+      'new-dm-message',
+      message
+    );
 
-  // Fire-and-forget: an FCM push (for the recipient's backgrounded/
-  // killed Android devices — see services/push.service.js) is
-  // additional delivery alongside the Socket.IO emit above, never a
-  // replacement for it, and must never delay or break it. Whether a
-  // sender should also get a push on their own other devices isn't
-  // needed here — sendDmPush only ever looks up tokens for
-  // message.recipient_id.
-  sendDmPush(message).catch((e) => {
-    console.error('[Push] sendDmPush threw:', e.message);
-  });
+    // Fire-and-forget: an FCM push (for the recipient's backgrounded/
+    // killed Android devices — see services/push.service.js) is
+    // additional delivery alongside the Socket.IO emit above, never a
+    // replacement for it, and must never delay or break it. Whether a
+    // sender should also get a push on their own other devices isn't
+    // needed here — sendDmPush only ever looks up tokens for
+    // message.recipient_id.
+    //
+    // Roadmap R6.7 (docs/SAVED_MESSAGES_DESIGN.md): a saved message is
+    // sent to yourself, so recipient_id === sender_id — a lock-screen
+    // notification about your own message is noise, and your other
+    // devices pick the message up from the conversations list on the
+    // next load. Suppress the push for self-conversations.
+    if (
+      Number(message.recipient_id) !== Number(message.sender_id)
+    ) {
+      sendDmPush(message).catch((e) => {
+        console.error('[Push] sendDmPush threw:', e.message);
+      });
+    }
+  }
 }
 
 // Read receipts ("seen" ticks) — told only to the original sender
@@ -170,6 +207,17 @@ function removeUserFromGroupRoom(userId, groupId) {
 
 function emitNewGroupMessage(groupId, message, memberUserIds) {
   emitToUsers(memberUserIds, 'new-group-message', message);
+
+  // Fire-and-forget group FCM push (roadmap R2.3): additional
+  // delivery alongside the Socket.IO emits above, never a replacement
+  // for it, never delaying or breaking it. The member list includes
+  // the sender; sendGroupPush excludes them and skips members who
+  // muted this group (server-side, since a backgrounded/killed app
+  // has no client around to decide). Inert without Firebase Admin
+  // credentials, exactly like sendDmPush above.
+  sendGroupPush({ groupId, message, memberUserIds }).catch((e) => {
+    console.error('[Push] sendGroupPush threw:', e.message);
+  });
 }
 
 function emitGroupMessageDeleted(groupId, payload, memberUserIds) {
@@ -203,6 +251,25 @@ function emitGroupKdmDelivered(groupId, recipientUserIds) {
 
 function emitGroupUpdated(memberUserIds, payload) {
   emitToUsers(memberUserIds, 'group:updated', payload);
+}
+
+// Roadmap R6.9 (docs/GROUP_INVITES_DESIGN.md): a pending join request
+// arrived for a group. Emitted to the group's ELEVATED members only —
+// plain members have no approval surface, and telling them would leak
+// who is trying to get in. Metadata only (D4-style): ids + requester
+// username, never anything about the requester's account beyond what
+// group membership rows already show.
+function emitGroupJoinRequest(memberUserIds, payload) {
+  emitToUsers(memberUserIds, 'group:join-request', payload);
+}
+
+// Roadmap R6.3: a conversation's disappearing-message timer changed.
+// userIds is whoever should re-render the setting — both DM
+// participants, or every current group member (same fan-out shape as
+// emitGroupMessageDeleted). Payload: {kind, conversationId, ttlMs,
+// changedBy, changedByName} — no message content.
+function emitConversationTimerUpdated(payload, userIds) {
+  emitToUsers(userIds, 'conversation-timer-updated', payload);
 }
 
 // After an account deletion handed owned groups on (see
@@ -251,6 +318,9 @@ module.exports = {
   removeUserFromGroupRoom,
   emitGroupKdmDelivered,
   emitGroupUpdated,
+  emitGroupJoinRequest,
+  emitConversationTimerUpdated,
   emitGroupChangesAfterUserDeletion,
   disconnectUserSockets,
+  disconnectSessionSockets,
 };

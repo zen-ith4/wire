@@ -1,5 +1,6 @@
 import { initRouter, navigate, resetRouter } from './router.js';
 import { isRemoteServerMode, getRemoteModeError } from './server.js';
+import { t } from './i18n.js';
 
 import { initSocket, disconnectSocket } from './socket.js';
 
@@ -29,6 +30,21 @@ import { initDragDrop } from '../files/dragdrop.js';
 
 import { initKeyboardShortcuts } from './shortcuts.js';
 
+import { syncMutesFromServer } from '../chat/mute.js';
+import { loadBlocks } from './blocks.js';
+
+// R6.9: group invite links arrive as ?invite=<token> — a QUERY parameter,
+// not the hash router's fragment, so the token survives the login screen
+// without a router change. captureInviteEntry() takes it off the URL and
+// consumes it (or stashes it); both are non-fatal startup steps.
+import { captureInviteEntry, processPendingInvite } from '../chat/invite-join.js';
+// R6.3: disappearing messages — pull the server-side timer store once
+// per session, and start the two minute ticks that keep expired rows
+// and countdown labels honest (chat/expiry.js watch, chat/timers.js
+// countdown refresh).
+import { hydrateTimers, startExpiryCountdown } from '../chat/timers.js';
+import { startExpiryWatch } from '../chat/expiry.js';
+
 import {
   initAccent,
   initTheme,
@@ -45,6 +61,11 @@ import {
 import { initSurfaces } from '../settings/appearance-surfaces.js';
 
 import { initCustomBackground } from '../settings/custom-background.js';
+
+// The click-time glue lives in its own module so the render chain
+// (formatting.js -> link-safety.js classification) stays free of
+// ui/confirm.js, which needs a browser at module load.
+import { initLinkSafety } from '../chat/link-safety-actions.js';
 
 import { initSidebarResize } from '../ui/sidebar-resize.js';
 
@@ -84,20 +105,20 @@ import { initPushRegistration } from '../notifications/push-registration.js';
 const NAV_ITEMS = [
   {
     view: 'files',
-    label: 'My Files',
+    labelKey: 'nav.files',
     icon: ICONS.folders
   },
 
   {
     view: 'messages',
-    label: 'Messages',
+    labelKey: 'nav.messages',
     icon: ICONS.mail,
     badge: 'dm'
   },
 
   {
     view: 'settings',
-    label: 'Settings',
+    labelKey: 'nav.settings',
     icon: ICONS.settings
   }
 ];
@@ -105,14 +126,14 @@ const NAV_ITEMS = [
 
 // Not in NAV_ITEMS itself (that array is a static constant): this entry
 // only appears once the server's GROUPS_ENABLED flag comes back true on
-// /api/me (controllers/me.controller.js). Merged in by buildNav() below,
-// the same way ADMIN_NAV_ITEMS is conditionally merged by user.is_admin.
-// It also becomes the 4th phone tab: buildNav() hands the same item to
-// renderMobileNav() (ui/mobile-shell.js), which navigates with the same
-// navigate(). The admin "More" menu is unchanged.
+// /api/me (controllers/me.controller.js). buildNav() below splices it in
+// between Messages and Settings, so the primary order is always
+// Files, Messages, Groups, Settings - top to bottom in the sidebar and
+// left to right in the phone bottom bar (same list feeds both). The
+// admin "More" menu is unchanged.
 const GROUPS_NAV_ITEM = {
   view: 'groups',
-  label: 'Groups',
+  labelKey: 'nav.groups',
   icon: ICONS.users
 };
 
@@ -120,44 +141,51 @@ const GROUPS_NAV_ITEM = {
 const ADMIN_NAV_ITEMS = [
   {
     view: 'admin-users',
-    label: 'Users',
+    labelKey: 'nav.admin.users',
     icon: ICONS.users,
-    group: 'People & access'
+    groupKey: 'nav.admin.group.people_access'
   },
 
   {
     view: 'admin-folders',
-    label: 'Shared Folders',
+    labelKey: 'nav.admin.folders',
     icon: ICONS.folders,
-    group: 'Server'
+    groupKey: 'nav.admin.group.server'
   },
 
   {
     view: 'admin-permissions',
-    label: 'Permissions',
+    labelKey: 'nav.admin.permissions',
     icon: ICONS.key,
-    group: 'People & access'
+    groupKey: 'nav.admin.group.people_access'
+  },
+
+  {
+    view: 'admin-reports',
+    labelKey: 'nav.admin.reports',
+    icon: ICONS.alert,
+    groupKey: 'nav.admin.group.people_access'
   },
 
   {
     view: 'admin-audit',
-    label: 'Audit log',
+    labelKey: 'nav.admin.audit',
     icon: ICONS.key,
-    group: 'Server'
+    groupKey: 'nav.admin.group.server'
   },
 
   {
     view: 'admin-registration',
-    label: 'Registration',
+    labelKey: 'nav.admin.registration',
     icon: ICONS.userPlus,
-    group: 'People & access'
+    groupKey: 'nav.admin.group.people_access'
   },
 
   {
     view: 'admin-wireguard',
-    label: 'WireGuard',
+    labelKey: 'nav.admin.wireguard',
     icon: ICONS.shield,
-    group: 'Server'
+    groupKey: 'nav.admin.group.server'
   }
 ];
 
@@ -190,10 +218,20 @@ function buildNav(user) {
       : [];
 
 
+  // Primary tabs: Groups sits right after Messages, before Settings.
+  const primaryItems =
+    groupsItems.length
+      ? [
+          ...NAV_ITEMS.filter(i => i.view !== 'settings'),
+          ...groupsItems,
+          ...NAV_ITEMS.filter(i => i.view === 'settings')
+        ]
+      : NAV_ITEMS;
+
+
   const items =
     [
-      ...NAV_ITEMS,
-      ...groupsItems,
+      ...primaryItems,
       ...adminItems
     ];
 
@@ -208,13 +246,22 @@ function buildNav(user) {
       'nav-link';
 
 
+    el.setAttribute(
+      'role',
+      'link'
+    );
+
+
+    el.tabIndex = 0;
+
+
     el.dataset.view =
       item.view;
 
 
     el.innerHTML = `
       ${item.icon || ''}
-      <span>${item.label}</span>
+      <span>${t(item.labelKey)}</span>
       ${navBadgeHtml(item)}
     `;
 
@@ -224,6 +271,23 @@ function buildNav(user) {
       () => {
 
         navigate(item.view);
+      }
+    );
+
+
+    el.addEventListener(
+      'keydown',
+      (e) => {
+
+        if (
+          e.key === 'Enter'
+          || e.key === ' '
+        ) {
+
+          e.preventDefault();
+
+          navigate(item.view);
+        }
       }
     );
 
@@ -238,8 +302,7 @@ function buildNav(user) {
    * the same navigate().
    */
   renderMobileNav({
-    tabs: NAV_ITEMS,
-    groupsTab: groupsItems[0] || null,
+    tabs: primaryItems,
     adminItems,
     navigate
   });
@@ -313,7 +376,7 @@ function fillProfile(user) {
   if (sectionEl) {
 
     sectionEl.title =
-      `View ${user.username}'s profile`;
+      t('nav.view_profile', { username: user.username });
 
 
     sectionEl.onclick = () => {
@@ -326,6 +389,37 @@ function fillProfile(user) {
   }
 }
 
+
+// Roadmap R7.5: re-fetch /api/me on tab focus / visibility and rebuild
+// the nav when is_admin (or groups_enabled) changed — e.g. an admin
+// action on another device. Cheap guard: only rebuild on a real diff.
+let navRefreshInFlight = false;
+async function refreshNavFromServer() {
+  if (navRefreshInFlight) return;
+  const current = getCurrentUser();
+  if (!current) return;
+  navRefreshInFlight = true;
+  try {
+    const me = await api('/api/me');
+    if (!getCurrentUser() || getCurrentUser().id !== me.id) return;
+    if (!!me.is_admin !== !!current.is_admin ||
+        !!me.groups_enabled !== !!current.groups_enabled) {
+      setCurrentUser({ ...current, is_admin: !!me.is_admin, groups_enabled: !!me.groups_enabled });
+      buildNav(getCurrentUser());
+    }
+  } catch {
+    // best-effort: a failed refresh leaves the current nav in place
+  } finally {
+    navRefreshInFlight = false;
+  }
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('focus', () => { void refreshNavFromServer(); });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) void refreshNavFromServer();
+  });
+}
 
 function showApp(user) {
 
@@ -504,6 +598,29 @@ async function startApplication(
   }
 
 
+  // R2.3: pull the server-side mute mirror once per session, so a
+  // mute made on another device applies here. Every later local
+  // change pushes the merged store back (chat/mute.js). The function
+  // catches internally and never throws; sync failure is non-fatal.
+  syncMutesFromServer();
+
+  // R4.1: pull the block list once per session, so a block made on
+  // another device hides that person here too (picker filtering,
+  // event dropping, group-message hiding). Like the mute sync above,
+  // it catches internally and never throws; a failure is non-fatal.
+  void loadBlocks();
+
+  // R6.3: pull every disappearing-message timer belonging to this
+  // user once per session, then start the minute ticks: expiry.js's
+  // watch removes crossed rows from mounted conversations (through the
+  // same purge paths the server delete event uses), timers.js's
+  // countdown refresh keeps visible expires_at labels honest. Both
+  // catch internally; a failure is non-fatal.
+  void hydrateTimers();
+  startExpiryWatch();
+  startExpiryCountdown();
+
+
   try {
     startAutoEnhance();
   } catch (err) {
@@ -529,6 +646,21 @@ async function startApplication(
   } catch (err) {
     console.error(
       '[startApplication] initKeyboardShortcuts failed (non-fatal):',
+      err
+    );
+  }
+
+
+  /*
+   * R6.9: consume an invite token captured at bootstrap (or stashed by
+   * a logged-out visit before login). Non-fatal like every step above:
+   * a failure leaves the user on whatever view opened instead.
+   */
+  try {
+    processPendingInvite();
+  } catch (err) {
+    console.error(
+      '[startApplication] invite join failed (non-fatal):',
       err
     );
   }
@@ -603,6 +735,18 @@ async function bootstrap() {
   }
 
   /*
+   * R6.9: an invite link may be sitting in the URL as ?invite=<token>.
+   * Take it off the address bar and park it before anything else runs;
+   * startApplication() consumes it once the session and the router are
+   * up (and login completes without a reload, the logged-out case).
+   */
+  try {
+    captureInviteEntry();
+  } catch (err) {
+    console.error('[bootstrap] invite capture failed (non-fatal):', err);
+  }
+
+  /*
    * Apply only local/device appearance settings
    * immediately.
    *
@@ -635,6 +779,10 @@ async function bootstrap() {
   initSurfaces();
 
   initCustomBackground();
+
+  // R6.5: delegated confirmation for suspicious message links
+  // (hostname chips are rendered by formatting.js at paint time).
+  initLinkSafety();
 
 
   /*
@@ -912,12 +1060,14 @@ if (window.electronAPI?.isElectron) {
 
 
       showConfirm(
-        `Current version: ${currentVersion}. Available version: ` +
-          `${serverVersion}. Update the cached application now?`,
+        t('shell.update.body', {
+          current: currentVersion,
+          available: serverVersion
+        }),
         {
-          title: `New version ${serverVersion} is available`,
-          confirmText: 'Update',
-          cancelText: 'Not now',
+          title: t('shell.update.title', { available: serverVersion }),
+          confirmText: t('shell.update.confirm'),
+          cancelText: t('shell.update.cancel'),
           danger: false
         }
       ).then((updateConfirmed) => {

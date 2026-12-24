@@ -19,7 +19,12 @@
   --border-soft:#1c1c22;
   --text:#F5F5F7;
   --muted:#9A9AA3;
-  --muted2:#6B6B75;
+  /* Dark-theme muted2 carried 10-11px meta text (times, placeholders,
+     section labels) at ~4.3:1 on --void — just under WCAG AA's 4.5:1.
+     #7E7E89 is the same hue family lifted to ~4.8:1 on void and ~4.5:1
+     on the lightest surface it appears on, matching the light theme's
+     equivalent fix. */
+  --muted2:#7E7E89;
 
   /* Reference's accent system, fixed to its default "Neutral" preset
      (the reference lets the demo user pick from 6 accent swatches —
@@ -30,6 +35,11 @@
      rgb(var(--indigo)) / rgba(var(--indigo),X) call site throughout
      this file keeps working unchanged. */
   --indigo:92,92,110;
+  /* Raw accent as an RGB triplet (no alpha). theme.js's applyAccent()
+     overwrites this per user accent choice, before first paint; the
+     static value is the default Neutral preset so `rgb(var(--accent))`
+     never resolves invalid on an un-themed frame. */
+  --accent:92,92,110;
   --cyan:92,92,110;
   /* Secondary atmospheric hue, hue-shifted from --indigo (see
      secondaryRgbString() in theme.js). Static fallback here matches
@@ -46,8 +56,54 @@
   --red:198,120,120;
   --amber:198,168,110;
 
+  /* ---- Semantic status/link text colors ----
+     Semantic text tokens for error/success states and links, so the
+     light theme can swap them without touching the feature CSS. The
+     dark values below are the ones every component used to hard-code;
+     the light-theme block overrides them to AA-contrast values (the
+     soft dark-theme reds/greens sit below 4.5:1 on white). */
+  --error-text:#D6A3A3;
+  --success-text:#A9C7B4;
+  --link:#3b82f6;
+  --link-hover:#2563eb;
+  /* Border-only warning accent (no text uses it): keep it readable as
+     a 1px border on light surfaces too. */
+  --warn:#c8922a;
+  /* Solid fill for the primary button's hover state. The dark value is
+     lighter than the base (accent pop on dark); the light value is
+     darker so white button text stays above 4.5:1. */
+  --btn-primary-hover:#87879C;
+  /* RGB triplet for rgb(var(--surface)) fills (login form surfaces).
+     Undefined before — rgb() with an undefined var silently invalidated
+     every login-form background declaration. */
+  --surface:17,17,22;
+
   --radius:8px;
   --radius-lg:12px;
+
+  /* ---- Elevation ----
+     Three steps of lift for things that float or sit above the page
+     (menus, modals, pickers, the composer's focus state). Dark theme
+     drops them as pure black so they read as depth on near-black
+     surfaces; light theme uses a soft grey so they read on white. */
+  --shadow-1:0 1px 2px rgb(0 0 0 / .35);
+  --shadow-2:0 4px 12px rgb(0 0 0 / .40);
+  --shadow-3:0 12px 32px rgb(0 0 0 / .50), 0 2px 8px rgb(0 0 0 / .35);
+
+  /* ---- Focus ----
+     One ring for every interactive element that doesn't define its
+     own (see core/base.css). Offset keeps it clear of 1px borders;
+     the ring color is the accent's translucent variant so it reads on
+     both themes without a second declaration. */
+  --focus-ring:2px solid var(--accent-ring);
+  --focus-offset:2px;
+
+  /* ---- Default bubble depth ----
+     The filled bubble style (the shipped default) is a flat chip on
+     the page; this gives it one hair of lift so it reads as an object
+     on the thread instead of a painted rectangle. The soft/outline/
+     clean styles define their own --bubble-shadow and ignore this. */
+  --bubble-shadow-token:0 1px 2px rgb(0 0 0 / .24);
 
   --sidebar-width:224px;
   --topbar-height:48px;
@@ -132,6 +188,16 @@
      (dimming whatever's behind it), unlike every other panel above
      which flips to a light fill in light mode. */
   --scrim-rgb:5,5,8;
+
+  /* ---- Syntax highlighting palette ----
+     Used by the text-file preview cards (.hl-* classes in
+     features/messages.css, produced by js/media/syntax-highlight.js).
+     Dark-theme values: readable on the dark card fill (--card). */
+  --syntax-keyword:#a78bfa;
+  --syntax-string:#98c379;
+  --syntax-number:#d19a66;
+  --syntax-function:#61afef;
+  --syntax-tag:#e06c75;
 }
 
 /* ============================================================
@@ -157,9 +223,41 @@
      of the near-white used on the dark theme. */
   --text:#16161A;
   --muted:#5B5B66;
-  --muted2:#82828C;
+  /* Dark-theme value is #82828C — 3.8:1 on white, below WCAG AA's
+     4.5:1 for the small meta/placeholder text it is used on. #666670
+     is the same hue, just darkened to 5.6:1 on white (4.8:1 on
+     --hover), with --muted still visibly darker so the hierarchy
+     muted < muted2 survives. */
+  --muted2:#666670;
 
   --ink-rgb:255,255,255;
   --ink2-rgb:255,255,255;
   --void-rgb:244,244,246;
+
+  /* Light-theme elevation: grey, not black. */
+  --shadow-1:0 1px 2px rgb(16 16 24 / .10);
+  --shadow-2:0 4px 12px rgb(16 16 24 / .14);
+  --shadow-3:0 12px 32px rgb(16 16 24 / .22), 0 2px 8px rgb(16 16 24 / .10);
+  --bubble-shadow-token:0 1px 2px rgb(16 16 24 / .12);
+
+  /* Semantic status/link tokens (see the dark block above): the soft
+     dark-theme reds/greens fail AA on white, so light mode swaps them
+     for darker, WCAG-AA-compliant counterparts. Dark-theme values
+     above are untouched. */
+  --error-text:#A84A4A;
+  --success-text:#356E4B;
+  --link:#2563eb;
+  --link-hover:#1d4ed8;
+  --warn:#8a6100;
+  --btn-primary-hover:#464656;
+
+  /* Light login/form surfaces (see --surface in the dark block). */
+  --surface:255,255,255;
+
+  /* Syntax palette light-theme counterparts: readable on white cards. */
+  --syntax-keyword:#7c3aed;
+  --syntax-string:#15803d;
+  --syntax-number:#b45309;
+  --syntax-function:#2563eb;
+  --syntax-tag:#b91c1c;
 }

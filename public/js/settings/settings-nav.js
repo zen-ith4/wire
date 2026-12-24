@@ -23,6 +23,7 @@ import {
   closeOverlay
 } from '../core/navigation.js';
 import { applyDynamicSettingsStyles } from './dynamic-style.js';
+import { t } from '../core/i18n.js';
 
 
 // ============================================================
@@ -201,7 +202,7 @@ export function mountSettingsCategoryNav({
               renderBody,
               bindCategory,
               label:
-                category?.label || ''
+                category ? t(category.labelKey) : ''
             }
           );
         }

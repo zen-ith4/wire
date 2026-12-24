@@ -210,6 +210,24 @@ function initClock(db) {
   return clockStatus();
 }
 
+// Re-read persisted last_seen and re-anchor the effective clock from it,
+// without writing or warning. Used by a long-lived process that is not the
+// server (the TUI) after clock_reset_last_seen: its in-memory anchor and
+// high-water mark still hold the old time, and the throttled flusher would
+// otherwise write that old value back over the reset. Also correct after the
+// OS clock was fixed, which is the reason a reset is needed in the first
+// place. The next flush persists the adopted value plus elapsed time.
+function reanchorFromDb(db) {
+  const lastSeen = loadLastSeen(db);
+  persistedLastSeenMs = lastSeen;
+  const raw = rawNowMs();
+  anchorMonoMs = monoNowMs();
+  anchorWallMs = lastSeen > 0 ? lastSeen : raw;
+  highWaterMs = Math.max(raw, anchorWallMs);
+  initialized = true;
+  return clockStatus();
+}
+
 // The ONLY way last_seen moves backwards. Used by the admin CLI (separate
 // process, server stopped) — never by server request paths.
 function resetLastSeenInDb(db, toMs) {
@@ -261,6 +279,7 @@ module.exports = {
   clockStatus,
   loadLastSeen,
   resetLastSeenInDb,
+  reanchorFromDb,
   _setTimeSourceForTests,
   _resetClockForTests,
   _debugState,

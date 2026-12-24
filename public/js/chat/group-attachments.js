@@ -15,8 +15,11 @@
 //     att_iv / att_ct_hash / att_len are the receiver's authority);
 //   - downloads and decrypts a received file with the VERIFIED binding.
 //
-// The whole feature is behind GROUP_ATTACHMENTS_UI_ENABLED (false).
+// The sending UI is behind GROUP_ATTACHMENTS_UI_ENABLED (off by default; the
+// operator enables it in .env, and GET /api/me carries the value).
+// Receiving is always on.
 
+import { t } from '../core/i18n.js';
 import { getToken } from '../core/auth.js';
 import { api } from '../core/api.js';
 import { resolveServerUrl } from '../core/server.js';
@@ -27,6 +30,26 @@ import {
     computeImageDimensions,
 } from '../crypto/messages/attachment-crypto.js';
 import { encryptOutgoingGroupMessage, decryptIncomingGroupMessageDetailed, UnverifiedMessageError } from '../crypto/messages/group-message-crypto.js';
+import { ICONS } from '../icons.js';
+import { textCardHtml } from './message-body.js';
+import { detectLanguage, highlightSource } from '../media/syntax-highlight.js';
+// The pure text-classification/decoding helpers (NOT text-preview.js
+// itself, which drags in the attachment E2EE fetch chain): the same
+// text-ish mime/extension gate and U+FFFD sniff the DM attachment
+// previews use, so group text files get the same treatment.
+import {
+    isTextPreviewable,
+    readTextPreview,
+    TEXT_PREVIEW_MAX_BYTES,
+} from '../media/text-kinds.js';
+// Persistent on-device cache of DECRYPTED group attachment bytes: a
+// file this device already downloaded and verified under a message id
+// is never re-downloaded from the server (see media/attachment-cache.js).
+import {
+    readPersistedAttachment,
+    persistAttachment,
+    forgetPersistedAttachment,
+} from '../media/attachment-cache.js';
 
 /* =========================================================
  * Limits (see docs/archive/GROUP_ATTACHMENTS_E2EE.md, section "3C")
@@ -130,7 +153,9 @@ export const INLINE_IMAGE_MIMES = ['image/png', 'image/jpeg', 'image/gif', 'imag
 
 /** The wording of the per-row placeholder of a file that must not be rendered
  *  (the same wording the DM path uses). */
-export const GROUP_ATTACHMENT_UNAVAILABLE_NAME = 'Attachment unavailable';
+export function groupAttachmentUnavailableName() {
+    return t('chat.group.attachment_unavailable');
+}
 
 /** The audio/* mime types a voice recording may legitimately use - the base
  *  forms of the recorder's MIME_CANDIDATES (public/js/media/voice-recorder.js:
@@ -278,8 +303,11 @@ export function maxCaptionCharsForLimit(fixedMetaBytes) {
 export class GroupAttachmentEnvelopeTooLargeError extends Error {
     constructor(measured, limit, maxCaptionChars) {
         super(
-            `The caption is too long: this message would be ${measured} characters, the limit is ${limit}. `
-            + `At most ${maxCaptionChars} plain characters (fewer if the caption contains newlines, quotes or non-ASCII characters).`
+            t('chat.group.envelope_too_long', {
+                measured,
+                limit,
+                max: maxCaptionChars,
+            })
         );
         this.name = 'GroupAttachmentEnvelopeTooLargeError';
         this.measured = measured;
@@ -565,7 +593,7 @@ export function sniffInlineImageMime(bytes) {
 
 export class GroupAttachmentTooLargeError extends Error {
     constructor(maxMb) {
-        super(`File is larger than ${maxMb} MB`);
+        super(t('chat.group.file_too_large', { max: maxMb }));
         this.name = 'GroupAttachmentTooLargeError';
         this.maxMb = maxMb;
     }
@@ -600,8 +628,7 @@ export async function prepareGroupAttachmentUpload({ file, caption = '', replyTo
     const captionText = String(caption || '');
     if (captionText.length > MAX_GROUP_ATTACHMENT_CAPTION) {
         throw new Error(
-            `The caption is longer than ${MAX_GROUP_ATTACHMENT_CAPTION} characters `
-            + '(fewer if it contains newlines, quotes or non-ASCII characters).'
+            t('chat.group.caption_too_long', { max: MAX_GROUP_ATTACHMENT_CAPTION })
         );
     }
 
@@ -886,20 +913,51 @@ export function formatGroupAttachmentSize(bytes) {
 /**
  * Whether the file may be fetched AUTOMATICALLY when its row becomes
  * visible: an image (by the DECLARED type - the sniffed type decides what is
- * rendered later) that is not bigger than the auto-load limit, or a VOICE
+ * rendered later) that is not bigger than the auto-load limit, a VOICE
  * message (the signed size bounds the recording, and the waveform needs the
- * data, exactly as in the DM path).
+ * data, exactly as in the DM path), or an AUDIO / VIDEO file within the same
+ * limit (the player needs the whole decrypted file, so it is bounded by the
+ * same signed size and the same per-thread budget as everything else; a
+ * bigger one keeps its "Download (X MB)" button).
  */
-export function isAutoLoadableGroupAttachment({ mime, size, voice } = {}) {
+export function isAutoLoadableGroupAttachment({ mime, size, voice, name } = {}) {
     const bytes = Number(size);
     if (!Number.isFinite(bytes) || bytes < 0) return false;
     if (voice === true) {
         // A voice recording: auto-load within the same per-thread budget.
         return bytes <= GROUP_ATTACHMENT_AUTO_LOAD_MAX_BYTES;
     }
+    if (groupMediaKind({ mime, name })) {
+        return bytes <= GROUP_ATTACHMENT_AUTO_LOAD_MAX_BYTES;
+    }
     const type = String(mime || '').toLowerCase();
     if (!INLINE_IMAGE_MIMES.includes(type)) return false;
     return bytes <= GROUP_ATTACHMENT_AUTO_LOAD_MAX_BYTES;
+}
+
+/**
+ * Whether a row's attachment should be treated as a TEXT PREVIEW candidate
+ * (the same card the DM attachment previews use, with syntax highlighting
+ * for recognised source files) instead of the plain name + download card.
+ *
+ * The gate is the DM preview's own gate — the same text-ish mime/extension
+ * list and the same TEXT_PREVIEW_MAX_BYTES cap (text-kinds.js), so a file
+ * that previews inline in a DM also previews inline in a group. The size
+ * checked here is the row's SIGNED att_len; the decoded bytes are
+ * re-checked before rendering ("the bytes get the final say", the same
+ * rule the DM preview uses), and a voice row never qualifies (its mime
+ * is allowlisted audio, which is never text).
+ */
+export function isGroupTextPreviewRow(row) {
+    if (!row) return false;
+    const file = (row.meta && row.meta.file) || {};
+    return isTextPreviewable({
+        has_attachment: true,
+        attachment_unreadable: false,
+        attachment_size: row.size,
+        attachment_mime: file.mime,
+        attachment_name: row.name !== undefined ? row.name : file.name,
+    });
 }
 
 /**
@@ -914,13 +972,13 @@ export function groupAttachmentPlaceholderHtml(msg, { name, size, mime } = {}) {
     const shown = sanitiseGroupFileName(name);
     const bytes = Number(size) > 0 ? Number(size) : 0;
     const type = String(mime || '').slice(0, MAX_GROUP_ATTACHMENT_MIME);
-    const label = `Download (${formatGroupAttachmentSize(bytes)})`;
+    const label = t('chat.group.download_size', { size: formatGroupAttachmentSize(bytes) });
     const sizeText = escapeHtml(formatGroupAttachmentSize(bytes));
     const typeText = type ? escapeHtml(type) : '';
     return `<div class="chat-attachment chat-attachment-lazy" data-group-attachment-id="${id}">
       <span class="chat-attachment-name">${escapeHtml(shown)}</span>
       <span class="chat-attachment-size">${sizeText}${typeText ? ' - ' + typeText : ''}</span>
-      <button type="button" class="chat-attachment-download" data-action="group-attachment-download" data-msg-id="${id}" title="Download">${label}</button>
+      <button type="button" class="chat-attachment-download" data-action="group-attachment-download" data-msg-id="${id}" title="${t('files.download')}">${label}</button>
     </div>`;
 }
 
@@ -946,11 +1004,23 @@ export function groupAttachmentContentHtml(id, received) {
         const url = URL.createObjectURL(new Blob([received.bytes], { type: received.inlineMime }));
         blobUrls.set(String(id), url);
         const urlAttr = escapeHtml(url);
-        const dims = received.w && received.h
-            ? ` width="${Number(received.w)}" height="${Number(received.h)}"`
-            : '';
+        // The attributes the shared image viewer (media/image-viewer.js)
+        // reads off the clicked element: scope, filename, sender, the blob
+        // URL it borrows (so nothing is fetched again) and the action that
+        // opens it. The id ends in the message id (the viewer's nav list
+        // takes it from there). Values are escaped into locals first (the
+        // csp-static guard wants the escaping at the value level).
+        const idAttr = escapeHtml(`grp-att-${Number(id)}`);
+        const nameAttr = escapeHtml(received.name);
+        const userAttr = escapeHtml(received.username || '');
+        const uidAttr = escapeHtml(received.userId ?? '');
+        const ratioAttr = received.w && received.h
+            ? `${Number(received.w)} / ${Number(received.h)}`
+            : '4 / 3';
+        // Same markup as a DM image (media/attachments.js renderAttachment):
+        // the sized, cropped box is the div, the picture is the <img> inside.
         return `<div class="chat-attachment-image-wrap">
-      <img class="chat-attachment-image" src="${urlAttr}" alt="${name}"${dims}>
+      <div class="chat-attachment-image" id="${idAttr}" data-aspect="${ratioAttr}" data-scope="group" data-filename="${nameAttr}" data-username="${userAttr}" data-user-id="${uidAttr}" data-blob-url="${urlAttr}" data-action="open-image-viewer"><img class="loaded" src="${urlAttr}" alt="${name}" data-blob-url="${urlAttr}"></div>
     </div>`;
     }
 
@@ -959,13 +1029,13 @@ export function groupAttachmentContentHtml(id, received) {
     const urlAttr = escapeHtml(url);
     const nameAttr = escapeHtml(received.name);
     return `<span class="chat-attachment-name">${name}</span>
-      <a class="chat-attachment-download" href="${urlAttr}" download="${nameAttr}" title="Download">Download</a>`;
+      <a class="chat-attachment-download" href="${urlAttr}" download="${nameAttr}" title="${t('files.download')}">${t('files.download')}</a>`;
 }
 
 /** The per-row placeholder for a file that must not be rendered. */
 export function groupAttachmentUnavailableHtml() {
     return `<div class="chat-attachment chat-attachment-unsupported">
-      <span class="chat-attachment-name">${GROUP_ATTACHMENT_UNAVAILABLE_NAME}</span>
+      <span class="chat-attachment-name">${groupAttachmentUnavailableName()}</span>
     </div>`;
 }
 
@@ -973,9 +1043,9 @@ export function groupAttachmentUnavailableHtml() {
  *  act on (a network error): a retry button. */
 export function groupAttachmentErrorHtml(msg, reason) {
     const id = Number(msg?.id ?? 0);
-    const why = escapeHtml(String(reason || 'download failed').slice(0, 120));
-    return `<span class="chat-attachment-name">Download failed (${why})</span>
-      <button type="button" class="chat-attachment-retry" data-action="group-attachment-retry" data-msg-id="${id}" title="Retry">Retry</button>`;
+    const why = escapeHtml(String(reason || t('chat.group.download_fallback')).slice(0, 120));
+    return `<span class="chat-attachment-name">${t('chat.group.attachment_download_failed', { why })}</span>
+      <button type="button" class="chat-attachment-retry" data-action="group-attachment-retry" data-msg-id="${id}" title="${t('chat.group.retry')}">${t('chat.group.retry')}</button>`;
 }
 
 /**
@@ -984,6 +1054,11 @@ export function groupAttachmentErrorHtml(msg, reason) {
  */
 export function stageGroupAttachment({ id, groupId, raw, binding, senderKeyId, meta, size } = {}) {
     staged.set(String(id), { id: String(id), groupId, raw, binding, senderKeyId, meta, size });
+}
+
+/** The staged info for a group attachment (used by forward.js). */
+export function getStagedGroupAttachment(id) {
+    return staged.get(String(id)) || null;
 }
 
 /**
@@ -1018,6 +1093,8 @@ export function registerGroupAttachmentRow(msg, node) {
     row.senderKeyId = info.senderKeyId;
     row.meta = info.meta;
     row.size = info.size;
+    row.username = msg?.sender_username || msg?.username || msg?.sender_name || '';
+    row.userId = msg?.sender_id ?? msg?.user_id ?? '';
 
     if (row.state === 'loaded' || row.state === 'mismatch' || row.state === 'error') {
         // A finished row keeps its outcome across a re-render: the loaded
@@ -1040,17 +1117,25 @@ function ensureObserver() {
             const row = rows.get(id);
             if (!row) continue;
             observer.unobserve(entry.target);
-            if (row.state === 'idle' && isAutoLoadableGroupAttachment({
-                mime: row.meta?.file?.mime,
-                size: row.size,
-                voice: isGroupVoiceAttachment({ voice: row.meta?.file?.voice, mime: row.meta?.file?.mime }),
-            })) {
-                // The per-thread auto-load budget: past it, the row keeps its
-                // "Download (X MB)" button until the user asks for it.
-                const size = Number(row.size) || 0;
-                if (autoLoadBytes + size <= GROUP_ATTACHMENT_AUTO_LOAD_BUDGET_BYTES) {
-                    enqueueGroupAttachment(row, true);
-                }
+            if (row.state !== 'idle') continue;
+            const size = Number(row.size) || 0;
+            // Text previews auto-load like images and voice notes: the
+            // declared size is the SIGNED att_len (already ≤ the 1 MB
+            // preview cap by isGroupTextPreviewRow's own gate), so a
+            // text row never asks for more than the DM preview does.
+            const autoLoadable =
+                isAutoLoadableGroupAttachment({
+                    mime: row.meta?.file?.mime,
+                    name: row.meta?.file?.name,
+                    size: row.size,
+                    voice: isGroupVoiceAttachment({ voice: row.meta?.file?.voice, mime: row.meta?.file?.mime }),
+                }) ||
+                isGroupTextPreviewRow(row);
+            if (!autoLoadable) continue;
+            // The per-thread auto-load budget: past it, the row keeps its
+            // "Download (X MB)" button until the user asks for it.
+            if (autoLoadBytes + size <= GROUP_ATTACHMENT_AUTO_LOAD_BUDGET_BYTES) {
+                enqueueGroupAttachment(row, true);
             }
         }
     }, { rootMargin: '200px' });
@@ -1130,6 +1215,22 @@ export function groupAttachmentRowState(id) {
 
 async function runDownload(row) {
     try {
+        // The device cache first: a file this device already downloaded,
+        // authenticated and decrypted under THIS message id never hits the
+        // server again. The cached bytes were verified (signed binding +
+        // att_len) and nonce-claimed when they were first stored, so a hit
+        // skips fetch, decrypt and the claim in one go: re-downloading the
+        // same message id is the idempotent 'same' case anyway, and a replay
+        // under a DIFFERENT message id is a cache miss that takes the full
+        // verification path below.
+        const cached = await readPersistedAttachment('group', row.raw.id);
+        if (cached) {
+            if (row.state === 'aborted') return;
+            row.bytes = new Uint8Array(await cached.arrayBuffer());
+            finalizeLoadedRow(row);
+            return;
+        }
+
         // STEP 3E item 0: the download is bounded by the SIGNED size (the
         // verified att_len) and by the client's own maximum - never by what
         // the server chooses to send.
@@ -1150,21 +1251,11 @@ async function runDownload(row) {
             ref: `att:${row.raw.id}`,
         });
         if (row.state === 'aborted') return;
-        const inlineMime = sniffInlineImageMime(bytes);
         row.bytes = bytes;
-        row.inlineMime = inlineMime && INLINE_IMAGE_MIMES.includes(inlineMime) ? inlineMime : null;
-        row.name = sanitiseGroupFileName(row.meta?.file?.name);
-        // Group voice: the flag is honoured only when the (decrypted) mime is
-        // an allowlisted audio type - a flag on anything else means "normal
-        // attachment" (the DM rule, mirrored client-side).
-        row.voice = isGroupVoiceAttachment({ voice: row.meta?.file?.voice, mime: row.meta?.file?.mime });
-        row.state = 'loaded';
-        // The auto-load budget is spent by the bytes that were auto-loaded.
-        if (row.autoLoaded) {
-            autoLoadBytes += Number(row.size) || 0;
-            row.autoLoaded = false;
-        }
-        renderRow(row);
+        // Fire-and-forget: the render below must not wait on IndexedDB,
+        // and a failed write only costs a future download.
+        persistAttachment('group', row.raw.id, new Blob([bytes]));
+        finalizeLoadedRow(row);
     } catch (e) {
         if (row.state === 'aborted') return;
         if (e?.name === 'AbortError') {
@@ -1182,6 +1273,42 @@ async function runDownload(row) {
         }
         renderRow(row);
     }
+}
+
+/**
+ * Shared post-processing for a loaded row, whether the bytes came from
+ * the device cache or from a fresh download: sniff the inline type,
+ * classify voice/text previews, spend the auto-load budget and render.
+ * `row.bytes` must already hold the DECRYPTED bytes.
+ */
+function finalizeLoadedRow(row) {
+    const inlineMime = sniffInlineImageMime(row.bytes);
+    row.inlineMime = inlineMime && INLINE_IMAGE_MIMES.includes(inlineMime) ? inlineMime : null;
+    row.name = sanitiseGroupFileName(row.meta?.file?.name);
+    // Group voice: the flag is honoured only when the (decrypted) mime is
+    // an allowlisted audio type - a flag on anything else means "normal
+    // attachment" (the DM rule, mirrored client-side).
+    row.voice = isGroupVoiceAttachment({ voice: row.meta?.file?.voice, mime: row.meta?.file?.mime });
+    // Audio / video (not a voice note, and not an image by its bytes) is
+    // played by the DM players instead of the plain download card.
+    row.mediaKind = !row.voice && !row.inlineMime
+        ? groupMediaKind({ mime: row.meta?.file?.mime, name: row.name })
+        : null;
+    // Text-ish files render as an inline preview card (the DM preview
+    // parity card) instead of the plain name + download card. The
+    // SIGNED size gated the download; the decoded bytes get the final
+    // say, exactly like the DM preview's post-fetch size re-check.
+    row.textPreview =
+        isGroupTextPreviewRow(row) &&
+        row.bytes &&
+        row.bytes.length <= TEXT_PREVIEW_MAX_BYTES;
+    row.state = 'loaded';
+    // The auto-load budget is spent by the bytes that were auto-loaded.
+    if (row.autoLoaded) {
+        autoLoadBytes += Number(row.size) || 0;
+        row.autoLoaded = false;
+    }
+    renderRow(row);
 }
 
 /**
@@ -1214,6 +1341,7 @@ async function renderGroupVoice(row, container) {
     // Drop the lazy placeholder so the voice player does not sit next to a
     // stale download button once the (decrypted) audio has loaded.
     el.innerHTML = '';
+    setSlot(el, 'hidden');
     const blob = new Blob([bytes], { type: mime });
     const url = URL.createObjectURL(blob);
     const voiceMsg = { id: Number(row.id), is_voice_message: true, attachment_mime: mime };
@@ -1235,6 +1363,7 @@ async function renderGroupVoice(row, container) {
         URL.revokeObjectURL(url);
         row.voicePlayerEl = null;
         // Never leave an empty bubble: fall back to the plain download content.
+        setSlot(el, 'plain');
         el.innerHTML = groupAttachmentContentHtml(row.id, {
             name: row.name,
             mime: metaFile?.mime,
@@ -1244,6 +1373,281 @@ async function renderGroupVoice(row, container) {
             inlineMime: null,
         });
     }
+}
+
+/**
+ * Renders a LOADED group attachment as the inline TEXT PREVIEW card the
+ * DM attachment preview uses (textCardHtml chrome, syntax highlighting
+ * for recognised source files, a blob download link) — the same card
+ * chrome, the same preview gate (text-kinds.js), the same blob-url
+ * lifecycle as groupAttachmentContentHtml (the URL lives in the same
+ * blobUrls map, so abort/teardown revokes it like every other group
+ * blob). The bytes are already decrypted and held in memory, so this
+ * does no network work.
+ *
+ * A file that fails the U+FFFD sniff (binary in disguise) falls back to
+ * the plain download card, exactly like the DM preview does.
+ */
+async function renderGroupTextPreview(row, el) {
+    if (!el || !el.isConnected) return;
+
+    const bytes = row.bytes;
+    const file = (row.meta && row.meta.file) || {};
+
+    if (!bytes || !bytes.length) {
+        // An empty file is still valid text, but there is nothing to
+        // preview: the plain download card is the honest fallback.
+        el.innerHTML = groupAttachmentContentHtml(row.id, {
+            name: row.name,
+            mime: file.mime,
+            bytes: bytes && bytes.length ? bytes : new Uint8Array(0),
+            inlineMime: null,
+        });
+        return;
+    }
+
+    // Claim the element SYNCHRONOUSLY, before the first await, exactly
+    // like the voice player: two renders in flight for the same element
+    // must not both mint a blob URL and write a card.
+    row.textPreviewEl = el;
+
+    const result = await readTextPreview(
+        new Blob([bytes], { type: 'text/plain' })
+    );
+
+    if (!row.textPreviewEl || row.textPreviewEl !== el || !el.isConnected) {
+        // The row went away mid-decode (thread repaint / group switch):
+        // drop the claim, nothing to render into.
+        if (row.textPreviewEl === el) row.textPreviewEl = null;
+        return;
+    }
+
+    if (!result.ok) {
+        // Not really text (or unreadable bytes): fall back to the plain
+        // download card — never leave the row empty, never show garbage.
+        row.textPreviewEl = null;
+        el.innerHTML = groupAttachmentContentHtml(row.id, {
+            name: row.name,
+            mime: file.mime,
+            bytes,
+            inlineMime: null,
+        });
+        return;
+    }
+
+    // Recognised source files get syntax highlighting; everything else
+    // stays plain escaped text. The highlighter escapes every character,
+    // so the rendered body is inert HTML in either case (a .txt full of
+    // <script> tags renders as text, never runs).
+    const language = detectLanguage(row.name, file.mime);
+    const bodyHtml = language
+        ? highlightSource(result.text, language)
+        : escapeHtml(result.text);
+
+    // The download link points at a blob of the DECRYPTED bytes — the
+    // same blobUrls map groupAttachmentContentHtml uses, so abort /
+    // teardown revokes it like every other group blob. The previous URL
+    // for this row (if any) is revoked first, same as that function.
+    const oldUrl = blobUrls.get(String(row.id));
+    if (oldUrl) {
+        URL.revokeObjectURL(oldUrl);
+        blobUrls.delete(String(row.id));
+    }
+    const url = URL.createObjectURL(
+        new Blob([bytes], { type: 'text/plain;charset=utf-8' })
+    );
+    blobUrls.set(String(row.id), url);
+
+    const lines = result.text
+        ? result.text.split(/\r\n|\n|\r/).length
+        : 0;
+
+    // Neutral wrapper: the placeholder row carried the .chat-attachment
+    // chrome (its own background/border/280px cap) which would double-box
+    // the card, so the wrapper is stripped and the card brings its own
+    // chrome (css/features/messages.css: .chat-group-text-preview).
+    el.className = 'chat-group-text-preview';
+    // Quoted attribute values are escaped into locals first — the same
+    // pattern groupAttachmentContentHtml() above uses — so the
+    // csp-static guard (no escapeHtml() inline in a quoted attribute)
+    // sees the escaping happen at the value level.
+    const hrefAttr = escapeHtml(url);
+    const nameAttr = escapeHtml(row.name);
+    el.innerHTML = textCardHtml({
+        name: row.name,
+        metaHtml: escapeHtml(
+            `${formatGroupAttachmentSize(bytes.length)} · ${lines} ${lines === 1 ? 'line' : 'lines'}`
+        ),
+        bodyId: `grp-txt-${row.id}`,
+        bodyHtml,
+        // Plain anchor on the blob URL: the same download mechanism the
+        // existing group attachment card uses (the browser's own download
+        // handling, no JS round-trip). No data-action — the message-card
+        // download handler must not double-fire on top of the anchor.
+        extraButtonHtml: `<a class="chat-text-card-download" href="${hrefAttr}" download="${nameAttr}" title="Download ${nameAttr}" aria-label="Download ${nameAttr}">${ICONS.download}</a>`,
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Audio / video attachments
+//
+// A loaded audio or video file (that is not a voice note) is played by the
+// SAME players DMs use (media/audio-player.js, media/video-player.js), fed the
+// DECRYPTED blob as a pre-resolved { src, isBlob } source - whole file, no
+// streaming, exactly like group voice. The classification looks at the
+// signed-meta mime first and only falls back to the extension when the mime
+// says nothing (generic / empty), so a text file never turns into a player.
+// ---------------------------------------------------------------------------
+const GROUP_AUDIO_EXTS = ['mp3', 'wav', 'flac', 'ogg', 'oga', 'aac', 'm4a', 'opus', 'weba'];
+const GROUP_VIDEO_EXTS = ['mp4', 'webm', 'mov', 'mkv', 'mjpeg', 'm4v', 'ogv'];
+const GROUP_GENERIC_MIMES = ['', 'application/octet-stream', 'binary/octet-stream'];
+
+export function groupMediaKind({ mime, name } = {}) {
+    const base = String(mime || '').split(';')[0].trim().toLowerCase();
+    if (base.startsWith('audio/')) return 'audio';
+    if (base.startsWith('video/')) return 'video';
+    if (!GROUP_GENERIC_MIMES.includes(base)) return null;
+    const ext = String(name || '').split('.').pop().toLowerCase();
+    if (GROUP_AUDIO_EXTS.includes(ext)) return 'audio';
+    if (GROUP_VIDEO_EXTS.includes(ext)) return 'video';
+    return null;
+}
+
+/** The type the player's blob is labelled with (playback only). */
+function groupMediaBlobType(kind, mime, name) {
+    const base = String(mime || '').split(';')[0].trim().toLowerCase();
+    if (kind === 'video') {
+        if (base === 'video/matroska') return 'video/x-matroska';
+        if (base.startsWith('video/')) return base;
+        const ext = String(name || '').split('.').pop().toLowerCase();
+        return ext === 'webm' ? 'video/webm' : ext === 'mov' ? 'video/quicktime' : ext === 'mkv' ? 'video/x-matroska' : 'video/mp4';
+    }
+    return base.startsWith('audio/') ? base : '';
+}
+
+/**
+ * Saves a LOADED group file from the decrypted bytes the row holds (the
+ * player download buttons and the image viewer call downloadAttachment(),
+ * which hands the 'group' scope to this). Always octet-stream, like the
+ * plain download card: the declared type never decides what the browser does.
+ */
+function saveGroupAttachment(id, filename) {
+    const row = rows.get(String(id));
+    if (!row || !row.bytes) throw new Error('The file is not loaded yet');
+    const url = URL.createObjectURL(new Blob([row.bytes], { type: 'application/octet-stream' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = sanitiseGroupFileName(row.name || filename);
+    a.rel = 'noopener';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
+let scopeDownloaderRegistered = false;
+/** Registers saveGroupAttachment with the shared downloader (lazily: media/
+ *  attachments.js is a browser-only module, so it is never imported at load). */
+function ensureGroupDownloader() {
+    if (scopeDownloaderRegistered) return;
+    scopeDownloaderRegistered = true;
+    import('../media/attachments.js')
+        .then((m) => m.registerScopeDownloader('group', saveGroupAttachment))
+        .catch(() => { scopeDownloaderRegistered = false; });
+}
+
+async function renderGroupMedia(row, el, kind) {
+    if (!el || !el.isConnected) return;
+    // Idempotency + synchronous claim, exactly like the voice player: never
+    // two blob URLs / players for one element.
+    if (row.mediaPlayerEl === el) return;
+    row.mediaPlayerEl = el;
+    ensureGroupDownloader();
+
+    const file = (row.meta && row.meta.file) || {};
+    const fallback = () => {
+        row.mediaPlayerEl = null;
+        setSlot(el, 'plain');
+        el.innerHTML = groupAttachmentContentHtml(row.id, {
+            name: row.name,
+            mime: file.mime,
+            bytes: row.bytes,
+            inlineMime: null,
+        });
+    };
+    if (!row.bytes) {
+        fallback();
+        return;
+    }
+
+    // Drop the lazy placeholder so the player does not sit next to a stale
+    // download button once the (decrypted) file has loaded.
+    el.innerHTML = '';
+    setSlot(el, 'hidden');
+    const type = groupMediaBlobType(kind, file.mime, row.name);
+    const url = URL.createObjectURL(new Blob([row.bytes], type ? { type } : undefined));
+    const container = (typeof el.closest === 'function' ? el.closest('.chat-msg') : null) || el;
+    const mediaMsg = {
+        id: Number(row.id),
+        has_attachment: true,
+        attachment_name: row.name,
+        attachment_mime: type || file.mime || '',
+    };
+    // Found by CLASS, never by id: video-player.js puts CSS.escape(id) into the
+    // id ATTRIBUTE (a real browser turns "91" into the literal `vplayer-\39 1`),
+    // so an id selector never matches it - the mount looked failed, the blob
+    // was revoked and the plain download card rendered next to the player.
+    const playerSelector = kind === 'audio' ? '.audio-player' : '.video-player';
+    try {
+        const preResolved = { src: url, isBlob: true };
+        if (kind === 'audio') {
+            const { renderAudio } = await import('../media/audio-player.js');
+            await renderAudio(mediaMsg, 'group', container, preResolved);
+        } else {
+            const { renderVideo } = await import('../media/video-player.js');
+            await renderVideo(mediaMsg, 'group', container, preResolved);
+        }
+        if (!el.isConnected) {
+            // The row went away mid-render (repaint / group switch).
+            URL.revokeObjectURL(url);
+            row.mediaPlayerEl = null;
+            return;
+        }
+        if (!container.querySelector(playerSelector)) {
+            // The player bailed out without mounting: never leave an empty
+            // bubble, and never leak the blob URL.
+            URL.revokeObjectURL(url);
+            fallback();
+        }
+    } catch (e) {
+        // A player that threw AFTER it mounted (a late listener / observer
+        // setup) is still a working player: rolling it back would revoke the
+        // blob it is playing and draw the plain download card next to it.
+        // Only a player that never mounted is replaced by the fallback.
+        if (el.isConnected && container.querySelector(playerSelector)) {
+            console.warn('[group media] player setup threw after mount:', e && e.message);
+            return;
+        }
+        URL.revokeObjectURL(url);
+        fallback();
+    }
+}
+
+// The lazy placeholder element carries the plain .chat-attachment chrome
+// (background, border, padding, 280px cap). Once the file is loaded that box
+// must not frame a player or an image (it showed up as an empty bordered
+// button above the player and as a border around the picture), so the slot
+// is neutralised: 'hidden' for the players (they mount into the message's
+// content column), 'bare' for the image (display: contents, so the image
+// wrap lays out exactly like a DM image). 'plain' restores the card chrome
+// for every fallback that renders the name + download link again.
+const SLOT_CLASS = {
+    plain: 'chat-attachment chat-attachment-lazy',
+    hidden: 'chat-group-attachment-slot',
+    bare: 'chat-group-attachment-slot chat-group-attachment-slot--bare',
+};
+function setSlot(el, mode) {
+    if (el) el.className = SLOT_CLASS[mode];
 }
 
 function renderRow(row) {
@@ -1262,6 +1666,22 @@ function renderRow(row) {
             void renderGroupVoice(row, container);
             return;
         }
+        if (row.mediaKind) {
+            // Audio / video: the DM players, fed the decrypted blob.
+            void renderGroupMedia(row, el, row.mediaKind);
+            return;
+        }
+        if (row.textPreview) {
+            // A text-ish file within the preview cap: the same card the DM
+            // attachment previews render (text-card chrome, syntax
+            // highlighting, download link), not the plain name + download
+            // card.
+            void renderGroupTextPreview(row, el);
+            return;
+        }
+        if (row.inlineMime) ensureGroupDownloader();
+        setSlot(el, row.inlineMime ? 'bare' : 'plain');
+        const msgEl = typeof el.closest === 'function' ? el.closest('.chat-msg') : null;
         el.innerHTML = groupAttachmentContentHtml(row.id, {
             name: row.name,
             mime: row.meta?.file?.mime,
@@ -1269,16 +1689,21 @@ function renderRow(row) {
             h: row.meta?.file?.h,
             bytes: row.bytes,
             inlineMime: row.inlineMime,
+            username: row.username || msgEl?.querySelector?.('.chat-sender')?.textContent || '',
+            userId: row.userId ?? '',
         });
         return;
     }
     if (row.state === 'mismatch') {
         row.voicePlayerEl = null;
+        row.textPreviewEl = null;
+        row.mediaPlayerEl = null;
         el.innerHTML = groupAttachmentUnavailableHtml();
         return;
     }
     if (row.state === 'error') {
         row.voicePlayerEl = null;
+        row.textPreviewEl = null;
         el.innerHTML = groupAttachmentErrorHtml({ id: row.id }, row.error);
     }
 }
@@ -1306,6 +1731,42 @@ export function abortGroupAttachment(id) {
 }
 
 /**
+ * Drops every trace one message's attachment left behind, for when the
+ * message ITSELF is gone (deleted locally or by its sender): the decrypted
+ * bytes, the staged metadata, the blob URL and any queued download.
+ *
+ * Unlike abortGroupAttachment() this also deletes the row - abort() keeps
+ * the row (its state, its bytes) around for a re-render, which is right for
+ * a repaint but wrong for a deleted message: the row can never be rendered
+ * again, so its decrypted bytes would sit in memory until the thread is
+ * torn down or the user logs out. The DM path invalidates like this too
+ * (dm.js's removeDmMessage calls forgetAttachmentSecret +
+ * forgetVoiceWaveform); this is the group-side equivalent, wired through
+ * thread.js's onMessageRemoved hook.
+ */
+export function forgetGroupAttachmentRow(id) {
+    const key = String(id);
+
+    // Aborts any in-flight download (the decrypt checks state === 'aborted'
+    // and never renders), revokes the row's blob URL and clears its queue
+    // slot.
+    abortGroupAttachment(key);
+
+    // The row itself goes too: a message that is gone will never render
+    // again, and its decrypted bytes must not outlive the message.
+    rows.delete(key);
+
+    // The staged metadata (signed meta + binding) goes too: keeping it
+    // would let a later re-render re-download and re-decrypt the bytes of
+    // a message that no longer exists.
+    staged.delete(key);
+
+    // The device cache goes too: the message is gone, so its decrypted
+    // bytes must not outlive it on disk (fire-and-forget; never throws).
+    forgetPersistedAttachment('group', key);
+}
+
+/**
  * Aborts only the in-flight download of a row (the row's element is gone,
  * so the result would be thrown away). The bytes of a LOADED row are kept:
  * the thread repaints and the loader re-renders the content into the new
@@ -1314,7 +1775,12 @@ export function abortGroupAttachment(id) {
 function softAbortGroupAttachment(row) {
     if (row.controller) {
         try { row.controller.abort(); } catch { /* ignore */ }
-        row.controller = null;
+        // Keep the (aborted) controller until the download settles:
+        // runDownload may still be between awaits and reads
+        // row.controller.signal when it finally calls fetch — nulling
+        // it here would send the fetch out with no signal and hang
+        // the in-flight slot forever. pumpQueue's finally nulls it
+        // once runDownload settles.
     }
     if (row.state === 'loading' || row.state === 'queued') row.state = 'idle';
     const qi = queue.indexOf(row.id);

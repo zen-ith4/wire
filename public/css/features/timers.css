@@ -1,0 +1,161 @@
+/* ---- Disappearing-message timers (roadmap R6.3) ---- */
+/* Header control: mirrors features/mute.css's wrapper pattern — a */
+/* relative wrapper so the absolutely-positioned menu anchors to the */
+/* button without inline styles (style-src 'self' forbids them). */
+.timer-control-wrap {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.timer-control.is-on {
+  color: rgb(var(--accent));
+}
+
+.timer-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  inset-inline-end: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 160px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--ink2);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .22);
+}
+
+.timer-menu-item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 10px;
+  border: none;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--text);
+  font-family: inherit;
+  font-size: calc(13px * var(--wire-font-scale));
+  font-weight: 500;
+  text-align: start;
+  cursor: pointer;
+  transition: background var(--ease-fast);
+}
+
+.timer-menu-item:hover,
+.timer-menu-item:focus-visible {
+  background: var(--hover);
+  outline: none;
+}
+
+/* Custom option: hours input + unit + apply, replacing the item list. */
+.timer-menu-custom {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+}
+
+.timer-menu-custom-input {
+  width: 64px;
+  min-height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--ink2);
+  color: var(--text);
+  font-family: inherit;
+  font-size: calc(13px * var(--wire-font-scale));
+}
+
+.timer-menu-custom-unit {
+  color: var(--muted);
+  font-size: calc(12px * var(--wire-font-scale));
+}
+
+.timer-menu-custom-ok {
+  min-height: 32px;
+  padding: 0 10px;
+  border: none;
+  border-radius: var(--radius);
+  background: var(--hover);
+  color: var(--text);
+  font-family: inherit;
+  font-size: calc(12px * var(--wire-font-scale));
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.timer-menu-custom-ok:hover,
+.timer-menu-custom-ok:focus-visible {
+  background: color-mix(in srgb, rgb(var(--accent)) 12%, transparent);
+  outline: none;
+}
+
+.timer-menu-error {
+  padding: 6px 10px;
+  color: var(--error-text);
+  font-size: calc(11px * var(--wire-font-scale));
+  line-height: 1.4;
+}
+
+/* Read-only rendering for non-elevated group members. */
+.timer-menu-readonly {
+  padding: 8px 10px 4px;
+  color: var(--text);
+  font-size: calc(13px * var(--wire-font-scale));
+  font-weight: 500;
+}
+
+.timer-menu-note {
+  padding: 6px 10px 4px;
+  border-top: 1px solid var(--border);
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: calc(11px * var(--wire-font-scale));
+  line-height: 1.4;
+}
+
+/* List-row marker: clock glyph next to the mute badge while the
+   conversation has a timer. */
+.conv-timer-badge {
+  display: inline-flex;
+  align-items: center;
+  color: rgb(var(--accent));
+  flex-shrink: 0;
+}
+
+.conv-timer-badge svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* Per-message countdown label, refreshed once a minute by
+   chat/timers.js (no per-message timers). */
+.chat-expiry {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-inline-start: 4px;
+  color: var(--muted);
+  font-size: calc(10px * var(--wire-font-scale));
+  white-space: nowrap;
+}
+
+/* System notice on change: transient, centered, role=status. No
+   entrance animation — reduced-motion users get the same behavior. */
+.chat-timer-notice {
+  align-self: center;
+  margin: 8px auto;
+  padding: 6px 12px;
+  border-radius: var(--radius);
+  background: var(--hover);
+  color: var(--muted);
+  font-size: calc(12px * var(--wire-font-scale));
+  text-align: center;
+  max-width: 80%;
+}

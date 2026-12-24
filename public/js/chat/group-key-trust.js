@@ -15,6 +15,7 @@
 // Every member-controlled string (the username) is written with textContent.
 // There is no innerHTML anywhere in this file.
 
+import { t } from '../core/i18n.js';
 import {
     getChangedGroupPeers
 } from '../crypto/keys/peer-key-gate.js';
@@ -111,20 +112,18 @@ export function renderGroupKeyTrustBanner(members) {
 
     for (const member of affected) {
         const peerId = Number(member.user_id);
-        const name = member.username || `User ${peerId}`;
+        const name = member.username || t('chat.group_key_trust.user_fallback', { id: peerId });
 
         const row = el('div', 'group-key-trust-row');
         const text = el('span', 'dm-key-trust-text');
 
         // Plain text: the username is peer-controlled and never becomes HTML.
-        text.textContent =
-            `${name} is using a new key. ${name} is not receiving this group's ` +
-            'new messages until you accept it. Compare safety numbers first if you can.';
+        text.textContent = t('chat.group_key_trust.banner_new', { name });
 
         const verifyBtn = el(
             'button',
             'btn btn-ghost dm-key-trust-verify',
-            'View safety number'
+            t('chat.group_key_trust.view_safety')
         );
         verifyBtn.type = 'button';
         verifyBtn.dataset.action = 'group-key-trust-verify';
@@ -133,7 +132,7 @@ export function renderGroupKeyTrustBanner(members) {
         const btn = el(
             'button',
             'btn btn-warn dm-key-trust-accept',
-            'Accept new key'
+            t('chat.group_key_trust.accept_new')
         );
         btn.type = 'button';
         btn.dataset.action = 'group-key-trust-accept';

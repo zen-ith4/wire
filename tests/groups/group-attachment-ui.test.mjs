@@ -25,6 +25,9 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { installWebLocksPolyfill, newDeviceStorage, useDeviceStorage, makeTestIdentity, makeSessionKeyProvider } from './helpers.mjs';
+import { seedEnglish } from '../_i18n-seed.mjs';
+
+seedEnglish();
 
 installWebLocksPolyfill();
 
@@ -99,6 +102,26 @@ test('the flag ships FALSE and the test-only setter is refused without the test 
         /test-only setter is not available/,
         'without the hook the setter must throw'
     );
+});
+
+test('the operator switch comes only from the server payload, and only a literal true enables it', () => {
+    // GET /api/me's group_attachments_enabled is the ONLY way in (core/auth.js
+    // applies it). A missing key, a non-boolean or a truthy string must all
+    // leave the UI off, so a malformed payload can never enable it.
+    for (const value of [undefined, null, false, 1, 'true', 'yes']) {
+        flag.applyServerGroupAttachmentsFlag(value);
+        assert.equal(flag.isGroupAttachmentsUiEnabled(), false, `${JSON.stringify(value)} must not enable`);
+    }
+
+    flag.applyServerGroupAttachmentsFlag(true);
+    assert.equal(flag.isGroupAttachmentsUiEnabled(), true);
+
+    // The shipped constant is still false: the switch is per-session server
+    // state, not a source edit.
+    assert.equal(flag.GROUP_ATTACHMENTS_UI_ENABLED, false);
+
+    flag.applyServerGroupAttachmentsFlag(false);
+    assert.equal(flag.isGroupAttachmentsUiEnabled(), false, 'the server can turn it back off');
 });
 
 test('with the flag off the group page shows NO attach control, NO file input and NO file paste/drop handler', () => {

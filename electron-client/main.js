@@ -1210,17 +1210,22 @@ ipcMain.handle('server:show-connect-screen', (event) => {
 });
 
 // ---------------------------------------------------------------------------
-// IPC — DM notifications
+// IPC — DM + group notifications
 //
-// Renderer → main: 'dm-notification:show'. The renderer (the remote
-// Wire site's own notifications/notification-manager.js) has already
-// decided this DM should notify — see that file's shouldNotifyDM() —
+// Renderer → main: 'dm-notification:show' (the channel keeps its 'dm'
+// name for compatibility with installed builds; the payload itself
+// says which conversation it is). The renderer (the Wire site's own
+// notifications/notification-manager.js) has already decided this
+// message should notify — see shouldNotifyDM()/shouldNotifyGroup() —
 // this handler only ever displays what it's told and reports a click
 // back. Registered once here at module load, not per-window/per-load,
 // so a renderer reload can never register a second listener.
 //
 // Main → renderer: 'dm-notification:clicked', delivered only to the
-// window whose notification was actually clicked.
+// window whose notification was actually clicked. The payload echoes
+// conversationType back (defaulting to 'dm' for renderers built
+// before group notifications existed), so the renderer's click router
+// opens a DM or a group accordingly.
 // ---------------------------------------------------------------------------
 
 function isPlainString(value) {
@@ -1238,6 +1243,10 @@ ipcMain.on('dm-notification:show', (event, payload) => {
   if (!payload || typeof payload !== 'object') return;
 
   const { conversationId, senderName, preview } = payload;
+  // 'group' marks an R2.1 group notification; anything else (including
+  // renderers from before groups had notifications) stays a DM.
+  const conversationType =
+    payload.conversationType === 'group' ? 'group' : 'dm';
 
   if (!Number.isInteger(conversationId)) return;
 
@@ -1275,11 +1284,12 @@ ipcMain.on('dm-notification:show', (event, payload) => {
     if (mainWindow.isMinimized()) mainWindow.restore();
     mainWindow.focus();
 
-    // Only enough to route the click — see notifications/web-
-    // notifications.js's navigate('messages', { id, username }) for
-    // the same shape on the web side.
+    // Only enough to route the click — see notifications/notification-
+    // manager.js's routeNotificationClick() for the same shape on the
+    // web side (conversationType picks DM vs group routing).
     mainWindow.webContents.send('dm-notification:clicked', {
       conversationId,
+      conversationType,
       senderName: isPlainString(senderName) ? senderName : undefined,
     });
   });

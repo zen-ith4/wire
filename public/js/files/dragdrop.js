@@ -5,6 +5,7 @@
 // (DM / My Files) and forwards dropped files to the
 // existing upload functions.
 // ============================================================
+import { t } from '../core/i18n.js';
 import { uploadDmFiles, getDmActivePeer } from '../chat/dm.js';
 import { uploadFilesMultiple, canUploadToCurrentFolder } from './files.js';
 import { showToast } from '../core/utils.js';
@@ -42,26 +43,26 @@ function getDropContext() {
   if (hasDmView && getDmActivePeer()) {
     return {
       type: 'dm',
-      message: `Send to ${getDmActivePeer().username}`,
+      message: t('files.dragdrop_send_to', { name: getDmActivePeer().username }),
     };
   }
   if (hasFilesView) {
     return {
       type: 'files',
       message: canUploadToCurrentFolder()
-        ? 'Files will be added to this folder'
-        : "You don't have write access to this folder",
+        ? t('files.dragdrop_add_to_folder')
+        : t('files.no_write_access'),
     };
   }
   if (hasDmList) {
     return {
       type: 'dm-list',
-      message: 'Open a conversation first',
+      message: t('files.dragdrop_need_conversation'),
     };
   }
   return {
     type: 'unsupported',
-    message: "This page doesn't support drag & drop uploads",
+    message: t('files.dragdrop_unsupported'),
   };
 }
 
@@ -74,17 +75,17 @@ function handleDrop(files) {
   }
   if (type === 'files') {
     if (!canUploadToCurrentFolder()) {
-      showToast("You don't have write access to this folder", 'error');
+      showToast(t('files.no_write_access'), 'error');
       return;
     }
     uploadFilesMultiple(files);
     return;
   }
   if (type === 'dm-list') {
-    showToast('Open a conversation first', 'error');
+    showToast(t('files.dragdrop_need_conversation'), 'error');
     return;
   }
-  showToast("Drag & drop isn't available on this page", 'info');
+  showToast(t('files.dragdrop_unavailable'), 'info');
 }
 
 export function initDragDrop() {

@@ -1,0 +1,141 @@
+/* ================================================================
+   RTL MIRROR RULES (roadmap R5.2)
+   ------------------------------------------------------------
+   Loaded for [dir="rtl"] only — every rule here is scoped to the
+   RTL root, so LTR rendering is untouched (and verified pixel-
+   identical by R5.1's baseline).
+
+   R5.1 converted layout declarations to logical properties, which
+   follow `dir` automatically. What a logical property cannot
+   express is a *glyph* direction, an animation axis, or a corner
+   order inside a CSS variable. This file is that leftover:
+
+   1. directional glyphs (chevrons, back arrow, reply, send) —
+      mirrored via the .wire-icon-mirror class stamped on the svg
+      by js/icons.js;
+   2. bubble tokens whose values hold physical side/corner order
+      (--bubble-radius, --bubble-padding) — swapped here so the
+      join corner / padding follows the mirrored trailing side;
+   3. transform-origin / translateX animation axes — flipped so
+      popovers, slides and toggles move away from the anchor edge
+      instead of into it;
+   4. the slide-in axis of the time/read-status rail and the
+      volume sliders.
+
+   NOTE on selectors: `dir` is set on <html> itself, so root-scoped
+   rules must write `:root[…][dir="rtl"]` — a `[dir="rtl"] :root…`
+   descendant chain never matches (an element is not its own
+   descendant).
+
+   Full-screen RTL visual QA (every screen, bidi isolation,
+   mixed-direction content) is R5.4's job, not this file's.
+   ================================================================ */
+
+/* ---- 1. Directional glyphs ---- */
+
+[dir="rtl"] svg.wire-icon-mirror{
+  transform:scaleX(-1);
+}
+
+/* ---- 2. Bubble tokens ----
+   --bubble-radius holds physical corner order (top-left top-right
+   bottom-right bottom-left) and --bubble-padding physical side
+   order; under RTL the own/other bubble flips to the other side,
+   so both must swap their trailing side. */
+
+:root[dir="rtl"] .chat-bubble{
+  --bubble-radius:var(--radius-lg) var(--radius-lg) 3px var(--radius-lg);
+}
+
+:root:not([data-bubble-style])[dir="rtl"] .chat-bubble{
+  --bubble-radius:var(--radius-lg) var(--radius-lg) 3px var(--radius-lg);
+}
+
+:root[data-bubble-style="soft"][dir="rtl"] .chat-bubble{
+  --bubble-radius:var(--radius-lg) var(--radius-lg) 4px var(--radius-lg);
+}
+
+:root[data-bubble-style="soft"][dir="rtl"] .chat-msg.own .chat-bubble{
+  --bubble-radius:var(--radius-lg) var(--radius-lg) var(--radius-lg) 4px;
+}
+
+:root[data-bubble-style="outline"][dir="rtl"] .chat-bubble{
+  --bubble-radius:var(--radius-lg) var(--radius-lg) 3px var(--radius-lg);
+}
+
+/* The clean style is the only one with an asymmetric 4-value
+   --bubble-padding (other styles use symmetric 2-value shorthands,
+   which are direction-neutral). Swap the inline sides. */
+:root[data-bubble-style="clean"][dir="rtl"] .chat-bubble{
+  --bubble-padding:calc(5px * var(--wire-density-scale)) calc(11px * var(--wire-density-scale)) calc(5px * var(--wire-density-scale)) calc(8px * var(--wire-density-scale));
+}
+
+/* ---- 3. Popover anchors ---- */
+
+/* Custom selects and the phone "more" menu hang off the trailing
+   edge; their scale animation must expand from that edge too. */
+[dir="rtl"] .dselect-menu{
+  transform-origin:top right;
+}
+
+[dir="rtl"] .more-menu-panel{
+  transform-origin:top left;
+}
+
+/* ---- 4. Animation axes ---- */
+
+/* Download progress fills from the trailing edge in LTR; in RTL
+   the bar starts at the opposite side. */
+[dir="rtl"] .wire-dl-progress-fill{
+  transform-origin:right center;
+}
+
+/* DM thread enter animation scales from the pane it opens into. */
+[dir="rtl"] .dm-layout--opening .dm-thread{
+  transform-origin:right center;
+}
+
+/* Toggle switches: the thumb travels in the reading direction. */
+[dir="rtl"] .switch.on .switch-thumb{
+  transform:translateX(-16px);
+}
+
+/* Time / read-status rail: hidden by sliding off the trailing
+   edge; under RTL that edge is the other side. */
+[dir="rtl"] .chat-msg--joined-prev.is-actions-open.own > .chat-time-side,
+[dir="rtl"] .chat-msg--joined-prev:hover.own > .chat-time-side,
+[dir="rtl"] .chat-msg--joined-prev.is-actions-open.own > .dm-side-status,
+[dir="rtl"] .chat-msg--joined-prev:hover.own > .dm-side-status{
+  transform:translateX(-100%);
+}
+
+[dir="rtl"] .chat-msg--joined-prev.is-actions-open:not(.own) > .chat-time-side,
+[dir="rtl"] .chat-msg--joined-prev:hover:not(.own) > .chat-time-side,
+[dir="rtl"] .chat-msg--joined-prev.is-actions-open:not(.own) > .dm-side-status,
+[dir="rtl"] .chat-msg--joined-prev:hover:not(.own) > .dm-side-status{
+  transform:translateX(100%);
+}
+
+/* Volume sliders slide out from their control on the open side;
+   the closed-state offset mirrors too. */
+[dir="rtl"] .audio-player-volume-slider-wrap{
+  transform:translateX(8px);
+}
+
+[dir="rtl"] .voice-message-volume-slider-wrap{
+  transform:translateY(-50%) translateX(-6px);
+}
+
+/* ---- 5. Swipe-to-reply indicator ----
+   The gesture itself stays physical: reply is always a right-to-left
+   swipe (see chat/swipe-reply.js REPLY_DIRECTION, which intentionally
+   ignores direction). Only the indicator's side mirrors, so it keeps
+   landing on the message's centre-facing side: in RTL own messages
+   hug the left edge and `--right` already faces the centre, while
+   other-party messages hug the right edge and must flip to `--left`. */
+[dir="rtl"] .chat-msg:not(.own) .swipe-reply-indicator--right{
+  inset-inline-start:auto;
+  inset-inline-end:100%;
+  margin-inline-start:0;
+  margin-inline-end:calc(8px * var(--wire-density-scale));
+}

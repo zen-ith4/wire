@@ -4,7 +4,7 @@ const path = require('path');
 
 const constants = require('../config/constants');
 const { getDb } = require('../config/database');
-const { effectiveSqlTimestamp } = require('../utils/clock');
+const { effectiveSqlTimestamp, effectiveNowSeconds } = require('../utils/clock');
 const {
   getIdentityKeyHistory: readIdentityKeyHistory,
   canViewIdentityKeyHistory
@@ -18,13 +18,18 @@ const {
   updateAvatar: updateUserAvatar,
   updateBanner: updateUserBanner,
   changeCredentialsV3,
+  bumpTokenVersion,
   getStorageUsage,
   isShowLastSeenEnabled,
 } = require('../services/user.service');
+const {
+  getConversationMutes: getConversationMutesForUser,
+  replaceConversationMutes
+} = require('../services/conversationMutes.service');
 const { isOnline } = require('../services/presence.service');
 
 const { comparePassword } = require('../utils/password');
-const { signToken } = require('../utils/jwt');
+const { issueSessionToken, listActiveSessions, revokeSessionById, revokeAllSessions } = require('../services/sessions.service');
 const {
   isValidAuthKey,
   isValidKdfSalt,
@@ -36,6 +41,7 @@ const {
   emitProfileAvatarUpdate,
   emitProfileBannerUpdate,
   disconnectUserSockets,
+  disconnectSessionSockets,
 } = require('../services/socket.service');
 const {
   upsertPushToken,
@@ -74,7 +80,8 @@ function getMe(req, res) {
     has_banner: !!user.banner_path,
     accent_color: user.accent_color || null,
     created_at: user.created_at,
-    groups_enabled: !!constants.GROUPS_ENABLED
+    groups_enabled: !!constants.GROUPS_ENABLED,
+    group_attachments_enabled: !!constants.GROUP_ATTACHMENTS_UI_ENABLED
   });
 }
 
@@ -316,12 +323,12 @@ async function changePassword(req, res) {
 
   return res.json({
     success: true,
-    token: signToken({
+    token: issueSessionToken({
       id: req.user.id,
       username: req.user.username,
       is_admin: req.user.is_admin,
       token_version: result.tokenVersion
-    })
+    }, { userAgent: req.headers?.['user-agent'] || '' }).token
   });
 }
 
@@ -1199,6 +1206,51 @@ function deregisterPushToken(req, res) {
 
 
 // ============================================================
+// Per-conversation mutes (roadmap R2.3)
+// ------------------------------------------------------------
+// GET /me/conversation-mutes -> the full server-side mirror.
+// PUT   /me/conversation-mutes -> full replacement from the client's
+// local store (chat/mute.js syncs its whole blob here on every
+// change). Validation lives in
+// services/conversationMutes.service.js; these handlers only shape
+// the HTTP surface. The client is the source of truth for WHICH
+// conversations are muted — the server copy exists so the push path
+// can honour mutes while the app is backgrounded/killed.
+// ============================================================
+
+// GET /me/conversation-mutes
+function getConversationMutes(req, res) {
+  const mutes = getConversationMutesForUser(req.user.id);
+
+  res.json({
+    mutes
+  });
+}
+
+// PUT /me/conversation-mutes
+function updateConversationMutes(req, res) {
+  const { mutes } = req.body || {};
+
+  try {
+    const stored = replaceConversationMutes(req.user.id, mutes);
+
+    res.json({
+      success: true,
+      mutes: stored
+    });
+  } catch (e) {
+    const status = Number.isInteger(e.statusCode) ? e.statusCode : 500;
+    if (status >= 500) {
+      console.error('[Mutes] sync failed:', e.message);
+    }
+    res.status(status).json({
+      error: e.statusCode ? e.message : 'Mute sync failed'
+    });
+  }
+}
+
+
+// ============================================================
 // Recovery Key enrolment (roadmap 11.2)
 //
 // GET    /me/recovery-key  -> {enabled, createdAt, version} only
@@ -1470,6 +1522,96 @@ async function removeRecoveryKey(req, res) {
 
 
 // ============================================================
+// Sessions (multi-session management)
+// ============================================================
+
+function sessionRowToApi(row, currentSid) {
+  return {
+    id: row.id,
+    current: row.id === currentSid,
+    device_label: row.device_label || '',
+    client_kind: row.client_kind || 'unknown',
+    created_at: new Date(row.created_at * 1000).toISOString(),
+    last_seen_at: new Date(row.last_seen_at * 1000).toISOString(),
+  };
+}
+
+function getSessions(req, res) {
+  const rows = listActiveSessions(req.user.id);
+  const list = rows.map((row) => sessionRowToApi(row, req.session?.sid || null));
+  if (req.session?.legacy) {
+    // Legacy token (no sid): one synthetic "Older session" row, current.
+    const iat = Number.isInteger(req.session.iat) ? req.session.iat : effectiveNowSeconds();
+    list.unshift({
+      id: 'legacy',
+      current: true,
+      device_label: 'Older session',
+      client_kind: 'unknown',
+      created_at: new Date(iat * 1000).toISOString(),
+      last_seen_at: new Date(iat * 1000).toISOString(),
+    });
+  }
+  res.json(list);
+}
+
+function revokeSession(req, res) {
+  const id = req.params.id;
+  if (typeof id !== 'string' || !id || id === 'legacy') {
+    return res.status(404).json({ error: 'Session not found' });
+  }
+  const ok = revokeSessionById(req.user.id, id);
+  if (!ok) {
+    // Not yours, does not exist, or already revoked — same 404 (no enumeration).
+    return res.status(404).json({ error: 'Session not found' });
+  }
+  disconnectSessionSockets(id);
+  recordSecurityEvent(null, req.user.id, 'session_revoked');
+  res.json({ success: true });
+}
+
+function revokeOtherSessions(req, res) {
+  const userId = req.user.id;
+  if (req.session?.legacy) {
+    // A legacy caller has no sid row to spare: bump token_version to kill
+    // legacy tokens, revoke every tracked row, then re-issue a fresh
+    // tracked session for this device. Never leave it logged out.
+    const newVersion = bumpTokenVersion(userId);
+    if (newVersion == null) {
+      return res.status(404).json({ error: 'User not found' });
+    }
+    recordSecurityEvent(null, userId, 'sessions_revoked_others');
+    disconnectUserSockets(userId);
+    const user = getDb().prepare('SELECT id, username, is_admin, token_version FROM users WHERE id = ?').get(userId);
+    const issued = issueSessionToken(user, { userAgent: req.headers?.['user-agent'] || '' });
+    return res.json({ success: true, token: issued.token });
+  }
+  const others = listActiveSessions(userId).filter((row) => row.id !== req.session.sid);
+  revokeAllSessions(getDb(), userId, { exceptId: req.session.sid });
+  for (const row of others) disconnectSessionSockets(row.id);
+  recordSecurityEvent(null, userId, 'sessions_revoked_others');
+  res.json({ success: true });
+}
+
+// Roadmap R7.1, fixed: sign out of all devices. Bumps token_version
+// (every session token minted before it is revoked) and revokes every
+// sessions row (bumpTokenVersion), then mints a fresh tracked session
+// for THIS device so it stays signed in — the same contract as
+// changePassword. (The old handler called signToken() on findUserById,
+// which has no token_version, and 500'd after the bump committed.)
+async function logoutAll(req, res) {
+  const newVersion = bumpTokenVersion(req.user.id);
+  if (newVersion == null) {
+    return res.status(404).json({ error: 'User not found' });
+  }
+  const user = getDb().prepare('SELECT id, username, is_admin, token_version FROM users WHERE id = ?').get(req.user.id);
+  if (!user) {
+    return res.status(404).json({ error: 'User not found' });
+  }
+  const issued = issueSessionToken(user, { userAgent: req.headers?.['user-agent'] || '' });
+  disconnectUserSockets(req.user.id);
+  res.json({ success: true, token: issued.token });
+}
+
 // Secret Key enable / rotate / disable (roadmap 13.2b, flag semantics 13.2c)
 //
 // POST   /api/me/secret-key  -> enable  (flag 0 -> 1)
@@ -1689,12 +1831,12 @@ async function handleSecretKeyChange(req, res, mode) {
     is_admin: result.is_admin,
     accent_color: result.accent_color,
     auth_scheme: 3,
-    token: signToken({
+    token: issueSessionToken({
       id: result.userId,
       username: result.username,
       is_admin: result.is_admin,
       token_version: result.tokenVersion
-    })
+    }, { userAgent: req.headers?.['user-agent'] || '' }).token
   });
 }
 
@@ -1733,12 +1875,12 @@ function getSecurityEvents(req, res) {
   });
 }
 
-
 module.exports = {
   getMe,
   updateBio,
   updateAccentColor,
   changePassword,
+  logoutAll,
   getOwnKdfParams,
   uploadAvatar,
   removeAvatar,
@@ -1754,11 +1896,16 @@ module.exports = {
   getIdentityKeyHistory,
   registerPushToken,
   deregisterPushToken,
+  getConversationMutes,
+  updateConversationMutes,
   getRecoveryKey,
   setRecoveryKey,
   removeRecoveryKey,
   enableSecretKey,
   rotateSecretKey,
   disableSecretKey,
-  getSecurityEvents
+  getSecurityEvents,
+  getSessions,
+  revokeSession,
+  revokeOtherSessions
 };

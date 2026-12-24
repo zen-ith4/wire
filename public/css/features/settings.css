@@ -86,7 +86,7 @@
   background:transparent;
   border:none;
   cursor:pointer;
-  text-align:left;
+  text-align:start;
   color:var(--text);
   font:inherit;
   transition:background var(--ease-fast);
@@ -169,7 +169,7 @@
   align-items:center;
   gap:calc(4px * var(--wire-density-scale));
   min-height:36px;
-  padding:calc(7px * var(--wire-density-scale)) calc(10px * var(--wire-density-scale)) calc(7px * var(--wire-density-scale)) calc(6px * var(--wire-density-scale));
+  padding-block: calc(7px * var(--wire-density-scale)) calc(7px * var(--wire-density-scale)); padding-inline: calc(6px * var(--wire-density-scale)) calc(10px * var(--wire-density-scale));
   border-radius:var(--radius);
   background:transparent;
   border:none;
@@ -563,7 +563,7 @@
 .bg-swatch-check{
   position:absolute;
   top:2px;
-  right:2px;
+  inset-inline-end:2px;
   width:13px;
   height:13px;
   display:flex;
@@ -837,8 +837,8 @@
 .bubble-style-preview::before{
   content:'';
   position:absolute;
-  left:0;
-  right:26px;
+  inset-inline-start:0;
+  inset-inline-end:26px;
   top:7px;
   height:4px;
   border-radius:999px;
@@ -849,8 +849,8 @@
 .bubble-style-preview::after{
   content:'';
   position:absolute;
-  left:0;
-  right:42px;
+  inset-inline-start:0;
+  inset-inline-end:42px;
   bottom:7px;
   height:4px;
   border-radius:999px;
@@ -909,8 +909,8 @@
 .bubble-style-preview-soft .bubble-style-preview-bubble::after{
   content:'';
   position:absolute;
-  left:7px;
-  right:7px;
+  inset-inline-start:7px;
+  inset-inline-end:7px;
   bottom:2px;
   height:1px;
   border-radius:999px;
@@ -938,9 +938,9 @@
 .bubble-style-preview-clean .bubble-style-preview-bubble{
   background:transparent;
   border:0;
-  border-left:3px solid var(--accent-border);
+  border-inline-start:3px solid var(--accent-border);
   border-radius:3px;
-  padding-left:calc(8px * var(--wire-density-scale));
+  padding-inline-start:calc(8px * var(--wire-density-scale));
   color:var(--text);
   box-shadow:none;
 }
@@ -948,8 +948,8 @@
 .bubble-style-preview-clean .bubble-style-preview-bubble::after{
   content:'';
   position:absolute;
-  left:8px;
-  right:8px;
+  inset-inline-start:8px;
+  inset-inline-end:8px;
   bottom:2px;
   height:1px;
   border-radius:999px;
@@ -972,7 +972,7 @@
   background:var(--ink2);
   border:1px solid var(--border);
   border-radius:var(--radius);
-  padding:calc(7px * var(--wire-density-scale)) calc(30px * var(--wire-density-scale)) calc(7px * var(--wire-density-scale)) calc(10px * var(--wire-density-scale));
+  padding-block: calc(7px * var(--wire-density-scale)) calc(7px * var(--wire-density-scale)); padding-inline: calc(10px * var(--wire-density-scale)) calc(30px * var(--wire-density-scale));
   transition:
     background var(--ease-fast),
     border-color var(--ease-fast),
@@ -1017,7 +1017,7 @@
 .switch-thumb{
   position:absolute;
   top:1px;
-  left:1px;
+  inset-inline-start:1px;
   width:18px;
   height:18px;
   border-radius:50%;
@@ -1065,7 +1065,7 @@
 
 .profile-banner-actions{
   position:absolute;
-  right:14px;
+  inset-inline-end:14px;
   bottom:14px;
   display:flex;
   gap:calc(8px * var(--wire-density-scale));
@@ -1124,7 +1124,7 @@
 
 .sound-volume-value{
   min-width:40px;
-  text-align:right;
+  text-align:end;
   font-size:calc(12px * var(--wire-font-scale));
   font-weight:500;
   color:var(--muted);
@@ -1274,7 +1274,7 @@
   background:var(--ink2);
   color:var(--muted);
   cursor:pointer;
-  text-align:left;
+  text-align:start;
   font-size:calc(12.5px * var(--wire-font-scale));
   font-weight:500;
   transition:
@@ -1422,7 +1422,7 @@
   border:1px solid rgba(var(--red),.3);
   border-radius:var(--radius);
   background:rgba(var(--red),.1);
-  color:#D6A3A3;
+  color:var(--error-text);
   font-size:calc(12px * var(--wire-font-scale));
   line-height:1.4;
 }
@@ -1561,7 +1561,7 @@
 .settings-2fa-panel-flush{display:none;flex-direction:column;gap:10px;}
 /* First-identity Recovery Key offer (roadmap 11.2): in-flow banner at the
    top of the main column — pushes content down, never overlays it. */
-.recovery-key-offer{margin:0 12px;border:1px solid var(--border);border-radius:var(--radius-lg);padding:20px;background:rgba(var(--ink2-rgb),.92);}
+.recovery-key-offer{margin:0 12px;border:1px solid var(--border);border-radius:var(--radius-lg);padding:20px;background:rgba(var(--ink2-rgb),.92);flex-shrink:0;max-height:calc(100dvh - 120px);overflow-y:auto;}
 
 /* ---- Recent security events (roadmap 11.3): own-account event log list.
    Text is inserted by js/settings/settings-security.js via textContent. */
@@ -1575,3 +1575,15 @@
    banner at the top of the main column, same non-blocking shape as the
    Recovery Key offer. */
 .security-notice{margin:0 12px;border:1px solid var(--border);border-radius:var(--radius-lg);padding:20px;background:rgba(var(--ink2-rgb),.92);}
+
+/* Sessions page (multi-session management). Logical properties only;
+   flex-wrap so rows stack cleanly at 360px with no horizontal overflow. */
+.sessions-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;}
+.sessions-row-main{flex:1 1 200px;min-width:0;}
+.sessions-this-device{margin-inline-start:8px;font-size:12px;opacity:.85;}
+.sessions-honesty{margin-block-start:12px;font-size:12px;opacity:.85;}
+.sessions-actions{display:flex;flex-wrap:wrap;gap:12px;margin-block-start:12px;}
+.sessions-alert{padding:12px;border:1px solid var(--border);border-radius:var(--radius-lg);margin-block-end:12px;}
+@media (max-width: 480px){
+  .sessions-actions .btn{flex:1 1 100%;}
+}

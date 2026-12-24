@@ -2,7 +2,7 @@
 //
 // REAL server (node server.js) + REAL Chromium with a mobile viewport and touch input.
 //
-//   groups ON  : the bottom tab bar has 4 tabs, the 4th being Groups (the same `groups` view the
+//   groups ON  : the bottom tab bar has 4 tabs, Groups being the 3rd (files, messages, groups, settings) (the same `groups` view the
 //                desktop sidebar item opens). A touch tap on it opens the group list, which shows a
 //                group created through the official API (POST /api/groups).
 //   groups OFF : 3 tabs, no Groups tab, no Groups sidebar link, no admin More button for a
@@ -58,6 +58,7 @@ async function barState(page) {
                 insideViewport: i.getBoundingClientRect().right <= window.innerWidth + 0.5 && i.getBoundingClientRect().left >= -0.5,
             })),
             sidebarGroupsLink: !!document.querySelector('#nav-links .nav-link[data-view="groups"]'),
+            sidebarOrder: [...document.querySelectorAll('#nav-links .nav-link')].map((n) => n.dataset.view).filter((v) => !v.startsWith('admin-')),
             moreButton: !!document.querySelector('.topbar-more-btn'),
             overflowX: document.documentElement.scrollWidth > window.innerWidth,
         };
@@ -147,15 +148,16 @@ let onP = null; let offP = null;
 const modeOn = () => (onP ??= runMode(true));
 const modeOff = () => (offP ??= runMode(false));
 
-test('groups ON: bottom bar has 4 tabs, Groups last, and nothing is truncated at 320 / 375 / 414 px', async (t) => {
+test('groups ON: bottom bar has 4 tabs, Groups between Messages and Settings, and nothing is truncated at 320 / 375 / 414 px', async (t) => {
     if (!(await ensureBrowser(t))) return;
     const r = await modeOn();
     for (const w of WIDTHS) {
         const s = r.widths[w];
         assert.equal(s.display, 'flex', `${w}px: the phone bar is visible`);
-        assert.deepEqual(s.tabs.map((x) => x.view), ['files', 'messages', 'settings', 'groups'], `${w}px tab order`);
-        assert.equal(s.tabs[3].label, 'Groups');
+        assert.deepEqual(s.tabs.map((x) => x.view), ['files', 'messages', 'groups', 'settings'], `${w}px tab order`);
+        assert.equal(s.tabs[2].label, 'Groups');
         assert.ok(s.sidebarGroupsLink, `${w}px: the desktop sidebar item that defines the route exists`);
+        assert.deepEqual(s.sidebarOrder, ['files', 'messages', 'groups', 'settings'], `${w}px sidebar order`);
         assert.deepEqual(s.tabs.filter((x) => x.truncated).map((x) => x.label), [], `${w}px: truncated labels`);
         assert.ok(s.tabs.every((x) => x.insideViewport), `${w}px: every tab inside the viewport`);
         assert.equal(s.overflowX, false, `${w}px: no horizontal page scroll`);
@@ -179,7 +181,7 @@ test('groups ON, short landscape phone (max-height 480px): all 4 tabs shown, ico
     assert.equal(r.display, 'flex');
     assert.ok(r.height <= 480, 'viewport is landscape-short');
     assert.equal(r.direction, 'row', 'compact icon-beside-label bar (responsive.css max-height:480px)');
-    assert.deepEqual(r.labels, ['My Files', 'Messages', 'Settings', 'Groups']);
+    assert.deepEqual(r.labels, ['My Files', 'Messages', 'Groups', 'Settings']);
     assert.deepEqual(r.truncated, [false, false, false, false]);
     assert.ok(r.inside, 'all tabs inside the viewport');
 });

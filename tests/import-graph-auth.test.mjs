@@ -81,10 +81,13 @@ function computeClosure(startFile) {
   return seen;
 }
 
-// The four media modules auth.js now depends on (and the ONLY media/ modules
-// it may load).
+// The media modules auth.js depends on (and the ONLY media/ modules it may
+// load). attachment-cache.js rides in via attachment-e2ee.js: it is the
+// IndexedDB tier that lets fetchDecryptedAttachment() skip the network when
+// a blob is already on device — pure storage, no player/viewer/UI deps.
 const EXPECTED_MEDIA = [
   'public/js/media/attachment-e2ee.js',
+  'public/js/media/attachment-cache.js',
   'public/js/media/mediaToken.js',
   'public/js/media/lazy-e2ee-media.js',
   'public/js/media/sw-stream-client.js',

@@ -111,6 +111,142 @@ Stale scheme-2 unlock keys held locally (web IndexedDB or Electron
 - `tests/stale-unlock-key-web.test.mjs` — test `stale scheme-2 web IndexedDB unlock key fails v3 decrypt, is purged, and scheme-3 re-login unlocks`
 - `electron-client/tests/unlock-key-stale-state.test.mjs` — test `Electron handler: stale scheme-2 safeStorage key fails v3 unwrap, clears, then scheme-3 key works`
 
+## Disappearing messages (R6.3)
+
+A conversation's timer is the ONE setting both sides see (decision D2/D6-style
+symmetry for DMs): `setTimer` writes both of a DM conversation's keys
+(`(dm, peer)` and `(dm, setter)`) in one transaction with identical values, so
+the two lookups can never disagree. Expiry is stamped SERVER-side at insert
+from that setting (`expiresAtForNewMessage` against the effective clock), so
+there is nothing client-supplied to spoof: a client cannot give another user's
+messages an early or late expiry by claiming one. Edits never re-stamp —
+expiry is anchored to the original send. Who may change it: either DM
+participant; group owner/admin only (members see the setting, they cannot
+change it — `canManageTimer` is the only gate, and a denied PUT stores
+nothing and emits nothing).
+
+Enforcement is a sweeper that deletes expired rows, their reactions and their
+attachment files (files unlinked AFTER the DB delete, ENOENT-tolerant, bounded
+to MAX_BATCH rows per tick), and then emits the EXISTING deletion events —
+`dm-message-deleted` to both participants, `group-message-deleted` to every
+current member — with the same payload shapes the manual-delete handlers use,
+so clients that never heard of timers converge on the same deletion. The
+server never decrypts anything to do this: it deletes ciphertext rows and
+ciphertext files, and the sweeper reads only id/sender/recipient/group/path
+columns. The setting itself is metadata both participants chose to share —
+there is no way to set a timer on a conversation you are not part of
+(403 `not_member`/`not_authorized`/`peer_not_found`), and the event carries no
+message content.
+
+- `database/tables/conversationTimers.tabels.js` — symbol `conversation_timers`
+- `services/conversationTimers.service.js` — symbols `setTimer`, `canManageTimer`, `getTimer`, `expiresAtForNewMessage`
+- `services/dm.service.js` — symbols `insertDmMessage`, `DM_SELECT`
+- `services/groupMessages.service.js` — symbol `insertGroupMessage`, `GROUP_MESSAGE_SELECT`
+- `services/expirySweeper.js` — symbols `sweepExpiredMessages`, `startExpirySweeper`
+- `tests/expiry-stamping.test.mjs` — test `a DM in a timed conversation stamps expires_at = send time + ttl`
+- `tests/expiry-stamping.test.mjs` — test `editing a message never re-stamps its expiry`
+- `tests/expiry-stamping.test.mjs` — test `group inserts stamp from the group timer, NULL otherwise`
+- `tests/conversation-timers.service.test.mjs` — test `canManageTimer: group owner/admin only, members see but cannot set`
+- `tests/conversation-timers-http.test.mjs` — test `a plain member cannot change a group timer — 403, nothing stored, nothing emitted`
+- `tests/expiry-sweeper.test.mjs` — test `an expired DM is deleted — row, reactions, and the attachment file — and both participants are told`
+- `tests/expiry-sweeper.test.mjs` — test `an expired group message is deleted — row, reactions, file — and every current member is told`
+- `tests/expiry-sweeper.test.mjs` — test `a not-yet-expired message is untouched, and NULL expires_at is never swept`
+- `tests/expiry-sweeper.test.mjs` — test `each sweep is bounded by MAX_BATCH — a backlog drains across ticks`
+- `tests/database/expiry-columns.test.mjs` — test `(a) fresh database: expires_at on both message tables, timers table, partial indexes`
+
+## Saved messages: an encrypted self-conversation (R6.7)
+
+Saved messages (decision D5) are ordinary DM rows where sender and recipient
+are the same user, gated by one server-side flag, `saved_messages_enabled`
+(`server_settings` singleton, default ON). The flag is the only new gate: when
+OFF, both DM send paths refuse self-sends with the historical wording, so the
+capability can be withdrawn without a deploy. Nothing about the envelope
+changes for self-sends — the v1/v2 refusals, the strict v3 shape requirement,
+the 2000-char cap and the generic block/404 behaviour all apply unchanged, so
+a server that stores a self-conversation row has only ever stored ciphertext
+the sender encrypted with their own identity key. Conversation timers refuse
+self-conversations (`cannot_time_self`): saved messages persist on purpose, and
+the refusal is the gate, not a gap. The FCM push is suppressed for
+self-conversations — a lock-screen notification about your own message is noise,
+and other devices pick the message up from the conversations list on load.
+
+- `database/tables/serverSettings.tabels.js` — symbol `saved_messages_enabled`
+- `services/serverSettings.service.js` — symbol `getSavedMessagesEnabled`
+- `services/serverSettings.service.js` — symbol `setSavedMessagesEnabled`
+- `services/serverSettings.service.js` — symbol `DEFAULT_SAVED_MESSAGES_ENABLED`
+- `controllers/dm.controller.js` — symbol `selfMessageAllowed`
+- `controllers/dm.controller.js` — symbol `SELF_MESSAGE_REFUSED_BODY`
+- `services/socket.service.js` — symbol `emitNewDirectMessage`
+- `tests/saved-messages-server.test.mjs` — test `with the flag OFF, messaging yourself is refused with the historical wording`
+- `tests/saved-messages-server.test.mjs` — test `with the flag ON (the default), a self-send is accepted`
+- `tests/saved-messages-server.test.mjs` — test `a v1 envelope to yourself is still refused`
+- `tests/saved-messages-server.test.mjs` — test `plaintext to yourself is still refused (v3 envelope shape required)`
+- `tests/saved-messages-server.test.mjs` — test `the self-conversation shows up in the conversations summary`
+- `tests/saved-messages-server.test.mjs` — test `conversation timers still refuse self-conversations`
+- `tests/saved-messages-server.test.mjs` — test `a self-conversation emits no FCM push`
+- `tests/saved-messages-server.test.mjs` — test `an ordinary DM still emits an FCM push (the guard is self-only)`
+- `tests/chat-saved-messages.test.mjs` — test `saveDmMessage encrypts to yourself and POSTs the v3 envelope to your own id`
+- `tests/chat-saved-messages.test.mjs` — test `a server refusal surfaces as the failure toast and never throws`
+
+## Group invite links: per-link policy, enforced server-side (R6.9, decision D6)
+
+Group invite links (docs/GROUP_INVITES_DESIGN.md) reuse the registration-invite
+machinery's proven shape, scoped to groups. A code is 32 random bytes (256 bits)
+encoded as 43 base64url characters, generated by `crypto.randomBytes`, and shown
+to its creator exactly once at create time; only its SHA-256 hex digest is ever
+stored (`group_invites.code_hash` UNIQUE). Unknown, revoked, expired and used-up
+links all throw one identical failure (`GROUP_INVITE_NOT_VALID`, mapped to a
+single 404), and every failure path does the same work first (hash + one indexed
+lookup), so none of the four states is distinguishable from the outside.
+Consumption is one guarded UPDATE (max_uses / revoked_at / expiry checked in the
+WHERE clause) with `changes === 1` as the proof a slot was taken; a duplicate
+presentation of an approve-mode link is refused (409) WITHOUT consuming a use.
+Expiry and revocation timestamps are epoch milliseconds on the EFFECTIVE clock.
+
+Policy is stored and enforced per link, server-side: `direct` adds the
+membership immediately through the ordinary `addMember` path, then the epoch is
+bumped so every member's client rotates and re-wraps including the newcomer —
+the server never hands existing Sender Keys to anyone. `approve` records a
+pending join request (`group_join_requests`) and notifies the group's ELEVATED
+members only (`group:join-request`: ids + requester username, no account
+details); approval runs the same addMember + epoch-bump path. Link creation,
+listing, revoke, and the request approve/decline surface are elevated-only;
+the join endpoint is the only unprivileged one.
+
+The client half never widens that: `?invite=` tokens are stripped from the
+address bar before routing and parked in sessionStorage, presented exactly once
+(cleared on use, so a refresh cannot re-join through a spent token), and an
+unknown/revoked/expired/used-up link surfaces the single invalid-link toast
+with no navigation and no crash. The management UI renders the invite and
+request sections only for elevated members, and the elevated endpoints are
+never called for plain members — the server still enforces every gate. The
+join response carries only the group id and name (enough to deep-link or
+toast); the group description is visible to every member and editable only by
+elevated members through the dedicated `PATCH /api/groups/:id/description`.
+
+- `database/tables/groupInvites.tabels.js` — symbol `group_invites`
+- `database/tables/groupJoinRequests.tabels.js` — symbol `group_join_requests`
+- `services/groupInvite.service.js` — symbol `generateGroupInviteCode`
+- `services/groupInvite.service.js` — symbol `hashGroupInviteCode`
+- `services/groupInvite.service.js` — symbol `resolveGroupInvite`
+- `services/groupInvite.service.js` — symbol `revokeGroupInvite`
+- `services/groupInvite.service.js` — symbol `approveJoinRequest`
+- `services/groupInvite.service.js` — symbol `GROUP_INVITE_NOT_VALID`
+- `controllers/groups.controller.js` — symbol `joinInviteLinkHandler`
+- `controllers/groups.controller.js` — symbol `emitJoinRequestToElevated`
+- `tests/groups/group-invites.test.mjs` — test `owner creates a link; the raw code is stored nowhere`
+- `tests/groups/group-invites.test.mjs` — test `a plain member cannot create, list or revoke links`
+- `tests/groups/group-invites.test.mjs` — test `a used-up direct link is the same failure as an unknown one`
+- `tests/groups/group-invites.test.mjs` — test `a direct link joins immediately, bumps the epoch and emits added`
+- `tests/groups/group-invites.test.mjs` — test `an approve link records a request and tells elevated members only`
+- `tests/groups/group-invites.test.mjs` — test `a duplicate presentation of an approve link refuses without consuming a use`
+- `tests/group-invite-ui.test.mjs` — test `with a session the stashed token is consumed exactly once`
+- `tests/group-invite-ui.test.mjs` — test `an invalid link toasts once and never throws`
+- `tests/group-invite-ui.test.mjs` — test `plain members see neither section, only the read-only description`
+- `tests/group-invite-ui.test.mjs` — test `description save PATCHes the dedicated endpoint with a JSON header and trimmed value`
+- `tests/ui/group-invites.playwright.mjs` — test `approve` (acceptance step: logged-out requester, approval, member lands with decryptable messages)
+- `tests/ui/group-invites.playwright.mjs` — test `invalid` (acceptance step: a spent link toasts once and the app stays usable)
+
 ## DM v3: revision rollback and caption/metadata binding
 
 A v3 payload carries `msgId(16) || revision(u32be)`. A device that has already
@@ -189,6 +325,267 @@ sender, recipient, epoch and version.
 - `tests/groups/group-signing-adversarial.test.mjs` — test `C4-3: the server swaps, reorders, duplicates or relabels KDM rows: ownership follows the pairwise unwrap, never the row's claims`
 - `tests/groups/group-signing-adversarial.test.mjs` — test `C4-8: a valid signed envelope replayed into another group the same sender belongs to, or into one he does not belong to, fails (groupId and senderKeyId are signed) and claims nothing`
 
+## Group mentions: a signed extension, never a server claim (R6.2)
+
+A group message that mentions members carries a `mentions` array of user ids
+inside the envelope and one conditionally-appended field in the signed bytes
+(present only when the array is non-empty). The mention list is authenticated
+by the same ECDSA signature as the message itself: tampering with it fails
+verification, and a receiver that does not know the extension fails
+verification on mention messages rather than rendering them. A message
+without mentions keeps byte-identical signed bytes and an envelope without
+the key. The server never sees mention ids (the envelope is opaque), and the
+signed claim is what gates the mention notification bypass. A message may
+mention at most 32 distinct members; past the cap the send is refused, never
+truncated.
+
+- `public/js/crypto/groups/signing.js` — symbol `normalizeMentions`
+- `public/js/crypto/groups/message-crypto.js` — symbol `encryptGroupMessage`
+- `tests/groups/group-mentions.test.mjs` — test `encodeSignedBytes: mentions field is conditional — no mentions keeps byte-identical bytes`
+- `tests/groups/group-mentions.test.mjs` — test `mention round-trip: envelope carries sorted mentions, decrypt returns them`
+- `tests/groups/group-mentions.test.mjs` — test `tampered mentions in the stored envelope fail verification`
+- `tests/groups/group-mentions.test.mjs` — test `encrypt rejects invalid mentions and enforces the cap`
+- `tests/ui/group-mentions.playwright.mjs` — test `chip` (acceptance step: mention chips render on both clients)
+- `tests/ui/group-mentions.playwright.mjs` — test `mute-bypass` (acceptance step: a verified mention notifies despite the mute, web dispatch)
+
+## Link previews: sender-built, allowlisted, recipients never fetch (R6.6)
+
+A link preview is metadata the sender's client fetches through an
+authenticated, rate-limited server proxy and embeds as a marker inside
+the encrypted message. The recipient renders the card from the marker
+alone and never contacts the target site. The proxy only fetches
+allowlisted hosts over http(s), refuses any host resolving to a private
+or reserved address, re-validates every redirect hop, and caps the
+response at 5s / 512 KB / `text/html` — title and description only, no
+images. The marker is presentation data, not provenance: the card
+renders only when the marker's URL is the first URL in the text, and the
+href is re-validated at render time. Previews are off by default
+(opt-in), and the send is never blocked by a failed fetch. The server
+learns only that a preview was fetched for a URL — never the message
+text.
+
+- `services/preview.service.js` — symbol `fetchPreview`
+- `public/js/chat/link-preview.js` — symbol `attachPreviewMarker`
+- `tests/previews/preview.service.test.mjs` — test `fetchPreview: a host resolving to ANY private address is refused`
+- `tests/previews/preview.service.test.mjs` — test `fetchPreview: redirects are followed and re-validated per hop`
+- `tests/link-preview.test.mjs` — test `splitPreviewMarker: marker for a different URL is stripped, no card`
+- `tests/ui/link-previews.playwright.mjs` — test `card` (acceptance step: a preview renders on both clients)
+- `tests/ui/link-previews.playwright.mjs` — test `off` (acceptance step: previews off means plain text only)
+
+## Polls: votes are messages, aggregation is per-client (R6.8)
+
+A poll is a marker inside the encrypted content of the creation
+message; a vote is a whole-content encrypted message through the
+normal send path. Nothing about polls touches the envelope, key
+material, AAD, or signatures, and the server never sees poll
+content. Aggregation is client-side and per-sender latest-wins, so
+two clients that have seen different vote sets show different
+counts — inherent to "votes are messages". Vote messages paint no
+row; only the poll card updates. A malformed marker is stripped
+silently and renders no card.
+
+- `public/js/chat/poll.js` — symbol `aggregatePolls`
+- `public/js/chat/poll.js` — symbol `splitPollMarker`
+- `tests/polls.test.mjs` — test `aggregatePolls: latest vote per sender wins, unknown polls dropped`
+- `tests/polls.test.mjs` — test `splitPollMarker: malformed markers are stripped silently`
+- `tests/ui/polls.playwright.mjs` — test `create-vote` (acceptance step: votes and vote changes update both clients)
+- `tests/ui/polls.playwright.mjs` — test `dm-poll` (acceptance step: a DM poll works the same way)
+
+## Group notifications: announce only verified messages
+
+A group message produces a system notification (web, Electron or the
+received sound) only after this device has decrypted and signature-verified
+the envelope. A server that stores or replays a tampered envelope cannot make
+a client announce words it will never show, and a message this device cannot
+decrypt is never announced. Notification payloads carry the minimum metadata
+needed to render and route the click — conversation id, sender id/name, a
+bounded preview — and never message bodies beyond the preview, key material or
+tokens. Dedupe keys are prefixed per message table, so a DM and a group
+message sharing an autoincrement id each notify.
+
+- `public/js/chat/group.js` — symbol `maybeNotifyForClosedGroup`
+- `public/js/notifications/notification-manager.js` — symbol `maybeNotifyGroup`
+- `tests/groups/group-notify-browser.test.mjs` — test `a message for a group with no open thread notifies bob after decrypt-verify`
+- `tests/group-notifications.test.mjs` — test `a dm and a group message sharing an id both notify (prefixed dedupe keys)`
+- `tests/groups/group-notify-browser.test.mjs` — test `the sender never notifies about their own echoed messages`
+
+## Per-conversation mute: a preference, never message content — mirrored server-side from R2.3
+
+Muting a conversation is a preference, not message content: the store
+holds only conversation keys, expiry timestamps (or 'forever') and a
+per-entry update time, scoped to one server origin AND one user. Since
+R2.3 that store is mirrored server-side (the conversation_mutes table,
+synced via /api/me/conversation-mutes on every local change and pulled
+at login), so the push path can skip a member who muted a conversation
+even while their app is backgrounded or killed. Neither the local store
+nor the mirror ever holds message content. Group pushes carry only
+server-visible metadata — sender name, a generic category preview,
+group id — never ciphertext, which the server cannot read anyway.
+
+- `public/js/chat/mute.js` — symbol `syncMutesFromServer`
+- `services/conversationMutes.service.js` — symbol `isConversationMuted`
+- `services/push.service.js` — symbol `sendGroupPush`
+- `tests/chat-mute.test.mjs` — test `the store is scoped to server origin AND user`
+- `tests/groups/group-mute-browser.test.mjs` — test `muting a group silences its notifications and marks the row; unmuting restores both`
+- `tests/groups/group-mute-sync.test.mjs` — test `a local mute mirrors to the server and a fresh device picks it up on login (R2.3)`
+- `tests/conversation-mutes.test.mjs` — test `expiry is evaluated on read, never by a timer`
+
+## Drafts: plaintext in memory only, wiped at logout (R3.1)
+
+An unsent draft IS message content, so R3.1 keeps it in memory only:
+`chat/drafts.js` is a `Map` keyed `dm:<peer>` / `group:<id>`, never
+written to localStorage, IndexedDB or anything else at rest, and
+cleared on `wire:logout`. A page reload therefore loses drafts by
+design — persistence across reloads is deferred to R6.4, which will
+need a sealed-at-rest design before any draft reaches disk. Nothing
+renders a draft: dm.js/group.js read values from the store and hand
+them to the composer, so the only path from a draft to the DOM is the
+composer that will send it.
+
+- `public/js/chat/drafts.js` — symbol `clearAllDrafts`
+- `tests/chat-drafts.test.mjs` — test `wire:logout wipes the store`
+
+## Forwarding: a label inside the ciphertext, re-encrypted per recipient (R3.3)
+
+A forwarded copy is a normal new message: `chat/forward.js` decrypts
+the source text once on the sender's device, then re-encrypts it for
+each target through the same paths a composer send uses — DM v2
+envelopes behind the key gate (`assertCanSendTo`), group messages
+under a fresh Sender Key wrap for the current epoch. No envelope field
+is added and no wire format changes, so an older client receives a
+forward exactly as it receives any message.
+
+The "Forwarded" label is part of the encrypted content — a fixed
+leading marker (`chat/forward-marker.js`) — not envelope metadata:
+only the sender can set it, the server cannot add or strip it, and it
+asserts nothing about authenticity (anyone can type the marker text).
+It is presentation, never provenance. A recipient with no identity key
+gets the R0.2 explanation instead of a generic failure.
+
+- `public/js/chat/forward-marker.js` — symbols `FORWARD_MARKER`, `splitForwardedText`
+- `public/js/chat/forward.js` — symbol `forwardOne`
+- `tests/groups/group-forward.test.mjs` — test `a group text forwarded to a DM arrives decrypted, labelled, marker-stripped`
+- `tests/chat-forward.test.mjs` — test `a recipient without a key gets the R0.2 explanation, not a generic failure`
+
+Attachment forwarding extends the same contract: the source file is
+downloaded and decrypted once, then re-uploaded per target through
+the normal send path (`prepareDmAttachmentUpload` /
+`prepareGroupAttachmentUpload`), so every target gets fresh key
+material and its own size gate — source key material and ciphertext
+are never reused. The caption carries the FORWARD_MARKER prefix;
+an empty caption forwards as the marker alone. Per-target failures
+(over the target's upload limit, attachments disabled, no key,
+network errors) skip only that target. Unreadable attachments and
+polls have no Forward button.
+
+- `public/js/chat/forward-attachment.js` — symbol `describeForwardableAttachment`
+- `public/js/chat/forward-attachment.js` — symbol `forwardAttachmentToTarget`
+- `tests/forward-attachment.test.mjs` — test `unreadable and undecryptable attachments are not forwardable`
+- `tests/ui/forward-attachments.playwright.mjs` — test `image-dm` (acceptance step: image forwarded to a DM)
+- `tests/ui/forward-attachments.playwright.mjs` — test `file-group` (acceptance step: file forwarded into a group)
+- `tests/ui/forward-attachments.playwright.mjs` — test `over-limit` (acceptance step: over-limit DM target fails, group target succeeds)
+
+## Search indexes decrypted text only, on the device (R3.4)
+
+In-conversation search (`chat/search.js`) matches against the
+decrypted in-memory cache of the open thread. The module makes no
+network calls: the query and every matched text stay on the device,
+and no server-side search endpoint or persistent index exists —
+persistence is deferred to R6.4, which will need a sealed-at-rest
+design first (the same rule drafts follow).
+
+Ciphertext never becomes searchable. Undecryptable and placeholder
+rows are filtered out of the provider's row list before matching, so
+a row the device cannot read contributes neither a match nor a count
+(`searchableGroupMessages` in `chat/group.js`, `searchableDmMessages`
+in `chat/dm.js`).
+
+The forwarded marker (R3.3) is stripped before indexing, so search
+matches exactly the text the bubble shows; the "Forwarded" label is
+presentation outside the searchable bodies. The conversation title
+reaches the bar only through `escapeHtml` and an attribute, never as
+markup. Matching wraps text nodes — message HTML is never rewritten —
+and clearing the query unwinds every highlight back to the original
+DOM.
+
+- `public/js/chat/search.js` — symbols `registerThreadSearch`, `openThreadSearch`, `searchBarHtml`
+- `public/js/chat/group.js` — symbol `searchableGroupMessages`
+- `public/js/chat/dm.js` — symbol `searchableDmMessages`
+- `tests/chat-search.test.mjs` — test `the conversation title only ever lands in an attribute, never as markup`
+- `tests/chat-search.test.mjs` — test `empty query unwinds every highlight and restores the text`
+- `tests/groups/group-search.test.mjs` — test `a forwarded copy is indexed by the text it shows, not by its marker`
+- `tests/groups/group-search.test.mjs` — test `the DM search provider indexes stripped text too (via a forwarded DM)`
+
+## Blocking a user (R4.1)
+
+Blocking is one-directional server state (`blocks`, one row per
+blocker/blocked pair) that refuses DM sends and hides the blocked
+person from discovery — it never reveals itself as a block.
+
+A send into a block is answered with the byte-identical `404`
+`'User not found'` the send already gives for an unknown or
+deactivated recipient, in both the text and the attachment path, and
+the check runs before the encryption check and before any row is
+written. The picker (`/api/share/users` via `listUsersExcept`)
+excludes BOTH directions — people the viewer blocked AND people who
+blocked the viewer — so neither side can tell from the list whether
+they were blocked. The socket layer is a second wall: a DM envelope
+for a blocked recipient's room is never emitted (the sender's own
+echo still is).
+
+Group chats deliberately do not consult the table: per-recipient
+filtering would break the shared group-key model, so a blocked
+person's GROUP messages are still stored and delivered, and are
+hidden on the blocker's device only — cached (unblocking restores
+them) but never drawn, never announced, never notified, and never
+indexed by search. The UI says this wherever a block is made.
+
+- `database/tables/blocks.tabels.js` — symbol `blocks`
+- `services/block.service.js` — symbols `isBlocked`, `blockUser`, `unblockUser`, `listBlocks`, `listBlockedBy`
+- `controllers/dm.controller.js` — symbols `sendMessage`, `sendMessageWithAttachment`
+- `services/socket.service.js` — symbol `emitNewDirectMessage`
+- `services/user.service.js` — symbol `listUsersExcept`
+- `public/js/core/blocks.js` — symbols `loadBlocks`, `isBlocked`
+- `public/js/chat/thread.js` — symbols `isHiddenMessage`, `repaint`
+- `tests/blocks.test.mjs` — test `the real DM send controller refuses a blocked recipient with the same generic 404 a missing account gets — and writes no row`
+- `tests/blocks.test.mjs` — test `the directory/picker excludes both directions of a block — neither side can discover who blocked whom`
+- `tests/blocks.test.mjs` — test `the socket delivery guard hands a blocked recipient nothing — not the event, not the push path’s caller`
+- `tests/client-blocks.test.mjs` — test `a live message from a blocked sender is cached but never drawn and never announced`
+- `tests/client-blocks.test.mjs` — test `unblocking repaints the hidden rows back — the cache kept them`
+- `tests/groups/group-block.test.mjs` — test `a DM send into a block is refused with the exact 404 an unknown account gets — and stores nothing`
+- `tests/groups/group-block.test.mjs` — test `the directory/picker hides both directions of a block — and unblocking brings the pair back`
+- `tests/groups/group-block.test.mjs` — test `a block made on this device hides the other’s group messages here — the server still delivers them, and unblocking restores them`
+
+## Reports to the admin (R4.2)
+
+A report is the reporter's reason plus the reporter's OWN optional
+text and nothing else (decision D4): the `reports` table carries no
+message content, attachment reference or message metadata column, so
+there is nothing for an endpoint to leak. The admin view is gated
+behind the same `authenticate, adminOnly` wall as the rest of the
+admin surface, and the user-facing surface is one endpoint —
+`POST /api/reports`, rate-limited per user — which never lists,
+acknowledges or echoes anything back about existing reports. The
+reported user is never told a report exists: no socket event and no
+endpoint answers "have I been reported".
+
+Dismissing a report deletes it and records the dismissal in the admin
+audit log without copying any of the reporter's text, and an
+age-based sweep (REPORT_RETENTION_DAYS — 30 days — after filing, run
+at boot and repeated daily) removes the report itself, so the data
+has a known expiry instead of accumulating.
+
+- `database/tables/reports.tabels.js` — symbol `reports`
+- `services/report.service.js` — symbols `createReport`, `listReports`, `dismissReport`, `sweepExpiredReports`
+- `controllers/reports.controller.js` — symbol `reportHandler`
+- `routes/admin.routes.js` — symbols `listAdminReportsHandler`, `dismissAdminReportHandler`
+- `public/js/chat/report-user.js` — symbol `openReportUserDialog`
+- `tests/reports.test.mjs` — test `a report is stored with the reason and the reporter’s own text — nothing else`
+- `tests/reports.test.mjs` — test `dismissal deletes the report and records it in the audit log in one transaction`
+- `tests/client-report-dialog.test.mjs` — test `submitting posts the reason and the reporter’s trimmed text — nothing else`
+- `tests/groups/group-report.test.mjs` — test `a report is stored as reason + reporter text only — and only admins can read the list`
+- `tests/groups/group-report.test.mjs` — test `the server refuses self-reports, unknown reasons, missing targets and oversized text`
+
 ## Group KDM key continuity (TOFU)
 
 A group member's identity key substituted after first contact is detected: the
@@ -199,6 +596,24 @@ accepts it. Group and DM paths share one pin store.
 - `public/js/crypto/groups/kdm.js` — symbol `unwrapKdm`
 - `tests/groups/group-kdm-key-pinning.test.mjs` — test `a changed key is refused and recorded; the derived-key cache cannot hide it`
 - `tests/groups/group-kdm-key-pinning.test.mjs` — test `receive holds a KDM from a changed peer before unwrapping or storing anything`
+
+## Group avatars: readable only by current members
+
+`GET /api/groups/:groupId/avatar` serves a group's avatar only to an
+authenticated member of that group. `groupAvatarMediaAuth` authenticates the
+caller (session Bearer, or a short-lived media token scoped to `group-avatar`
+plus that group id; a user-avatar token is bound to `avatar` plus a user id and
+is refused), and `getGroupAvatar` re-checks `group_members` on every request
+before any filesystem access, so a non-member or a removed member gets 403 and
+no bytes. The stored `avatar_path` is an opaque server-generated filename,
+never derived from the request.
+
+- `middleware/mediaAuth.js` — symbol `groupAvatarMediaAuth`
+- `controllers/groups.controller.js` — symbol `getGroupAvatar`
+- `tests/groups/group-avatar.test.mjs` — test `non-member: GET /api/groups/:groupId/avatar is refused with 403 and the bytes are not served`
+- `tests/groups/group-avatar.test.mjs` — test `removed member: access is refused immediately after removal`
+- `tests/groups/group-avatar.test.mjs` — test `media tokens are scoped to group-avatar: a user-avatar token is rejected and a group-avatar token is members-only`
+- `tests/groups/group-avatar.test.mjs` — test `unauthenticated: GET /api/groups/:groupId/avatar is refused with 401`
 
 ## Verifying a peer can make older DM rows unreadable on this device
 
@@ -252,12 +667,23 @@ Decision (2026-12-12): **Option B — token stays in localStorage for now; revis
 `CLIENT_URL` when set. This is CORS, not an authentication bypass: the
 handshake still requires a valid session token.
 
+The origin gate in `allowRequest` is the acceptance side of the same list
+(R7.7): a handshake whose `Origin` is present but unlisted is refused on
+both the polling and the WebSocket transport. A missing `Origin` — the
+non-browser-client case — is admitted, matching Socket.IO's own default;
+for those clients the session token remains the gate.
+
 - `config/socket.js` — symbol `BUNDLED_APP_ORIGIN`
 - `config/socket.js` — symbol `allowedSocketOrigins`
+- `config/socket.js` — symbol `setupSocketIO`
 - `config/socket.js` — symbol `verifySessionToken`
 - `tests/socket-cors-bundled.test.mjs` — test `T1: CLIENT_URL unset — polling GET with Origin wire-bundled://app gets ACAO`
 - `tests/socket-cors-bundled.test.mjs` — test `T3: hostile origins get no Access-Control-Allow-Origin`
 - `tests/socket-cors-bundled.test.mjs` — test `T4: authenticated polling-only connects with a valid session token`
+- `tests/socket-cors-bundled.test.mjs` — test `T7: polling accepted without an Origin header (non-browser clients)`
+- `tests/socket-cors-bundled.test.mjs` — test `T9: polling with a hostile origin is refused at the accept gate`
+- `tests/socket-cors-bundled.test.mjs` — test `T10: WebSocket upgrade with a hostile origin never upgrades`
+- `tests/socket-cors-bundled.test.mjs` — test `T11: CLIENT_URL origin accepted at the gate; Origin-less WebSocket still upgrades`
 
 ## Public domain mode: ipRestrict cannot be the only gate
 
@@ -1419,6 +1845,46 @@ Rows are deleted with the account (foreign-key cascade).
 - `tests/secret-key-service.test.mjs` — test `security events: Secret Key lifecycle kinds are allowlisted, capped per kind at 20, and carry only kind/created_at`
 - `tests/secret-key-absence.test.mjs` — test `13.2b flag-off Secret Key: event kinds are the four 13.2b kinds and production mentions stay within their allowlists`
 
+
+## Multi-session tracking
+
+Every session JWT issued at login, after 2FA completion, after recovery
+login and after a password/credential change carries a `sid` claim backed
+by a row in the `sessions` table (`services/sessions.service.js`). The
+HTTP middleware, the media Bearer path and the Socket.IO handshake
+reject a token whose session row is missing, revoked or expired, while
+the `token_version` check is kept as-is. Legacy tokens without a `sid`
+are accepted until their normal expiry and die with `token_version`
+bumps; the Sessions page shows them as one "Older session" row. A user
+may hold at most 20 active sessions — beyond the cap the oldest active
+rows are revoked. `last_seen_at` is updated at most once per 5 minutes
+per session. Password change, credential change, 2FA reset and recovery
+keep their `token_version` semantics and additionally mark every session
+row revoked; the fresh token issued there gets a fresh session row.
+The sessions API (`GET /api/me/sessions`, `DELETE /api/me/sessions/:id`,
+`POST /api/me/sessions/revoke-others`, `POST /api/me/logout-all`) is
+rate limited, needs no re-authentication (the session token suffices —
+a deliberate default), and never enumerates another user's session ids
+(unknown or foreign ids return 404). Revoking a session disconnects only
+that session's sockets and records a `session_revoked` /
+`sessions_revoked_others` / `logout_all` security event. No IP address
+and no raw User-Agent is stored: only a coarse "Browser on OS" label
+(max 80 chars) and a `client_kind` bucket.
+
+- `services/sessions.service.js` — symbol `issueSessionToken`
+- `services/sessions.service.js` — symbol `checkSession`
+- `middleware/authenticate.js` — symbol `authenticate`
+- `config/socket.js` — symbol `setupSocketIO`
+- `tests/sessions-api.test.mjs` — test `two logins make two sessions; revoke one kills only its token`
+- `tests/sessions-api.test.mjs` — test `revoke-others keeps the caller authenticated`
+- `tests/sessions-api.test.mjs` — test `logout-all kills all sessions and returns a working fresh token`
+- `tests/sessions-api.test.mjs` — test `legacy (sid-less) token is accepted and shown as one Older session row`
+- `tests/sessions-api.test.mjs` — test `revoking a session disconnects its socket only`
+- `tests/sessions-service.test.mjs` — test `cap of 20 active sessions revokes the oldest`
+- `tests/sessions-service.test.mjs` — test `password change revokes every session row`
+- `tests/sessions-service.test.mjs` — test `no IP or raw User-Agent is stored`
+- `tests/sessions-migration.test.mjs` — test `runMigrations creates sessions on a pre-sessions database`
+- `tests/logout-all-http.test.mjs` — test `POST /api/me/logout-all returns 200 with a fresh token`
 
 ## What is not protected
 

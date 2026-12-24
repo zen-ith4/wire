@@ -41,6 +41,7 @@ const {
 } = require('../utils/credentials');
 const { effectiveSqlTimestamp } = require('../utils/clock');
 const { recordSecurityEvent } = require('./securityEvents.service');
+const { revokeAllSessions } = require('./sessions.service');
 const {
   RECOVERY_IDENTITY_VERSION,
   RECOVERY_PUBLIC_KEY_BYTES,
@@ -348,6 +349,7 @@ async function changeSecretKey(userId, args) {
     // Lifecycle event: same transaction as the state it describes, so a
     // rollback leaves no event and a commit always has exactly one.
     recordSecurityEvent(db, userId, config.eventKind);
+    revokeAllSessions(db, userId);
 
     const tokenRow = db.prepare(
       'SELECT token_version FROM users WHERE id = ?'

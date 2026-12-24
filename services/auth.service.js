@@ -6,6 +6,13 @@ const {
 } = require('../utils/password');
 
 const { signToken, signPasswordChangeToken } = require('../utils/jwt');
+const { issueSessionToken } = require('./sessions.service');
+
+function userAgentFromMeta(meta) {
+  if (!meta || typeof meta !== 'object') return '';
+  if (meta.headers && typeof meta.headers === 'object') return meta.headers['user-agent'] || '';
+  return typeof meta.userAgent === 'string' ? meta.userAgent : '';
+}
 const { validateNewUsername } = require('../utils/username');
 
 // ======================================================
@@ -82,8 +89,9 @@ const { recordAdminAction } = require('./adminAudit.service');
 // returns null (see the timing note above and docs/SECRET_KEY_DESIGN.md §9).
 // Normal session token, or - while an admin-set temporary password has not been
 // replaced yet - the restricted password-change token instead.
-function issueSession(user) {
+function issueSession(user, meta) {
   if (user.must_change_password === 1) {
+    // Password-change tokens are NOT tracked sessions (see jwt.js).
     return {
       requiresPasswordChange: true,
       token: signPasswordChangeToken({
@@ -94,18 +102,20 @@ function issueSession(user) {
     };
   }
 
-  return {
-    token: signToken({
+  // Tracked session: create a sessions row and sign with its sid.
+  return issueSessionToken(
+    {
       id: user.id,
       username: user.username,
       is_admin: Boolean(user.is_admin),
       token_version: user.token_version
-    })
-  };
+    },
+    { userAgent: userAgentFromMeta(meta) }
+  );
 }
 
 
-async function authenticateUser(username, credentials) {
+async function authenticateUser(username, credentials, meta) {
   const db = getDb();
 
   const creds =
@@ -311,7 +321,7 @@ async function authenticateUser(username, credentials) {
     accent_color: user.accent_color || null,
     auth_scheme: user.auth_scheme,
 
-    ...issueSession(user)
+    ...issueSession(user, meta)
   };
 }
 
@@ -645,12 +655,12 @@ async function registerUser(username, email, password, options = {}) {
       accent_color: user.accent_color || null,
       requiresEmailVerification: false,
 
-      token: signToken({
+      token: issueSessionToken({
         id: user.id,
         username: user.username,
         is_admin: Boolean(user.is_admin),
         token_version: user.token_version
-      })
+      }, { userAgent: '' }).token
     };
   }
 

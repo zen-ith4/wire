@@ -11,9 +11,9 @@ import {
   KEY_TRUST_IDS
 } from './dm-key-trust.js';
 import {
-  HIDDEN_UNENCRYPTED_TEXT,
-  NOT_ENCRYPTED_MARK_HTML,
   DmRowNotEncryptedError,
+  hiddenUnencryptedText,
+  notEncryptedMarkHtml,
   parseDmPayload,
   isUnencryptedDmRow,
   firstSealedRowIndex,
@@ -23,21 +23,53 @@ import {
   unencryptedPreview
 } from './dm-unencrypted.js';
 import { ICONS } from '../icons.js';
-import { showToast, emptyState, loadingState, escapeHtml, linkifyHtml, formatDate, insertAtCursor, animateRemoval } from '../core/utils.js';
+import { t } from '../core/i18n.js';
+// R3.3: forwarding — picker + sender live in forward.js; the marker
+// convention (label + content strip) is the import-free forward-marker.js.
+import { openForwardPicker } from './forward.js';
+import { splitForwardedText } from './forward-marker.js';
+import { openPollDialog } from './poll-dialog.js';
+import { splitPreviewMarker, attachPreviewMarker } from './link-preview.js';
+import { splitPollMarker, parseVoteMarker, aggregatePolls, pollCardHtml, buildVoteContent } from './poll.js';
+import { announceIncoming } from './announce.js';
+// R4.2: report dialog (D4: reason + optional free text only, no
+// message content — see the module header).
+import { openReportUserDialog } from './report-user.js';
+// R3.4: in-conversation search — the bar/matching/highlighting live in
+// search.js; this file registers the open thread's decrypted cache and
+// its loadOlderDm pager as the search provider.
+import {
+  registerThreadSearch,
+  unregisterThreadSearch,
+  openThreadSearch
+} from './search.js';
+import {
+  showToast,
+  emptyState,
+  loadingState,
+  escapeHtml,
+  formatDate,
+  insertAtCursor,
+  animateRemoval
+} from '../core/utils.js';
 import {
   renderAttachment,
   loadChatImage,
+  loadTextPreview,
   mountAttachmentMedia,
   cleanupImageUrls,
   revokeAttachmentImage,
   revokeMediaPlayerBlobUrls,
   imageDownloadButtonHtml
 } from '../media/attachments.js';
+import { isTextPreviewable } from '../media/text-preview.js';
+import { messageBodyHtml } from './message-body.js';
 import {
   applyAttachmentMeta,
   applyReplyAttachmentMeta,
   forgetAttachmentSecret,
-  prepareDmAttachmentUpload
+  prepareDmAttachmentUpload,
+  rememberAttachmentBlob
 } from '../media/attachment-e2ee.js';
 import {
   forgetVoiceWaveform,
@@ -45,9 +77,20 @@ import {
 } from '../media/voice-waveform.js';
 import { avatarHtml } from '../ui/avatar.js';
 import { getCurrentUser } from '../core/auth.js';
+import { isBlocked, loadBlocks } from '../core/blocks.js';
 import { claimRender } from '../core/view-session.js';
 import { showConfirm } from '../ui/confirm.js';
 import { openEmojiPicker } from '../ui/emoji-picker.js';
+import {
+  buildPendingSendRow,
+  setPendingSendState,
+  classifySendFailure,
+} from './pending-send.js';
+import {
+  ensurePeerKeyKnown,
+  renderNoKeyBanner,
+  clearNoKeyBanner,
+} from './peer-key-status.js';
 import { renderReactionsRow, reactButtonHtml, onReactionsUpdated } from './reactions.js';
 import { isEmojiPickerOpen } from '../ui/emoji-picker.js';
 import {
@@ -55,6 +98,11 @@ import {
   buildReplyPreview
 } from './reply.js';
 import { bindSwipeToReply } from './swipe-reply.js';
+// R6.3: disappearing messages — expired rows are cached but never
+// drawn, and the per-minute watch (public/js/chat/expiry.js) runs the
+// same purge + removal the server delete event uses (minus the cache
+// bookkeeping, which waits for that event).
+import { isMessageExpired, registerExpirySweep } from './expiry.js';
 import {
   createLayoutBuilder,
   repairSeam,
@@ -62,6 +110,9 @@ import {
   formatTime,
   formatFullDateTime
 } from './dm-layout.js';
+// R3.2: the auto-load-older observer is shared with thread.js (group
+// threads) — one implementation, both consumers.
+import { createLoadMoreAutoLoader } from './thread.js';
 import { copyText } from '../files/links.js';
 import {
   TAP_IGNORE_SELECTOR,
@@ -92,8 +143,33 @@ import {
   encryptDmText,
   decryptDmText
 } from '../crypto/messages/message-crypto.js';
+
+import {
+  maxDmTextPlaintextBytes
+} from '../crypto/messages/dm-v2-wire.js';
 import { maybeNotifyDM } from '../notifications/notification-manager.js';
 import { messageSoundManager } from '../notifications/message-sounds.js';
+import { muteControlHtml, bindMuteControl, muteRowIconHtml, rowMutedClass } from './mute-menu.js';
+import { isMuted } from './mute.js';
+// R6.3: disappearing-message timers — header control, list-row clock
+// glyph, and the setting store (server-authoritative).
+import { timerControlHtml, bindTimerControl, timerRowIconHtml, refreshTimerControl } from './timer-menu.js';
+import {
+  getTimer,
+  isTimerOn,
+  noticeText,
+  renderTimerNotice,
+  formatCountdown,
+} from './timers.js';
+import {
+  draftKey,
+  flushDraft,
+  watchDraft,
+  captureSentDraft,
+  clearDraft,
+  restoreDraftText,
+  restoreDraftReply,
+} from './drafts.js';
 import {
   pushEntry as pushNavEntry,
   peekEntry as peekNavEntry,
@@ -104,6 +180,13 @@ import { registerActions } from '../ui/actions.js';
 
 // ---------- Per-conversation message cache ----------
 const dmCache = new Map();
+
+// R6.8: poll state for the open conversation, recomputed from the
+// entry's messages before every render / live insert.
+let dmPollState = new Map();
+function refreshDmPollState(entry, messages) {
+  dmPollState = aggregatePolls(messages ?? entry?.messages ?? []);
+}
 let dmActivePeer = null;
 let dmEntry = null;
 // STEP 1B: reply_to_id of the row being edited, so the re-encrypted envelope
@@ -118,18 +201,45 @@ let dmEditingEnvelopeState = null;
 let dmComposer = null;
 const dmConvMap = new Map();
 
+// Optimistic-send placeholder rows ("sending…"), keyed by the
+// composer's pending-send key. DOM-only — these rows never enter
+// dmCache — and cleared whenever the conversation is torn down, so a
+// stale key can never point at a row from another conversation. See
+// chat/pending-send.js for the row itself.
+const dmPendingSends = new Map();
+let dmPendingSendSeq = 0;
+
 // Last conversation list, previews already decrypted. A tab switch
 // paints from this synchronously and refreshes in the background
 // (see showDm / loadDmConversations). Memory only; cleared on logout.
 let dmPreparedConvs = [];
 let dmConvsLoaded = false;
 
-// IntersectionObserver that auto-triggers loadOlderDm() when the
+// Auto-load-older observer: triggers loadOlderDm() when the
 // "Load older messages" row scrolls near the top of #dm-messages —
-// see attachLoadMoreObserver()/observeLoadMoreRowIfPresent() below.
-// One instance per open thread; torn down/recreated whenever the
-// thread is rebuilt (new conversation, or logout).
-let dmLoadMoreObserver = null;
+// the shared factory in chat/thread.js (R3.2), the same code group
+// threads use. attach() points it at the current container and
+// disconnects the previous observer, so a rebuilt thread never leaves
+// a stale root holding its detached subtree alive.
+const dmAutoLoader = createLoadMoreAutoLoader(loadOlderDm);
+
+// ---------- Drafts (roadmap R3.1) ----------
+// Unsent text for the currently open conversation, parked in
+// chat/drafts.js (memory only, cleared on logout) whenever the
+// conversation is left — a switch to another peer, back to the
+// conversation list, or a tab switch — and restored when it is
+// reopened. The composer captures what is going out at send time and
+// clears on success, so a failed send does not lose the words either.
+
+function flushDmDraft() {
+  if (!dmActivePeer) return;
+
+  flushDraft({
+    key: draftKey('dm', dmActivePeer.id),
+    inputEl: document.getElementById('dm-input'),
+    composer: dmComposer,
+  });
+}
 
 window.addEventListener('wire:logout', () => {
   dmCache.clear();
@@ -139,10 +249,65 @@ window.addEventListener('wire:logout', () => {
   dmConvsLoaded = false;
   dmActivePeer = null;
   dmEntry = null;
-  dmLoadMoreObserver?.disconnect();
-  dmLoadMoreObserver = null;
+  dmAutoLoader.disconnect();
+  unregisterThreadSearch();
   dmTopObserver?.disconnect();
   dmTopObserver = null;
+});
+
+// R2.2: a mute changed (menu action, another tab) -- repaint the
+// conversation list so the row markers and unread-badge dimming
+// follow. Same filter the search box currently holds.
+window.addEventListener('wire:mute-changed', () => {
+  if (!document.getElementById('dm-conv-list') || !dmConvsLoaded) return;
+  const filter = document.getElementById('dm-conv-search')?.value || '';
+  void renderConvListRows(Array.from(dmConvMap.values()), filter);
+});
+
+// R6.3: a timer changed (menu action, another device, login
+// hydration) — repaint the open thread's header control and the
+// conversation list rows, and show the system notice when the change
+// belongs to the conversation that is open. `all: true` is the login
+// hydration: no notice, just repaints.
+window.addEventListener('wire:timers-changed', (e) => {
+  const detail = e?.detail || {};
+  if (document.getElementById('dm-conv-list') && dmConvsLoaded) {
+    const filter = document.getElementById('dm-conv-search')?.value || '';
+    void renderConvListRows(Array.from(dmConvMap.values()), filter);
+  }
+  if (detail.kind !== 'dm' || !dmActivePeer) return;
+  if (detail.id !== Number(dmActivePeer.id)) return;
+
+  const btn = document.querySelector(
+    `.timer-control[data-timer-kind="dm"][data-timer-id="${Number(dmActivePeer.id)}"]`
+  );
+  if (btn) refreshTimerControl(btn, 'dm', dmActivePeer.id);
+
+  // The notice fires on real changes only — never on the login
+  // hydration (`all: true` carries no kind/id).
+  if (detail.all) return;
+  const ttl = getTimer('dm', dmActivePeer.id);
+  const container = document.getElementById('dm-messages');
+  if (ttl && container) {
+    renderTimerNotice(container, noticeText('dm', ttl));
+  } else if (container) {
+    // Turned OFF: retire any notice from a previous change.
+    container.querySelectorAll('.chat-timer-notice').forEach((n) => n.remove());
+  }
+});
+
+// R4.1: a block/unblock made elsewhere (profile card, settings,
+// another device pulled at login) — keep the open thread's
+// Block/Unblock button label in step with the block list.
+window.addEventListener('wire:blocks-changed', () => {
+  const btn = document.getElementById('dm-block-btn');
+  const peer = dmActivePeer;
+  if (!btn || !peer) return;
+  const label = isBlocked(peer.id)
+    ? t('chat.dm.unblock_aria', { name: peer.username })
+    : t('chat.dm.block_aria', { name: peer.username });
+  btn.title = label;
+  btn.setAttribute('aria-label', label);
 });
 
 // Keep cached DM messages in step with reaction changes so reopening a
@@ -164,6 +329,22 @@ function canLoadMoreDm() {
     dmEntry.hasMore &&
     !dmEntry.loadingOlder
   );
+}
+
+// R3.4: the rows the search provider may index — decrypted text only.
+// Held rows never reach this cache (see decryptDmMessages), and
+// undecryptable placeholders carry ciphertext that must never be
+// matched; the forwarded marker is stripped so the search text is
+// exactly what the bubble shows.
+function searchableDmMessages() {
+  return (dmEntry?.messages || [])
+    .filter((m) => !m.undecryptable)
+    .map((m) => ({
+      id: m.id,
+      // Vote messages carry no searchable text.
+      text: parseVoteMarker(m.content ?? '') ? '' :
+        splitPollMarker(splitPreviewMarker(splitForwardedText(m.content ?? '').text).text).text
+    }));
 }
 
 function getOrCreateDmCacheEntry(peerId, username) {
@@ -192,11 +373,94 @@ function getOrCreateDmCacheEntry(peerId, username) {
   return entry;
 }
 
+// ---------- Optimistic sends ----------
+//
+// A send shows an optimistic "sending…" row the moment it leaves (the
+// composer's onSendStart hook), swapped for the real message when the
+// server confirms it and flipped to a retry affordance when it fails.
+// The rows are keyed by the composer's pending-send key and live only
+// in the DOM — dmCache stays the single source of truth for real
+// messages. See chat/pending-send.js for the row itself.
+
+function findPendingDmRow(key) {
+  return dmPendingSends.get(String(key)) || null;
+}
+
+function dropPendingDmRow(key) {
+  const row = findPendingDmRow(key);
+  dmPendingSends.delete(String(key));
+  if (row) row.remove();
+}
+
+function markDmPendingSendFailed(key, error = null) {
+  const row = findPendingDmRow(key);
+  if (!row) return;
+
+  // R0.2: a recipient without an identity key gets an explanation, not
+  // a retry affordance that can only fail again. The error is carried
+  // through so a retry that fails the SAME way keeps its explanation
+  // instead of downgrading to the generic row.
+  const reason = classifySendFailure(error);
+
+  setPendingSendState(row, 'failed', {
+    reason,
+    onRetry: () => {
+      if (!row.isConnected) return;
+      setPendingSendState(row, 'sending');
+      Promise.resolve(
+        dmComposer?.retryPendingSend?.(String(key))
+      ).then((started) => {
+        if (!started && dmPendingSends.get(String(key)) === row) {
+          markDmPendingSendFailed(key, error);
+        }
+      });
+    },
+  });
+}
+
+function renderPendingDmSend(preview) {
+  const container = document.getElementById('dm-messages');
+  if (!container) return null;
+
+  const currentUser = getCurrentUser();
+  if (!currentUser) return null;
+
+  dmPendingSendSeq += 1;
+  const key = `dm-pending-${dmPendingSendSeq}-${Date.now()}`;
+
+  const row = buildPendingSendRow({
+    key,
+    preview,
+    scope: 'dm',
+    currentUser,
+  });
+
+  const emptyEl = container.querySelector('.empty-state');
+  if (emptyEl) container.innerHTML = '';
+
+  container.appendChild(row);
+  container.scrollTop = container.scrollHeight;
+  if (dmEntry) dmEntry.atBottom = true;
+  refreshJumpToLatestButton();
+
+  dmPendingSends.set(key, row);
+  return key;
+}
+
+// The message row directly above `el`, skipping date dividers and
+// optimistic placeholder rows — used to work out what a message being
+// inserted mid-list groups with.
+function previousMessageRow(el) {
+  let n = el.previousElementSibling;
+  while (n && n.dataset?.msgId == null) n = n.previousElementSibling;
+  return n;
+}
+
 // ---------- Message identity ----------
-// A DM's identity is its server row id. The composer never draws a row before
-// the server has confirmed it, so there is no client-side temporary id to
-// reconcile - but the SAME row still reaches this cache along independent
-// paths:
+// A DM's identity is its server row id. Optimistic "sending…" rows
+// (see the pending-send helpers above) are DOM-only placeholders keyed
+// by the composer's pending-send key — they never enter this cache —
+// but the SAME server row still reaches it along independent paths:
 //   - the composer's own HTTP response AND the socket echo of that send
 //     (emitNewDirectMessage fans out to the sender's room as well);
 //   - a live push that arrived before the thread was ever opened, and then
@@ -260,40 +524,6 @@ function saveDmScrollState() {
   dmEntry.atBottom = isNearBottom(container);
 }
 
-// ---------- Auto-load older messages on scroll ----------
-// Reuses the exact same "Load older messages" row/click handler
-// (buildLoadMoreEl(loadOlderDm)) as the sentinel: rather than a
-// parallel scroll-position/pixel-threshold system, we just watch that
-// row with IntersectionObserver and invoke the same callback the
-// button already used. loadOlderDm()'s own canLoadMoreDm() guard
-// (entry.loadingOlder / entry.hasMore) is what actually prevents
-// duplicate/concurrent requests — the observer may fire more than
-// once while the row is in view.
-function attachLoadMoreObserver(container) {
-  dmLoadMoreObserver?.disconnect();
-  dmLoadMoreObserver = new IntersectionObserver(
-    (entries) => {
-      for (const entry of entries) {
-        if (entry.isIntersecting) void loadOlderDm();
-      }
-    },
-    // Root margin on top only: fires a bit before the row is actually
-    // on-screen so the next page is ready by the time the user gets
-    // there, without needing a hard-coded scrollTop threshold.
-    { root: container, rootMargin: '200px 0px 0px 0px', threshold: 0 }
-  );
-  observeLoadMoreRowIfPresent(container);
-}
-
-function observeLoadMoreRowIfPresent(container) {
-  if (!dmLoadMoreObserver || !container) return;
-  // There is ever only one load-more row at a time, so disconnecting
-  // before re-observing is enough — no stale targets pile up.
-  dmLoadMoreObserver.disconnect();
-  const row = container.querySelector('#chat-load-more-row');
-  if (row) dmLoadMoreObserver.observe(row);
-}
-
 // ---------- Floating "jump to latest" button ----------
 function refreshJumpToLatestButton() {
   const btn = document.getElementById('dm-jump-latest');
@@ -330,6 +560,51 @@ function currentUserId() {
   return Number(getCurrentUser()?.id);
 }
 
+// ------------------------------------------------------------
+// Saved messages (roadmap R6.7, decision D5)
+// ------------------------------------------------------------
+//
+// A saved message is a message sent to yourself: an ordinary DM row
+// where sender == recipient, encrypted with your own identity key
+// through the existing v3 pipeline. The self-conversation is keyed by
+// your own user id, so every existing read path works unchanged.
+//
+// These helpers give that conversation its identity in the UI: the
+// label (list row, header, composer placeholder) and the pinned list
+// row, so the feature is discoverable before the first save creates a
+// real server row.
+
+function savedMessagesLabel() {
+  return t('chat.saved.label');
+}
+
+function isSelfConversation(peerId) {
+  return Number(peerId) === currentUserId();
+}
+
+// The pinned row when the server has no self-conversation yet. Prepending
+// it to the list (and to dmConvMap via loadDmConversations) keeps Saved
+// messages clickable and searchable from day one; the first save replaces
+// the synthetic row with a real one on the next list load.
+function withSavedRow(convs) {
+  const me = currentUserId();
+  if (!me || !Number.isInteger(me) || me <= 0) return convs;
+  if (convs.some((c) => Number(c.peer_id) === me)) return convs;
+  return [
+    {
+      peer_id: me,
+      username: savedMessagesLabel(),
+      last_message: null,
+      last_message_id: null,
+      last_message_reply_to_id: null,
+      unread_count: 0,
+      last_timestamp: null,
+      saved_synthetic: true,
+    },
+    ...convs,
+  ];
+}
+
 // Message data behind a rendered row (null for rows without any, e.g.
 // the "Unable to decrypt" placeholder) — what dm-layout.js needs to
 // re-derive grouping for rows below a changed seam.
@@ -351,7 +626,6 @@ function isEncryptedDmContent(content) {
 
 // What the conversation list says about a row it will not open because of a
 // key change. Never the row's content.
-const HELD_PREVIEW = 'Message held: this contact\'s key changed';
 
 // The banner is the only place a key change can be acted on, and a key can change
 // while a thread is already open, so every path a key change stops paints it.
@@ -651,7 +925,7 @@ async function decryptLiveDmMessage(msg) {
       throw e;
     }
     console.warn(e.message);
-    return dmRowPlaceholder(msg, HIDDEN_UNENCRYPTED_TEXT);
+    return dmRowPlaceholder(msg, hiddenUnencryptedText());
   }
 }
 
@@ -710,8 +984,8 @@ async function decryptDmMessages(messages, { arrivedNow = false } = {}) {
         dmRowPlaceholder(
           row,
           res.reason?.code === 'DM_ROW_NOT_ENCRYPTED'
-            ? HIDDEN_UNENCRYPTED_TEXT
-            : 'Unable to decrypt'
+            ? hiddenUnencryptedText()
+            : t('chat.dm.unable_to_decrypt')
         )
       );
     }
@@ -802,7 +1076,7 @@ async function decryptConversationPreview(
   // was resolved. A row sealed to a key the pin does not hold fails below whatever
   // that state says, so the list cannot show what the thread would hold.
   if (shouldHoldMessage(peerUserId)) {
-    return HELD_PREVIEW;
+    return t('chat.dm.held_preview');
   }
 
   const payload = parseDmPayload(lastMessage);
@@ -817,7 +1091,7 @@ async function decryptConversationPreview(
       'Unsupported encryption format in conversation preview'
     );
 
-    return 'Unable to decrypt';
+    return t('chat.dm.unable_to_decrypt');
   }
 
   const peerId = Number(peerUserId);
@@ -831,7 +1105,7 @@ async function decryptConversationPreview(
       peerUserId
     );
 
-    return 'Unable to decrypt';
+    return t('chat.dm.unable_to_decrypt');
   }
 
   try {
@@ -858,6 +1132,18 @@ async function decryptConversationPreview(
 
     await noteOpenedDmRow(peerId, { id: rowId });
 
+    // R6.8: a poll preview shows its question, a vote shows a generic
+    // label — never the raw marker (⟦poll⟧… / ⟦vote⟧…) in the list.
+    const { text: pollPreview, poll: pollPreviewMarker } = splitPollMarker(plaintext);
+    if (pollPreviewMarker) return pollPreview;
+    if (parseVoteMarker(plaintext)) return t('chat.dm.vote_preview');
+
+    // An empty caption is the only way a message decrypts to '' —
+    // attachment/voice sends always carry a (possibly empty) caption
+    // envelope, and text sends require non-empty text. Show a generic
+    // attachment label instead of "No messages yet" for those rows.
+    if (!plaintext) return t('chat.messages.kind_attachment');
+
     return plaintext;
   } catch (error) {
     console.error(
@@ -866,8 +1152,8 @@ async function decryptConversationPreview(
     );
 
     return error?.code === 'DM_V2_NO_SENDER_KEY'
-      ? HELD_PREVIEW
-      : 'Unable to decrypt';
+      ? t('chat.dm.held_preview')
+      : t('chat.dm.unable_to_decrypt');
   }
 }
 
@@ -928,7 +1214,7 @@ function renderDmTyping(usernames) {
     el.classList.remove('active');
     return;
   }
-  el.textContent = `${usernames[0]} is typing…`;
+  el.textContent = t('chat.typing_one', { name: usernames[0] });
   el.classList.add('active');
 }
 
@@ -959,6 +1245,16 @@ export function destroyDmComposer() {
     dmComposer = null;
   }
 
+  // Pending "sending…" rows belong to the conversation being torn
+  // down: drop them from the map (a retry click can no longer resolve
+  // against a destroyed composer) and from the DOM. Sends still in
+  // flight complete on their own and land in the cache — the next
+  // visit to this conversation shows the real messages.
+  dmPendingSends.clear();
+  document
+    .querySelectorAll('#dm-messages .chat-msg[data-pending-key]')
+    .forEach((el) => el.remove());
+
   // Navigating away: audio/video/voice players own decrypted blob URLs.
   revokeMediaPlayerBlobUrls(document.getElementById('dm-messages'));
 }
@@ -980,8 +1276,12 @@ export async function renderDm(openPeerId, opts) {
   bindDmMobileSwipeBack(main);
 
   saveDmScrollState();
+  // R3.1: a tab switch away from an open thread parks its unsent text
+  // before this render nulls the active peer and rebuilds the view.
+  flushDmDraft();
   dmActivePeer = null;
   dmEntry = null;
+  unregisterThreadSearch();
   dmTopObserver?.disconnect();
   dmTopObserver = null;
 
@@ -993,18 +1293,18 @@ export async function renderDm(openPeerId, opts) {
       <div class="dm-sidebar">
         <div class="conv-header">
           <div class="conv-header-row">
-            <span class="conv-header-label">Conversations</span>
+            <span class="conv-header-label">${t('chat.dm.conversations')}</span>
           </div>
           <div class="conv-search-wrap">
             <span class="conv-search-icon">${ICONS.search}</span>
-            <input type="text" class="conv-search-input" id="dm-conv-search" placeholder="Search conversations…" autocomplete="off">
+            <input type="text" class="conv-search-input" id="dm-conv-search" placeholder="${t('chat.dm.search_conversations')}" autocomplete="off">
           </div>
         </div>
         <div id="dm-conv-list" class="dm-conv-list">${fromCache ? '' : loadingState()}</div>
         ${newChatFabHtml()}
       </div>
       <div class="dm-thread" id="dm-thread">
-        ${emptyState(ICONS.mail, 'Select a conversation', 'Or start a new one with a friend.')}
+        ${emptyState(ICONS.mail, t('chat.dm.empty_title'), t('chat.dm.empty_sub'))}
       </div>
     </div>
   `;
@@ -1026,7 +1326,20 @@ export async function renderDm(openPeerId, opts) {
     if (!item) return;
     const peerId = Number(item.dataset.peer);
     const conv = dmConvMap.get(peerId);
-    openDmConversation(peerId, conv?.username || `User ${peerId}`);
+    openDmConversation(peerId, conv?.username || t('chat.dm.user_fallback', { id: peerId }));
+  });
+
+  // Keyboard equivalent of the click handler above: rows are focusable
+  // (tabindex="0", role="option" from paintConvRows) and open on Enter or
+  // Space, matching the group list (chat/group.js).
+  list.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const item = e.target.closest('.dm-conv');
+    if (!item) return;
+    e.preventDefault();
+    const peerId = Number(item.dataset.peer);
+    const conv = dmConvMap.get(peerId);
+    openDmConversation(peerId, conv?.username || t('chat.dm.user_fallback', { id: peerId }));
   });
 
   const searchInput = document.getElementById('dm-conv-search');
@@ -1052,7 +1365,7 @@ export async function renderDm(openPeerId, opts) {
     const peerId = Number(isObjectParam ? openPeerId.id : openPeerId);
     const knownUsername = isObjectParam ? openPeerId.username : null;
     const conv = convs.find((c) => c.peer_id == peerId);
-    const username = conv ? conv.username : knownUsername || `User ${peerId}`;
+    const username = conv ? conv.username : knownUsername || t('chat.dm.user_fallback', { id: peerId });
     openDmConversation(peerId, username);
   }
 }
@@ -1094,34 +1407,57 @@ function paintConvRows(preparedConvs, filter = '') {
       )
     : preparedConvs;
 
+  // role="listbox" + aria-label are only valid while option rows are
+  // rendered; the empty / no-match states hold text, not options. Same
+  // pattern as paintGroupList() in chat/group.js.
+  if (filtered.length === 0) {
+    list.removeAttribute('role');
+    list.removeAttribute('aria-label');
+  } else {
+    list.setAttribute('role', 'listbox');
+    list.setAttribute('aria-label', t('chat.dm.conversations'));
+  }
+
   let html;
 
   if (filtered.length === 0) {
     html = q
-      ? `<div class="text-muted u-dm-empty-pad">No conversations found</div>`
-      : `<div class="text-muted u-dm-status-pad">No conversations yet. Start one above.</div>`;
+      ? `<div class="text-muted u-dm-empty-pad">${t('chat.dm.no_conversations_found')}</div>`
+      : `<div class="text-muted u-dm-status-pad">${t('chat.dm.no_conversations_yet')}</div>`;
   } else {
     html = filtered
-      .map(
-        (c) => `
-        <div class="dm-conv ${
-          dmActivePeer && dmActivePeer.id == c.peer_id ? 'active' : ''
-        }" data-peer="${c.peer_id}">
-          ${avatarHtml(c.peer_id, c.username, 'conv-avatar', true, true)}
+      .map((c) => {
+        const isActive = !!(
+          dmActivePeer && dmActivePeer.id == c.peer_id
+        );
+        // R6.7: the self-conversation is Saved messages — bookmark
+        // glyph instead of an avatar, fixed label instead of a peer
+        // name, and no mute/timer markers (both are meaningless on a
+        // conversation with yourself).
+        const isSelf = isSelfConversation(c.peer_id);
+        return `
+        <div class="dm-conv ${isActive ? 'active' : ''}${isSelf ? '' : rowMutedClass('dm', c.peer_id)}" data-peer="${c.peer_id}" role="option" tabindex="0" aria-selected="${isActive}"${isSelf ? ' data-saved="1"' : ''}>
+          ${isSelf
+            ? `<div class="conv-avatar conv-avatar--saved" aria-hidden="true">${ICONS.bookmark}</div>`
+            : avatarHtml(c.peer_id, c.username, 'conv-avatar', true, true)}
           <div class="conv-info">
-            <div class="dm-conv-name">${escapeHtml(c.username)}</div>
-            <div class="dm-conv-preview">${escapeHtml(
-              c.decrypted_last_message || 'No messages yet'
+            <div class="dm-conv-name">${isSelf ? escapeHtml(savedMessagesLabel()) : escapeHtml(c.username)}</div>
+            <div class="dm-conv-preview" dir="auto">${escapeHtml(
+              c.decrypted_last_message || t('chat.messages.no_messages')
             )}</div>
           </div>
           <div class="conv-meta">
+            ${isSelf ? '' : muteRowIconHtml('dm', c.peer_id)}
+            ${isSelf ? '' : timerRowIconHtml('dm', c.peer_id)}
             ${
               c.last_timestamp
                 ? `<span class="conv-time">${formatDate(c.last_timestamp)}</span>`
                 : ''
             }
             ${
-              c.unread_count > 0
+              // R6.7: Saved messages are your own messages — an unread
+              // count on them is meaningless (you are the sender).
+              !isSelf && c.unread_count > 0
                 ? `<span class="dm-unread-badge">${
                     c.unread_count > 99 ? '99+' : c.unread_count
                   }</span>`
@@ -1129,8 +1465,8 @@ function paintConvRows(preparedConvs, filter = '') {
             }
           </div>
         </div>
-      `
-      )
+      `;
+      })
       .join('');
   }
 
@@ -1144,7 +1480,9 @@ function paintConvRows(preparedConvs, filter = '') {
 export async function loadDmConversations() {
   const list = document.getElementById('dm-conv-list');
   try {
-    const convs = await api('/api/dm/conversations');
+    // R6.7: the pinned "Saved messages" row is part of every list load —
+    // synthetic until the first save creates a real self-conversation.
+    const convs = withSavedRow(await api('/api/dm/conversations'));
 
     dmConvMap.clear();
     for (const c of convs) {
@@ -1158,7 +1496,11 @@ export async function loadDmConversations() {
   } catch (e) {
     if (list && !dmConvsLoaded) {
       list._wireHtml = null;
-      list.innerHTML = emptyState(ICONS.empty, 'Failed to load', e.message);
+      // The error state holds text, not options: drop the listbox
+      // semantics (same pattern as paintConvRows' empty states).
+      list.removeAttribute('role');
+      list.removeAttribute('aria-label');
+      list.innerHTML = emptyState(ICONS.empty, t('chat.messages.failed_to_load'), escapeHtml(e.message));
     }
     return [];
   }
@@ -1201,9 +1543,9 @@ window.openNewDmPicker = async function () {
   const thread = document.getElementById('dm-thread');
   thread.innerHTML = `
     <div class="dm-thread-header">
-      <button class="icon-btn dm-back-btn" title="Back" data-action="dm-close-new-picker">${ICONS.arrowLeft}</button>
-      <div class="card-title u-m0">${ICONS.plus} New message</div>
-      <button class="icon-btn dm-picker-close" title="Close" data-action="dm-close-new-picker">${ICONS.close}</button>
+      <button class="icon-btn dm-back-btn" title="${t('chat.dm.back')}" data-action="dm-close-new-picker">${ICONS.arrowLeft}</button>
+      <div class="card-title u-m0">${ICONS.plus} ${t('ui.fab.new_message')}</div>
+      <button class="icon-btn dm-picker-close" title="${t('files.close')}" data-action="dm-close-new-picker">${ICONS.close}</button>
     </div>
     <div class="dm-picker-body">
       <div class="conv-search-wrap dm-picker-search-wrap">
@@ -1212,12 +1554,12 @@ window.openNewDmPicker = async function () {
           type="text"
           class="conv-search-input dm-picker-search-input"
           id="dm-picker-search"
-          placeholder="Search people…"
+          placeholder="${t('chat.list.search_people')}"
           autocomplete="off"
-          aria-label="Search people">
-        <button type="button" class="icon-btn dm-picker-clear hidden" id="dm-picker-clear" title="Clear search">${ICONS.close}</button>
+          aria-label="${t('chat.list.search_people_aria')}">
+        <button type="button" class="icon-btn dm-picker-clear hidden" id="dm-picker-clear" title="${t('chat.list.clear_search')}">${ICONS.close}</button>
       </div>
-      <div class="dm-picker-list" id="dm-picker-list" role="listbox" aria-label="People"></div>
+      <div class="dm-picker-list" id="dm-picker-list" role="listbox" aria-label="${t('chat.list.people_aria')}"></div>
     </div>
   `;
 
@@ -1251,18 +1593,25 @@ window.openNewDmPicker = async function () {
   requestAnimationFrame(() => searchInput.focus());
 
   try {
-    dmPickerUsers = await api('/api/share/users');
+    // R4.1: the server already excludes both directions of a block
+    // (services/user.service.js's listUsersExcept backs this
+    // endpoint); this filter is defence in depth, so a stale
+    // client-side block list can never make a blocked person
+    // selectable.
+    dmPickerUsers = (await api('/api/share/users')).filter(
+      (u) => !isBlocked(u.id)
+    );
   } catch (e) {
     dmPickerUsers = null;
-    list.innerHTML = emptyState(ICONS.empty, 'Couldn’t load people', e.message);
+    list.innerHTML = emptyState(ICONS.empty, t('chat.dm.peers_failed'), e.message);
     return;
   }
 
   if (dmPickerUsers.length === 0) {
     list.innerHTML = emptyState(
       ICONS.users,
-      'No one to message yet',
-      'Once other people join, you’ll find them here.'
+      t('chat.dm.nobody_yet'),
+      t('chat.dm.nobody_hint')
     );
     return;
   }
@@ -1281,11 +1630,11 @@ function renderDmPickerRows(filter = '') {
 
   if (filtered.length === 0) {
     list.innerHTML = q
-      ? emptyState(ICONS.search, 'No matches', `No one found for “${filter.trim()}”`)
+      ? emptyState(ICONS.search, t('chat.dm.no_matches'), t('chat.dm.no_one_found', { query: filter.trim() }))
       : emptyState(
           ICONS.users,
-          'No one to message yet',
-          'Once other people join, you’ll find them here.'
+          t('chat.dm.nobody_yet'),
+          t('chat.dm.nobody_hint')
         );
     return;
   }
@@ -1384,8 +1733,8 @@ window.closeNewDmPicker = function () {
   if (thread) {
     thread.innerHTML = emptyState(
       ICONS.mail,
-      'Select a conversation',
-      'Or start a new one with a friend.'
+      t('chat.dm.select_conversation'),
+      t('chat.dm.select_hint')
     );
   }
 };
@@ -1756,7 +2105,7 @@ window.openDmConversation = async function (peerId, username, opts = {}) {
 
   peerId = Number(peerId);
   if (!Number.isInteger(peerId) || peerId <= 0) {
-    showToast('Invalid DM recipient', 'error');
+    showToast(t('chat.dm.invalid_recipient'), 'error');
     return;
   }
 
@@ -1768,6 +2117,11 @@ window.openDmConversation = async function (peerId, username, opts = {}) {
     return;
   }
 
+  // R3.1: park the conversation being left (a switch to another peer,
+  // or a back-to-list that is re-entering) in the session draft store
+  // BEFORE its DOM is replaced below.
+  flushDmDraft();
+
   dmTypingEmitter.stop();
   dmTypingIndicator.clearAll();
   saveDmScrollState();
@@ -1775,6 +2129,14 @@ window.openDmConversation = async function (peerId, username, opts = {}) {
 
   dmActivePeer = { id: peerId, username };
   dmEntry = getOrCreateDmCacheEntry(peerId, username);
+
+  // R6.7: Saved messages are conversations with yourself. Block/Report/
+  // Verify are meaningless there (the server refuses all three anyway,
+  // so offering them would only offer failures), presence is meaningless
+  // ("your own last seen" is not a thing), and the header says what the
+  // conversation IS instead of naming a peer that is you.
+  const isSelfConv = isSelfConversation(peerId);
+  const displayName = isSelfConv ? savedMessagesLabel() : username;
 
   // Record this conversation in navigation history so Android Back
   // steps through DM Alice -> DM Bob -> ... one conversation at a
@@ -1821,47 +2183,82 @@ window.openDmConversation = async function (peerId, username, opts = {}) {
     thread.style.transition = 'none';
     thread.style.transform = '';
 
+  // R4.1: Block/Unblock for this peer. The label is computed at paint
+  // time from core/blocks.js (loaded at app start); the
+  // wire:blocks-changed listener above keeps it in step afterwards.
+  // (Self-conversations get no Block button at all — see isSelfConv.)
+  const peerBlockLabel = isBlocked(peerId)
+    ? t('chat.dm.unblock_aria', { name: displayName })
+    : t('chat.dm.block_aria', { name: displayName });
+
 playDmThreadEnter();
 
 thread.innerHTML = `
     <div class="dm-thread-top" id="dm-thread-top">
       <div class="chat-top-bar chat-header-glass">
-        <button class="icon-btn dm-back-btn" title="Back" data-action="dm-back-from-thread">${ICONS.arrowLeft}</button>
-        <div class="dm-peer-profile" title="View ${escapeHtml(username)}'s profile" data-action="dm-open-profile-card" data-peer-id="${peerId}">
-          ${avatarHtml(peerId, username, 'chat-top-avatar', false, true)}
-          <div class="dm-peer-meta">
-            <div class="chat-top-name">${escapeHtml(username)}</div>
-            <div class="chat-top-status${
-              isUserOnline(peerId) ? ' online' : ''
-            }" id="dm-thread-status">${
-              getPresenceStatusText(peerId)
-            }</div>
+        <button class="icon-btn dm-back-btn" title="${t('chat.dm.back')}" data-action="dm-back-from-thread">${ICONS.arrowLeft}</button>
+        ${
+          isSelfConv
+            ? `<div class="dm-peer-profile saved-peer">
+              <div class="chat-top-avatar conv-avatar--saved" aria-hidden="true">${ICONS.bookmark}</div>
+              <div class="dm-peer-meta">
+                <div class="chat-top-name">${escapeHtml(displayName)}</div>
+              </div>
+            </div>`
+            : `<div class="dm-peer-profile" title="${t('chat.dm.view_profile', { name: escapeHtml(displayName) })}" data-action="dm-open-profile-card" data-peer-id="${peerId}">
+              ${avatarHtml(peerId, displayName, 'chat-top-avatar', false, true)}
+              <div class="dm-peer-meta">
+                <div class="chat-top-name">${escapeHtml(displayName)}</div>
+                <div class="chat-top-status${
+                  isUserOnline(peerId) ? ' online' : ''
+                }" id="dm-thread-status">${
+                  getPresenceStatusText(peerId)
+                }</div>
+              </div>
+            </div>`
+        }
+        <button type="button" class="icon-btn dm-search-btn" id="dm-search-open" title="${t('chat.dm.search_messages')}" aria-label="${t('chat.dm.search_messages')}" data-action="dm-search">${ICONS.search}</button>
+        ${
+          isSelfConv
+            ? ''
+            : `<button type="button" class="icon-btn dm-block-btn" id="dm-block-btn" title="${escapeHtml(peerBlockLabel)}" aria-label="${escapeHtml(peerBlockLabel)}" data-action="dm-toggle-block">${ICONS.shield}</button>
+        <button type="button" class="icon-btn dm-report-btn" id="dm-report-btn" title="${t('chat.dm.report', { name: escapeHtml(displayName) })}" aria-label="${t('chat.dm.report', { name: escapeHtml(displayName) })}" data-action="dm-report">${ICONS.alert}</button>
+        <button type="button" class="dm-verify-btn" id="dm-key-verify-open" data-peer-id="${peerId}" data-verified="false" aria-controls="dm-key-verify" aria-expanded="false" title="${t('chat.dm_key_trust.title_verify')}">${t('chat.dm_key_trust.btn_verify')}</button>`
+        }
+        ${isSelfConv ? '' : muteControlHtml('dm', peerId)}
+        ${isSelfConv ? '' : timerControlHtml('dm', peerId)}
+      </div>
+      ${
+        isSelfConv
+          ? ''
+          : `<div class="dm-key-trust-host" id="dm-key-trust-banner-host">
+          <div class="dm-key-trust" id="dm-key-trust-banner" role="alert"></div>
+        </div>
+        ${
+          // R0.2: "this peer hasn't signed in yet" explanation, shown
+          // when the identity-key lookup says the peer has no key.
+          // Hidden by default; painted by the lookup below.
+          `<div class="dm-no-key-banner" id="dm-no-key-banner" role="alert" hidden></div>`
+        }
+        <section class="dm-key-verify" id="dm-key-verify" aria-label="${t('chat.dm.safety_number')}" hidden>
+          <div class="dm-key-verify-head">${t('chat.dm.safety_number')}</div>
+          <p class="dm-key-verify-help">
+            ${t('chat.dm.safety_help', { who: '<span id="dm-key-verify-who" dir="auto"></span>' })}
+          </p>
+          <div class="dm-key-verify-number" id="dm-key-verify-number"></div>
+          <div class="dm-key-verify-state" id="dm-key-verify-marked"></div>
+          <div class="dm-key-verify-warn" id="dm-key-verify-firstcontact-warn" role="alert" hidden></div>
+          <div class="dm-key-verify-confirm" id="dm-key-verify-firstcontact-confirm" hidden>
+            <button type="button" class="btn btn-warn" data-action="mark-verified-anyway">${t('chat.verify.verify_anyway')}</button>
+            <button type="button" class="btn btn-ghost" data-action="mark-verified-cancel">${t('chat.verify.not_yet')}</button>
           </div>
-        </div>
-        <button type="button" class="dm-verify-btn" id="dm-key-verify-open" data-peer-id="${peerId}" data-verified="false" aria-controls="dm-key-verify" aria-expanded="false" title="Verify encryption keys">Verify</button>
-      </div>
-      <div class="dm-key-trust-host" id="dm-key-trust-banner-host">
-        <div class="dm-key-trust" id="dm-key-trust-banner" role="alert"></div>
-      </div>
-      <section class="dm-key-verify" id="dm-key-verify" aria-label="Safety number" hidden>
-        <div class="dm-key-verify-head">Safety number</div>
-        <p class="dm-key-verify-help">
-          Compare these digits with <span id="dm-key-verify-who"></span> over a channel the server
-          does not control. If they differ, someone is intercepting this conversation.
-        </p>
-        <div class="dm-key-verify-number" id="dm-key-verify-number"></div>
-        <div class="dm-key-verify-state" id="dm-key-verify-marked"></div>
-        <div class="dm-key-verify-warn" id="dm-key-verify-firstcontact-warn" role="alert" hidden></div>
-        <div class="dm-key-verify-confirm" id="dm-key-verify-firstcontact-confirm" hidden>
-          <button type="button" class="btn btn-warn" data-action="mark-verified-anyway">Verify anyway</button>
-          <button type="button" class="btn btn-ghost" data-action="mark-verified-cancel">Not yet</button>
-        </div>
-        <button type="button" class="btn btn-ghost" data-action="mark-verified">Mark as verified</button>
-      </section>
+          <button type="button" class="btn btn-ghost" data-action="mark-verified">${t('chat.verify.mark_verified')}</button>
+        </section>`
+      }
     </div>
     <div class="chat-messages-wrap">
       <div class="chat-messages" id="dm-messages">${loadingState()}</div>
-      <button type="button" class="jump-to-latest-btn" id="dm-jump-latest" title="Jump to latest" aria-label="Jump to latest messages" data-action="dm-jump-to-latest">
+      <button type="button" class="jump-to-latest-btn" id="dm-jump-latest" title="${t('chat.chrome.jump_latest')}" aria-label="${t('chat.chrome.jump_latest_aria')}" data-action="dm-jump-to-latest">
         ${ICONS.arrowDown}
         <span class="unread-dot" aria-hidden="true"></span>
       </button>
@@ -1872,20 +2269,21 @@ thread.innerHTML = `
       <div class="reply-preview-bar" id="dm-edit-preview"></div>
       <div class="attach-staging" id="dm-attach-staging"></div>
       <div class="composer-recording-bar" id="dm-recording-bar">
-        <button type="button" class="composer-recording-cancel" id="dm-recording-cancel" aria-label="Cancel recording">Cancel</button>
+        <button type="button" class="composer-recording-cancel" id="dm-recording-cancel" aria-label="${t('chat.composer.cancel_recording')}">${t('settings.cancel')}</button>
         <div class="composer-recording-indicator">
           <span class="composer-recording-dot" aria-hidden="true"></span>
           <span id="dm-recording-time">0:00</span>
         </div>
-        <button type="button" class="composer-recording-stop" id="dm-recording-stop" aria-label="Stop recording">${ICONS.stop}</button>
+        <button type="button" class="composer-recording-stop" id="dm-recording-stop" aria-label="${t('chat.composer.stop_recording')}">${ICONS.stop}</button>
       </div>
       <div class="chat-input-area" id="dm-input-area">
         <input type="file" id="dm-file-input" class="hidden" multiple>
-        <button class="btn btn-ghost btn-icon" title="Attach" data-action="dm-attach">${ICONS.paperclip}</button>
-        <button class="btn btn-ghost btn-icon emoji-trigger" title="Emoji" data-action="dm-open-emoji-picker">${ICONS.emoji}</button>
-        <textarea id="dm-input" rows="1" placeholder="Message ${escapeHtml(username)}…"></textarea>
-        <button class="composer-mic-btn" id="dm-mic-btn" aria-label="Record a voice message">${ICONS.mic}</button>
-        <button data-action="dm-send" class="btn-send" title="Send message (Enter) — Shift+Enter for a new line">${ICONS.send}</button>
+        <button class="btn btn-ghost btn-icon" title="${t('chat.composer.attach')}" data-action="dm-attach">${ICONS.paperclip}</button>
+        <button class="btn btn-ghost btn-icon emoji-trigger" title="${t('chat.composer.emoji')}" data-action="dm-open-emoji-picker">${ICONS.emoji}</button>
+        <button class="btn btn-ghost btn-icon" title="${t('chat.composer.poll')}" aria-label="${t('chat.composer.poll')}" data-action="dm-poll">${ICONS.barChart}</button>
+        <textarea id="dm-input" rows="1" placeholder="${t('chat.composer.message_placeholder', { target: escapeHtml(isSelfConv ? savedMessagesLabel() : username) })}"></textarea>
+        <button class="composer-mic-btn" id="dm-mic-btn" aria-label="${t('chat.composer.record_voice_aria')}">${ICONS.mic}</button>
+        <button data-action="dm-send" class="btn-send" title="${t('chat.composer.send_title')}">${ICONS.send}</button>
       </div>
     </div>
   `;
@@ -1896,7 +2294,43 @@ thread.innerHTML = `
   // rendered correctly from local state above either way.
   refreshPeerPresence(peerId);
 
+  // R0.2: explain up front when this peer has never signed in on any
+  // device — their key lookup 404s, so any send would fail. Session-
+  // scoped cache in peer-key-status.js; a transient failure leaves the
+  // lookup unresolved and the next open retries. Fire-and-forget, and
+  // the banner only paints while THIS conversation is still open.
+  ensurePeerKeyKnown(peerId).then((status) => {
+    if (dmActivePeer && dmActivePeer.id !== peerId) return;
+    const banner = document.getElementById('dm-no-key-banner');
+    if (status === 'no-key') {
+      renderNoKeyBanner(banner, username);
+    } else {
+      clearNoKeyBanner(banner);
+    }
+  });
+
+  // R2.2: the mute control lives in the thread header, next to Verify.
+  bindMuteControl('dm', peerId, document.getElementById('dm-thread-top'));
+  // R6.3: the disappearing-message control sits next to the mute
+  // control. Both DM participants may change it (the server allows
+  // either side), so `canManage` is always true here.
+  bindTimerControl('dm', peerId, document.getElementById('dm-thread-top'));
+
   if (dmComposer) dmComposer.destroy();
+
+  // R3.1: the composer's send hooks close over THIS conversation's
+  // draft key, not dmActivePeer — a send still in flight must not
+  // capture into (or clear) a draft key a later switch has moved on
+  // to.
+  const composerPeerId = peerId;
+
+  // A previous conversation's optimistic rows die with its container
+  // (rebuilt below); clear their bookkeeping so a late-arriving
+  // confirmation for them can't match a stale key.
+  dmPendingSends.clear();
+  document
+    .querySelectorAll('#dm-messages .chat-msg[data-pending-key]')
+    .forEach((el) => el.remove());
 
   dmComposer = createComposer({
     inputId: 'dm-input',
@@ -1907,11 +2341,14 @@ thread.innerHTML = `
     uploadUrl: '/api/dm/upload',
     buildTextBody: async (content, replyToId) => {
       const recipientId = Number(dmActivePeer.id);
+      // R6.6: opt-in link previews — a marker inside the plaintext,
+      // never blocks the send.
+      const withPreview = await attachPreviewMarker(content);
       return {
         recipient_id: recipientId,
         content: await withKeyChangeBanner(
           recipientId,
-          () => encryptForActivePeer(content, replyToId)
+          () => encryptForActivePeer(withPreview, replyToId)
         ),
       };
     },
@@ -1930,12 +2367,89 @@ thread.innerHTML = `
           replyToId: Number(replyToId) || 0,
         })
       ),
-    onMessage: (message) => {
-      addDmMessage(message);
+    // Long-text reroute: a message whose plaintext no longer fits the
+    // server's DM_MAX_CONTENT_CHARS cap as an encrypted envelope is refused
+    // by encryptDmText before the request - the sender would get a "too
+    // long" error and lose their words. Hand the whole message to the
+    // attachment pipeline instead: the same E2EE path a picked file takes,
+    // rendered on arrival as the inline text-preview card. The budget is
+    // exact for the v3 envelope the sender emits and conservative for v1
+    // peers (whose envelope is strictly smaller). If the upload later
+    // fails, the staged file stays in the composer with the text inside it -
+    // retryable, like any failed attachment - so nothing is dropped silently.
+    stageLongText: ({ content }) => {
+      const senderId = Number(getCurrentUser()?.id);
+      const peerId = dmActivePeer ? Number(dmActivePeer.id) : 0;
+
+      if (
+        !Number.isInteger(senderId) ||
+        senderId <= 0 ||
+        !Number.isInteger(peerId) ||
+        peerId <= 0
+      ) {
+        // No recipient to encrypt to: leave the text path alone and let
+        // it report the real problem.
+        return false;
+      }
+
+      const budgetBytes =
+        maxDmTextPlaintextBytes(senderId, peerId);
+
+      if (
+        new TextEncoder().encode(content).length <= budgetBytes
+      ) {
+        return false;
+      }
+
+      dmComposer.addFiles([
+        new File(
+          [content],
+          'message.txt',
+          { type: 'text/plain;charset=utf-8' }
+        ),
+      ]);
+
+      return true;
+    },
+    // ---------- Optimistic sending ----------
+    // A "sending…" row goes up before the request leaves (onSendStart);
+    // onMessage swaps it for the real message in place, onSendFailed
+    // flips it to a retry affordance, and retryPendingSend re-runs the
+    // failed send with the exact payload that failed.
+    //
+    // R3.1: onSendStart also snapshots the outgoing text + reply target
+    // into the session draft store BEFORE the composer clears the
+    // input, so a send that fails later leaves the words recoverable
+    // instead of gone with a cleared box.
+    onSendStart: (preview) => {
+      captureSentDraft(draftKey('dm', composerPeerId), preview);
+      return renderPendingDmSend(preview);
+    },
+    onSendFailed: (key, error) => {
+      markDmPendingSendFailed(key, error);
+    },
+    onMessage: (message, pendingKey) => {
+      // R3.1: the send landed — the snapshot above is no longer a draft.
+      clearDraft(draftKey('dm', composerPeerId));
+      addDmMessage(
+        message,
+        pendingKey != null
+          ? { replacePendingKey: pendingKey }
+          : {}
+      );
       // The composer only calls onMessage after the send succeeded
       // (text, file and voice paths alike), so a failed send never
       // reaches this line.
       messageSoundManager.playSent(message?.id);
+    },
+    // Cache the sent file on THIS device (in memory + IndexedDB) keyed
+    // by the new message id: the echo render that follows must not
+    // re-download it from the server, and neither must any later
+    // reopen — the persistent tier is served by fetchDecryptedAttachment.
+    onUploaded: (item, message) => {
+      if (item && item.file && message && message.id) {
+        rememberAttachmentBlob('dm', message.id, item.file);
+      }
     },
     typingEmitter: dmTypingEmitter,
     canSend: () => !!dmActivePeer,
@@ -1982,6 +2496,14 @@ thread.innerHTML = `
   wirePasteImage('dm-input', (file) => dmComposer.addFiles([file]));
   wireTypingInput('dm-input', dmTypingEmitter);
 
+  // R3.1: restore this conversation's session draft. Text goes back
+  // immediately (no 'input' event is dispatched, so the typing
+  // emitter stays quiet); the reply target waits until the thread's
+  // messages are loaded below, so it can be checked against real
+  // messages before being re-attached.
+  restoreDraftText(draftKey('dm', composerPeerId), dmComposer);
+  watchDraft(draftKey('dm', composerPeerId), document.getElementById('dm-input'));
+
   // ---------- Peer key trust (Phase 2) ----------
   //
   // The Verify button toggles the safety-number panel. Its listener is attached
@@ -2010,24 +2532,29 @@ thread.innerHTML = `
   // if the key is unrecognised. resolveTrust() also paints the Verify button
   // from the stored verification state ("Verified" for a contact verified on
   // this device, earlier or in another visit).
-  (async () => {
-    try {
-      await resolveTrust(peerId);
-      renderKeyTrustBanner(peerId, username);
-    } catch (e) {
-      console.error('DM key trust init failed:', e);
-    }
-  })();
+  //
+  // R6.7: skipped for the self-conversation — verifying yourself against
+  // yourself is noise, and the panel is not rendered there anyway.
+  if (!isSelfConv) {
+    (async () => {
+      try {
+        await resolveTrust(peerId);
+        renderKeyTrustBanner(peerId, username);
+      } catch (e) {
+        console.error('DM key trust init failed:', e);
+      }
+    })();
 
-  // Releasing held messages once the user accepts the new key. Re-runs the
-  // normal decrypt+render path over rows that were deliberately kept RAW, so
-  // accepting a key can never lose a message. The conversation list still says
-  // this peer's row is held until it is prepared again.
-  bindKeyTrustRelease(
-    peerId,
-    (msg) => addDmMessage(msg),
-    () => void loadDmConversations()
-  );
+    // Releasing held messages once the user accepts the new key. Re-runs the
+    // normal decrypt+render path over rows that were deliberately kept RAW, so
+    // accepting a key can never lose a message. The conversation list still says
+    // this peer's row is held until it is prepared again.
+    bindKeyTrustRelease(
+      peerId,
+      (msg) => addDmMessage(msg),
+      () => void loadDmConversations()
+    );
+  }
 
   const container = document.getElementById('dm-messages');
 
@@ -2036,6 +2563,14 @@ thread.innerHTML = `
   // the phone layout a rightward swipe that starts in the left edge
   // strip belongs to swipe-back, so it is not started here.
   bindDmMessageActions(container);
+
+  // R6.8: poll option clicks send a vote through the normal send path.
+  container.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-action="poll-vote"]');
+    if (!btn || !dmComposer) return;
+    dmComposer.setInputText(buildVoteContent(Number(btn.dataset.pollId), Number(btn.dataset.optionIndex)));
+    dmComposer.send();
+  });
 
   // Send button: delegated, no inline onclick (CSP). The input area is
   // rebuilt for every conversation, so listeners never accumulate.
@@ -2060,13 +2595,38 @@ thread.innerHTML = `
     { passive: true }
   );
 
-  attachLoadMoreObserver(container);
+  dmAutoLoader.attach(container);
+
+  // R3.4: register this thread as the search provider. getMessages
+  // reads dmEntry at call time, so registering before the messages
+  // load is fine — the cache fills underneath the provider.
+  registerThreadSearch({
+    scope: `dm:${peerId}`,
+    title: username,
+    barMountEl: document.getElementById('dm-thread-top'),
+    containerEl: container,
+    keyScopeEl: thread,
+    getMessages: searchableDmMessages,
+    hasMore: canLoadMoreDm,
+    loadMore: () => loadOlderDm()
+  });
 
   if (dmEntry.initialized) {
     renderDmMessagesFromCache();
     void syncDmMessagesSince();
   } else {
     await loadRecentDm();
+  }
+
+  // R3.1: reply target back once the thread's messages are loaded and
+  // the target can be checked against them. If the user switched
+  // conversations while the load was running, this composer belongs
+  // to the peer that was open at creation time — check the draft
+  // key, not dmActivePeer, and bail if the thread has moved on.
+  if (dmActivePeer && dmActivePeer.id === composerPeerId) {
+    restoreDraftReply(draftKey('dm', composerPeerId), dmComposer, (reply) =>
+      (dmEntry?.messages || []).some((m) => m.id === reply.id)
+    );
   }
 
   void loadDmConversations();
@@ -2092,8 +2652,15 @@ window.closeDmThreadMobile = function () {
 
   dmTypingEmitter.stop();
   dmTypingIndicator.clearAll();
+
+  // R3.1: leaving the thread parks its unsent text (a later reopen of
+  // this peer — or any other, since closeDmThreadMobile is also the
+  // navigation deactivate hook — restores it).
+  flushDmDraft();
+
   dmActivePeer = null;
   dmEntry = null;
+  unregisterThreadSearch();
 
   document
     .querySelectorAll('.dm-conv')
@@ -2108,12 +2675,13 @@ function renderDmMessagesFromCache() {
   if (dmEntry.messages.length === 0) {
     container.innerHTML = emptyState(
       ICONS.mail,
-      'No messages yet',
-      `Say hello to ${dmActivePeer.username} 👋`
+      t('chat.messages.no_messages'),
+      t('chat.dm.say_hello', { name: dmActivePeer.username })
     );
     return;
   }
 
+  refreshDmPollState(dmEntry);
   const currentUser = getCurrentUser();
   const frag = document.createDocumentFragment();
 
@@ -2125,7 +2693,9 @@ function renderDmMessagesFromCache() {
     boundaryId: dmEntry.unreadFromId,
     myId: currentUserId()
   });
+  // R6.3: expired rows are cached (cursors stay intact) but never drawn.
   for (const msg of dmEntry.messages) {
+    if (isMessageExpired(msg)) continue;
     layout.add(msg, buildDmMessageEl(msg, currentUser));
   }
   if (layout.unreadInserted) dmEntry.unreadShown = true;
@@ -2134,7 +2704,7 @@ function renderDmMessagesFromCache() {
   container.appendChild(frag);
 
   container.scrollTop = dmEntry.atBottom ? container.scrollHeight : dmEntry.scrollTop;
-  observeLoadMoreRowIfPresent(container);
+  dmAutoLoader.observeRow(container);
   refreshJumpToLatestButton();
 }
 
@@ -2265,6 +2835,9 @@ async function syncDmMessagesSince() {
     });
 
     for (const msg of fresh) {
+      // R6.3: never draw expired rows (they are cached for cursor
+      // continuity; the minute watch and the server delete event remove them).
+      if (isMessageExpired(msg)) continue;
       if (container) layout.add(msg, buildDmMessageEl(msg, currentUser));
     }
     if (layout.unreadInserted) dmEntry.unreadShown = true;
@@ -2328,8 +2901,8 @@ async function loadRecentDm() {
     if (entry.messages.length === 0) {
       container.innerHTML = emptyState(
         ICONS.mail,
-        'No messages yet',
-        `Say hello to ${dmActivePeer.username} 👋`
+        t('chat.messages.no_messages'),
+        t('chat.dm.say_hello', { name: dmActivePeer.username })
       );
       entry.hasMore = false;
       entry.atBottom = true;
@@ -2360,18 +2933,37 @@ async function loadRecentDm() {
       myId: currentUserId()
     });
     for (const msg of entry.messages) {
+      // R6.3: expired rows stay cached but are never drawn.
+      if (isMessageExpired(msg)) continue;
       layout.add(msg, buildDmMessageEl(msg, currentUser));
     }
     if (layout.unreadInserted) entry.unreadShown = true;
 
     container.appendChild(frag);
-    container.scrollTop = container.scrollHeight;
     entry.atBottom = true;
-    observeLoadMoreRowIfPresent(container);
-    refreshJumpToLatestButton();
+    // Scroll to the bottom after layout: at append time scrollHeight
+    // can still equal clientHeight (content-visibility rows not yet
+    // laid out), which makes an immediate assignment a no-op and
+    // leaves the thread at the top with the load-more row in view.
+    // Retry across frames until the assignment sticks.
+    const scrollToBottom = (attempt) => {
+      if (dmEntry !== entry || !container.isConnected) return;
+      container.scrollTop = container.scrollHeight;
+      const maxTop = container.scrollHeight - container.clientHeight;
+      // maxTop <= 0 means the rows have not laid out yet (the
+      // assignment was a no-op); keep retrying until the content
+      // has real height and the assignment sticks.
+      if ((maxTop <= 0 || container.scrollTop < maxTop - 1) && attempt < 30) {
+        requestAnimationFrame(() => scrollToBottom(attempt + 1));
+        return;
+      }
+      dmAutoLoader.observeRow(container);
+      refreshJumpToLatestButton();
+    };
+    requestAnimationFrame(() => scrollToBottom(0));
   } catch (e) {
     if (dmEntry !== entry || !container.isConnected) return;
-    container.innerHTML = emptyState(ICONS.empty, 'Failed to load', e.message);
+    container.innerHTML = emptyState(ICONS.empty, t('chat.messages.failed_to_load'), e.message);
   }
 }
 
@@ -2402,7 +2994,7 @@ async function loadOlderDm() {
 
     if (messages.length === 0) {
       entry.hasMore = false;
-      observeLoadMoreRowIfPresent(container);
+      dmAutoLoader.observeRow(container);
       return;
     }
 
@@ -2436,12 +3028,21 @@ async function loadOlderDm() {
       boundaryId: entry.unreadFromId,
       myId: currentUserId()
     });
+    // Rows are built before entry.messages is updated below, so the
+    // poll state is computed over the union.
+    refreshDmPollState(entry, [...decryptedMessages, ...entry.messages]);
     let lastNewEl = null;
+    let lastRenderedMsg = null;
     for (const msg of decryptedMessages) {
+      // R6.3: expired rows enter the cache (cursor continuity) but are
+      // never drawn — the minute watch and the server delete event remove
+      // them for real.
       if (!entry.ids.has(msg.id)) {
         entry.ids.add(msg.id);
         entry.byId.set(msg.id, msg);
         newMessages.push(msg);
+        if (isMessageExpired(msg)) continue;
+        lastRenderedMsg = msg;
         lastNewEl = buildDmMessageEl(msg, currentUser);
         layout.add(msg, lastNewEl);
       }
@@ -2457,10 +3058,12 @@ async function loadOlderDm() {
     container.insertBefore(frag, container.firstChild);
 
     // The page above joins the old top of the list: its date separator
-    // (it used to be first) and its group may need to change.
-    if (firstOldEl && lastNewEl) {
+    // (it used to be first) and its group may need to change. If every
+    // row of the page turned out to be expired, nothing was drawn and
+    // there is no seam to repair.
+    if (firstOldEl && lastNewEl && lastRenderedMsg) {
       repairSeam({
-        prevMsg: newMessages[newMessages.length - 1],
+        prevMsg: lastRenderedMsg,
         prevEl: lastNewEl,
         nextMsg: firstOldMsg,
         nextEl: firstOldEl,
@@ -2472,17 +3075,17 @@ async function loadOlderDm() {
       });
     }
     container.scrollTop = oldTop + (container.scrollHeight - prevHeight);
-    observeLoadMoreRowIfPresent(container);
+    dmAutoLoader.observeRow(container);
   } catch (e) {
     entry.loadingOlder = false;
     if (dmEntry !== entry) return;
-    if (btnRow) btnRow.querySelector('.load-more-btn').textContent = 'Load older messages';
+    if (btnRow) btnRow.querySelector('.load-more-btn').textContent = t('chat.messages.load_older');
     // Stop auto-triggering on this row after a failure — it's still
     // sitting at the top of the viewport (that's what triggered this
     // call), so the observer would otherwise refire immediately in a
     // retry loop. The visible button is the fallback: a manual click
     // calls loadOlderDm() directly, bypassing the observer entirely.
-    dmLoadMoreObserver?.disconnect();
+    dmAutoLoader.disconnect();
     showToast(e.message, 'error');
   }
 }
@@ -2494,7 +3097,7 @@ function buildLoadMoreEl(onClick) {
   row.id = 'chat-load-more-row';
   const btn = document.createElement('button');
   btn.className = 'load-more-btn';
-  btn.textContent = 'Load older messages';
+  btn.textContent = t('chat.messages.load_older');
   btn.onclick = onClick;
   row.appendChild(btn);
   return row;
@@ -2537,7 +3140,7 @@ function dmIsEdited(msg) {
 // needs to know a message was changed too); the ticks are own-only.
 function dmEditedSideHtml(msg) {
   if (!dmIsEdited(msg)) return '';
-  return `<span class="chat-edited-flag chat-edited-flag-side">Edited</span>`;
+  return `<span class="chat-edited-flag chat-edited-flag-side">${t('chat.messages.edited')}</span>`;
 }
 
 function dmSideStatusHtml(msg, own) {
@@ -2545,6 +3148,16 @@ function dmSideStatusHtml(msg, own) {
 }
 
 function buildDmMessageEl(msg, currentUser) {
+  // R6.8: a vote message is cache-only — it updates the poll card and
+  // never paints a row.
+  if (typeof msg.content === 'string' && parseVoteMarker(msg.content)) {
+    const voteEl = document.createElement('div');
+    voteEl.className = 'chat-poll-vote';
+    voteEl.dataset.msgId = msg.id;
+    voteEl.hidden = true;
+    return voteEl;
+  }
+
   const own =
     currentUser && Number(msg.sender_id) === Number(currentUser.id);
   const canDelete = own || (currentUser && currentUser.is_admin);
@@ -2554,8 +3167,16 @@ function buildDmMessageEl(msg, currentUser) {
   div.dataset.msgId = msg.id;
   setMessageAccent(div);
 
-  const messageText =
-    msg.content == null ? '' : String(msg.content);
+  // R3.3: a forwarded copy carries a marker inside the encrypted
+  // content. Strip it for the bubble and render the label instead;
+  // copy uses the same split so the clipboard holds what is shown.
+  // R6.6: a preview marker (suffix) is stripped the same way and
+  // renders as a card below the bubble.
+  const { forwarded: isForwarded, text: withPreview } = splitForwardedText(msg.content);
+  const { text: messageText, preview: messagePreview } = splitPreviewMarker(withPreview);
+  // R6.8: a poll marker (suffix) likewise — stripped for the bubble
+  // and rendered as an interactive card below it.
+  const { text: pollText, poll: messagePoll } = splitPollMarker(messageText);
 
   // Edit is only ever offered for the sender's own plain-text
   // messages — never for something received, and never for an
@@ -2576,38 +3197,61 @@ function buildDmMessageEl(msg, currentUser) {
         <span class="chat-sender">${escapeHtml(msg.sender_username)}</span>
         <time class="chat-time" datetime="${escapeHtml(msg.timestamp)}" title="${escapeHtml(formatFullDateTime(msg.timestamp))}">${formatTime(msg.timestamp)}</time>
         ${
+          // R6.3: countdown for messages under a disappearing-message
+          // timer. The text is refreshed once a minute by
+          // chat/timers.js's single interval (no per-message timers);
+          // rows that cross expiry are removed by chat/expiry.js's
+          // watch, so this label never shows a negative value.
+          msg.expires_at
+            ? `<span class="chat-expiry" data-expiry-at="${Number(msg.expires_at)}" title="${escapeHtml(formatFullDateTime(msg.expires_at))}">${escapeHtml(formatCountdown(Number(msg.expires_at) - Date.now()))}</span>`
+            : ''
+        }
+        ${
           dmIsEdited(msg)
-            ? `<span class="chat-edited-flag">Edited</span>`
+            ? `<span class="chat-edited-flag">${t('chat.messages.edited')}</span>`
             : ''
         }
         ${dmTicksHtml(msg, own)}
       </div>
       ${undecryptable ? '' : buildReplyQuoteHtml(msg, 'dm')}
+      ${isForwarded ? `<div class="chat-msg-forwarded">${t('chat.messages.forwarded')}</div>` : ''}
       ${
-        messageText
-          ? `<div class="chat-bubble" dir="auto">${undecryptable ? escapeHtml(messageText) : linkifyHtml(messageText)}</div>`
+        pollText
+          ? messageBodyHtml(pollText, { undecryptable, preview: messagePreview })
           : ''
       }
+      ${messagePoll ? pollCardHtml(
+        dmPollState.get(Number(msg.id)) ?? { question: pollText, options: messagePoll.options, votes: new Map() },
+        { pollId: Number(msg.id), myId: currentUser?.id ?? null, scope: 'dm' }
+      ) : ''}
       ${msg.has_attachment ? renderAttachment(msg, 'dm') : ''}
-      ${msg.not_encrypted ? NOT_ENCRYPTED_MARK_HTML : ''}
-      <div class="chat-msg-actions" role="toolbar" aria-label="Message actions">
+      ${msg.not_encrypted ? notEncryptedMarkHtml() : ''}
+      <div class="chat-msg-actions" role="toolbar" aria-label="${t('chat.messages.actions_aria')}">
         <div class="chat-msg-actions-bar">
-        ${undecryptable ? '' : `<button type="button" class="chat-msg-reply" title="Reply" aria-label="Reply" data-action="dm-reply-to" data-msg-id="${msg.id}">${ICONS.reply}</button>`}
+        ${undecryptable ? '' : `<button type="button" class="chat-msg-reply" title="${t('chat.messages.reply')}" aria-label="${t('chat.messages.reply')}" data-action="dm-reply-to" data-msg-id="${msg.id}">${ICONS.reply}</button>`}
+        ${
+          // Forward: text, attachments and polls (R3.3 extension); never
+          // undecryptable or unreadable-attachment rows. Polls forward
+          // with their marker intact — the receiver re-parses it.
+          (messageText || msg.has_attachment) && !undecryptable && !msg.attachment_unreadable
+            ? `<button type="button" class="chat-msg-forward" title="${t('chat.messages.forward')}" aria-label="${t('chat.messages.forward')}" data-action="dm-forward" data-msg-id="${msg.id}">${ICONS.forward}</button>`
+            : ''
+        }
         ${
           canEdit
-            ? `<button type="button" class="chat-msg-edit" title="Edit message" aria-label="Edit message" data-action="dm-edit" data-msg-id="${msg.id}">${ICONS.edit}</button>`
+            ? `<button type="button" class="chat-msg-edit" title="${t('chat.messages.edit')}" aria-label="${t('chat.messages.edit')}" data-action="dm-edit" data-msg-id="${msg.id}">${ICONS.edit}</button>`
             : ''
         }
         ${undecryptable ? '' : reactButtonHtml(msg, 'dm')}
         ${
           messageText && !undecryptable
-            ? `<button type="button" class="chat-msg-copy" title="Copy message text" aria-label="Copy message text">${ICONS.copy}</button>`
+            ? `<button type="button" class="chat-msg-copy" title="${t('chat.messages.copy_text')}" aria-label="${t('chat.messages.copy_text')}">${ICONS.copy}</button>`
             : ''
         }
         ${imageDownloadButtonHtml(msg, 'dm')}
         ${
           canDelete
-            ? `<button type="button" class="chat-msg-delete" title="Delete message" aria-label="Delete message" data-action="dm-delete" data-msg-id="${msg.id}">${ICONS.trash}</button>`
+            ? `<button type="button" class="chat-msg-delete" title="${t('chat.messages.delete')}" aria-label="${t('chat.messages.delete')}" data-action="dm-delete" data-msg-id="${msg.id}">${ICONS.trash}</button>`
             : ''
         }
         </div>
@@ -2615,6 +3259,11 @@ function buildDmMessageEl(msg, currentUser) {
       ${undecryptable ? '' : renderReactionsRow(msg, 'dm')}
     </div>
     <time class="chat-time chat-time-side" datetime="${escapeHtml(msg.timestamp)}" title="${escapeHtml(formatFullDateTime(msg.timestamp))}" aria-hidden="true">${formatTime(msg.timestamp)}</time>
+    ${
+      msg.expires_at
+        ? `<span class="chat-expiry" aria-hidden="true" data-expiry-at="${Number(msg.expires_at)}" title="${escapeHtml(formatFullDateTime(msg.expires_at))}">${escapeHtml(formatCountdown(Number(msg.expires_at) - Date.now()))}</span>`
+        : ''
+    }
     ${dmSideStatusHtml(msg, own)}
   `;
 
@@ -2624,6 +3273,13 @@ function buildDmMessageEl(msg, currentUser) {
     msg.attachment_mime.startsWith('image/')
   ) {
     queueMicrotask(() => loadChatImage(msg.id, 'dm'));
+  }
+
+  // Text-ish attachments render as an inline preview card (see
+  // media/text-preview.js); kick the fetch off the same way images
+  // are kicked off, once the card is in the DOM.
+  if (msg.has_attachment && isTextPreviewable(msg)) {
+    queueMicrotask(() => loadTextPreview(msg, 'dm'));
   }
 
   mountAttachmentMedia(msg, div, 'dm');
@@ -2639,10 +3295,13 @@ async function copyDmMessageText(btn) {
   const row = btn.closest('.chat-msg');
   const msg = row ? dmEntry?.byId.get(Number(row.dataset.msgId)) : null;
   // The decrypted plain text as sent — never the rendered HTML, ids,
-  // names or timestamps.
-  const text = msg && msg.content != null ? String(msg.content) : '';
+  // names or timestamps. A forwarded copy's marker is stripped: the
+  // clipboard gets exactly what the bubble shows (preview markers too).
+  const text = msg && msg.content != null
+    ? splitPollMarker(splitPreviewMarker(splitForwardedText(msg.content).text).text).text
+    : '';
   if (!text) {
-    showToast('Nothing to copy', 'info');
+    showToast(t('chat.messages.nothing_to_copy'), 'info');
     return;
   }
 
@@ -2663,13 +3322,13 @@ async function copyDmMessageText(btn) {
   }
 
   if (result === 'copied') {
-    showToast('Message copied', 'success');
+    showToast(t('chat.messages.copied'), 'success');
     btn.innerHTML = ICONS.check;
     setTimeout(() => {
       if (btn.isConnected) btn.innerHTML = ICONS.copy;
     }, 1200);
   } else {
-    showToast('Couldn\u2019t copy automatically', 'error');
+    showToast(t('chat.messages.copy_failed'), 'error');
   }
 }
 
@@ -2762,13 +3421,14 @@ function bindDmMessageActions(container) {
       return;
     }
 
-    // Double-tap on the bubble (or, for a message without one, its
-    // content area) opens the SAME reaction picker the React button
-    // opens, via window.openReactionPicker.
+    // Double-tap on the bubble (or the long-message text card, or —
+    // for a message without either — its content area) opens the SAME
+    // reaction picker the React button opens, via
+    // window.openReactionPicker.
     const msgId = Number(row.dataset.msgId);
     const target =
-      e.target.closest('.chat-bubble') ||
-      (row.querySelector('.chat-bubble')
+      e.target.closest('.chat-bubble, .chat-text-card') ||
+      (row.querySelector('.chat-bubble, .chat-text-card')
         ? null
         : e.target.closest('.chat-msg-content'));
 
@@ -2804,7 +3464,7 @@ function bindDmMessageActions(container) {
 // Reached for every live row: the Socket.IO 'new-dm-message' event, the
 // composer's own successful send, and held rows released after a key accept.
 // One row id is processed once at a time (see dmIncoming above).
-export async function addDmMessage(msg) {
+export async function addDmMessage(msg, opts = {}) {
   const currentUser = getCurrentUser();
   if (!currentUser || !msg) return;
 
@@ -2818,12 +3478,50 @@ export async function addDmMessage(msg) {
     return;
   }
 
+  // R4.1, defence in depth: the server refuses DM sends into a block
+  // and never delivers them (dm.controller.js's generic 404 and
+  // socket.service.js's delivery guard), so this normally never
+  // fires — it covers a stale client-side block list or any future
+  // delivery path. Only INBOUND events from a blocked sender are
+  // dropped: a message this user sent themselves must still land
+  // (blocking never hides the blocker's own outgoing messages).
+  if (
+    Number(msg.sender_id) !== Number(currentUser.id) &&
+    isBlocked(peerId)
+  ) {
+    return;
+  }
+
+  // Optimistic-send swap: when this message was the confirmation of an
+  // optimistic "sending…" row, that row's key comes in here so the
+  // placeholder can be replaced in place (send order preserved) instead
+  // of the message landing at the bottom next to it.
+  const replacePendingKey =
+    opts.replacePendingKey != null
+      ? String(opts.replacePendingKey)
+      : null;
+
+  // R6.3: a row that arrives already expired (clock skew, or a very
+  // late delivery) is never cached, drawn or notified about — the
+  // server sweeper deletes it and its delete event would be a no-op
+  // here. Same early-return shape as the block check above; if an
+  // optimistic send's confirmation ever arrives already expired, the
+  // placeholder is dropped so it does not stay stuck on "Sending…".
+  if (isMessageExpired(msg)) {
+    if (replacePendingKey) dropPendingDmRow(replacePendingKey);
+    return;
+  }
+
   // The other delivery of this row is already being processed: wait for it
   // instead of decrypting and inserting the same message a second time.
   const incomingKey = `${peerId}:${msg.id}`;
   const running = dmIncoming.get(incomingKey);
   if (running) {
     await running;
+    // The winning delivery may have been the socket echo (no pending
+    // key of its own) — either way, the row this call represents is
+    // on screen and the placeholder has to go.
+    if (replacePendingKey) dropPendingDmRow(replacePendingKey);
     return;
   }
 
@@ -2839,7 +3537,13 @@ export async function addDmMessage(msg) {
       dmActivePeer?.id === peerId ? dmActivePeer.username : undefined
     );
 
-    if (entry.ids.has(msg.id)) return;
+    if (entry.ids.has(msg.id)) {
+      // Duplicate arrival — typically the socket echo beating the HTTP
+      // response. The real row is already on screen; the only thing left
+      // to do is drop the optimistic row this message replaced.
+      if (replacePendingKey) dropPendingDmRow(replacePendingKey);
+      return;
+    }
 
     let decrypted;
     try {
@@ -2867,15 +3571,21 @@ export async function addDmMessage(msg) {
 
           errorEl.innerHTML = `
             <div class="chat-msg-content">
-              <div class="chat-bubble">Unable to decrypt</div>
+              <div class="chat-bubble">${t('chat.dm.unable_to_decrypt')}</div>
             </div>
           `;
 
           const emptyEl = container.querySelector('.empty-state');
           if (emptyEl) container.innerHTML = '';
 
+          // This message failed to decrypt — the optimistic row for
+          // it must not stay stuck on "Sending…".
+          if (replacePendingKey) dropPendingDmRow(replacePendingKey);
+
           container.appendChild(errorEl);
         }
+      } else if (replacePendingKey) {
+        dropPendingDmRow(replacePendingKey);
       }
 
       return;
@@ -2884,6 +3594,7 @@ export async function addDmMessage(msg) {
     // Held by the key-change guard: the raw row is kept in dm-key-trust.js and
     // released once the user accepts the new key, so nothing is lost.
     if (decrypted === null) {
+      if (replacePendingKey) dropPendingDmRow(replacePendingKey);
       return;
     }
 
@@ -2894,7 +3605,10 @@ export async function addDmMessage(msg) {
     // very row into the cache while it was being decrypted. It is the same
     // message, already accounted for (and already drawn, if the thread is open)
     // - inserting it again is exactly the duplicate this guards against.
-    if (entry.ids.has(msg.id)) return;
+    if (entry.ids.has(msg.id)) {
+      if (replacePendingKey) dropPendingDmRow(replacePendingKey);
+      return;
+    }
 
     putDmMessage(entry, decrypted);
 
@@ -2912,6 +3626,13 @@ export async function addDmMessage(msg) {
       // path lands here too, and is simply a no-op for that module.
       maybeNotifyDM(decrypted, isActiveConversation);
 
+      // R7.3: announce incoming messages (never own).
+      announceIncoming({
+        senderName: decrypted.sender_username,
+        text: typeof decrypted.content === 'string' ? decrypted.content : '',
+        own: Number(decrypted.sender_id) === Number(currentUser.id),
+      });
+
       // In-app "message received" sound. addDmMessage() is only reached
       // for live messages (the Socket.IO 'new-dm-message' event and the
       // composer's own send) — initial load, history sync and pagination
@@ -2919,7 +3640,8 @@ export async function addDmMessage(msg) {
       // point also means the message passed the entry.ids dedupe above and
       // decrypted successfully; the manager additionally dedupes by id to
       // cover two concurrent calls racing past that check.
-      if (Number(decrypted.sender_id) !== Number(currentUser.id)) {
+      if (Number(decrypted.sender_id) !== Number(currentUser.id)
+          && !isMuted('dm', peerId)) {
         messageSoundManager.playReceived(decrypted.id);
       }
     }
@@ -2951,8 +3673,12 @@ export async function addDmMessage(msg) {
     const container = document.getElementById('dm-messages');
     if (!container) return;
 
-    if (container.querySelector(`.chat-msg[data-msg-id="${msg.id}"]`)) return;
+    if (container.querySelector(`.chat-msg[data-msg-id="${msg.id}"]`)) {
+      if (replacePendingKey) dropPendingDmRow(replacePendingKey);
+      return;
+    }
 
+    refreshDmPollState(entry);
     const el = buildDmMessageEl(decrypted, currentUser);
     // New-message entrance — only for a message arriving/sent live
     // here, never the initial history load, so scrollback never
@@ -2968,20 +3694,90 @@ export async function addDmMessage(msg) {
         ? entry.messages[entry.messages.length - 2]
         : null;
     const lastEl = container.lastElementChild;
-    createLayoutBuilder(container, {
-      prevMsg,
-      prevEl:
-        lastEl && prevMsg && lastEl.dataset?.msgId === String(prevMsg.id)
-          ? lastEl
-          : null,
-      boundaryId: null,
-      myId: currentUserId()
-    }).add(decrypted, el);
+
+    // Optimistic-send swap: the confirmed message replaces its
+    // "sending…" placeholder IN PLACE, so a batch of sends whose server
+    // confirmations land out of order still comes back in the order
+    // they were sent. The row above the placeholder is what the new
+    // message groups with / gets a date separator against — the
+    // placeholder itself is not part of any group.
+    const pendingRow = replacePendingKey
+      ? findPendingDmRow(replacePendingKey)
+      : null;
+
+    if (pendingRow && pendingRow.parentElement === container) {
+      dmPendingSends.delete(replacePendingKey);
+
+      const prevRowEl = previousMessageRow(pendingRow);
+      createLayoutBuilder(container, {
+        prevMsg:
+          prevRowEl && prevRowEl.dataset.msgId != null
+            ? entry.byId.get(Number(prevRowEl.dataset.msgId)) ?? null
+            : prevMsg,
+        prevEl: prevRowEl,
+        anchorEl: pendingRow,
+        boundaryId: null,
+        myId: currentUserId()
+      }).add(decrypted, el);
+
+      pendingRow.remove();
+    } else {
+      createLayoutBuilder(container, {
+        prevMsg,
+        prevEl:
+          lastEl && prevMsg && lastEl.dataset?.msgId === String(prevMsg.id)
+            ? lastEl
+            : null,
+        boundaryId: null,
+        myId: currentUserId()
+      }).add(decrypted, el);
+    }
+
+    // R6.8: a vote updates its poll card in place.
+    const liveVote = typeof decrypted.content === 'string' ? parseVoteMarker(decrypted.content) : null;
+    if (liveVote) {
+      const pollMsg = entry.byId.get(liveVote.pollId);
+      const old = container.querySelector(`:scope > .chat-msg[data-msg-id="${liveVote.pollId}"]`);
+      if (pollMsg && old) old.replaceWith(buildDmMessageEl(pollMsg, currentUser));
+    }
 
     const isOwnMessage = Number(msg.sender_id) === Number(currentUser.id);
     const wasAtBottom = dmEntry ? dmEntry.atBottom : true;
 
-    if (wasAtBottom || isOwnMessage) {
+    if (isOwnMessage) {
+      const pinDmToBottom = () => {
+        if (
+          dmEntry !== entry ||
+          !container.isConnected ||
+          !container.querySelector(
+            `.chat-msg[data-msg-id="${msg.id}"]`
+          )
+        ) {
+          return;
+        }
+
+        container.scrollTop = container.scrollHeight;
+        dmEntry.atBottom = true;
+        refreshJumpToLatestButton();
+      };
+
+      // One's own message always lands at the bottom — pin synchronously
+      // so the optimistic swap (a clamped pending preview replaced by the
+      // full-height confirmed bubble) never shows an un-pinned
+      // intermediate frame, then re-measure on the second frame: for
+      // attachments and voice the composer clears its staged chips and
+      // input AFTER onMessage() resolves (composer.js sendOnce), so the
+      // composer shrinks and this container grows a beat after the
+      // message is appended. A scroll measured in this frame is stale by
+      // exactly that much; by the second frame that settle has landed,
+      // and the scroll handler has settled the atBottom flag for any
+      // scrolling the user did meanwhile. An own message is still
+      // scrolled to the bottom regardless (the user sent it).
+      pinDmToBottom();
+      requestAnimationFrame(() => {
+        requestAnimationFrame(pinDmToBottom);
+      });
+    } else if (wasAtBottom) {
       container.scrollTop = container.scrollHeight;
       if (dmEntry) dmEntry.atBottom = true;
       refreshJumpToLatestButton();
@@ -3069,6 +3865,11 @@ export async function updateDmMessage(msg) {
     return;
   }
 
+  // R6.3: expired rows are never drawn, and the sweeper deletes them
+  // moments later — an edit that lands after expiry is moot. Neither
+  // the cache nor the DOM is touched.
+  if (isMessageExpired(msg)) return;
+
   let decrypted;
   try {
     decrypted = await decryptDmMessage(msg);
@@ -3095,10 +3896,13 @@ export async function updateDmMessage(msg) {
   const row = container.querySelector(`.chat-msg[data-msg-id="${msg.id}"]`);
   if (!row) return;
 
-  const bubble = row.querySelector('.chat-bubble');
+  // An edit can move the message across the long-message threshold
+  // (bubble <-> .chat-text-card), so swap the whole body element
+  // instead of only rewriting a bubble's innerHTML.
+  const body = row.querySelector('.chat-bubble, .chat-text-card');
   const text = decrypted.content == null ? '' : String(decrypted.content);
-  if (bubble) {
-    bubble.innerHTML = linkifyHtml(text);
+  if (body) {
+    body.outerHTML = messageBodyHtml(text);
   }
 
   // Someone edited an old unencrypted row of theirs: it is sealed now.
@@ -3145,26 +3949,43 @@ export async function updateDmMessage(msg) {
 }
 
 // ---------- Delete message ----------
-export function removeDmMessage(id) {
+// Remove a message from cache, derived data and the DOM.
+//
+// `opts.keepInCache` is the disappearing-messages (R6.3) variant used
+// by the minute watch when a row crosses expiry locally: derived data
+// and the rendered row still go (same animation, same purges), but
+// the cache bookkeeping is skipped — the row stays in ids/byId/
+// messages until the server's delete event calls removeDmMessage()
+// without the flag and retires it for good.
+export function removeDmMessage(id, opts = {}) {
+  const keepInCache = Boolean(opts.keepInCache);
   for (const entry of dmCache.values()) {
-    if (entry.ids.delete(id)) {
-      entry.byId.delete(id);
-      const idx = entry.messages.findIndex((m) => m.id === id);
-      if (idx !== -1) entry.messages.splice(idx, 1);
+    const idx = entry.messages.findIndex((m) => m.id === id);
+    if (idx === -1 && !entry.ids.has(id)) continue;
 
-      // The boundary message itself was deleted: it moves to the next
-      // message from the peer (everything after it is unread too), or
-      // disappears if there is none.
-      if (entry.unreadFromId === id) {
-        const me = currentUserId();
-        const next =
-          idx === -1
-            ? null
-            : entry.messages
-                .slice(idx)
-                .find((m) => Number(m.sender_id) !== me);
-        entry.unreadFromId = next ? next.id : null;
-      }
+    if (!keepInCache) {
+      entry.ids.delete(id);
+      entry.byId.delete(id);
+      if (idx !== -1) entry.messages.splice(idx, 1);
+    }
+
+    // The boundary message itself was deleted (or expired locally and
+    // is waiting on the server event): it moves to the next unread
+    // message from the peer (everything after it is unread too), or
+    // disappears if there is none. Expired rows never hold the
+    // boundary — they are hidden, so they cannot mark anything unread.
+    if (entry.unreadFromId === id) {
+      const me = currentUserId();
+      const rest =
+        idx === -1
+          ? []
+          : keepInCache
+            ? entry.messages.slice(idx + 1)
+            : entry.messages;
+      const next = rest.find(
+        (m) => Number(m.sender_id) !== me && !isMessageExpired(m)
+      );
+      entry.unreadFromId = next ? next.id : null;
     }
   }
 
@@ -3212,12 +4033,27 @@ export function removeDmMessage(id) {
     if (!container.querySelector('.chat-msg')) {
       container.innerHTML = emptyState(
         ICONS.mail,
-        'No messages yet',
-        dmActivePeer ? `Say hello to ${dmActivePeer.username} 👋` : ''
+        t('chat.messages.no_messages'),
+        dmActivePeer ? t('chat.dm.say_hello', { name: dmActivePeer.username }) : ''
       );
     }
   });
 }
+
+// R6.3: the minute watch (public/js/chat/expiry.js) calls this. Expired
+// rows of the MOUNTED conversation go through removeDmMessage with
+// keepInCache — derived data purged, rendered row removed with the
+// same animation a deletion gets — while the cache row waits for the
+// server's delete event. Inert between threads (dmEntry is null when no
+// conversation is open, and wire:logout nulls it).
+registerExpirySweep(() => {
+  if (!dmActivePeer) return;
+  const entry = dmEntry;
+  if (!entry) return;
+  for (const msg of [...entry.messages]) {
+    if (isMessageExpired(msg)) removeDmMessage(msg.id, { keepInCache: true });
+  }
+});
 
 // ---------- Emoji ----------
 window.openDmEmojiPicker = function (triggerEl) {
@@ -3267,7 +4103,7 @@ window.editDmMessage = function (id) {
 
 // ---------- Delete ----------
 window.deleteDmMessage = async function (id) {
-  if (!(await showConfirm('Delete this message? This cannot be undone.', { title: 'Delete message' }))) {
+  if (!(await showConfirm(t('chat.messages.delete_confirm'), { title: t('chat.messages.delete') }))) {
     return;
   }
   try {
@@ -3278,6 +4114,69 @@ window.deleteDmMessage = async function (id) {
   }
 };
 
+// ---------- Block / unblock (R4.1) ----------
+// Header toggle for the open thread. Blocking asks for confirmation
+// (it is the action with consequences); unblocking does not — its end
+// state, "not blocked", needs no confirmation, and a confirm dialog
+// that could only be answered with "no" would be noise. Both paths
+// refresh core/blocks.js, whose wire:blocks-changed event drives the
+// button label, the picker filter and the group repaint.
+window.toggleDmBlock = async function () {
+  const peer = dmActivePeer;
+  if (!peer || !Number.isInteger(Number(peer.id))) return;
+
+  const peerId = Number(peer.id);
+  const username = peer.username;
+
+  try {
+    if (isBlocked(peerId)) {
+      await api(`/api/blocks/${peerId}`, {
+        method: 'DELETE',
+      });
+
+      await loadBlocks();
+      showToast(t('ui.blocked.unblocked', { name: username }), 'success');
+      return;
+    }
+
+    const confirmed = await showConfirm(
+      t('ui.blocked.confirm_body', { name: username }),
+      {
+        title: t('ui.blocked.confirm_title', { name: username }),
+        confirmText: t('ui.blocked.block'),
+        cancelText: t('ui.confirm.cancel'),
+        danger: true,
+      }
+    );
+
+    if (!confirmed) return;
+
+    await api('/api/blocks', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ user_id: peerId }),
+    });
+
+    await loadBlocks();
+    showToast(t('ui.blocked.blocked', { name: username }), 'success');
+  } catch (e) {
+    showToast(e.message || t('ui.action_failed'), 'error');
+  }
+};
+
+// R4.2: open the report dialog for the peer currently open. The
+// dialog is the confirmation step itself (D4): it shows exactly what
+// will be sent — reason + the reporter's own optional text — and
+// nothing is submitted until that form is explicitly submitted.
+window.reportDmUser = function () {
+  const peer = dmActivePeer;
+  if (!peer || !Number.isInteger(Number(peer.id))) return;
+
+  openReportUserDialog(peer.id, peer.username);
+};
+
 // ---------- Send message ----------
 window.sendDm = function () {
   if (dmComposer) dmComposer.send();
@@ -3286,10 +4185,50 @@ window.sendDm = function () {
 // ---------- Drag and drop ----------
 export function uploadDmFiles(fileList) {
   if (!dmActivePeer || !dmComposer) {
-    showToast('Open a conversation first', 'error');
+    showToast(t('chat.open_conversation_first'), 'error');
     return;
   }
   dmComposer.addFiles(fileList);
+}
+
+// ---------- Saved messages (R6.7) ----------
+
+// Save an already-decrypted message to Saved messages (decision D5):
+// re-encrypt its plaintext with the sender's own identity key and POST
+// the normal v3 envelope to yourself. Text messages only — the button
+// in the action bar carries the same attachment restriction forwarding
+// has, and this function refuses anything without text as a backstop.
+// Throws nothing: failures surface as the error toast, matching every
+// other send path in this module.
+export async function saveDmMessage(msg) {
+  const text = String(msg?.content ?? '').trim();
+  if (!text) return;
+
+  const me = currentUserId();
+  if (!me || me <= 0) return;
+
+  try {
+    // encryptDmText takes positional (senderId, recipientId) — sending to
+    // yourself means both are your own id, which is exactly what the v3
+    // pipeline expects for a self-conversation.
+    const result = await encryptDmText(text, me, me);
+    await api('/api/dm/messages', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        recipient_id: me,
+        content: result.content,
+      }),
+    });
+
+    // The echo lands in this very conversation through the sender-room
+    // emit (emitNewDirectMessage), which re-runs loadDmConversations;
+    // confirm it landed so the action feels immediate even if the
+    // socket is down.
+    showToast(t('chat.dm.saved_confirmation'), 'success');
+  } catch (e) {
+    showToast(t('chat.messages.failed_to_send'), 'error');
+  }
 }
 
 // ---------- Paste image ----------
@@ -3318,6 +4257,9 @@ function wirePasteImage(inputId, addFn) {
 registerActions({
   'dm-close-new-picker': () => window.closeNewDmPicker(),
   'dm-back-from-thread': () => window.backFromDmThread(),
+  'dm-search': () => openThreadSearch(),
+  'dm-toggle-block': () => window.toggleDmBlock(),
+  'dm-report': () => window.reportDmUser(),
   'dm-open-profile-card': (el) => {
     const id = Number(el.dataset.peerId);
     if (!Number.isFinite(id)) return;
@@ -3330,10 +4272,20 @@ registerActions({
   'dm-open-emoji-picker': (el) => {
     window.openDmEmojiPicker(el);
   },
+  'dm-poll': () => {
+    openPollDialog(dmComposer);
+  },
   'dm-reply-to': (el) => {
     const id = Number(el.dataset.msgId);
     if (!Number.isFinite(id)) return;
     window.replyToDmMessage(id);
+  },
+  'dm-forward': (el) => {
+    const id = Number(el.dataset.msgId);
+    if (!Number.isFinite(id)) return;
+    const msg = dmEntry?.byId.get(id);
+    if (!msg) return;
+    void openForwardPicker(msg, 'dm');
   },
   'dm-edit': (el) => {
     const id = Number(el.dataset.msgId);

@@ -1,8 +1,8 @@
 // ============================================================
-// DM notification manager
+// DM + group notification manager
 // ------------------------------------------------------------
-// This is the one place that decides whether a new DM should
-// produce a system notification.
+// This is the one place that decides whether a new DM (or group
+// message, R2.1) should produce a system notification.
 //
 // Platform behavior:
 //
@@ -23,8 +23,12 @@
 // DMs. FCM owns background/killed delivery, while Socket.IO owns
 // real-time foreground delivery.
 //
-// Called from chat/dm.js's addDmMessage(), which is already the
-// single choke point every incoming/outgoing DM passes through.
+// DMs are called from chat/dm.js's addDmMessage(), which is already
+// the single choke point every incoming/outgoing DM passes through.
+// Group messages are decided by chat/group.js: the open-group thread
+// reports back through thread.js's onDecrypted hook (one decrypt per
+// message), and messages for groups WITHOUT an open thread go through
+// group.js's own decrypt-verify step before they may notify.
 // ============================================================
 
 import { getCurrentUser } from '../core/auth.js';
@@ -32,12 +36,14 @@ import { isNativeApp } from '../core/server.js';
 import { navigate } from '../core/router.js';
 import { isVoiceMessage } from '../media/voice-message.js';
 import { getAvatarUrl } from '../ui/avatar.js';
+import { isMuted } from '../chat/mute.js';
 import {
   isWebNotificationSupported,
   showWebNotification,
 } from './web-notifications.js';
 
 const SETTING_STORAGE_KEY = 'wire-dm-notifications';
+const GROUP_SETTING_STORAGE_KEY = 'wire-group-notifications';
 
 function notifWarn(...args) {
   console.warn('[Wire][Notifications]', ...args);
@@ -112,36 +118,77 @@ export function setDmNotificationsEnabled(enabled) {
 }
 
 // ------------------------------------------------------------
+// Group notifications (roadmap R2.1)
+//
+// Same shape and defaults as the DM setting: ON, backed by its own
+// localStorage key. Deliberately SEPARATE from wire-dm-notifications:
+// a user who turns groups off still wants DMs, and vice versa. On
+// Android, turning this on ALSO registers the device for push (the
+// same registration the DM switch performs -- FCM delivery is
+// server-wide, there is nothing per-conversation to opt out of yet;
+// R2.3 adds server-side mutes).
+// ------------------------------------------------------------
+
+export function getGroupNotificationsEnabled() {
+  try {
+    // Default ON.
+    return localStorage.getItem(GROUP_SETTING_STORAGE_KEY) !== 'off';
+  } catch {
+    return true;
+  }
+}
+
+export function setGroupNotificationsEnabled(enabled) {
+  const value = enabled === true;
+
+  try {
+    localStorage.setItem(
+      GROUP_SETTING_STORAGE_KEY,
+      value ? 'on' : 'off'
+    );
+  } catch {
+    // Non-fatal. The setting simply won't survive a reload.
+  }
+
+  return value;
+}
+
+// ------------------------------------------------------------
 // Lightweight, bounded de-duplication.
 //
 // addDmMessage() already deduplicates messages at the conversation
 // level. This is a second independent guard specifically for
 // notifications.
 //
+// Keys are prefixed with the message table ('dm:' / 'group:') --
+// messages.id and group_messages.id are independent autoincrement
+// columns, so the same integer can be a DM and a group message at
+// the same time, and a bare id would silently suppress one of them.
+//
 // The set is bounded so a long-running session cannot accumulate
 // message IDs forever.
 // ------------------------------------------------------------
 
-const notifiedMessageIds = new Set();
+const notifiedMessageKeys = new Set();
 const MAX_TRACKED_IDS = 200;
 
-function alreadyNotified(messageId) {
-  return notifiedMessageIds.has(messageId);
+function alreadyNotified(messageKey) {
+  return notifiedMessageKeys.has(messageKey);
 }
 
-function markNotified(messageId) {
-  if (notifiedMessageIds.size >= MAX_TRACKED_IDS) {
-    const oldest = Array.from(notifiedMessageIds).slice(
+function markNotified(messageKey) {
+  if (notifiedMessageKeys.size >= MAX_TRACKED_IDS) {
+    const oldest = Array.from(notifiedMessageKeys).slice(
       0,
       MAX_TRACKED_IDS / 2
     );
 
-    oldest.forEach((id) =>
-      notifiedMessageIds.delete(id)
+    oldest.forEach((key) =>
+      notifiedMessageKeys.delete(key)
     );
   }
 
-  notifiedMessageIds.add(messageId);
+  notifiedMessageKeys.add(messageKey);
 }
 
 // ------------------------------------------------------------
@@ -204,7 +251,13 @@ export function shouldNotifyDM(
     return false;
   }
 
-  if (alreadyNotified(message.id)) {
+  // R2.2: a muted conversation decides nothing, whatever the global
+  // setting says. The peer's id IS the conversation id for a DM.
+  if (isMuted('dm', message.sender_id)) {
+    return false;
+  }
+
+  if (alreadyNotified(`dm:${message.id}`)) {
     return false;
   }
 
@@ -329,7 +382,7 @@ export function maybeNotifyDM(
     return;
   }
 
-  markNotified(message.id);
+  markNotified(`dm:${message.id}`);
 
   // Only the minimum metadata required for notification rendering
   // and click routing.
@@ -342,6 +395,134 @@ export function maybeNotifyDM(
 
   const payload = {
     conversationId: Number(message.sender_id),
+    messageId: message.id,
+    senderId: Number(message.sender_id),
+    senderName:
+      message.sender_username ||
+      'New message',
+    preview: buildPreview(message),
+  };
+
+  dispatchToPlatform(payload);
+}
+
+// ------------------------------------------------------------
+// The group notification decision (roadmap R2.1).
+//
+// Mirrors shouldNotifyDM's rules with the group-specific pieces:
+//
+//   - the setting is wire-group-notifications, not the DM one
+//   - isActive means "this group's thread is the active view"; the
+//     caller passes activeGroupId === group.id. With the tab also
+//     foregrounded the message is already on screen, so no system
+//     notification. A backgrounded/unfocused tab notifies even with
+//     the group open.
+//   - messages for groups WITHOUT an open thread reach maybeNotifyGroup
+//     only after group.js has decrypted and signature-verified the
+//     envelope, exactly like dm.js never notifies about a message it
+//     could not seal.
+//
+// The Android foreground rule is identical: FCM owns background/killed
+// delivery there (server-side group push is R2.3, deliberately not
+// part of this item).
+// ------------------------------------------------------------
+
+/**
+ * R6.2: a message whose verified envelope mentions the current user
+ * bypasses the R2.2 mute — on web/Electron only. Native builds keep an
+ * absolute mute: a sender-set mention visible to the server for push
+ * would be a privacy tradeoff, and the roadmap defers that decision.
+ * `message.mentions` is the signed, verified list (null/absent = none).
+ */
+export function mentionBypassesMute(message) {
+  const currentUser = getCurrentUser();
+  if (!currentUser || !Array.isArray(message?.mentions)) {
+    return false;
+  }
+  return message.mentions.includes(Number(currentUser.id)) && !isNativeApp();
+}
+
+export function shouldNotifyGroup(
+  message,
+  groupId,
+  isActive
+) {
+  const currentUser = getCurrentUser();
+
+  if (!currentUser || !message || !groupId) {
+    return false;
+  }
+
+  // Never notify about our own messages (the composer's echo of a
+  // send lands on this path too).
+  if (
+    Number(message.sender_id) ===
+    Number(currentUser.id)
+  ) {
+    return false;
+  }
+
+  if (!getGroupNotificationsEnabled()) {
+    return false;
+  }
+
+  // R2.2: the group-level mute outranks the global setting here too —
+  // except a verified mention of the current user (R6.2).
+  if (isMuted('group', groupId) && !mentionBypassesMute(message)) {
+    return false;
+  }
+
+  if (alreadyNotified(`group:${message.id}`)) {
+    return false;
+  }
+
+  // Android: visible app => no system notification anywhere;
+  // FCM owns background/killed delivery.
+  if (
+    isNativeApp() &&
+    isAppForeground()
+  ) {
+    return false;
+  }
+
+  // Other platforms: group open AND tab focused => the message is
+  // already on screen.
+  if (
+    isActive &&
+    isAppForeground()
+  ) {
+    return false;
+  }
+
+  return true;
+}
+
+export function maybeNotifyGroup(
+  message,
+  groupId,
+  isActive
+) {
+  if (
+    !shouldNotifyGroup(
+      message,
+      groupId,
+      isActive
+    )
+  ) {
+    return;
+  }
+
+  markNotified(`group:${message.id}`);
+
+  // Same minimum-metadata contract as maybeNotifyDM: conversationId
+  // is the GROUP id (click routing opens that group), plus
+  // conversationType so the click router -- and the Electron main
+  // process, which echoes the payload back on click -- can tell a
+  // group from a DM. Never any message body beyond buildPreview's
+  // truncation, never key material, never tokens.
+  const payload = {
+    conversationType: 'group',
+    conversationId: Number(groupId),
     messageId: message.id,
     senderId: Number(message.sender_id),
     senderName:
@@ -469,10 +650,13 @@ export function androidNotificationIdForMessage(
 // ------------------------------------------------------------
 // Notification click routing
 //
-// Handles:
+// Handles DM and group notifications (group payloads carry
+// conversationType: 'group' and route to that group):
 //
 //   Electron:
 //     window.electronAPI.onDmNotificationClicked()
+//     (the channel is named 'dm' for compatibility with installed
+//     builds; the payload itself says which conversation it is)
 //
 //   Capacitor Local Notifications:
 //     localNotificationActionPerformed
@@ -499,6 +683,29 @@ function routeNotificationClick(target) {
     return;
   }
 
+  // Group notifications (R2.1) carry conversationType: 'group'; the
+  // payload the Electron main process echoes back on click includes
+  // it too. Older builds send no type -- those stay DM-routed, which
+  // is the behaviour every pre-R2.1 notification had.
+  if (target.conversationType === 'group') {
+    const groupId = Number(target.conversationId);
+    if (!Number.isInteger(groupId)) {
+      return;
+    }
+
+    const resolved = { groupId };
+
+    if (appReadyForNavigation) {
+      navigate('groups', resolved);
+    } else {
+      pendingNotificationTarget = {
+        view: 'groups',
+        params: resolved,
+      };
+    }
+    return;
+  }
+
   const resolved = {
     id: Number(target.conversationId),
     username:
@@ -512,24 +719,21 @@ function routeNotificationClick(target) {
   if (appReadyForNavigation) {
     navigate('messages', resolved);
   } else {
-    pendingNotificationTarget =
-      resolved;
+    pendingNotificationTarget = {
+      view: 'messages',
+      params: resolved,
+    };
   }
 }
 
 export function markAppReadyForNotificationNavigation() {
   appReadyForNavigation = true;
 
-  if (pendingNotificationTarget) {
-    const target =
-      pendingNotificationTarget;
+  const pending = pendingNotificationTarget;
 
+  if (pending) {
     pendingNotificationTarget = null;
-
-    navigate(
-      'messages',
-      target
-    );
+    navigate(pending.view, pending.params);
   }
 }
 

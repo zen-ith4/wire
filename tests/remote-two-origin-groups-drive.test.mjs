@@ -112,7 +112,7 @@ e2e('group attachments (flag ON via the test-only setter): image decodes, PDF do
   const png = await pngBytes(64, 48);
   await sendGroupFile(alice.page, writeFixture(src, 'g.png', png));
   const dims = await until(() => bob.page.evaluate(() => {
-    const img = document.querySelector('#group-messages img.chat-attachment-image');
+    const img = document.querySelector('#group-messages .chat-attachment-image img');
     return img && img.complete && img.naturalWidth > 0 ? [img.naturalWidth, img.naturalHeight, img.src] : null;
   }), { timeout: 45000, what: 'the group image to decrypt and decode' });
   assert.deepEqual(dims.slice(0, 2), [64, 48]);

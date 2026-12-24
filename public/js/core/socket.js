@@ -31,7 +31,7 @@ import {
   handleGroupKdmDelivered as onGroupKdmDelivered,
   handleGroupUpdated as onGroupUpdated,
   handleGroupSocketConnected as onGroupSocketConnected,
-  getActiveGroupId,
+  handleGroupJoinRequest as onGroupJoinRequest,
 } from '../chat/group.js';
 
 import {
@@ -41,6 +41,11 @@ import {
 } from '../chat/presence.js';
 
 import { updateMessageReactions } from '../chat/reactions.js';
+
+// R6.3: disappearing-message timer changes land on every device of
+// both participants (or every group member). chat/timers.js applies
+// them to its store and repaints the open conversation.
+import { applyTimerUpdated } from '../chat/timers.js';
 
 import {
   refreshAvatarEverywhere,
@@ -317,6 +322,14 @@ export function initSocket(token) {
     handleGroupMessageDeleted
   );
 
+  // R6.3: a conversation's disappearing-message timer changed (by
+  // anyone on any device). Payload: {kind, userIds|conversationId,
+  // ttlMs, changedBy, changedByName} — no message content.
+  socket.on(
+    'conversation-timer-updated',
+    (payload) => applyTimerUpdated(payload)
+  );
+
   socket.on(
     'group:typing',
     handleGroupTypingEvent
@@ -351,6 +364,14 @@ export function initSocket(token) {
   socket.on(
     'group:updated',
     onGroupUpdated
+  );
+
+  // R6.9: a pending join request landed for a group. Emitted to the
+  // group's elevated members only; metadata only (ids + requester
+  // username).
+  socket.on(
+    'group:join-request',
+    onGroupJoinRequest
   );
 
   // Profile updates
@@ -453,7 +474,6 @@ export async function reconnectSocket() {
 }
 
 function handleDirectMessage(message) {
-  const currentUser = getCurrentUser();
   const activePeer = getDmActivePeer();
 
   const isRelevant =
@@ -465,20 +485,13 @@ function handleDirectMessage(message) {
 
   addDmMessage(message);
 
-  if (
-    document.getElementById('dm-messages') &&
-    isRelevant
-  ) {
-    const input =
-      document.getElementById('dm-input');
-
-    if (
-      input &&
-      message.sender_id === currentUser?.id
-    ) {
-      input.value = '';
-    }
-  }
+  // NOTE: this handler used to clear #dm-input when the sender was the
+  // current user. That was a backstop for the pre-optimistic composer
+  // (which cleared its input only AFTER the POST resolved). The composer
+  // now clears the input the MOMENT a send starts, so the echo must NOT
+  // touch the input: text typed AFTER a send started belongs to the next
+  // message, and this echo (which arrives while that next message is in
+  // flight) would otherwise wipe it. Same reasoning for the group handler.
 
   if (
     document.getElementById('dm-conv-list')
@@ -553,16 +566,12 @@ function handleProfileBannerUpdated({
 function handleGroupMessage(message) {
   addGroupMessage(message);
 
-  const input =
-    document.getElementById('group-input');
-
-  if (
-    input &&
-    message.group_id === getActiveGroupId() &&
-    message.sender_id === getCurrentUser()?.id
-  ) {
-    input.value = '';
-  }
+  // NOTE: this handler used to clear #group-input when the sender was
+  // the current user. The composer now clears the input the MOMENT a
+  // send starts, so the echo must NOT touch the input: text typed AFTER
+  // a send started belongs to the next message, and this echo (which
+  // arrives while that next message is in flight) would otherwise wipe
+  // it. Same reasoning as the DM handler above.
 }
 
 function handleGroupMessageDeleted({ id, group_id }) {

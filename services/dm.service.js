@@ -1,5 +1,7 @@
 const { getDb } = require('../config/database');
 const { effectiveIso } = require('../utils/clock');
+// Roadmap R6.3: disappearing-message timers stamp expires_at on insert.
+const conversationTimers = require('./conversationTimers.service');
 
 // نکته: ستون واقعی در جدول direct_messages، created_at است نه timestamp.
 // برای اینکه فرانت‌اند (که msg.timestamp را می‌خواند) دست‌نخورده بماند،
@@ -8,6 +10,7 @@ const DM_SELECT = `
   SELECT dm.id, dm.sender_id, dm.recipient_id, su.username AS sender_username,
          su.accent_color, su.avatar_path AS sender_avatar_path,
          dm.content, dm.created_at AS timestamp, dm.read_at, dm.seen_at, dm.edited_at,
+         dm.expires_at,
          dm.attachment_name, dm.attachment_size, dm.attachment_mime,
          dm.attachment_width, dm.attachment_height,
          dm.attachment_meta,
@@ -252,20 +255,30 @@ function getDmMessagesSince(userId, peerId, since, limit) {
   return shapeReplyToAll(rows);
 }
 
+// Roadmap R6.3: every DM insert stamps expires_at from the
+// conversation's disappearing-message timer (services/conversation-
+// Timers.service.js expiresAtForNewMessage), so the sweeper can
+// delete ciphertext on schedule without inspecting envelopes. NULL
+// whenever the conversation has no timer — which is every existing
+// row and every conversation nobody configured. The conversation key
+// is the recipient's id: DM timer rows are written under BOTH
+// participants' peer ids (see setTimer), so either side's key works.
 function insertDmMessage(senderId, recipientId, content, timestamp, replyToId = null) {
+  const expiresAt = conversationTimers.expiresAtForNewMessage('dm', recipientId);
   return getDb().prepare(`
-    INSERT INTO direct_messages (sender_id, recipient_id, content, created_at, reply_to_id)
-    VALUES (?, ?, ?, ?, ?)
-  `).run(senderId, recipientId, content, timestamp, replyToId);
+    INSERT INTO direct_messages (sender_id, recipient_id, content, created_at, reply_to_id, expires_at)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `).run(senderId, recipientId, content, timestamp, replyToId, expiresAt);
 }
 
 function insertDmMessageWithAttachment(senderId, recipientId, content, timestamp, filename, originalName, size, mime, replyToId = null, isVoiceMessage = false, width = null, height = null) {
+  const expiresAt = conversationTimers.expiresAtForNewMessage('dm', recipientId);
   return getDb().prepare(`
     INSERT INTO direct_messages (sender_id, recipient_id, content, created_at,
                                  attachment_path, attachment_name, attachment_size, attachment_mime,
-                                 attachment_width, attachment_height, reply_to_id, is_voice_message)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(senderId, recipientId, content, timestamp, filename, originalName, size, mime, width, height, replyToId, isVoiceMessage ? 1 : 0);
+                                 attachment_width, attachment_height, reply_to_id, is_voice_message, expires_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(senderId, recipientId, content, timestamp, filename, originalName, size, mime, width, height, replyToId, isVoiceMessage ? 1 : 0, expiresAt);
 }
 
 // End-to-end encrypted attachment: the server only ever sees opaque
@@ -276,13 +289,14 @@ function insertDmMessageWithAttachment(senderId, recipientId, content, timestamp
 const E2EE_ATTACHMENT_NAME = 'encrypted-attachment';
 
 function insertDmMessageWithEncryptedAttachment(senderId, recipientId, content, timestamp, filename, size, replyToId, meta, iv) {
+  const expiresAt = conversationTimers.expiresAtForNewMessage('dm', recipientId);
   return getDb().prepare(`
     INSERT INTO direct_messages (sender_id, recipient_id, content, created_at,
                                  attachment_path, attachment_name, attachment_size, attachment_mime,
                                  attachment_width, attachment_height, reply_to_id, is_voice_message,
-                                 attachment_meta, attachment_iv)
-    VALUES (?, ?, ?, ?, ?, ?, ?, 'application/octet-stream', NULL, NULL, ?, 0, ?, ?)
-  `).run(senderId, recipientId, content, timestamp, filename, E2EE_ATTACHMENT_NAME, size, replyToId, meta, iv);
+                                 attachment_meta, attachment_iv, expires_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 'application/octet-stream', NULL, NULL, ?, 0, ?, ?, ?)
+  `).run(senderId, recipientId, content, timestamp, filename, E2EE_ATTACHMENT_NAME, size, replyToId, meta, iv, expiresAt);
 }
 
 function findDmMessageById(id) {

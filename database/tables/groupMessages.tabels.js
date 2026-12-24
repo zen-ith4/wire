@@ -39,6 +39,15 @@ CREATE TABLE IF NOT EXISTS group_messages (
   -- "Original message deleted" fallback after the original is gone.
   reply_to_id INTEGER,
 
+  -- Roadmap R6.3 (docs/DISAPPEARING_MESSAGES_DESIGN.md): epoch
+  -- milliseconds on the EFFECTIVE clock when this message expires,
+  -- stamped by the server at insert when the conversation has an
+  -- active timer (conversation_timers). NULL = never expires. The
+  -- sender-key envelope is NOT involved: its signature covers fixed
+  -- fields only, so expiry lives in a server column to stay
+  -- back-compatible with old clients.
+  expires_at INTEGER,
+
   -- Sender receives ON DELETE CASCADE from users (removing an
   -- account removes their message rows), matching direct_messages.
   -- Removing a *group* (group_id) intentionally cascades too --

@@ -25,6 +25,10 @@ const {
   updateDmMessageContent,
 } = require('../services/dm.service');
 const { findActiveUserById } = require('../services/user.service');
+const { isBlocked } = require('../services/block.service');
+// Roadmap R6.7 (docs/SAVED_MESSAGES_DESIGN.md): saved messages are an
+// encrypted self-conversation, gated on this server-wide flag.
+const { getSavedMessagesEnabled } = require('../services/serverSettings.service');
 const { toggleReaction, getReactionsForMessage, getReactionsForMessages } = require('../services/reaction.service');
 const {
   emitNewDirectMessage,
@@ -118,6 +122,28 @@ const DM_V2_REJECTED_BODY = Object.freeze({
 
 function dmV2Rejected(res) {
   return res.status(400).json({ ...DM_V2_REJECTED_BODY });
+}
+
+// Roadmap R6.7 (docs/SAVED_MESSAGES_DESIGN.md): messaging yourself is the
+// mechanism Saved messages use — an encrypted self-conversation, gated on
+// the server-wide saved_messages_enabled flag. The refusal wording is the
+// one both send paths have always used, so turning the flag OFF restores
+// the exact previous behaviour. Fail CLOSED on a settings read error: the
+// capability is additive, and an error must never silently enable it.
+const SELF_MESSAGE_REFUSED_BODY = Object.freeze({
+  error: "You can't message yourself",
+});
+
+function selfMessageAllowed() {
+  try {
+    return getSavedMessagesEnabled();
+  } catch {
+    return false;
+  }
+}
+
+function selfMessageRefused(res) {
+  return res.status(400).json({ ...SELF_MESSAGE_REFUSED_BODY });
 }
 
 // The envelope version of a JSON string, or null when it is not an envelope.
@@ -497,8 +523,8 @@ function sendMessage(req, res) {
     return res.status(400).json({ error: 'recipient_id required' });
   }
 
-  if (Number(recipient_id) === req.user.id) {
-    return res.status(400).json({ error: "You can't message yourself" });
+  if (Number(recipient_id) === req.user.id && !selfMessageAllowed()) {
+    return selfMessageRefused(res);
   }
 
   if (!content || !content.trim()) {
@@ -507,6 +533,15 @@ function sendMessage(req, res) {
 
   const target = findActiveUserById(recipient_id);
   if (!target) {
+    return res.status(404).json({ error: 'User not found' });
+  }
+
+  // R4.1: a blocked recipient refuses DM sends — with the SAME 'User
+  // not found' response the send already gives when the recipient
+  // does not exist, so a blocked sender cannot tell a block apart
+  // from a missing/deactivated account. The block is never revealed
+  // by this endpoint (nor by the picker, nor by socket delivery).
+  if (isBlocked(req.user.id, Number(recipient_id))) {
     return res.status(404).json({ error: 'User not found' });
   }
 
@@ -549,13 +584,22 @@ async function sendMessageWithAttachment(req, res) {
     return res.status(400).json({ error: 'recipient_id required' });
   }
 
-  if (Number(recipient_id) === req.user.id) {
+  if (Number(recipient_id) === req.user.id && !selfMessageAllowed()) {
     cleanup();
-    return res.status(400).json({ error: "You can't message yourself" });
+    return selfMessageRefused(res);
   }
 
   const target = findActiveUserById(recipient_id);
   if (!target) {
+    cleanup();
+    return res.status(404).json({ error: 'User not found' });
+  }
+
+  // R4.1: same generic refusal as sendMessage above — placed before
+  // the encrypted/legacy attachment split so neither path delivers
+  // into a block (and the uploaded file is cleaned up like every
+  // earlier refusal here).
+  if (isBlocked(req.user.id, Number(recipient_id))) {
     cleanup();
     return res.status(404).json({ error: 'User not found' });
   }

@@ -5,6 +5,7 @@
 
 import { ICONS } from '../icons.js';
 import { getCurrentUser } from '../core/auth.js';
+import { t } from '../core/i18n.js';
 
 export function newChatFabHtml() {
   const groupsOn = !!getCurrentUser()?.groups_enabled;
@@ -14,20 +15,20 @@ export function newChatFabHtml() {
         <button type="button" class="new-chat-menu-item" role="menuitem" data-fab-action="message">
           <span class="new-chat-menu-icon">${ICONS.mail}</span>
           <span class="new-chat-menu-text">
-            <span class="new-chat-menu-title">New message</span>
-            <span class="new-chat-menu-sub">Private chat with one person</span>
+            <span class="new-chat-menu-title">${t('ui.fab.new_message')}</span>
+            <span class="new-chat-menu-sub">${t('ui.fab.new_message_sub')}</span>
           </span>
         </button>
         ${groupsOn ? `
         <button type="button" class="new-chat-menu-item" role="menuitem" data-fab-action="group">
           <span class="new-chat-menu-icon">${ICONS.users}</span>
           <span class="new-chat-menu-text">
-            <span class="new-chat-menu-title">New group</span>
-            <span class="new-chat-menu-sub">Encrypted chat with several people</span>
+            <span class="new-chat-menu-title">${t('chat.group.new_group')}</span>
+            <span class="new-chat-menu-sub">${t('ui.fab.new_group_sub')}</span>
           </span>
         </button>` : ''}
       </div>
-      <button type="button" class="new-chat-fab" id="new-chat-fab" aria-label="New chat" aria-haspopup="menu" aria-expanded="false" title="New chat">${ICONS.plus}</button>
+      <button type="button" class="new-chat-fab" id="new-chat-fab" aria-label="${t('ui.fab.label')}" aria-haspopup="menu" aria-expanded="false" title="${t('ui.fab.label')}">${ICONS.plus}</button>
     </div>
   `;
 }

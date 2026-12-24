@@ -5,6 +5,7 @@ const {
   tokenVersionMatches,
 } = require('../utils/jwt');
 const { getDb } = require('../config/database');
+const { checkSession } = require('../services/sessions.service');
 
 /*
  * Media authentication
@@ -114,6 +115,50 @@ function avatarMediaAuth(req, res, next) {
   });
 }
 
+/*
+ * Group avatar media (GET /api/groups/:groupId/avatar)
+ *
+ * Mirror of avatarMediaAuth() for a group's avatar instead of a user's:
+ * the Bearer path is the same session-token check (the web client fetches
+ * avatars with fetch() + Authorization, as in public/js/ui/avatar.js), and the
+ * `?token=` path accepts only a short-lived media token scoped to
+ * resType 'group-avatar' + id = :groupId. It deliberately does NOT accept
+ * the `avatar` token type: that is bound to a user id, and numeric ids
+ * collide between users and groups.
+ *
+ * This middleware only resolves req.user; group_members is checked by the
+ * controller on every request, so a non-member (or a removed member) gets
+ * 403 even with a valid token.
+ */
+function groupAvatarMediaAuth(req, res, next) {
+  const header = req.headers.authorization;
+
+  try {
+    if (header && header.startsWith('Bearer ')) {
+      const token = header.slice(7).trim();
+      const payload = verifySessionToken(token);
+      return loadUserAndContinue(payload.sub || payload.id, req, res, next, payload);
+    }
+
+    if (typeof req.query.token === 'string' && req.query.token) {
+      const payload = verifyMediaToken(req.query.token.trim(), {
+        type: 'group-avatar',
+        id: Number(req.params.groupId),
+      });
+
+      return loadUserAndContinue(payload.sub, req, res, next);
+    }
+  } catch (err) {
+    return res.status(401).json({
+      error: 'Invalid token'
+    });
+  }
+
+  return res.status(401).json({
+    error: 'Unauthorized'
+  });
+}
+
 function mediaAuth(req, res, next) {
   const header = req.headers.authorization;
 
@@ -193,6 +238,10 @@ function loadActiveUser(userId, sessionPayload = null) {
   }
 
   if (sessionPayload && !tokenVersionMatches(sessionPayload, user)) {
+    return null;
+  }
+
+  if (sessionPayload && !checkSession(sessionPayload, user.id).ok) {
     return null;
   }
 
@@ -283,6 +332,7 @@ function shareLinkMediaAuth(req, res, next) {
 module.exports = {
   mediaAuth,
   avatarMediaAuth,
+  groupAvatarMediaAuth,
   folderFileMediaAuth,
   shareLinkMediaAuth
 };

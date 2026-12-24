@@ -53,6 +53,18 @@ function importPatterns(filename) {
 const PRIMITIVE_IMPORT_PATTERNS = importPatterns('secret-key.js');
 const SERVICE_IMPORT_PATTERNS = importPatterns('secret-key-service.js');
 
+// Each additive derivation may appear only in the file that defines it.
+const REFERENCE_RULES = [
+    {
+        name: 'deriveCredentialsV3',
+        definer: 'public/js/crypto/credentials.js',
+    },
+    {
+        name: 'deriveCredentialsNodeV3',
+        definer: 'utils/credentials.js',
+    },
+];
+
 function walk(root, relativeDir, out) {
     const absDir = path.join(root, relativeDir);
     if (!fs.existsSync(absDir)) return;
@@ -85,12 +97,28 @@ function scanProductionCode(root) {
     for (const file of collectProductionFiles(root)) {
         const source = fs.readFileSync(path.join(root, ...file.split('/')), 'utf8');
 
-        if (!ALLOWED_PRIMITIVE_IMPORTERS.has(file) && PRIMITIVE_IMPORT_PATTERNS.some((pattern) => pattern.test(source))) {
+        // electron-client/public is a verbatim mirror of public/ (generated
+        // by electron-client/scripts/copy-public.js); treat it identically.
+        const normalizedFile = file.replace(/^electron-client\/public\//, 'public/');
+        if (!ALLOWED_PRIMITIVE_IMPORTERS.has(normalizedFile) && PRIMITIVE_IMPORT_PATTERNS.some((pattern) => pattern.test(source))) {
             violations.push({
                 file,
                 kind: 'primitive-import',
                 detail: 'only secret-key-service.js and recovery-service.js may import secret-key.js in 13.2b',
             });
+        }
+        for (const rule of REFERENCE_RULES) {
+            // electron-client/public is a verbatim mirror of public/; the
+            // definer exemption applies to the mirrored copy too.
+            const normalized = file.replace(/^electron-client\/public\//, 'public/');
+            if (normalized === rule.definer) continue;
+            if (new RegExp(`\\b${rule.name}\\b`).test(source)) {
+                violations.push({
+                    file,
+                    kind: 'reference',
+                    detail: `${rule.name} is defined only in ${rule.definer} until ROADMAP 13.2/13.3`,
+                });
+            }
         }
         if (SERVICE_IMPORT_PATTERNS.some((pattern) => pattern.test(source))) {
             violations.push({

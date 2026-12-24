@@ -41,6 +41,9 @@ const SECURITY_EVENT_KINDS = Object.freeze([
   'recovery_2fa_failed',
   'password_changed',
   'identity_rotated',
+  'logout_all',
+  'session_revoked',
+  'sessions_revoked_others',
   // Roadmap 13.2b: Secret Key lifecycle. The client UI that renders labels
   // for these kinds ships in 13.3; the server records them from 13.2b on.
   'secret_key_enabled',

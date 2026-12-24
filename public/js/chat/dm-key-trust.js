@@ -28,6 +28,7 @@
 //
 // It changes no wire format: no HKDF info, no AAD, no envelope field.
 
+import { t } from '../core/i18n.js';
 import { getCurrentUser } from '../core/auth.js';
 import { getServerEndpoint } from '../core/server.js';
 import {
@@ -338,10 +339,12 @@ export function renderVerifyButton(peerId) {
     const verified = isPeerVerified(peerId);
     btn.classList.toggle('is-verified', verified);
     btn.dataset.verified = verified ? 'true' : 'false';
-    btn.textContent = verified ? 'Verified' : 'Verify';
+    btn.textContent = verified
+        ? t('chat.dm_key_trust.btn_verified')
+        : t('chat.dm_key_trust.btn_verify');
     btn.title = verified
-        ? 'Encryption keys verified on this device. View the safety number'
-        : 'Verify encryption keys';
+        ? t('chat.dm_key_trust.title_verified')
+        : t('chat.dm_key_trust.title_verify');
 }
 
 export function renderKeyTrustBanner(peerId, username) {
@@ -362,16 +365,13 @@ export function renderKeyTrustBanner(peerId, username) {
     const text = el('span', 'dm-key-trust-text');
     // Plain text; the username is a peer-controlled string and never becomes HTML.
     text.textContent = slot(peerId).wasVerified
-        ? `${username}'s key changed after you verified it. This can mean someone is ` +
-          'intercepting this conversation. Compare safety numbers again before accepting. ' +
-          'Messages are held until then.'
-        : `${username} is using a new key. Messages are held until you accept it. ` +
-          'Compare safety numbers first if you can.';
+        ? t('chat.dm_key_trust.banner_changed', { username })
+        : t('chat.dm_key_trust.banner_new', { username });
     bar.appendChild(text);
 
     // The header's Verify button owns opening the panel; this is the same action,
     // placed where the user is being asked to decide.
-    const review = el('button', 'btn btn-ghost dm-key-trust-verify', 'View safety number');
+    const review = el('button', 'btn btn-ghost dm-key-trust-verify', t('chat.dm_key_trust.view_safety'));
     review.type = 'button';
     review.addEventListener('click', () => {
         const panel = document.getElementById(IDS.verify);
@@ -381,7 +381,7 @@ export function renderKeyTrustBanner(peerId, username) {
     });
     bar.appendChild(review);
 
-    const btn = el('button', 'btn btn-warn dm-key-trust-accept', 'Accept new key');
+    const btn = el('button', 'btn btn-warn dm-key-trust-accept', t('chat.dm_key_trust.accept_new'));
     btn.type = 'button';
     btn.addEventListener('click', async () => {
         btn.disabled = true;
@@ -502,8 +502,8 @@ export async function renderVerifyView(peerId, username, { ids = IDS } = {}) {
 
     if (markedEl) {
         markedEl.textContent = verifiedHere
-            ? 'Marked as verified on this device.'
-            : 'Not yet marked as verified on this device.';
+            ? t('chat.dm_key_trust.marked')
+            : t('chat.dm_key_trust.not_marked');
     }
 
     // Roadmap 11-pre-B2: if verifying would drop server-listed first-contact
@@ -517,10 +517,9 @@ export async function renderVerifyView(peerId, username, { ids = IDS } = {}) {
     if (warnEl) {
         warnEl.hidden = firstContactCount === 0;
         if (firstContactCount > 0) {
-            warnEl.textContent =
-                `This contact has ${firstContactCount} earlier key(s) that only the server listed. ` +
-                'Verifying stops messages sealed to those keys from opening on this device. ' +
-                'Messages from the current key are not affected. You can verify later.';
+            warnEl.textContent = t('chat.dm_key_trust.first_contact_warn', {
+                count: firstContactCount,
+            });
         }
     }
     if (confirmEl) {
@@ -541,8 +540,8 @@ export async function renderVerifyView(peerId, username, { ids = IDS } = {}) {
             // that means the wrong thing.
             markBtn.disabled = true;
             markBtn.title = trust.state === 'changed'
-                ? 'Accept the new key for this conversation first.'
-                : 'This is not the key pinned on this device.';
+                ? t('chat.dm_key_trust.mark_disabled_changed')
+                : t('chat.dm_key_trust.mark_disabled_other');
         } else {
             markBtn.disabled = false;
             markBtn.title = '';
@@ -586,8 +585,8 @@ export async function renderVerifyView(peerId, username, { ids = IDS } = {}) {
                     }
                     if (markedEl) {
                         markedEl.textContent = isPeerVerified(peerId)
-                            ? 'Marked as verified on this device.'
-                            : 'Not yet marked as verified on this device.';
+                            ? t('chat.dm_key_trust.marked')
+                            : t('chat.dm_key_trust.not_marked');
                     }
                 } finally {
                     delete markBtn.dataset.markInFlight;

@@ -469,7 +469,7 @@ test('dm.js wires the trust gate into send, decrypt and the thread', async () =>
         ['the thread renders the safety number', /renderVerifyView\(peerId, username\)/],
         ['accepting releases the held rows', /bindKeyTrustRelease\(\s*peerId,/],
         ['the conversation list holds what the thread holds',
-            /async function decryptConversationPreview[\s\S]*?if \(shouldHoldMessage\(peerUserId\)\)\s*\{\s*return HELD_PREVIEW;/],
+            /async function decryptConversationPreview[\s\S]*?if \(shouldHoldMessage\(peerUserId\)\)\s*\{\s*return t\('chat\.dm\.held_preview'\);/],
         ['a held row paints the banner even when the thread is already open',
             /holdMessage\(peerId, msg\);\s*showKeyTrustBanner\(peerId\);/],
     ]) {

@@ -138,6 +138,9 @@ async function startApp(cspEnforce) {
     app.use('/api/groups', require('../routes/groups.routes'));
     app.use('/api/share', require('../routes/share.routes'));
     app.use('/api/settings', require('../routes/settings.routes'));
+    // R4.1: Settings' fetchSettingsData() calls /api/blocks; without this
+    // mount the settings page 404s and never renders.
+    app.use('/api/blocks', require('../routes/blocks.routes'));
     app.use((req, res) => res.status(404).json({ error: 'Not found' }));
     app.use(errorHandler);
     server = http.createServer(app);

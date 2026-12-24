@@ -127,6 +127,10 @@ const sessionError = isSessionError(data, token);
 if (sessionError && !isHandlingUnauthorized) {
   isHandlingUnauthorized = true;
 
+  // This device's session was revoked (e.g. from another device's
+  // Sessions page): remember it so the login screen can say so.
+  try { sessionStorage.setItem('wire-signed-out-other-device', '1'); } catch { /* ignore */ }
+
   try {
     logout();
   } catch (error) {
@@ -163,18 +167,25 @@ throw err;
 
 if (!response.ok) {
 
+// R0.2: consumers that branch on the HTTP status (peer-has-no-key vs
+// transient failure) need it on the thrown error. Attachitive: nothing
+// that ignored it before sees a difference.
 if (!data) {
-  throw new Error(
+  const err = new Error(
     `Server error (${response.status}): ${
       text.substring(0, 100)
     }`
   );
+  err.status = response.status;
+  throw err;
 }
 
-throw new Error(
+const err = new Error(
   data.error ||
   `Request failed (${response.status})`
 );
+err.status = response.status;
+throw err;
 
 }
 
@@ -229,6 +240,10 @@ const sessionError = isSessionError(data, token);
 
 if (sessionError && !isHandlingUnauthorized) {
   isHandlingUnauthorized = true;
+
+  // This device's session was revoked (e.g. from another device's
+  // Sessions page): remember it so the login screen can say so.
+  try { sessionStorage.setItem('wire-signed-out-other-device', '1'); } catch { /* ignore */ }
 
   try {
     logout();

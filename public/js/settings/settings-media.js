@@ -23,49 +23,20 @@ import {
 } from '../files/upload.js';
 
 import { registerActions } from '../ui/actions.js';
+import { t } from '../core/i18n.js';
+
+import {
+  AVATAR_MAX_BYTES,
+  validateImageFile
+} from '../ui/image-validation.js';
 
 
 // ============================================================
 // Image validation
 // ============================================================
 
-const IMAGE_TYPES = [
-  'image/jpeg',
-  'image/png',
-  'image/webp',
-  'image/gif'
-];
-
-const AVATAR_MAX_BYTES =
-  5 * 1024 * 1024;
-
 const BANNER_MAX_BYTES =
   8 * 1024 * 1024;
-
-
-function validateImageFile(
-  file,
-  maxBytes
-) {
-  if (
-    !IMAGE_TYPES.includes(
-      file.type
-    )
-  ) {
-    return (
-      'Please choose a JPG, PNG, WEBP, or GIF image.'
-    );
-  }
-
-  if (file.size > maxBytes) {
-    return `Image is too large (max ${Math.round(
-      maxBytes /
-      (1024 * 1024)
-    )}MB).`;
-  }
-
-  return null;
-}
 
 
 // ============================================================
@@ -174,7 +145,7 @@ async function uploadAvatar() {
     await renderSettings();
 
     showToast(
-      'Photo updated',
+      t('settings.media.photo_updated'),
       'success'
     );
 
@@ -203,10 +174,10 @@ async function uploadAvatar() {
 async function removeAvatar() {
   const confirmed =
     await showConfirm(
-      'Remove your profile photo?',
+      t('settings.media.remove_photo_confirm'),
       {
         title:
-          'Remove photo'
+          t('settings.media.remove_photo')
       }
     );
 
@@ -249,7 +220,7 @@ async function removeAvatar() {
     await renderSettings();
 
     showToast(
-      'Photo removed',
+      t('settings.media.photo_removed'),
       'success'
     );
 
@@ -367,7 +338,7 @@ async function uploadBanner() {
     await renderSettings();
 
     showToast(
-      'Banner updated',
+      t('settings.media.banner_updated'),
       'success'
     );
 
@@ -396,10 +367,10 @@ async function uploadBanner() {
 async function removeBanner() {
   const confirmed =
     await showConfirm(
-      'Remove your profile banner?',
+      t('settings.media.remove_banner_confirm'),
       {
         title:
-          'Remove banner'
+          t('settings.media.remove_banner')
       }
     );
 
@@ -442,7 +413,7 @@ async function removeBanner() {
     await renderSettings();
 
     showToast(
-      'Banner removed',
+      t('settings.media.banner_removed'),
       'success'
     );
 

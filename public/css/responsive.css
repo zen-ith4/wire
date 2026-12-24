@@ -17,7 +17,7 @@
 }
 @media (max-width:760px){
   .dm-sidebar, .dm-thread{width:100%;min-width:0;}
-  .dm-sidebar{border-right:none;}
+  .dm-sidebar{border-inline-end:none;}
   .dm-back-btn{display:inline-flex;}
   .dm-layout:not(.showing-thread) .dm-thread{display:none;}
 
@@ -68,7 +68,7 @@
 }
 @media (max-width:520px){
   .profile-banner-wrap{aspect-ratio:2.2/1;}
-  .profile-banner-actions{right:10px;bottom:10px;gap:calc(6px * var(--wire-density-scale));}
+  .profile-banner-actions{inset-inline-end:10px;bottom:10px;gap:calc(6px * var(--wire-density-scale));}
 }
 
 /* ---- Settings categories (features/settings.css) ---- */
@@ -106,13 +106,38 @@
   }
 
   .bottom-nav{display:flex;}
-  button.topbar-more-btn{display:flex;width:40px;height:40px;margin-right:calc(-1 * (8px * var(--wire-density-scale)));}
+  button.topbar-more-btn{display:flex;width:40px;height:40px;margin-inline-end:calc(-1 * (8px * var(--wire-density-scale)));}
   .more-menu.open{display:block;}
 
   /* On-screen keyboard up (ui/mobile-shell.js sets html.kb-open while a
-     text field is focused): drop the bar so the composer sits right on
-     the keyboard instead of leaving a nav bar's worth of dead space. */
-  html.kb-open .bottom-nav{display:none;}
+     text field is focused): slide the bar out of the way instead of
+     snapping it away, so the composer settles onto the keyboard with a
+     short animation instead of a dead space appearing/disappearing.
+     The negative margin-bottom cancels the bar's whole height (content
+     + home-indicator inset) from the layout, so the composer really does
+     reach the keyboard edge once the slide finishes; `visibility` flips
+     only after the slide ends so nothing invisible stays focusable.
+     --motion-* are 0ms when Animations is off / prefers-reduced-motion,
+     which collapses this straight back to today's instant hide. */
+  .bottom-nav{
+    transition:
+      transform var(--motion-fast) var(--motion-ease),
+      margin-bottom var(--motion-fast) var(--motion-ease),
+      opacity var(--motion-fast) var(--motion-ease),
+      visibility 0s linear 0s;
+  }
+  html.kb-open .bottom-nav{
+    transform:translateY(100%);
+    margin-bottom:calc(-1 * (var(--bottom-nav-height) + env(safe-area-inset-bottom, 0px)));
+    opacity:0;
+    pointer-events:none;
+    visibility:hidden;
+    transition:
+      transform var(--motion-fast) var(--motion-ease),
+      margin-bottom var(--motion-fast) var(--motion-ease),
+      opacity var(--motion-fast) var(--motion-ease),
+      visibility 0s linear var(--motion-fast);
+  }
 }
 
 /* ---- App shell / topbar / cards (layout + components) ---- */
@@ -187,8 +212,8 @@
   .chat-messages{padding:calc(14px * var(--wire-density-scale)) calc(12px * var(--wire-density-scale));gap:3px;}
   .chat-top-bar.chat-header-glass + .chat-messages,
   .chat-top-bar.chat-header-glass + .chat-messages-wrap > .chat-messages{padding-top:calc(70px * var(--wire-density-scale));}
-  .chat-top-bar.chat-header-glass{left:12px;right:12px;}
-  .dm-thread-top{left:12px;right:12px;padding-bottom:calc(8px * var(--wire-density-scale));}
+  .chat-top-bar.chat-header-glass{inset-inline-start:12px;inset-inline-end:12px;}
+  .dm-thread-top{inset-inline-start:12px;inset-inline-end:12px;padding-bottom:calc(8px * var(--wire-density-scale));}
   .dm-thread-top + .chat-messages-wrap > .chat-messages{padding-top:var(--dm-top-clearance, calc(70px * var(--wire-density-scale)));}
   .chat-msg{max-width:88%;}
   .dm-thread-header,.chat-top-bar{padding:calc(10px * var(--wire-density-scale)) calc(14px * var(--wire-density-scale));}
@@ -206,7 +231,7 @@
   .chat-input-area textarea::placeholder{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 }
 @media (max-width:340px){
-  .composer-wrapper{margin-left:calc(8px * var(--wire-density-scale));margin-right:8px;}
+  .composer-wrapper{margin-inline-start:calc(8px * var(--wire-density-scale));margin-inline-end:8px;}
   .chat-input-area{padding:calc(8px * var(--wire-density-scale)) calc(6px * var(--wire-density-scale));}
   .chat-input-area .btn-icon,
   .composer-mic-btn{width:34px;height:34px;}
@@ -239,7 +264,7 @@
    Column headers are replaced by the sort bar. Every control is at
    least 44px and nothing depends on hover. */
 @media (max-width:760px){
-  .files-sidebar{width:100%;min-width:0;border-right:0;}
+  .files-sidebar{width:100%;min-width:0;border-inline-end:0;}
   .files-main{width:100%;}
 
   .files-layout:not(.is-list) .files-sidebar{display:none;}
@@ -248,7 +273,7 @@
   .files-layout:not(.has-folders) .files-sidebar{display:flex;}
 
   .files-back{display:inline-flex;}
-  .files-header{gap:calc(4px * var(--wire-density-scale));padding:6px 8px 6px 4px;min-height:56px;}
+  .files-header{gap:calc(4px * var(--wire-density-scale));padding-block: 6px 6px; padding-inline: 4px 8px;min-height:56px;}
   .files-crumb-btn,
   .files-crumb-text{font-size:calc(14px * var(--wire-font-scale));padding:calc(6px * var(--wire-density-scale));}
   .files-crumb-btn{min-height:40px;}
@@ -268,11 +293,11 @@
   .files-body{padding:calc(4px * var(--wire-density-scale)) calc(8px * var(--wire-density-scale)) calc(calc(16px * var(--wire-density-scale)) + env(safe-area-inset-bottom, 0px));}
   .files-list-head{display:none;}
   .files-list{margin-top:calc(4px * var(--wire-density-scale));}
-  .files-row{grid-template-columns:minmax(0,1fr) auto;min-height:64px;padding:calc(2px * var(--wire-density-scale)) 0 calc(2px * var(--wire-density-scale)) calc(8px * var(--wire-density-scale));column-gap:4px;}
+  .files-row{grid-template-columns:minmax(0,1fr) auto;min-height:64px;padding-block: calc(2px * var(--wire-density-scale)) calc(2px * var(--wire-density-scale)); padding-inline: calc(8px * var(--wire-density-scale)) 0;column-gap:4px;}
   .files-row-size,
   .files-row-date{display:none;}
   .files-row-meta{display:block;}
-  .files-row-chevron{padding-right:calc(14px * var(--wire-density-scale));}
+  .files-row-chevron{padding-inline-end:calc(14px * var(--wire-density-scale));}
   .files-only-phone{display:inline-flex;}
 }
 @media (max-width:480px){
@@ -288,7 +313,7 @@
   .files-dialog--modal{width:100%;max-width:100%;margin:auto 0 0;}
   .files-dialog--modal .files-dialog-panel{
     max-height:92vh;max-height:92dvh;
-    border-radius:18px 18px 0 0;border-bottom:0;
+    border-start-start-radius:18px;border-start-end-radius:18px;border-end-end-radius:0;border-end-start-radius:0;border-bottom:0;
     animation:files-sheet-in var(--motion-base) var(--motion-ease);
   }
   .files-dialog--modal .files-dialog-panel::before{
@@ -301,7 +326,7 @@
   .fd-foot .fd-btn{flex:1;}
 
   /* people rows: name on top, controls on their own full-width line */
-  .fs-controls{flex:1 1 100%;margin-left:0;}
+  .fs-controls{flex:1 1 100%;margin-inline-start:0;}
   .fs-controls .fd-select{flex:1;width:auto;min-width:0;}
   .fs-add{grid-template-columns:1fr;}
   .fl-create-row{flex-direction:column;}
@@ -336,7 +361,7 @@
     display:grid;grid-template-columns:auto minmax(0,1fr);
     grid-template-areas:"tile title" "tile meta" "tile from" "tile actions" "tile link";
     column-gap:calc(20px * var(--wire-density-scale));row-gap:2px;align-items:center;justify-items:start;
-    max-width:600px;padding:calc(14px * var(--wire-density-scale)) calc(20px * var(--wire-density-scale));text-align:left;
+    max-width:600px;padding:calc(14px * var(--wire-density-scale)) calc(20px * var(--wire-density-scale));text-align:start;
   }
   .sv-card--error{grid-template-areas:"tile title" "tile text" "tile actions";}
   .sv-card > .files-tile,

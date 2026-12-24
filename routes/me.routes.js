@@ -10,7 +10,8 @@ const {
     identityHistoryRateLimiter,
     recoveryKeySettingsRateLimiter,
     secretKeySettingsRateLimiter,
-    securityEventsRateLimiter
+    securityEventsRateLimiter,
+    sessionsRateLimiter
 } = require('../middleware/rateLimiter');
 const constants = require('../config/constants');
 
@@ -38,6 +39,7 @@ const {
   updateBio,
   updateAccentColor,
   changePassword,
+  logoutAll,
   getOwnKdfParams,
   uploadAvatar,
   removeAvatar,
@@ -49,6 +51,11 @@ const {
   getUserIdentityPublicKey,
   registerPushToken,
   deregisterPushToken,
+  getConversationMutes,
+  updateConversationMutes,
+  getSessions,
+  revokeSession,
+  revokeOtherSessions,
 } = require('../controllers/me.controller');
 
 
@@ -68,6 +75,37 @@ router.put(
   '/password',
   authenticatePasswordChange,
   asyncHandler(changePassword)
+);
+
+// Roadmap R7.1: sign out of all devices (this device gets a fresh token).
+router.post(
+  '/logout-all',
+  authenticate,
+  sessionsRateLimiter,
+  asyncHandler(logoutAll)
+);
+
+// Multi-session management. Literal segments before the generic
+// '/:userId' below. No re-authentication: the session token suffices.
+router.get(
+  '/sessions',
+  authenticate,
+  sessionsRateLimiter,
+  getSessions
+);
+
+router.delete(
+  '/sessions/:id',
+  authenticate,
+  sessionsRateLimiter,
+  revokeSession
+);
+
+router.post(
+  '/sessions/revoke-others',
+  authenticate,
+  sessionsRateLimiter,
+  revokeOtherSessions
 );
 
 router.post(
@@ -232,6 +270,25 @@ router.delete(
     authenticate,
     pushTokenLimiter,
     deregisterPushToken
+);
+
+// Per-conversation mutes (R2.3): the server-side mirror of the
+// client's chat/mute.js store, used by the push path to skip muted
+// members while the app is backgrounded/killed. User-scoped
+// preference data, so no group-protocol gate — the same
+// authenticate-only shape as the privacy settings routes. Registered
+// BEFORE the generic '/:userId' below, or 'conversation-mutes' would
+// be swallowed as a user id.
+router.get(
+    '/conversation-mutes',
+    authenticate,
+    getConversationMutes
+);
+
+router.put(
+    '/conversation-mutes',
+    authenticate,
+    updateConversationMutes
 );
 
 // Generic single-segment pattern must stay last.

@@ -75,6 +75,7 @@ const {
     DM_V2_REPLAY_PER_CONV_MAX,
     DM_V2_REPLAY_MAX_CONVERSATIONS,
     DM_V2_MAX_CONTENT_CHARS,
+    maxDmTextPlaintextBytes,
     assertDmV2ContentFits,
     DmV2TooLargeError,
     classifyDmV2Iv,
@@ -88,8 +89,9 @@ const {
 const { setCurrentUser } = await import('../public/js/core/auth.js');
 const { api } = await import('../public/js/core/api.js');
 
-// dm-v2.js is pure WebCrypto; import for the envelope validation tests.
-const { encryptDm, decryptDm, validateDmV3Envelope } = await import('../public/js/crypto/messages/dm-v2.js');
+// dm-v2.js is pure WebCrypto; import for the envelope validation tests
+// (plus DM_V2_TAG_LENGTH, used by the envelope-size budget tests).
+const { encryptDm, decryptDm, validateDmV3Envelope, DM_V2_TAG_LENGTH } = await import('../public/js/crypto/messages/dm-v2.js');
 const { decryptDmText, UnsupportedDmEnvelopeError } = await import('../public/js/crypto/messages/message-crypto.js');
 
 // ---------------------------------------------------------------- dmScopeKey
@@ -428,6 +430,90 @@ test('assertDmV2ContentFits: negative / non-integer throws', () => {
 
 test('DM_V2_MAX_CONTENT_CHARS is 2000', () => {
     assert.equal(DM_V2_MAX_CONTENT_CHARS, 2000);
+});
+
+// ---------------------------------------------------------------- text budget
+//
+// maxDmTextPlaintextBytes is the inverse of assertDmV2ContentFits: the byte
+// budget at which a plaintext still fits the server cap as the v3 envelope
+// the sender emits. The DM composer uses it to reroute oversized messages to
+// the attachment pipeline, so an over-count sends a message the server would
+// refuse at the guard, and an under-count silently reroutes messages that
+// would have fit. These tests pin the boundary against REAL envelopes.
+test('maxDmTextPlaintextBytes: exact at the cap, against real v3 envelopes', async () => {
+    const keyBytes = crypto.getRandomValues(new Uint8Array(32));
+    const key = await crypto.subtle.importKey('raw', keyBytes, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+    const fp = crypto.getRandomValues(new Uint8Array(32));
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+
+    const envelopeChars = async (plaintext, senderId, recipientId) => {
+        const { envelope } = await encryptDm({
+            plaintext,
+            fromUserId: senderId,
+            toUserId: recipientId,
+            senderKeyFp: fp,
+            key,
+            iv,
+        });
+        return JSON.stringify(envelope).length;
+    };
+
+    const v1EnvelopeChars = (bytes, senderId, recipientId) => JSON.stringify({
+        encryption: {
+            version: 1,
+            algorithm: 'AES-GCM',
+            iv: 'A'.repeat(16),
+            ciphertext: 'A'.repeat(4 * Math.ceil((bytes + DM_V2_TAG_LENGTH / 8) / 3)),
+        },
+        senderId,
+        recipientId,
+    }).length;
+
+    for (const [senderId, recipientId] of [[12, 34], [1, 2], [9999999999, 8888888888]]) {
+        const budget = maxDmTextPlaintextBytes(senderId, recipientId);
+        assert.ok(budget > 0, `a budget of ${budget} bytes cannot carry a single byte`);
+
+        // ASCII at the budget: the envelope fits the cap exactly at the limit.
+        const atBudget = await envelopeChars('a'.repeat(budget), senderId, recipientId);
+        assert.ok(
+            atBudget <= DM_V2_MAX_CONTENT_CHARS,
+            `${budget} ASCII bytes must fit (envelope ${atBudget} <= ${DM_V2_MAX_CONTENT_CHARS})`
+        );
+
+        // One byte more: the envelope exceeds the cap. The budget is exact,
+        // not merely safe.
+        const over = await envelopeChars('a'.repeat(budget + 1), senderId, recipientId);
+        assert.ok(
+            over > DM_V2_MAX_CONTENT_CHARS,
+            `${budget + 1} ASCII bytes must not fit (envelope ${over} > ${DM_V2_MAX_CONTENT_CHARS})`
+        );
+
+        // The budget is in BYTES: whole emoji (4 bytes each) fit, and one
+        // extra emoji does not.
+        const emojis = Math.floor(budget / 4);
+        assert.ok(
+            (await envelopeChars('\u{1F600}'.repeat(emojis), senderId, recipientId)) <= DM_V2_MAX_CONTENT_CHARS,
+            `${emojis} emoji (${emojis * 4} bytes) must fit`
+        );
+        assert.ok(
+            (await envelopeChars('\u{1F600}'.repeat(emojis + 1), senderId, recipientId)) > DM_V2_MAX_CONTENT_CHARS,
+            `${emojis + 1} emoji (${(emojis + 1) * 4} bytes) must not fit`
+        );
+
+        // v1 envelopes are strictly smaller for the same plaintext (no
+        // senderFp, no keyMaterial, no payload prefix), so the v3-derived
+        // budget never lets a v1 peer exceed the cap either.
+        assert.ok(
+            v1EnvelopeChars(budget, senderId, recipientId) <= DM_V2_MAX_CONTENT_CHARS,
+            'the v1 envelope at the budget also fits'
+        );
+    }
+});
+
+test('maxDmTextPlaintextBytes: budget shrinks as ids grow (envelope overhead)', () => {
+    const small = maxDmTextPlaintextBytes(1, 2);
+    const large = maxDmTextPlaintextBytes(9999999999, 8888888888);
+    assert.ok(large < small, `a wider id pair must leave less room (${large} < ${small})`);
 });
 
 // ---------------------------------------------------------------- misc

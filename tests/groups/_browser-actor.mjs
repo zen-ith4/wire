@@ -85,7 +85,8 @@ function makeIsolatedCopy(label, actorKey) {
         `const window = __A.window, document = __A.document, navigator = __A.navigator, ` +
         `localStorage = __A.localStorage, indexedDB = __A.indexedDB, IDBKeyRange = __A.IDBKeyRange, ` +
         `fetch = __A.fetch, HTMLElement = __A.window.HTMLElement, Element = __A.window.Element, ` +
-        `Node = __A.window.Node;\n`;
+        `Node = __A.window.Node, NodeFilter = __A.window.NodeFilter, Image = __A.Image, ` +
+        `requestAnimationFrame = __A.requestAnimationFrame, cancelAnimationFrame = __A.cancelAnimationFrame;\n`;
 
     (function walk(d) {
         for (const ent of fs.readdirSync(d, { withFileTypes: true })) {
@@ -100,6 +101,17 @@ function makeIsolatedCopy(label, actorKey) {
             }
         }
     })(dir);
+
+    // The test server serves no /js/i18n/*.json, so this actor's copy of
+    // core/i18n.js would never load a catalog and t() would render the
+    // key itself. Seed the English catalog into the copy by appending one
+    // seedCatalog call (a documented test seam on the real module); the
+    // copy is disposable and this is the only application file touched.
+    const catalog = fs.readFileSync(path.join(dir, 'i18n/en.json'), 'utf8');
+    fs.appendFileSync(
+        path.join(dir, 'core/i18n.js'),
+        `\nseedCatalog('en', ${catalog});\n`
+    );
 
     return dir;
 }
@@ -243,6 +255,28 @@ export function createBrowserActor(label, serverOrigin, { profileOf = null, fres
         indexedDB: idbFactory,
         IDBKeyRange,
         fetch: baseFetch,
+        // jsdom doesn't decode blob: image URLs; ui/avatar.js's
+        // validateImageBlob() only needs onload/onerror, so treat any
+        // assigned src as a decodable image.
+        Image: class {
+            set src(_value) {
+                queueMicrotask(() => { this.onload?.(); });
+            }
+        },
+        // App code legitimately uses requestAnimationFrame (scroll
+        // settling, animations); pretendToBeVisual puts it on the jsdom
+        // window, but module copies resolve bare `requestAnimationFrame`
+        // against the Node realm where it does not exist. Bridge it into
+        // the actor globals (same treatment as window/document) and
+        // shadow it in the module header below.
+        requestAnimationFrame:
+            typeof window.requestAnimationFrame === 'function'
+                ? window.requestAnimationFrame.bind(window)
+                : (cb) => setTimeout(() => cb(performance.now()), 16),
+        cancelAnimationFrame:
+            typeof window.cancelAnimationFrame === 'function'
+                ? window.cancelAnimationFrame.bind(window)
+                : (id) => clearTimeout(id),
     };
 
     /** Still makes this actor's globals the process-wide ones, for the

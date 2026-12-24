@@ -383,8 +383,12 @@ async function main() {
             await startDmFromPicker(phone, 'bob');
             await phone.waitForSelector('#dm-input', { timeout: 20000 });
 
+            // At phone width the header actions live behind the
+            // hamburger overflow menu; open it first.
+            await phone.click('#dm-header-overflow-btn');
+            await phone.waitForSelector('.dm-header-menu.open', { timeout: 5000 });
             const btn = phone.locator('#dm-thread-top .timer-control[data-timer-kind="dm"]').first();
-            await btn.waitFor({ timeout: 10000 });
+            await btn.waitFor({ state: 'visible', timeout: 10000 });
             await btn.click();
             await phone.waitForSelector('.timer-menu', { timeout: 5000 });
             await shot(phone, 'phone-timer-menu');

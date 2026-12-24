@@ -21,7 +21,7 @@ mock.module(js('core/auth.js'), {
 });
 
 mock.module(js('core/server.js'), {
-    namedExports: { isNativeApp: () => false },
+    namedExports: { isNativeApp: () => false, isRemoteServerMode: () => false },
 });
 
 mock.module(js('core/router.js'), {

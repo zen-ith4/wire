@@ -122,6 +122,7 @@ mock.module(js('core/server.js'), {
     namedExports: {
         getServerEndpoint: () => serverEndpoint,
         resolveServerUrl: (url) => url,
+        isRemoteServerMode: () => false,
     },
 });
 

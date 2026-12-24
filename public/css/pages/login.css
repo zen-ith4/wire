@@ -409,3 +409,133 @@
   font-size:.85em;
   line-height:1.45;
 }
+
+/* ---------- Secret Key on the login form (roadmap 13.3b) ---------- */
+.auth-secret-key{
+  display:flex;
+  flex-direction:column;
+  gap:calc(6px * var(--wire-density-scale));
+  text-align:left;
+}
+
+/* `hidden` is toggled by core/secret-key-login.js; keep component
+   display rules from overriding the attribute. */
+.auth-secret-key[hidden],
+.auth-secret-key [hidden]{
+  display:none !important;
+}
+
+.auth-secret-key-label{
+  font-size:calc(12.5px * var(--wire-font-scale));
+  font-weight:600;
+  line-height:1.4;
+  color:var(--text);
+}
+
+/* The full WSK1 placeholder is 42 characters; 11px plus reduced horizontal
+   padding keeps every group visible inside the login card. */
+.login-card #auth-secret-key{
+  font-size:calc(11px * var(--wire-font-scale));
+  letter-spacing:0;
+  padding-left:calc(10px * var(--wire-density-scale));
+  padding-right:calc(10px * var(--wire-density-scale));
+}
+
+.login-card #auth-secret-key::placeholder{
+  letter-spacing:0;
+}
+
+.login-card .auth-secret-key p.auth-secret-key-hint{
+  margin:0;
+  font-size:calc(12px * var(--wire-font-scale));
+  line-height:1.45;
+}
+
+.auth-secret-key-web,
+.auth-secret-key-saved,
+.auth-secret-key-failed{
+  display:flex;
+  flex-direction:column;
+  gap:calc(5px * var(--wire-density-scale));
+  padding:calc(9px * var(--wire-density-scale)) calc(11px * var(--wire-density-scale));
+  border-radius:var(--radius-md);
+  font-size:calc(12px * var(--wire-font-scale));
+  line-height:1.45;
+}
+
+.auth-secret-key-web{
+  border:1px solid rgb(var(--amber) / .55);
+  background:rgb(var(--amber) / .12);
+  color:var(--text);
+}
+
+.login-card .auth-secret-key p.auth-secret-key-warning{
+  margin:0;
+  color:var(--text);
+}
+
+.login-card .auth-secret-key p.auth-secret-key-never-store{
+  margin:0;
+  color:var(--muted);
+  font-size:.95em;
+}
+
+.auth-secret-key-saved{
+  border:1px solid rgb(var(--border) / .8);
+  background:rgb(var(--surface));
+}
+
+.login-card .auth-secret-key p.auth-secret-key-saved-indicator{
+  margin:0;
+  color:var(--text);
+}
+
+.auth-secret-key-actions{
+  display:flex;
+  flex-direction:column;
+  align-items:flex-start;
+  gap:calc(3px * var(--wire-density-scale));
+}
+
+.login-card .auth-secret-key .auth-secret-key-btn{
+  width:auto;
+  padding:calc(4px * var(--wire-density-scale)) calc(7px * var(--wire-density-scale));
+  border:1px solid transparent;
+  border-radius:var(--radius-sm, 6px);
+  background:transparent;
+  color:var(--text);
+  font-size:calc(12px * var(--wire-font-scale));
+  font-weight:550;
+  line-height:1.35;
+  text-align:left;
+  justify-content:flex-start;
+}
+
+.login-card .auth-secret-key .auth-secret-key-btn:hover{
+  background:var(--hover);
+  transform:none;
+}
+
+.login-card .auth-secret-key .auth-secret-key-btn:focus-visible{
+  outline:2px solid rgb(var(--indigo) / .35);
+  outline-offset:2px;
+}
+
+.login-card .auth-secret-key p.auth-secret-key-empty{
+  margin:0;
+  color:var(--muted);
+  font-size:calc(11.5px * var(--wire-font-scale));
+  line-height:1.4;
+}
+
+.auth-secret-key-failed{
+  border:1px solid rgba(var(--red) / .4);
+  background:rgba(var(--red) / .08);
+}
+
+.login-card .auth-secret-key p.auth-secret-key-note{
+  margin:0;
+  color:var(--muted);
+  font-size:.95em;
+  line-height:1.45;
+}

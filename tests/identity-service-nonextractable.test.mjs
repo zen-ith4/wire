@@ -84,6 +84,7 @@ mock.module(new URL('./js/crypto/identity.js', PUBLIC).href, {
 mock.module(new URL('./js/core/server.js', PUBLIC).href, {
     namedExports: {
         resolveServerUrl: (url) => url,
+        isRemoteServerMode: () => false,
     },
 });
 

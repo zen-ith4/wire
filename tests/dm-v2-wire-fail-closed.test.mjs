@@ -87,6 +87,7 @@ mock.module(new URL('./js/core/server.js', PUBLIC).href, {
     namedExports: {
         resolveServerUrl: (url) => url,
         getServerEndpoint: () => 'http://127.0.0.1:5000',
+        isRemoteServerMode: () => false,
     },
 });
 

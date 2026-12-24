@@ -44,7 +44,7 @@ mock.module(js('core/auth.js'), {
 });
 
 mock.module(js('core/server.js'), {
-    namedExports: { getServerEndpoint: () => ORIGIN },
+    namedExports: { getServerEndpoint: () => ORIGIN, isRemoteServerMode: () => false },
 });
 
 mock.module(js('crypto/identity-service.js'), {

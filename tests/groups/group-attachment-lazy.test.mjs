@@ -45,6 +45,7 @@ mock.module(js('core/server.js'), {
         setServerEndpoint: () => {},
         clearServerEndpoint: () => {},
         resolveServerUrl: (p) => `http://127.0.0.1:1${String(p).startsWith('/') ? '' : '/'}${p}`,
+        isRemoteServerMode: () => false,
     },
 });
 

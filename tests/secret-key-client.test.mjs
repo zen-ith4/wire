@@ -57,6 +57,7 @@ mock.module(new URL('./js/core/server.js', PUBLIC).href, {
         getServerEndpoint: () => 'https://example.test',
         setServerEndpoint: () => {},
         isNativeApp: () => false,
+        isRemoteServerMode: () => false,
     },
 });
 

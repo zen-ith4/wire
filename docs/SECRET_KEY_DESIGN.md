@@ -132,6 +132,9 @@ The threat boundary, honest and explicit (matching the owner's decision 5 and 9)
   session; a user who gives away the Secret Key; the Recovery Key (which is a
   separate, 256-bit bypass designed for account recovery; an attacker who has
   it can recover the account without the password or Secret Key, by design).
+  It does not protect against copies of the database made before you turn it
+  on. Those copies hold the pre-enable `authKey` and wrapper, which never
+  depended on the Secret Key.
 - **Does not cover:** message metadata the server already sees (who talks to
   whom, when, sizes, group membership), already-plaintext local data, or data
   the user exported/backed up in plaintext.
@@ -1933,32 +1936,49 @@ Additional client rules:
 
 ---
 
-## 11. UX copy (proposed; the owner may edit wording before 13.3)
+## 11. UX copy (owner-decided; 13.3b ships only the login surface)
 
-All strings below are proposals. The loss warning is deliberately as strong as
-the existing Recovery Key warning (`docs/RECOVERY_KEY_DESIGN.md`). Bracketed
-bits are placeholders.
+**Status (ROADMAP 13.3b, 2026-12-22).** The wording in this section is
+owner-decided (2026-12-17 follow-up 5 plus the 13.3b wording decisions); it is
+decided copy, not a proposal. **13.3b (this PR) ships only:** the login field,
+hint, visible web warning, honest label and failure copy in §11.3, and the
+saved-key login indicator/actions in §11.5. **Not yet built:** **13.3c** =
+Settings, onboarding, enable/rotate/disable/show, web credential prompts, web
+Settings status/instructions and their lost-response copy; **13.3d** = recovery
+forced-new-Secret-Key screen and web recovery. Inline tags below mark what is
+built now and what is not; 13.3c/13.3d must use the decided strings without
+rewording.
 
-### 11.1 Onboarding (bundled; after the Recovery Key step, before/after DM setup as the wizard orders it)
+The loss warning is deliberately as strong as the existing Recovery Key
+warning (`docs/RECOVERY_KEY_DESIGN.md`). Bracketed bits are placeholders.
+
+### 11.1 Onboarding (bundled; after the Recovery Key step, before/after DM setup as the wizard orders it) — [13.3c, not yet built]
 
 - Heading: "Add a Secret Key (recommended)"
 - Body: "Your Secret Key is a second secret that only you hold. It is mixed
   into your account key, so someone who copies the server's database still
-  cannot guess your password or unlock your messages. It is optional, and you
-  can turn it on later in Settings."
+  cannot guess your password or unlock your messages. It does not protect
+  against copies of the database made before you turn it on. It is optional,
+  and you can turn it on later in Settings."
 - Primary: "Create Secret Key" · Secondary: "Not now"
 - If no Recovery Key exists: "Set up a Recovery Key first. You need it to
   recover your account if you lose your Secret Key or password." Button: "Set
   up Recovery Key". The onboarding does not offer Secret Key before the
   Recovery Key step; if the user skipped Recovery Key, show this prerequisite
   state, not an enabled Create button.
-- Save-once screen: "Your Secret Key" · "Save this now. It will not be shown
-  again unless you ask for it from Settings on this device." · "Secret Keys
-  start with WSK1 and look like WSK1-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XX."
-  · re-type confirmation: "Type these groups from your Secret Key to confirm
-  you saved it: [three randomly chosen groups]" (the same re-type pattern as
-  the Recovery Key save-once flow) · button "Turn on Secret Key" (disabled
-  until the re-typed groups match).
+- Save-once screen: "Your Secret Key" · **when this device really stores the
+  key** (bundled on a protected `safeStorage` backend): "Save this now. It will
+  not be shown again unless you ask for it from Settings on this device." ·
+  **otherwise** (bundled on an unprotected backend): "This device cannot store
+  it. Save it now; it cannot be shown again." The web new-key screen uses its
+  own sentence in §11.3/§11.4; the "shown again from Settings" promise must
+  never be shown on a device that does not actually store the key. · "Secret
+  Keys start with WSK1 and look like
+  WSK1-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XX." · re-type confirmation: "Type
+  these groups from your Secret Key to confirm you saved it: [three randomly
+  chosen groups]" (the same re-type pattern as the Recovery Key save-once
+  flow) · button "Turn on Secret Key" (disabled until the re-typed groups
+  match).
 - Ordering: the key is shown and re-type-confirmed **before** the enable
   request is sent; if the app closes before the server commit, nothing changed
   on the server (the new key was never active). See §7.3 and §8.5.
@@ -1971,9 +1991,9 @@ bits are placeholders.
   Secret Key."
 - Enable ambiguous: "We could not confirm whether the change was saved. Try
   signing in with your new Secret Key. If that fails, your old credentials
-  still work."
+  still work. Keep the new key until you have confirmed which one works."
 
-### 11.2 Settings → Security → Secret Key
+### 11.2 Settings → Security → Secret Key — [13.3c, not yet built]
 
 - Status: "Secret Key: On (this session)" / "Secret Key: Off (this session)" /
   "Secret Key: Not checked on this device" + "Check status". The status is the
@@ -2000,9 +2020,7 @@ bits are placeholders.
   your current password and verification code." (For enable: "Enter your
   password and verification code to turn on a Secret Key."; for rotate/disable
   the equivalent.)
-- Rotate confirmation: "Changing your Secret Key signs out your other devices.
-  They will need the new Secret Key to sign in. Your Recovery Key is not
-  changed."
+- Rotate confirmation: "Your previously saved Secret Key will stop working."
 - Rotate success: "Secret Key changed. Other devices will need the new Secret
   Key."
 - Rotate save-once screen: the same "Your Secret Key" card and re-type
@@ -2010,12 +2028,15 @@ bits are placeholders.
   "Change Secret Key" (disabled until the re-typed groups match).
 - Rotate failed: "Nothing was changed. Keep using your password and your old
   Secret Key."
-- Disable confirmation: "Turning off the Secret Key signs out your other
-  devices. They will be able to sign in with your password only. Your Recovery
-  Key is not changed."
+- Rotate ambiguous: "We could not confirm the change. Keep both keys. Try the
+  new one first; if it fails, use the old one."
+- Disable confirmation: "Your account will no longer have this extra protection
+  against a copied database."
 - Disable success: "Secret Key is off. Other devices will need your password
   only."
 - Disable failed: "Nothing was changed. Keep using your Secret Key."
+- Disable ambiguous: "We could not confirm the change. Try your password alone;
+  if it fails, use your Secret Key too."
 - Show: "Enter your password and verification code to show your Secret Key."
   After success: the key in the save-once card; "Close" hides it. No stored
   record: "Your Secret Key is not stored on this device. It can only be shown
@@ -2026,39 +2047,51 @@ bits are placeholders.
 
 ### 11.3 Web login and credential prompts
 
-- Field: "Secret Key (optional)"; placeholder `WSK1-XXXX-XXXX-XXXX-XXXX-XXXX-
-  XXXX-XXXX-XX`
-- Hint: "Only enter a Secret Key if you turned one on for this account."
-- **Visible warning (2026-12-17 follow-up 5):** shown as body text next to the
-  field on the web login screen and on any web prompt that asks for the Secret
-  Key: "This page is supplied by the server, so the server can see the Secret
-  Key you type here. It protects your account data in a database dump; it
-  does not protect you from a malicious server." The warning is always
+- **Login field (13.3b):** "Secret Key (optional)"; placeholder
+  `WSK1-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XX`. Always present for every
+  account, with or without a Secret Key.
+- **Hint (13.3b):** "Only enter a Secret Key if you turned one on for this
+  account."
+- **Visible warning (13.3b; 2026-12-17 follow-up 5):** shown as body text next
+  to the field on the web login screen and on any web prompt that asks for the
+  Secret Key: "This page is supplied by the server, so the server can see the
+  Secret Key you type here. It protects your account data in a database dump;
+  it does not protect you from a malicious server." The warning is always
   visible when the field is shown — not a tooltip, an icon, a collapsed
   footnote or a link.
-- Honest label: "This browser never stores your Secret Key. You must type it
-  at every sign-in."
-- Generic failure: "Username, password or Secret Key is wrong."
-- Local format error: §3.
-- When a web action needs the current password (change password, recovery key
-  set/replace/remove, identity rotation), the form re-asks for the current
-  password and, if the account has one, the Secret Key (optional field with
-  the same hint); a wrong combination shows "Current password or Secret Key is
-  incorrect." Bundled uses its stored key when available and asks only when
-  it does not have one.
-- The web Settings page shows "Secret Key: On (this session)" when the
-  current login used a real Secret Key, "Off (this session)" when it used the
-  zero slot, and "Not checked on this device" otherwise (e.g. a page reload
-  with a still-valid session, when the in-memory slot knowledge was lost). It
-  does not ask the server for a flag, does not store
-  anything, and does not offer enable/rotate/disable/show. It shows the honest
-  label and instructions to change it in the bundled app: "To turn a Secret
-  Key on or change it, use the Wire desktop app. This web app can only sign
-  in with your Secret Key; it never stores it." **Enable and rotate exist
+- **Honest label (13.3b):** "This browser never stores your Secret Key. You
+  must type it at every sign-in."
+- **Generic failure (13.3b):** "Username, password or Secret Key is wrong."
+- **Local format error (13.3b):** §3.
+- **Web new-key screen (13.3d — not yet built):** the visible warning above is
+  always shown next to the new Secret Key; in addition: "This browser will not
+  save it. You need it at your next sign-in. Consider changing it later in the
+  desktop app."
+- **Web credential prompts (13.3c/13.3d — not yet built):** when a web action
+  needs the current password (change password, recovery key set/replace/remove,
+  identity rotation), the form re-asks for the current password and, if the
+  account has one, the Secret Key (optional field with the same hint); a wrong
+  combination shows "Current password or Secret Key is incorrect." Bundled
+  uses its stored key when available and asks only when it does not have one.
+- **Web Settings (13.3c — not yet built):** shows "Secret Key: On (this
+  session)" when the current login used a real Secret Key, "Off (this
+  session)" when it used the zero slot, and "Not checked on this device"
+  otherwise (e.g. a page reload with a still-valid session, when the in-memory
+  slot knowledge was lost). It does not ask the server for a flag, does not
+  store anything, and does not offer enable/rotate/disable/show. It shows the
+  honest label and instructions to change it in the bundled app: "To turn a
+  Secret Key on or change it, use the Wire desktop app. This web app can only
+  sign in with your Secret Key; it never stores it." **Enable and rotate exist
   only in the bundled client** (decided 2026-12-17, follow-up 5); the web
-  Settings only shows status text and those instructions.
+  Settings only shows status text and those instructions. **Recovery is the
+  explicit exception: recovery (including the forced new Secret Key screen,
+  §11.4) is allowed on the web (13.3d — not yet built).**
 
-### 11.4 Recovery
+### 11.4 Recovery (the 11.4 baseline shipped; the Secret Key additions are [13.3d, not yet built])
+
+The 11.4 baseline (new Recovery Key screen, atomic replacement and
+post-recovery sign-in) is already shipped. The Secret Key additions below are
+**13.3d — not yet built**.
 
 - **New Recovery Key screen (before `/complete`; shipped in 11.4):**
   - Heading: "Save your new Recovery Key".
@@ -2070,14 +2103,21 @@ bits are placeholders.
     then is `/complete` sent; leaving the card sends nothing.
   - This screen appears for **every** recovery (§8.5); the new record is
     installed in the same transaction as the new password and identity re-wrap.
-- Forced new Secret Key screen (when `/complete` returns `secret_key_required`):
+- Forced new Secret Key screen (when `/complete` returns `secret_key_required`) — [13.3d, not yet built]:
   - Heading: "This account had a Secret Key. Create a new one."
-  - Body: "Your old Secret Key no longer works. Your old password no longer
-    works either. Create a new Secret Key to finish recovering your account."
+  - Body: "Your old password and Secret Key stop working when you finish
+    recovery. Nothing has changed yet."
   - Save-once card with the same warning and re-type confirmation as §11.1.
+    The "shown again from Settings" promise follows §11.1's storage rule.
   - Button: "Create new Secret Key" (disabled until the re-typed groups
     match). The retry `/complete` is sent only after the re-type confirmation,
     with the same `new_recovery_key` record.
+  - **Web recovery (13.3d — not yet built):** recovery, including this forced
+    new Secret Key screen, is allowed on the web; it is the explicit exception
+    to "enable and rotate are bundled-only" (§11.3). On the web the §11.3
+    warning is always visible next to the new key, and the screen adds: "This
+    browser will not save it. You need it at your next sign-in. Consider
+    changing it later in the desktop app."
 - After a successful `/complete`: the app signs the user in. There is **no**
   post-recovery "Set up a new Recovery Key" dialog and no "I understand I will
   have no way back" acknowledgement; the old Recovery Key was replaced in the
@@ -2095,12 +2135,15 @@ bits are placeholders.
   are removed. The rest of the Recovery Key copy and the loss warnings are
   unchanged.
 
-### 11.5 Login with a saved Secret Key (bundled)
+### 11.5 Login with a saved Secret Key (bundled) — [13.3b]
 
-- Indicator: "Using the Secret Key saved for this username on this device."
+- Indicator: "Using the Secret Key saved for this username on this device"
 - Actions: "Use a different Secret Key" · "Forget saved Secret Key"
-- After a failure with a saved key: "Sign in without the saved Secret Key"
-  (clears and retries blank) as the explicit path; no automatic deletion.
+- After a failure with a saved key: "Use a different Secret Key" and "Sign in
+  without the saved Secret Key". The latter clears this username's saved
+  record and retries blank; before clearing, the text says "This removes the
+  saved Secret Key for this username from this device." There is no automatic
+  deletion on a failed attempt.
 - If another device disabled the key, the same path lets the user sign in
   without it.
 
@@ -2402,7 +2445,7 @@ Built in this PR:
   `docs/SECURITY_CLAIMS.md` and the group-e2ee skill updated in this PR; no
   flag flip and no UI (still 13.3).
 
-### 13.3 — Secret Key product surface (client, storage, recovery forced key, web typed entry) — 13.3a BUILT (storage/IPC dark); UI 13.3
+### 13.3 — Secret Key product surface (client, storage, recovery forced key, web typed entry) — 13.3a BUILT (storage/IPC dark); 13.3b login surface IN THIS PR; 13.3c and 13.3d NOT BUILT
 
 **13.3a status: the bundled storage/IPC substrate is BUILT and dark; the UI
 and every caller remain 13.3.** `electron-client/secret-keys.js`,
@@ -2415,6 +2458,29 @@ covered by `electron-client/tests/secret-keys.test.mjs`,
 `build-files-bundled-assets.test.mjs` guards, and the static `public/` guard
 `tests/secret-key-storage-guard.test.mjs`. No UI, login/Settings wiring,
 `public/` edit or `public/sw-manifest.js` rebuild was made.
+
+**13.3 split (2026-12-22, recorded with the 13.3b wording decisions):**
+
+- **13.3b (this PR):** login surface only — always-present optional Secret Key
+  field on the bundled and web login forms, local parsing (empty/valid/
+  malformed/Recovery Key), the same slot threaded through login → email
+  verification / 2FA → identity init, in-memory zeroing, the bundled saved-key
+  login indicator/actions, the §11.3 web warning/label/hint and §11.5 copy.
+- **Unreported fix in `renderVerification` (13.3b):** on `main` it referenced
+  the undeclared `twoFactor` (a parameter only of `renderTwoFactor`), so
+  submitting an email-verification code threw before `verifyEmail`; 13.3b
+  validates the six-digit email code directly. Covered by
+  `tests/secret-key-ui-browser.test.mjs` — test `secret key UI: a web login
+  with a Secret Key carries the slot through email verification to identity
+  init`.
+- **13.3c (not built):** Settings Secret Key section, onboarding,
+  enable/rotate/disable/show, web credential prompts, storage-dependent "shown
+  again from Settings" copy on those screens, and the lost-response tests for
+  enable, rotate and disable copy.
+- **13.3d (not built):** recovery forced-new-Secret-Key screen, web recovery as
+  the explicit exception to bundled-only enable/rotate, the 409 retry and the
+  browser test from that 409 through signing in with the new Secret Key on the
+  web.
 
 Scope (the server and the client service layer are already in 13.2b; this is
 the remaining UI/product work):
@@ -2475,6 +2541,14 @@ the remaining UI/product work):
   - `secret key storage: nothing is stored on an unprotected backend and the key is typed every launch`
   - `secret key storage: a protected backend stores automatically and Forget on this device clears only the local record`
   - `secret key storage: pruneUnprotectedRecords removes records when the backend is no longer protected`
+  - Required later tests, **NOT written in 13.3b**:
+    - **13.3c (not yet written):** lost-response browser tests for enable,
+      rotate and disable copy, asserting the exact §11.2 ambiguous wording and
+      that the UI never claims the change succeeded or "nothing changed".
+    - **13.3d (not yet written):** browser test from the recovery
+      `secret_key_required` 409 through creating the new Secret Key and
+      finishing recovery to signing in with the new Secret Key on the web,
+      including the §11.3 warning and the web new-key screen sentence.
 
 Must not break:
 
@@ -2615,11 +2689,48 @@ below remain 13.3.
   dark and tests them with injected/fake `safeStorage` plus main/preload
   wiring against the existing Electron mock (`electron-client/tests/
   secret-keys.test.mjs`, `secret-keys-wiring.test.mjs`); the real-OS-keyring
-  round trip through a bundled-mode E2E session was **not** run because the
-  harness has no bundled-mode session, and no E2E harness change was made. A
-  real `safeStorage` E2E check remains for 13.3. Those tests also pin the
-  protected-backend refusal, v10 pruning and trust gate; the UI callers do not
-  exist yet.
+  round trip through a bundled-mode E2E session was **not** run, and no E2E
+  harness change was made. A real `safeStorage` E2E check remains open. Those
+  tests also pin the protected-backend refusal, v10 pruning and trust gate.
+- **13.3b login surface real-keyring E2E is NOT VERIFIED (same accepted
+  limit).** The bundled login tests in `tests/secret-key-ui-browser.test.mjs`
+  use a fake `electronAPI`; the real-keyring harness
+  (`electron-client/e2e/run-e2e-test.js`, sessions E/F) runs real Electron
+  bundled mode under a throwaway gnome-keyring but only registers/logs out
+  ordinary accounts. It has no Secret Key-enabled account and 13.3c's enable
+  UI does not exist yet, so exercising real `safeStorage` would require
+  enabling `SECRET_KEY_UPGRADE_ENABLED`, creating a Recovery-Key-backed
+  account, enabling the Secret Key through `secret-key-service.js`/API, and
+  extending the CI keyring session list; no such scenario was added in 13.3b.
+  Exact human verification steps (throwaway HOME, userData and keyring only):
+  1. On a machine with a real protected backend (Linux
+     `gnome-keyring`/libsecret, macOS Keychain, Windows DPAPI), build the
+     bundled app from this branch and launch it with a fresh throwaway
+     `--user-data-dir` and HOME against a local server started with
+     `SECRET_KEY_UPGRADE_ENABLED=true`.
+  2. Register an account, set up a Recovery Key, and enable a Secret Key using
+     the 13.3c Settings flow once available; on a 13.3b-only build, call
+     `enableSecretKey({ password, token, userId, code, confirmSecretKey })`
+     from `public/js/crypto/secret-key-service.js` in the bundled renderer
+     (pass the session token/user id, the current TOTP code if enrolled, and a
+     `confirmSecretKey({ keyText })` callback that shows the generated key and
+     returns it re-typed). Note the Secret Key and sign out.
+  3. On the login form, type the username and confirm the §11.5 saved-key
+     indicator appears with its actions. Sign in with the saved key and
+     confirm the account unlocks; quit and relaunch, then repeat to prove the
+     record survives restart. Inspect `identity-secret-keys.json` under the
+     throwaway userData: only `<origin>::<username>` base64 ciphertext keys
+     may appear, never the typed key.
+  4. Type a different Secret Key to override the saved one and sign in; confirm
+     the record is replaced only after the full login succeeds. Then force a
+     failed login with the saved key: confirm the record is neither deleted nor
+     overwritten, both §11.5 fallback actions appear, the clearing note is
+     shown before clearing, and "Forget saved Secret Key" / "Sign in without
+     the saved Secret Key" remove the record and retry the zero-slot login.
+  5. Launch with `--password-store=basic` (Linux) and repeat login: confirm no
+     record is written, the key is required every launch/login, and the
+     bundled app does not claim the key is saved. Finally verify the web login
+     shows the §11.3 warning/label and writes nothing to browser storage.
 - **The saved record persists across sign-out**, unlike the unlock key; the
   "Forget on this device" button is the removal path.
 - **Web scope:** the Secret Key is typed at every login with a visible warning

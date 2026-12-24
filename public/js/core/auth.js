@@ -15,7 +15,8 @@ import {
 import {
   getServerEndpoint,
   setServerEndpoint,
-  isNativeApp
+  isNativeApp,
+  isRemoteServerMode
 } from './server.js';
 
 import {
@@ -48,8 +49,14 @@ import {
 } from '../crypto/keys/unlock-key-store.js';
 
 import {
-  applyServerGroupAttachmentsFlag
-} from './group-attachments-flag.js';
+import { applyServerGroupAttachmentsFlag } from './group-attachments-flag.js';
+
+import {
+  zeroSecretKeySlot,
+  resetSessionSecretKeyState,
+  finalizeLoginSecretKey,
+  createLoginSecretKeyController
+} from './secret-key-login.js';
 
 let currentUser = null;
 
@@ -174,6 +181,25 @@ let token = (function () {
  */
 let pendingVerification = null;
 
+/*
+ * Drop the pending Secret Key slot (if any) before clearing the pending
+ * verification record, so a cancelled / failed flow leaves no key bytes in
+ * module memory. Registration and recovery records have no secretKey field.
+ */
+function clearPendingVerification() {
+  if (
+    pendingVerification &&
+    pendingVerification.secretKey &&
+    pendingVerification.secretKey.slot
+  ) {
+    zeroSecretKeySlot(
+      pendingVerification.secretKey.slot
+    );
+  }
+
+  pendingVerification = null;
+}
+
 /* =========================================================
  * Token / User
  * ========================================================= */
@@ -249,7 +275,8 @@ export function logout() {
 
   setToken(null);
   currentUser = null;
-  pendingVerification = null;
+  clearPendingVerification();
+  resetSessionSecretKeyState();
   invitePrefillPending = false;
 
   /*
@@ -334,7 +361,8 @@ async function changeNativeServer(rawAddress, errorElement = null) {
      */
     setToken(null);
     currentUser = null;
-    pendingVerification = null;
+    clearPendingVerification();
+    resetSessionSecretKeyState();
 
     /*
      * The endpoint is already stored by setServerEndpoint().
@@ -388,6 +416,19 @@ function isElectron() {
       window.electronAPI.isElectron
     )
   );
+}
+
+/*
+ * True only for the bundled Electron client.
+ *
+ * preload.js exposes electronAPI on both bundled and server-loaded Electron
+ * pages, but exposes window.wireHost only when main passed the bundled
+ * --wire-server-endpoint argument AND the page is wire-bundled:. Server-loaded
+ * Electron has electronAPI but no wireHost, so the Secret Key surface must
+ * treat it exactly like web.
+ */
+function isBundledClient() {
+  return isElectron() && isRemoteServerMode();
 }
 
 /*
@@ -1167,6 +1208,9 @@ function renderVerification(
   verification,
   onSuccess
 ) {
+  const loginSecretKey =
+    verification?.secretKey || null;
+
   const wrap =
     document.getElementById(
       'login-wrap'
@@ -1284,11 +1328,7 @@ function renderVerification(
       const code =
         codeInput?.value.trim() || '';
 
-      const isTotp = twoFactor.twoFactorMethod === 'totp';
-      const codeOk = isTotp
-        ? (/^\d{6}$/.test(code) || /^[A-Za-z2-7]{4}(-[A-Za-z2-7]{4}){3}$/.test(code))
-        : /^\d{6}$/.test(code);
-      if (!codeOk) {
+      if (!/^\d{6}$/.test(code)) {
         if (errorEl) {
           errorEl.textContent = isTotp
             ? t('auth.verification.error_totp')
@@ -1343,15 +1383,38 @@ function renderVerification(
          * be reported as an "Email verification failed" error either.
          */
         await initializeIdentityWithRetries(
-          password
+          password,
+          loginSecretKey
+            ? {
+                secretKeyBytes:
+                  loginSecretKey.slot
+              }
+            : {}
         );
 
-        pendingVerification = null;
+        if (!loginSecretKey) {
+          clearPendingVerification();
+        }
 
         if (
           typeof onSuccess === 'function'
         ) {
           await onSuccess();
+        }
+
+        if (loginSecretKey) {
+          await finalizeLoginSecretKey({
+            electronApp: isBundledClient(),
+            origin: getServerEndpoint(),
+            username: verification.username,
+            slot: loginSecretKey.slot,
+            usedRealKey:
+              loginSecretKey.usedRealKey === true,
+            fromSaved:
+              loginSecretKey.fromSaved === true
+          });
+
+          clearPendingVerification();
         }
 
       } catch (error) {
@@ -1370,7 +1433,7 @@ function renderVerification(
            * initializeIdentity() call, rather than leaving the user
            * stuck on the verification form.
            */
-          pendingVerification = null;
+          clearPendingVerification();
 
           renderLogin(
             onSuccess
@@ -1383,7 +1446,11 @@ function renderVerification(
 
           if (retryErrorEl) {
             retryErrorEl.textContent =
-              t('auth.account_retry_hint');
+              loginSecretKey
+                ? "Your email was verified, but we couldn't finish " +
+                  'setting up encryption. Please sign in to try again.'
+                : "Your account was created, but we couldn't finish " +
+                  'setting up encryption. Please sign in to try again.';
           }
 
           return;
@@ -1447,7 +1514,7 @@ function renderVerification(
 
   if (backButton) {
     backButton.onclick = () => {
-      pendingVerification = null;
+      clearPendingVerification();
       renderLogin(onSuccess);
     };
   }
@@ -1662,6 +1729,9 @@ function renderTwoFactor(
   password,
   onSuccess
 ) {
+  const pendingSecretKey =
+    pendingVerification?.secretKey || null;
+
   const wrap =
     document.getElementById(
       'login-wrap'
@@ -1796,6 +1866,8 @@ function renderTwoFactor(
         errorEl.textContent = '';
       }
 
+      let twoFactorVerified = false;
+
       try {
         const verified =
           await verifyTwoFactor(
@@ -1803,6 +1875,8 @@ function renderTwoFactor(
             twoFactor.challengeId,
             code
           );
+
+        twoFactorVerified = true;
 
         if (verified.recoveryCodeUsed) {
           try {
@@ -1817,6 +1891,8 @@ function renderTwoFactor(
         }
 
         if (verified.requiresPasswordChange === true) {
+          clearPendingVerification();
+
           renderForcedPasswordChange(
             verified.username,
             password,
@@ -1834,16 +1910,64 @@ function renderTwoFactor(
             ) {
               await onSuccess();
             }
-          }
+
+            if (pendingSecretKey) {
+              await finalizeLoginSecretKey({
+                electronApp: isBundledClient(),
+                origin: getServerEndpoint(),
+                username: verified.username,
+                slot: pendingSecretKey.slot,
+                usedRealKey:
+                  pendingSecretKey.usedRealKey === true,
+                fromSaved:
+                  pendingSecretKey.fromSaved === true
+              });
+
+              clearPendingVerification();
+            }
+          },
+          pendingSecretKey
+            ? {
+                secretKeyBytes:
+                  pendingSecretKey.slot
+              }
+            : {}
         );
 
-        pendingVerification = null;
+        if (!pendingSecretKey) {
+          clearPendingVerification();
+        }
 
       } catch (error) {
         console.error(
           'Two-factor authentication failed:',
           error
         );
+
+        if (twoFactorVerified) {
+          /*
+           * The second factor was accepted, so the account/session is
+           * valid; only the local identity step failed. Drop the held
+           * Secret Key slot and route to a clean sign-in retry instead
+           * of leaving the user on the 2FA form.
+           */
+          clearPendingVerification();
+
+          renderLogin(onSuccess);
+
+          const retryErrorEl =
+            document.getElementById(
+              'auth-error'
+            );
+
+          if (retryErrorEl) {
+            retryErrorEl.textContent =
+              "Two-factor verification succeeded, but we couldn't " +
+              'finish setting up encryption. Please sign in to try again.';
+          }
+
+          return;
+        }
 
         if (errorEl) {
           errorEl.textContent =
@@ -1865,7 +1989,7 @@ function renderTwoFactor(
 
   if (backButton) {
     backButton.onclick = () => {
-      pendingVerification = null;
+      clearPendingVerification();
       renderLogin(onSuccess);
     };
   }
@@ -2823,8 +2947,17 @@ async function renderAuthCard(
   const nativeApp =
     isNativeApp();
 
-  const electronApp =
+  /*
+   * Any Electron window (server-loaded or bundled) still has the native
+   * connect screen for the server selector below. The Secret Key surface
+   * uses the narrower bundled-client helper so server-loaded Electron gets
+   * the web warning/label and never touches saved-key IPC.
+   */
+  const electronWindow =
     isElectron();
+
+  const bundledClient =
+    isBundledClient();
 
   wrap.innerHTML = `
 <div class="card login-card">
@@ -2920,6 +3053,105 @@ async function renderAuthCard(
             autocomplete="new-password"
             required
           >
+        `
+        : ''
+    }
+
+    ${
+      !isRegister
+        ? `
+          <div
+            class="auth-secret-key"
+            id="auth-secret-key-field"
+          >
+            <label
+              class="auth-secret-key-label"
+              for="auth-secret-key"
+              id="auth-secret-key-label"
+            ></label>
+
+            <input
+              type="text"
+              id="auth-secret-key"
+              autocomplete="off"
+              autocapitalize="characters"
+              spellcheck="false"
+            >
+
+            <p
+              class="hint auth-secret-key-hint"
+              id="auth-secret-key-hint"
+            ></p>
+
+            <div
+              class="auth-secret-key-web"
+              id="auth-secret-key-web"
+              hidden
+            >
+              <p
+                class="auth-secret-key-warning"
+                id="auth-secret-key-warning"
+              ></p>
+
+              <p
+                class="auth-secret-key-never-store"
+                id="auth-secret-key-never-store"
+              ></p>
+            </div>
+
+            <div
+              class="auth-secret-key-saved"
+              id="auth-secret-key-saved"
+              hidden
+            >
+              <p
+                class="auth-secret-key-saved-indicator"
+                id="auth-secret-key-saved-indicator"
+              ></p>
+
+              <div class="auth-secret-key-actions">
+                <span
+                  role="button"
+                  tabindex="0"
+                  id="auth-secret-key-different"
+                  class="btn btn-ghost btn-sm auth-secret-key-btn"
+                ></span>
+
+                <span
+                  role="button"
+                  tabindex="0"
+                  id="auth-secret-key-forget"
+                  class="btn btn-ghost btn-sm auth-secret-key-btn"
+                ></span>
+              </div>
+            </div>
+
+            <p
+              class="auth-secret-key-empty"
+              id="auth-secret-key-empty"
+              hidden
+            ></p>
+
+            <div
+              class="auth-secret-key-failed"
+              id="auth-secret-key-failed"
+              hidden
+            >
+              <div class="auth-secret-key-actions">
+                <span
+                  role="button"
+                  tabindex="0"
+                  id="auth-secret-key-without"
+                  class="btn btn-ghost btn-sm auth-secret-key-btn"
+                ></span>
+              </div>
+
+              <p
+                class="auth-secret-key-note"
+                id="auth-secret-key-without-note"
+              ></p>
+            </div>
+          </div>
         `
         : ''
     }
@@ -3088,7 +3320,7 @@ async function renderAuthCard(
   }
 
   ${
-    !isRegister && electronApp
+    !isRegister && electronWindow
       ? `
         <div
           class="auth-server-row auth-server-row--electron"
@@ -3259,7 +3491,7 @@ async function renderAuthCard(
    * --------------------------------------------------------- */
 
   if (
-    electronApp &&
+    electronWindow &&
     !isRegister
   ) {
     const changeButton =
@@ -3308,6 +3540,90 @@ async function renderAuthCard(
       if (notice) notice.textContent = t('settings.sessions.signed_out_other');
     }
   } catch { /* storage unavailable: login still works */ }
+
+  /* ---------------------------------------------------------
+   * Secret Key login field (ROADMAP 13.3b)
+   *
+   * Login only (never registration). The controller owns local parsing,
+   * the bundled saved-key lookup / indicator, and the session-only
+   * "was a real Secret Key used?" marker. auth.js keeps the 16-byte slot
+   * in memory only for the duration of the login flow.
+   * --------------------------------------------------------- */
+
+  let failedSavedRetry = null;
+  let skipSavedKeyOnce = false;
+
+  const secretKeyController = !isRegister
+    ? createLoginSecretKeyController({
+        electronApp: bundledClient,
+        electronAPI:
+          typeof window !== 'undefined'
+            ? window.electronAPI
+            : undefined,
+        origin: getServerEndpoint(),
+        usernameInput:
+          document.getElementById(
+            'auth-username'
+          ),
+        secretKeyInput:
+          document.getElementById(
+            'auth-secret-key'
+          ),
+        onUsernameChanged: () => {
+          failedSavedRetry = null;
+        },
+        onForgetSaved: () => {
+          failedSavedRetry = null;
+        },
+        onSignInWithoutSaved: async () => {
+          if (!failedSavedRetry) {
+            return;
+          }
+
+          const retry = failedSavedRetry;
+          failedSavedRetry = null;
+
+          const retryUsernameInput =
+            document.getElementById(
+              'auth-username'
+            );
+
+          const retryPasswordInput =
+            document.getElementById(
+              'auth-password'
+            );
+
+          if (retryUsernameInput) {
+            retryUsernameInput.value =
+              retry.username;
+          }
+
+          if (retryPasswordInput) {
+            retryPasswordInput.value =
+              retry.password;
+          }
+
+          skipSavedKeyOnce = true;
+
+          if (
+            typeof form.requestSubmit ===
+            'function'
+          ) {
+            form.requestSubmit();
+          } else {
+            form.dispatchEvent(
+              new Event(
+                'submit',
+                {
+                  bubbles: true,
+                  cancelable: true
+                }
+              )
+            );
+          }
+        }
+      })
+    : null;
 
   /* ---------------------------------------------------------
    * Submit
@@ -3373,6 +3689,12 @@ async function renderAuthCard(
     if (errorEl) {
       errorEl.textContent = '';
     }
+
+    failedSavedRetry = null;
+
+    let attemptSecretKey = null;
+    let attemptFromSaved = false;
+    let attemptLoginAccepted = false;
 
     try {
       /* -----------------------------------------------------
@@ -3498,13 +3820,51 @@ async function renderAuthCard(
        * Login
        * ----------------------------------------------------- */
 
+      const ignoreSavedKey =
+        skipSavedKeyOnce;
+
+      skipSavedKeyOnce = false;
+
+      const secretKeyResult =
+        await secretKeyController.readForSubmit({
+          username,
+          ignoreSaved: ignoreSavedKey
+        });
+
+      if (secretKeyResult.error) {
+        throw new Error(
+          secretKeyResult.error
+        );
+      }
+
+      if (secretKeyResult.stale) {
+        throw new Error(
+          'The username changed. Please try again.'
+        );
+      }
+
+      attemptSecretKey =
+        secretKeyResult.slot;
+
+      attemptFromSaved =
+        secretKeyResult.fromSaved === true;
+
       const data =
         await login(
           username,
-          password
+          password,
+          {
+            secretKeyBytes:
+              attemptSecretKey
+          }
         );
 
+      attemptLoginAccepted = true;
+
       if (data.requiresPasswordChange === true) {
+        zeroSecretKeySlot(attemptSecretKey);
+        attemptSecretKey = null;
+
         renderForcedPasswordChange(
           data.username,
           password,
@@ -3515,15 +3875,26 @@ async function renderAuthCard(
       }
 
       if (
-        data.email &&
-        !data.email_verified
+        data.requiresEmailVerification === true ||
+        (
+          data.email &&
+          !data.email_verified
+        )
       ) {
         pendingVerification = {
           userId: data.id,
           username: data.username,
           email: data.email,
-          password
+          password,
+          secretKey: {
+            slot: attemptSecretKey,
+            usedRealKey:
+              secretKeyResult.usedRealKey === true,
+            fromSaved: attemptFromSaved
+          }
         };
+
+        attemptSecretKey = null;
 
         setToken(null);
         currentUser = null;
@@ -3547,8 +3918,16 @@ async function renderAuthCard(
           userId: data.id,
           username: data.username,
           email: data.email,
-          password
+          password,
+          secretKey: {
+            slot: attemptSecretKey,
+            usedRealKey:
+              secretKeyResult.usedRealKey === true,
+            fromSaved: attemptFromSaved
+          }
         };
+
+        attemptSecretKey = null;
 
         setToken(null);
         currentUser = null;
@@ -3579,13 +3958,25 @@ async function renderAuthCard(
           ) {
             await onSuccess();
           }
+
+          await secretKeyController.finishLogin({
+            slot: attemptSecretKey,
+            usedRealKey:
+              secretKeyResult.usedRealKey === true,
+            fromSaved: attemptFromSaved,
+            username: data.username
+          });
         },
         {
           rememberMe: Boolean(
             rememberMeInput?.checked
-          )
+          ),
+          secretKeyBytes:
+            attemptSecretKey
         }
       );
+
+      attemptSecretKey = null;
 
       if (passwordInput) {
         passwordInput.value = '';
@@ -3596,6 +3987,35 @@ async function renderAuthCard(
       }
 
     } catch (error) {
+      if (attemptSecretKey) {
+        zeroSecretKeySlot(attemptSecretKey);
+        attemptSecretKey = null;
+      }
+
+      if (
+        !isRegister &&
+        attemptFromSaved &&
+        !attemptLoginAccepted
+      ) {
+        /*
+         * The saved Secret Key was used and the server rejected the
+         * attempt. Keep the saved record (a failed login must never
+         * delete or overwrite it) and offer the two explicit choices.
+         */
+        failedSavedRetry = {
+          username,
+          password
+        };
+
+        secretKeyController?.markLoginFailed({
+          usedSavedKey: true
+        });
+      } else if (!isRegister) {
+        secretKeyController?.markLoginFailed({
+          usedSavedKey: false
+        });
+      }
+
       console.error(
         isRegister
           ? 'Registration failed:'

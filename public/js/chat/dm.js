@@ -1446,7 +1446,7 @@ function paintConvRows(preparedConvs, filter = '') {
           </div>
           <div class="conv-meta">
             ${isSelf ? '' : muteRowIconHtml('dm', c.peer_id)}
-            ${isSelf ? '' : timerRowIconHtml('dm', c.peer_id)}
+            ${isSelf ? '' : timerRowIconHtml('dm', c.peer_id, c.last_message_expires_at)}
             ${
               c.last_timestamp
                 ? `<span class="conv-time">${formatDate(c.last_timestamp)}</span>`

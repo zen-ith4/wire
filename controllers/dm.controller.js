@@ -427,6 +427,7 @@ function getConversationsHandler(req, res) {
   try {
     const rows = getDb().prepare(`
       SELECT dm.id AS id, dm.reply_to_id AS reply_to_id, dm.content AS content,
+             dm.expires_at AS expires_at,
              CASE WHEN dm.sender_id = ? THEN dm.recipient_id ELSE dm.sender_id END AS peer_id
       FROM direct_messages dm
       JOIN (
@@ -441,6 +442,7 @@ function getConversationsHandler(req, res) {
         id: Number(r.id),
         reply_to_id: r.reply_to_id == null ? null : Number(r.reply_to_id),
         content: r.content,
+        expires_at: r.expires_at == null ? null : Number(r.expires_at),
       });
     }
   } catch {
@@ -462,6 +464,10 @@ function getConversationsHandler(req, res) {
       // summary, so the client never uses a wrong id for the AAD.
       last_message_id: sameRow && row ? row.id : null,
       last_message_reply_to_id: sameRow && row ? row.reply_to_id : null,
+      // Additive: the last row's expiry (epoch ms), for the list-row
+      // timer badge's remaining-time text. Null when the row has none
+      // or the query disagreed with the summary.
+      last_message_expires_at: sameRow && row ? (row.expires_at ?? null) : null,
     };
   }).sort((a, b) => (b.last_timestamp || '').localeCompare(a.last_timestamp || ''));
 

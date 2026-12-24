@@ -227,6 +227,11 @@ async function main() {
             );
             await glyph.waitFor({ timeout: 10000 });
             assert.match(await glyph.getAttribute('title'), /1 hour/i);
+            // Visible text beside the icon: the configured duration
+            // (or the remaining time once an expiry is known).
+            const rowText = glyph.locator('.conv-timer-text');
+            await rowText.waitFor({ timeout: 10000 });
+            assert.match(await rowText.textContent(), /^\d+[smhd]$/, 'timer text is visible, not icon-only');
             await shot(alicePage, 'dm-conv-list-glyph');
         });
 

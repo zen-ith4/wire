@@ -714,7 +714,14 @@ function groupLastMessage(groupId) {
         if (!text && !m.has_attachment) continue;
         const own = Number(m.sender_id) === Number(getCurrentUser()?.id);
         const who = own ? t('files.you') : (m.sender_username || '');
-        return { text: text || t('chat.messages.kind_attachment'), who, ts: m.timestamp };
+        return {
+            text: text || t('chat.messages.kind_attachment'),
+            who,
+            ts: m.timestamp,
+            // Expiry of the last message, when the cache knows it, so
+            // the row badge can show remaining time (timer-menu.js).
+            expiresAt: m.expires_at == null ? null : Number(m.expires_at),
+        };
     }
     return null;
 }
@@ -790,7 +797,7 @@ function paintGroupList() {
                     ${g.description ? `<div class="dm-conv-desc" dir="auto">${escapeHtml(g.description)}</div>` : ''}
                     <div class="dm-conv-preview" dir="auto">${preview}</div>
                 </div>
-                <div class="conv-meta">${muteRowIconHtml('group', g.id)}${timerRowIconHtml('group', g.id)}${last?.ts ? `<span class="conv-time">${formatDate(last.ts)}</span>` : ''}</div>
+                <div class="conv-meta">${muteRowIconHtml('group', g.id)}${timerRowIconHtml('group', g.id, last?.expiresAt)}${last?.ts ? `<span class="conv-time">${formatDate(last.ts)}</span>` : ''}</div>
             </div>
         `;
         })

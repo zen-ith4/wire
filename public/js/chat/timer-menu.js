@@ -28,6 +28,7 @@ import {
   getTimer,
   isTimerOn,
   formatTtl,
+  formatCountdown,
   setTimer,
 } from './timers.js';
 import { t } from '../core/i18n.js';
@@ -237,11 +238,21 @@ function showToastInline(menu, message) {
 // List-row marker
 // ------------------------------------------------------------
 
-// Empty string when the conversation has no timer; otherwise the
-// clock glyph with the current duration as its title. Placed inside
-// .conv-meta so it sits with the timestamp/mute marker.
-export function timerRowIconHtml(kind, id) {
+// Empty string when the conversation has no timer (no marker, no
+// text). Otherwise the clock glyph plus VISIBLE text beside it: the
+// configured duration, or — when the last message's expiry is known
+// — the remaining time until it disappears. The remaining span
+// carries data-expiry-at, so timers.js's existing one-minute
+// refresh (refreshCountdowns) keeps it ticking; nothing here changes
+// when messages actually disappear. Placed inside .conv-meta so it
+// sits with the timestamp/mute marker.
+export function timerRowIconHtml(kind, id, expiresAt) {
   if (!isTimerOn(kind, id)) return '';
   const ttl = getTimer(kind, id);
-  return `<span class="conv-timer-badge" title="${escapeHtml(formatTtl(ttl))}" aria-label="${escapeHtml(formatTtl(ttl))}">${ICONS.clock || '⏳'}</span>`;
+  const duration = escapeHtml(formatTtl(ttl));
+  const at = Number(expiresAt);
+  const remaining = Number.isFinite(at) && at > Date.now()
+    ? `<span class="conv-timer-text" data-expiry-at="${at}" title="${escapeHtml(t('chat.timers.expires_in', { duration: formatTtl(at - Date.now()) }))}">${escapeHtml(formatCountdown(at - Date.now()))}</span>`
+    : `<span class="conv-timer-text">${escapeHtml(formatCountdown(ttl))}</span>`;
+  return `<span class="conv-timer-badge" title="${duration}" aria-label="${duration}">${ICONS.clock || '⏳'}${remaining}</span>`;
 }

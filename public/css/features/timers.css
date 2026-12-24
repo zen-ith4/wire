@@ -125,8 +125,19 @@
 .conv-timer-badge {
   display: inline-flex;
   align-items: center;
+  gap: 4px;
   color: rgb(var(--accent));
   flex-shrink: 0;
+}
+
+/* Visible duration / remaining-time text beside the clock glyph.
+   Kept on one line; .conv-info ellipsizes the preview instead of
+   letting the meta column push the row apart. */
+.conv-timer-text {
+  font-size: calc(11px * var(--wire-font-scale));
+  font-weight: 430;
+  color: var(--muted2);
+  white-space: nowrap;
 }
 
 .conv-timer-badge svg {

@@ -254,7 +254,17 @@ test('the header control renders a menu trigger and the list-row glyph follows t
     const rowHtml = timerRowIconHtml('dm', 42);
     assert.match(rowHtml, /conv-timer-badge/);
     assert.match(rowHtml, /1 hour/, 'the glyph titles itself with the duration');
+    assert.match(rowHtml, /conv-timer-text">1h</, 'the configured duration is visible text, not icon-only');
     assert.equal(timerRowIconHtml('dm', 99), '', 'no glyph without a timer');
+
+    // With a known expiry, the badge shows remaining time and
+    // carries data-expiry-at so the existing minute refresh ticks it.
+    const future = Date.now() + 45 * 60 * 1000;
+    const remainingHtml = timerRowIconHtml('dm', 42, future);
+    assert.match(remainingHtml, new RegExp(`data-expiry-at="${future}"`), 'remaining span is refreshable');
+    assert.match(remainingHtml, /conv-timer-text[^>]*>45m</, 'remaining time is visible text');
+    // A past expiry falls back to the configured duration.
+    assert.match(timerRowIconHtml('dm', 42, Date.now() - 1000), /conv-timer-text">1h</);
 });
 
 test('the menu offers Off / 1h / 24h / 7d / custom and applies a choice through setTimer', async () => {

@@ -577,6 +577,7 @@
   "chat.dm.not_encrypted": "Not encrypted",
   "chat.dm.not_encrypted_title": "This message has no encryption, so Wire can't confirm who wrote it.",
   "chat.dm.back": "Back",
+  "chat.dm.more_actions": "More actions",
   "chat.dm.block_aria": "Block {name}",
   "chat.dm.unblock_aria": "Unblock {name}",
   "chat.dm.view_profile": "View {name}'s profile",

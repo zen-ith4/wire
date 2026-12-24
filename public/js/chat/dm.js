@@ -1828,6 +1828,103 @@ function bindDmTopClearance(thread) {
   apply();
 }
 
+// ---------- Mobile header overflow ----------
+// On the mobile breakpoint (<=760px, the DM single-pane breakpoint in
+// responsive.css) the header's action controls move into a hamburger
+// menu so the identity row keeps the full width. The nodes themselves
+// are relocated (not cloned), so every existing listener — the
+// delegated data-action handlers, the Verify button's own listener,
+// and the mute/timer controls' lazily-built sub-menus — keeps
+// working untouched. Desktop restores the original order.
+let dmHeaderOverflowCleanup = null;
+
+function setupDmHeaderOverflow(topBar) {
+  dmHeaderOverflowCleanup?.();
+  dmHeaderOverflowCleanup = null;
+  if (!topBar) return;
+
+  const button = topBar.querySelector('.dm-header-overflow-btn');
+  const menu = topBar.querySelector('.dm-header-menu');
+  if (!button || !menu) return;
+
+  const mq = window.matchMedia('(max-width: 760px)');
+  // Menu order: Verify first, then the rest. Desktop restores each
+  // node to its recorded original spot, so this only affects the menu.
+  const actions = [
+    topBar.querySelector('#dm-key-verify-open'),
+    topBar.querySelector('#dm-search-open'),
+    topBar.querySelector('#dm-block-btn'),
+    topBar.querySelector('#dm-report-btn'),
+    topBar.querySelector('.mute-control-wrap'),
+    topBar.querySelector('.timer-control-wrap'),
+  ].filter(Boolean);
+  // Record each node's original spot so desktop restores it exactly.
+  const originals = actions.map((el) => ({
+    el,
+    parent: el.parentElement,
+    next: el.nextSibling,
+  }));
+
+  const close = () => {
+    menu.classList.remove('open');
+    button.setAttribute('aria-expanded', 'false');
+  };
+  const sync = () => {
+    if (mq.matches) {
+      actions.forEach((el) => menu.appendChild(el));
+    } else {
+      close();
+      originals.forEach(({ el, parent, next }) => {
+        if (el.parentElement !== parent) parent.insertBefore(el, next);
+      });
+    }
+  };
+  const onToggle = () => {
+    if (!mq.matches) return;
+    const opening = !menu.classList.contains('open');
+    menu.classList.toggle('open', opening);
+    button.setAttribute('aria-expanded', String(opening));
+  };
+  // Close when an action is picked. Mute/timer open their own
+  // sub-menus (anchored to the button), so a click on the control
+  // itself must not close the parent menu — a selection inside
+  // their sub-menu does.
+  const onMenuClick = (e) => {
+    if (e.target.closest('.mute-control, .timer-control')) return;
+    if (e.target.closest('.mute-menu-item, .timer-menu-item')) {
+      setTimeout(close, 0);
+      return;
+    }
+    close();
+  };
+  const onOutside = (e) => {
+    if (menu.contains(e.target) || button.contains(e.target)) return;
+    close();
+  };
+  const onKey = (e) => {
+    if (e.key === 'Escape') close();
+  };
+
+  button.addEventListener('click', onToggle);
+  menu.addEventListener('click', onMenuClick);
+  document.addEventListener('pointerdown', onOutside, true);
+  document.addEventListener('keydown', onKey, true);
+  mq.addEventListener?.('change', sync);
+  sync();
+
+  dmHeaderOverflowCleanup = () => {
+    button.removeEventListener('click', onToggle);
+    menu.removeEventListener('click', onMenuClick);
+    document.removeEventListener('pointerdown', onOutside, true);
+    document.removeEventListener('keydown', onKey, true);
+    mq.removeEventListener?.('change', sync);
+    close();
+    originals.forEach(({ el, parent, next }) => {
+      if (el.parentElement !== parent) parent.insertBefore(el, next);
+    });
+  };
+}
+
 // ---------- DM open / back-button motion ----------
 // The conversation layer (never the messages) gets its own short sideways
 // entrance — see motion-thread-in in core/motion.css; deliberately not the
@@ -2225,6 +2322,8 @@ thread.innerHTML = `
         }
         ${isSelfConv ? '' : muteControlHtml('dm', peerId)}
         ${isSelfConv ? '' : timerControlHtml('dm', peerId)}
+        <button type="button" class="icon-btn dm-header-overflow-btn" id="dm-header-overflow-btn" aria-label="${t('chat.dm.more_actions')}" title="${t('chat.dm.more_actions')}" aria-haspopup="true" aria-expanded="false" aria-controls="dm-header-menu">${ICONS.more}</button>
+        <div class="dm-header-menu" id="dm-header-menu" role="menu" aria-label="${t('chat.dm.more_actions')}"></div>
       </div>
       ${
         isSelfConv
@@ -2312,6 +2411,10 @@ thread.innerHTML = `
   // control. Both DM participants may change it (the server allows
   // either side), so `canManage` is always true here.
   bindTimerControl('dm', peerId, document.getElementById('dm-thread-top'));
+  // Mobile only: gather the header actions into the hamburger menu
+  // (see setupDmHeaderOverflow). Must run after the mute/timer binds
+  // so their wrappers exist.
+  setupDmHeaderOverflow(document.getElementById('dm-thread')?.querySelector('.chat-top-bar'));
 
   if (dmComposer) dmComposer.destroy();
 

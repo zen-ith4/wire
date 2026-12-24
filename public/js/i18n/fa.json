@@ -577,6 +577,7 @@
   "chat.dm.not_encrypted": "رمزنگاری نشده",
   "chat.dm.not_encrypted_title": "این پیام رمزنگاری ندارد، بنابراین Wire نمی‌تواند تأیید کند چه کسی آن را نوشته.",
   "chat.dm.back": "بازگشت",
+  "chat.dm.more_actions": "کنش‌های بیشتر",
   "chat.dm.block_aria": "مسدود کردن «{name}»",
   "chat.dm.unblock_aria": "رفع مسدودیت «{name}»",
   "chat.dm.view_profile": "پروفایل {name} را ببینید",

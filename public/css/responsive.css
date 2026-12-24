@@ -61,6 +61,39 @@
   }
 }
 
+/* ---- DM header overflow (features/messages.css, js/chat/dm.js) ----
+   At the single-pane breakpoint the header actions move into the
+   hamburger menu; the buttons keep their handlers because dm.js
+   relocates the nodes instead of cloning them. */
+@media (max-width:760px){
+  .dm-header-overflow-btn{display:inline-flex;width:44px;height:44px;flex-shrink:0;}
+  .dm-header-menu.open{
+    display:flex;flex-direction:column;align-items:stretch;gap:2px;
+    position:absolute;top:calc(100% + 8px);inset-inline-end:12px;z-index:50;
+    min-width:180px;padding:6px;
+    border:1px solid var(--border);border-radius:var(--radius);
+    background:var(--ink2);box-shadow:0 12px 32px rgba(0, 0, 0, .35);
+  }
+  .dm-header-menu.open .icon-btn,
+  .dm-header-menu.open .dm-verify-btn{
+    width:100%;min-height:44px;justify-content:flex-start;gap:12px;
+    padding:0 12px;box-sizing:border-box;text-align:start;
+    font-size:calc(14px * var(--wire-font-scale));font-weight:500;color:var(--text);
+  }
+  .dm-header-menu.open svg{width:20px;height:20px;flex-shrink:0;}
+  /* Icon-only header buttons carry their name in aria-label; show it
+     as a label to the right of the icon while they live in the menu. */
+  .dm-header-menu.open .icon-btn::after{
+    content:attr(aria-label);
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  }
+  .dm-header-menu.open .dm-verify-btn{margin-inline-start:0;border-radius:var(--radius);}
+  .dm-header-menu.open .mute-control-wrap,
+  .dm-header-menu.open .timer-control-wrap{display:flex;width:100%;}
+  .dm-header-menu.open .mute-control-wrap .icon-btn,
+  .dm-header-menu.open .timer-control-wrap .icon-btn{width:100%;}
+}
+
 /* ---- Settings (features/settings.css) ---- */
 @media (max-width:1100px){
   .content{padding:calc(24px * var(--wire-density-scale));}

@@ -184,7 +184,7 @@ export function pollCardHtml(entry, { pollId, myId = null, scope = '', isCreator
           data-action="poll-vote" data-scope="${escapeHtml(scope)}"
           data-poll-id="${pollId}" data-option-index="${i}">
           <span class="chat-poll-option-text">${escapeHtml(opt)}${quizMark}${quizWrong}</span>
-          ${showResults ? `<span class="chat-poll-option-bar" style="--pct:${pct}%"></span>
+          ${showResults ? `<span class="chat-poll-option-bar" data-pct="${pct}"></span>
           <span class="chat-poll-option-count">${counts[i]} · ${pct}%</span>` : ''}
         </button>`; }).join('');
     const actions = [];

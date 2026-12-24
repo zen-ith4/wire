@@ -37,6 +37,11 @@ export function applyDynamicVars(root) {
     if (HEX_COLOR.test(hex)) el.style.setProperty('--swatch', hex);
   });
 
+  all('[data-pct]').forEach((el) => {
+    const pct = clampPercent(el.dataset.pct);
+    if (pct !== null) el.style.setProperty('--pct', `${pct}%`);
+  });
+
   all('[data-progress]').forEach((el) => {
     const pct = clampPercent(el.dataset.progress);
     if (pct !== null) el.style.width = `${pct}%`;

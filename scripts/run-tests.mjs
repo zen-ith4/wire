@@ -181,7 +181,12 @@ function main() {
     const r = spawnSync(
         process.execPath,
         ['--experimental-test-module-mocks', '--env-file=tests/test.env', '--test-concurrency=1', '--test', ...files],
-        { cwd: ROOT, stdio: 'inherit' }
+        // --env-file never overrides an already-set variable, so an ambient
+        // NODE_ENV=production would trip the production guards in
+        // config/constants.js (ALLOWED_SUBNET / SETUP_COMPLETED) for every
+        // test that imports it. Pin development here so `npm test` is
+        // hermetic regardless of the caller's environment.
+        { cwd: ROOT, stdio: 'inherit', env: { ...process.env, NODE_ENV: 'development' } }
     );
     process.exit(r.status ?? 1);
 }

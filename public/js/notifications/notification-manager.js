@@ -37,6 +37,8 @@ import { navigate } from '../core/router.js';
 import { isVoiceMessage } from '../media/voice-message.js';
 import { getAvatarUrl } from '../ui/avatar.js';
 import { isMuted } from '../chat/mute.js';
+import { pollPreviewText } from '../chat/poll-preview.js';
+import { parseVoteMarker } from '../chat/poll.js';
 import {
   isWebNotificationSupported,
   showWebNotification,
@@ -338,7 +340,7 @@ function buildPreview(message) {
 
   const text =
     typeof message.content === 'string'
-      ? message.content
+      ? pollPreviewText(message.content)
       : '';
 
   const trimmed = text.trim();
@@ -373,6 +375,8 @@ export function maybeNotifyDM(
   message,
   isActiveConversation
 ) {
+  // Votes and retractions never notify.
+  if (typeof message.content === 'string' && parseVoteMarker(message.content)) return;
   if (
     !shouldNotifyDM(
       message,
@@ -502,6 +506,8 @@ export function maybeNotifyGroup(
   groupId,
   isActive
 ) {
+  // Votes and retractions never notify.
+  if (typeof message.content === 'string' && parseVoteMarker(message.content)) return;
   if (
     !shouldNotifyGroup(
       message,

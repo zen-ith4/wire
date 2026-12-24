@@ -11,6 +11,7 @@
 
 import { t } from '../core/i18n.js';
 import { escapeHtml, showToast } from '../core/utils.js';
+import { pollPreviewText } from './poll-preview.js';
 
 const MESSAGES_CONTAINER_ID = {
   chat: 'chat-messages',
@@ -60,7 +61,7 @@ export function buildReplyQuoteHtml(msg, scope) {
   // BOTH branches must be escaped before going into innerHTML.
   const text = escapeHtml(
     r.content
-      ? r.content
+      ? pollPreviewText(r.content)
       : (r.has_attachment ? attachmentLabel(r) : '')
   );
 

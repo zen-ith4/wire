@@ -28,9 +28,9 @@ import { t } from '../core/i18n.js';
 // convention (label + content strip) is the import-free forward-marker.js.
 import { openForwardPicker } from './forward.js';
 import { splitForwardedText } from './forward-marker.js';
-import { openPollDialog } from './poll-dialog.js';
 import { splitPreviewMarker, attachPreviewMarker } from './link-preview.js';
 import { splitPollMarker, parseVoteMarker, aggregatePolls, pollCardHtml, buildVoteContent } from './poll.js';
+import { pollPreviewText } from './poll-preview.js';
 import { announceIncoming } from './announce.js';
 // R4.2: report dialog (D4: reason + optional free text only, no
 // message content — see the module header).
@@ -342,8 +342,7 @@ function searchableDmMessages() {
     .map((m) => ({
       id: m.id,
       // Vote messages carry no searchable text.
-      text: parseVoteMarker(m.content ?? '') ? '' :
-        splitPollMarker(splitPreviewMarker(splitForwardedText(m.content ?? '').text).text).text
+      text: pollPreviewText(splitPreviewMarker(splitForwardedText(m.content ?? '').text).text)
     }));
 }
 
@@ -1132,11 +1131,9 @@ async function decryptConversationPreview(
 
     await noteOpenedDmRow(peerId, { id: rowId });
 
-    // R6.8: a poll preview shows its question, a vote shows a generic
-    // label — never the raw marker (⟦poll⟧… / ⟦vote⟧…) in the list.
-    const { text: pollPreview, poll: pollPreviewMarker } = splitPollMarker(plaintext);
-    if (pollPreviewMarker) return pollPreview;
-    if (parseVoteMarker(plaintext)) return t('chat.dm.vote_preview');
+    // Polls preview as "📊 Poll: <question>"; votes never preview.
+    const pollPreview = pollPreviewText(plaintext);
+    if (pollPreview !== plaintext) return pollPreview;
 
     // An empty caption is the only way a message decrypts to '' —
     // attachment/voice sends always carry a (possibly empty) caption
@@ -2280,7 +2277,6 @@ thread.innerHTML = `
         <input type="file" id="dm-file-input" class="hidden" multiple>
         <button class="btn btn-ghost btn-icon" title="${t('chat.composer.attach')}" data-action="dm-attach">${ICONS.paperclip}</button>
         <button class="btn btn-ghost btn-icon emoji-trigger" title="${t('chat.composer.emoji')}" data-action="dm-open-emoji-picker">${ICONS.emoji}</button>
-        <button class="btn btn-ghost btn-icon" title="${t('chat.composer.poll')}" aria-label="${t('chat.composer.poll')}" data-action="dm-poll">${ICONS.barChart}</button>
         <textarea id="dm-input" rows="1" placeholder="${t('chat.composer.message_placeholder', { target: escapeHtml(isSelfConv ? savedMessagesLabel() : username) })}"></textarea>
         <button class="composer-mic-btn" id="dm-mic-btn" aria-label="${t('chat.composer.record_voice_aria')}">${ICONS.mic}</button>
         <button data-action="dm-send" class="btn-send" title="${t('chat.composer.send_title')}">${ICONS.send}</button>
@@ -3298,7 +3294,7 @@ async function copyDmMessageText(btn) {
   // names or timestamps. A forwarded copy's marker is stripped: the
   // clipboard gets exactly what the bubble shows (preview markers too).
   const text = msg && msg.content != null
-    ? splitPollMarker(splitPreviewMarker(splitForwardedText(msg.content).text).text).text
+    ? pollPreviewText(splitPreviewMarker(splitForwardedText(msg.content).text).text)
     : '';
   if (!text) {
     showToast(t('chat.messages.nothing_to_copy'), 'info');
@@ -4272,9 +4268,7 @@ registerActions({
   'dm-open-emoji-picker': (el) => {
     window.openDmEmojiPicker(el);
   },
-  'dm-poll': () => {
-    openPollDialog(dmComposer);
-  },
+
   'dm-reply-to': (el) => {
     const id = Number(el.dataset.msgId);
     if (!Number.isFinite(id)) return;

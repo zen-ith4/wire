@@ -1028,6 +1028,7 @@
   "chat.poll.error_question": "Enter a question first.",
   "chat.poll.error_options": "Add at least two options.",
   "chat.poll.error_duplicate": "Options must be unique.",
+  "chat.poll.preview": "📊 Poll: {question}",
   "chat.composer.cancel_recording": "Cancel recording",
   "chat.composer.stop_recording": "Stop recording",
   "chat.composer.send_title": "Send message (Enter) — Shift+Enter for a new line",

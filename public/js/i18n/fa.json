@@ -1028,6 +1028,7 @@
   "chat.poll.error_question": "ابتدا یک سوال وارد کنید.",
   "chat.poll.error_options": "حداقل دو گزینه اضافه کنید.",
   "chat.poll.error_duplicate": "گزینه‌ها باید یکتا باشند.",
+  "chat.poll.preview": "📊 نظرسنجی: {question}",
   "chat.composer.cancel_recording": "لغو ضبط",
   "chat.composer.stop_recording": "توقف ضبط",
   "chat.composer.send_title": "ارسال پیام (Enter) — Shift+Enter برای خط تازه",

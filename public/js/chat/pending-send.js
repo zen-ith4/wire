@@ -25,7 +25,7 @@ import { formatTime, formatFullDateTime } from './dm-layout.js';
 import { ICONS } from '../icons.js';
 import { avatarHtml } from '../ui/avatar.js';
 import { buildReplyQuoteHtml } from './reply.js';
-import { splitPollMarker, parseVoteMarker } from './poll.js';
+import { pollPreviewText } from './poll-preview.js';
 
 /**
  * Roadmap R0.2: map a failed send to the row's reason vocabulary.
@@ -81,14 +81,11 @@ export function classifySendFailure(error) {
  * @returns {HTMLElement} a `.chat-msg.own.pending-send` row
  */
 export function buildPendingSendRow({ key, preview, scope = '', currentUser }) {
-    // R6.8: poll/vote markers never paint in a pending preview — a poll
-    // shows its question, a vote shows nothing (its card updates on
-    // the echo).
+    // Poll/vote markers never paint in a pending preview — a poll
+    // shows its preview form, a vote shows nothing (its card updates
+    // on the echo).
     if (preview && typeof preview.text === 'string' && preview.text) {
-        const vote = parseVoteMarker(preview.text);
-        preview = vote
-            ? { ...preview, text: '' }
-            : { ...preview, text: splitPollMarker(preview.text).text };
+        preview = { ...preview, text: pollPreviewText(preview.text) };
     }
   const now = new Date();
   const iso = now.toISOString();

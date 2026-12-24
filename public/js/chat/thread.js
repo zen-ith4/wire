@@ -40,6 +40,7 @@ import { ICONS } from '../icons.js';
 import { splitForwardedText } from './forward-marker.js';
 import { splitPreviewMarker } from './link-preview.js';
 import { splitPollMarker, parseVoteMarker, aggregatePolls, pollCardHtml, buildVoteContent } from './poll.js';
+import { pollPreviewText } from './poll-preview.js';
 import { announceIncoming } from './announce.js';
 import { avatarHtml } from '../ui/avatar.js';
 import { showConfirm } from '../ui/confirm.js';
@@ -1275,7 +1276,7 @@ export function createMessageThread(config) {
             // exactly what the bubble shows (see forward-marker.js); the
             // preview marker (R6.6) goes too.
             const text = msg && msg.content != null
-                ? splitPollMarker(splitPreviewMarker(splitForwardedText(msg.content).text).text).text
+                ? pollPreviewText(splitPreviewMarker(splitForwardedText(msg.content).text).text)
                 : '';
             if (!text) {
                 showToast(t('chat.messages.nothing_to_copy'), 'info');

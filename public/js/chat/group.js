@@ -52,6 +52,7 @@ import { splitForwardedText } from './forward-marker.js';
 import { openPollDialog } from './poll-dialog.js';
 import { splitPreviewMarker, attachPreviewMarker } from './link-preview.js';
 import { parseVoteMarker, splitPollMarker } from './poll.js';
+import { pollPreviewText } from './poll-preview.js';
 import { openDialog } from '../files/dialog.js';
 import {
     openGroupSettings as openGroupSettingsDialog,
@@ -609,8 +610,7 @@ function searchableGroupMessages(groupId) {
         .map((m) => ({
             id: m.id,
             // Vote messages carry no searchable text.
-            text: parseVoteMarker(m.content ?? '') ? '' :
-                splitPollMarker(splitPreviewMarker(splitForwardedText(m.content ?? '').text).text).text,
+            text: pollPreviewText(splitPreviewMarker(splitForwardedText(m.content ?? '').text).text),
         }));
 }
 

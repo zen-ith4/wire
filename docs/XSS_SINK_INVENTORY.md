@@ -192,6 +192,19 @@ a byte-identical copy (classic script, no module loader), pinned by
 | Enclosing function | Sink | Class | Evidence |
 |---|---|---|---|
 | previewCardHtml | string concat (returned as innerHTML by message-body.js) | escaped | href re-validated http(s) then escapeHtml'd; title/description via escapeHtml; hostname from the parsed URL |
+## public/js/chat/poll-dialog.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| syncQuizRadios (attribution: last named function before the sink; the sink itself is in openPollDialog) | insertAdjacentHTML | escaped | RHS is optionRow(), which escapeHtml's the value attribute; labels are t() constants |
+| openPollDialog | innerHTML | escaped | labels/placeholders via t(); option rows built by optionRow() with escapeHtml'd values |
+
+## public/js/chat/poll-votes.js
+
+| Enclosing function | Sink | Class | Evidence |
+|---|---|---|---|
+| openPollVotes | innerHTML | escaped | question, options and voter names via escapeHtml; counts numeric |
+
 ## public/js/chat/poll.js
 
 | Enclosing function | Sink | Class | Evidence |

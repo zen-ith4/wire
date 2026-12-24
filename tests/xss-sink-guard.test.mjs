@@ -457,10 +457,17 @@ const ALLOWLIST = [
   },
   {
     "file": "public/js/chat/poll-dialog.js",
-    "fn": "showError",
+    "fn": "syncQuizRadios",
     "kind": "insertAdjacentHTML",
     "count": 1,
-    "reason": "escaped: reviewed during allowlist regeneration (docs/XSS_SINK_INVENTORY.md)"
+    "reason": "escaped: RHS is optionRow(), which escapeHtml's the value attribute; labels are t() constants"
+  },
+  {
+    "file": "public/js/chat/poll-votes.js",
+    "fn": "openPollVotes",
+    "kind": "innerHTML",
+    "count": 1,
+    "reason": "escaped: question, options and voter names via escapeHtml; counts are numeric"
   },
   {
     "file": "public/js/chat/reactions.js",

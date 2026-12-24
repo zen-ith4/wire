@@ -572,10 +572,17 @@ async function sessionB(report) {
 
     app = launchElectron({ userData, cdpPort, passwordStore });
     const pageTarget = await waitForTarget(cdpPort, (t) => t.url === serverUrl + '/', 25000, 'server page (auto-connect)');
+    await waitForPageReady(pageTarget, cdpPort, 10000);
+    await waitForBridge(pageTarget, cdpPort, 'window.electronAPI', 10000);
     report.check('auto-connect:after-restart', true, pageTarget.url);
 
-    await evaluateOnTarget(pageTarget, 'window.__E2E__ = ' + JSON.stringify({ legacyUser: LEGACY_USER, legacyKey: LEGACY_KEY }) + '; "ok"');
-    const checks = await evaluateOnTarget(pageTarget, PAGE_CHECKS, 150000);
+    // Set the config and run PAGE_CHECKS in one evaluate: a document change
+    // between two evaluates would otherwise leave window.__E2E__ unset.
+    const checks = await evaluateOnTarget(
+      pageTarget,
+      'window.__E2E__ = ' + JSON.stringify({ legacyUser: LEGACY_USER, legacyKey: LEGACY_KEY }) + ';\n' + PAGE_CHECKS,
+      150000
+    );
 
     for (const r of checks.results) {
       if (r.status === 'SKIP') report.skip(r.name, r.detail);

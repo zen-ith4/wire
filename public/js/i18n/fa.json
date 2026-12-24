@@ -1142,5 +1142,9 @@
   "chat.poll.locked_help": "اولین رأی معتبر است؛ تغییر یا پس‌گرفتن ممکن نیست.",
   "chat.poll.quiz_help": "یک پاسخ درست مشخص کنید. رأی قفل می‌شود و پاسخ نشان داده می‌شود.",
   "chat.poll.discard_confirm": "نظرسنجی دور انداخته شود؟",
-  "chat.poll.mark_correct": "پاسخ درست"
+  "chat.poll.mark_correct": "پاسخ درست",
+  "chat.poll.anonymous": "ناشناس",
+  "chat.poll.locked": "قفل رأی",
+  "chat.poll.quiz": "آزمون",
+  "chat.poll.error_quiz_correct": "دقیقاً یک پاسخ درست مشخص کنید."
 }

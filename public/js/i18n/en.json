@@ -1142,5 +1142,9 @@
   "chat.poll.locked_help": "First vote counts; votes cannot be changed or retracted.",
   "chat.poll.quiz_help": "Mark one correct answer. Voting locks and reveals the answer.",
   "chat.poll.discard_confirm": "Discard your poll?",
-  "chat.poll.mark_correct": "Correct answer"
+  "chat.poll.mark_correct": "Correct answer",
+  "chat.poll.anonymous": "Anonymous",
+  "chat.poll.locked": "Lock votes",
+  "chat.poll.quiz": "Quiz",
+  "chat.poll.error_quiz_correct": "Mark exactly one correct answer."
 }

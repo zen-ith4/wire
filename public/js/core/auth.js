@@ -48,7 +48,6 @@ import {
   idbClearUnlockKey
 } from '../crypto/keys/unlock-key-store.js';
 
-import {
 import { applyServerGroupAttachmentsFlag } from './group-attachments-flag.js';
 
 import {

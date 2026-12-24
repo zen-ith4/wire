@@ -17,7 +17,19 @@ module.exports = String.raw`
   const skip = (name, detail) => add(name, 'SKIP', detail);
 
   const API = window.electronAPI;
-  const cfg = window.__E2E__ || {};
+  const cfg = window.__E2E__;
+  const cfgValid =
+    cfg !== null &&
+    typeof cfg === 'object' &&
+    typeof cfg.legacyUser === 'string' &&
+    cfg.legacyUser.length > 0 &&
+    typeof cfg.legacyKey === 'string' &&
+    cfg.legacyKey.length > 0;
+  if (cfgValid) {
+    ok('harness:e2e-config', 'window.__E2E__ legacy config present');
+  } else {
+    bad('harness:e2e-config', 'window.__E2E__ legacy config is missing or invalid');
+  }
 
   const withTimeout = (promise, ms, label) =>
     Promise.race([
@@ -33,7 +45,12 @@ module.exports = String.raw`
 
   if (!API) {
     bad('preload:electronAPI', 'window.electronAPI is missing on the server page');
-    return { failures: 1, total: 1, failures_detail: results, results: results };
+    return {
+      failures: results.filter((r) => r.status === 'FAIL').length,
+      total: results.length,
+      failures_detail: results.filter((r) => r.status === 'FAIL'),
+      results: results,
+    };
   }
   ok('preload:electronAPI', 'exposed on server page');
 
@@ -62,11 +79,15 @@ module.exports = String.raw`
   // --- 2. Remember-me: legacy (pre-Phase-2, sync-encrypted) key ----------
   const origin = window.location.origin;
   try {
-    const legacy = await call('getIdentityUnlockKey(legacy)', API.getIdentityUnlockKey(origin, cfg.legacyUser));
-    if (legacy && legacy.unlockKey === cfg.legacyKey) {
-      ok('identity:legacy-key-opens', 'pre-Phase-2 sync-encrypted key decrypted');
+    if (!cfgValid) {
+      bad('identity:legacy-key-opens', 'window.__E2E__ legacy config is missing or invalid');
     } else {
-      bad('identity:legacy-key-opens', 'expected legacy key, got ' + JSON.stringify(legacy));
+      const legacy = await call('getIdentityUnlockKey(legacy)', API.getIdentityUnlockKey(origin, cfg.legacyUser));
+      if (legacy && legacy.unlockKey === cfg.legacyKey) {
+        ok('identity:legacy-key-opens', 'pre-Phase-2 sync-encrypted key decrypted');
+      } else {
+        bad('identity:legacy-key-opens', 'expected legacy key, got ' + JSON.stringify(legacy));
+      }
     }
   } catch (e) {
     bad('identity:legacy-key-opens', e && e.message ? e.message : String(e));

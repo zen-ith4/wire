@@ -13,11 +13,13 @@
 // generateSecretKey() never returns it, formatSecretKey() refuses it, and
 // parseSecretKey() rejects it with ERR_SECRET_KEY_ZERO.
 //
-// PRIMITIVES ONLY — NOT WIRED INTO THE APP UI (13.3). Imported only by
-// public/js/crypto/secret-key-service.js and public/js/crypto/recovery-service.js
-// (forced-new-Secret-Key recovery) in ROADMAP 13.2b; nothing else in
-// production imports this module yet. This file is browser-only
-// (WebCrypto for generation) and has no Node imports.
+// PRIMITIVES ONLY — NOT WIRED INTO THE APP UI (13.3) until 13.3b's login
+// caller module (public/js/core/secret-key-login.js) parses the field locally.
+// In ROADMAP 13.2b it was imported only by public/js/crypto/secret-key-service.js
+// and public/js/crypto/recovery-service.js (forced-new-Secret-Key recovery); the
+// 13.3b login surface adds the one additional caller, and 13.3c/13.3d add
+// Settings/recovery callers later. This file is browser-only (WebCrypto for
+// generation) and has no Node imports.
 //
 // Buffers: generateSecretKey(), parseSecretKey() and secretKeyToSlot()
 // return caller-owned Uint8Arrays. Callers must zero them (`.fill(0)`)

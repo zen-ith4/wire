@@ -91,6 +91,7 @@ mock.module(jsPath('core/server.js'), {
         getServerEndpoint: () => 'https://wireapp.test',
         setServerEndpoint: () => {},
         isNativeApp: () => false,
+        isRemoteServerMode: () => false,
     },
 });
 

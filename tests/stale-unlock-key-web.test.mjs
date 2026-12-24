@@ -66,6 +66,7 @@ mock.module(js('core/server.js'), {
         setServerEndpoint: () => {},
         isNativeApp: () => false,
         resolveServerUrl: (url) => `${ORIGIN}${url}`,
+        isRemoteServerMode: () => false,
     },
 });
 mock.module(js('media/attachment-e2ee.js'), {

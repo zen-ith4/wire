@@ -33,6 +33,7 @@ const SERVICE_FILE = 'public/js/crypto/secret-key-service.js';
 const ALLOWED_PRIMITIVE_IMPORTERS = new Set([
     SERVICE_FILE,
     'public/js/crypto/recovery-service.js',
+    'public/js/core/secret-key-login.js',
 ]);
 
 // A static/dynamic import, require, re-export, or HTML module script that

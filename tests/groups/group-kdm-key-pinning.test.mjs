@@ -41,6 +41,7 @@ mock.module(js('core/auth.js'), {
 mock.module(js('core/server.js'), {
     namedExports: {
         getServerEndpoint: () => serverEndpoint,
+        isRemoteServerMode: () => false,
     },
 });
 

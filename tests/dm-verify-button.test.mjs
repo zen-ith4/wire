@@ -37,7 +37,7 @@ const alice = await person();
 const serverKeys = new Map();
 
 mock.module(js('core/auth.js'), { namedExports: { getCurrentUser: () => ({ id: ALICE }) } });
-mock.module(js('core/server.js'), { namedExports: { getServerEndpoint: () => ORIGIN } });
+mock.module(js('core/server.js'), { namedExports: { getServerEndpoint: () => ORIGIN, isRemoteServerMode: () => false } });
 mock.module(js('crypto/identity-service.js'), {
   namedExports: { getCurrentIdentity: () => ({ privateKey: alice.priv, publicKey: alice.b64 }) },
 });

@@ -42,6 +42,12 @@ const BINARY_EXTENSIONS = new Set([
 ]);
 const SKIP_DIRS = new Set(['node_modules', '.git', 'coverage', '.cache']);
 
+// 13.3b adds the login-surface caller module. It is the ONLY renderer file
+// allowed to reference the bundled Secret Key storage IPC/preload methods.
+const ALLOWED_SECRET_KEY_CALLER_FILES = new Set([
+    'public/js/core/secret-key-login.js',
+]);
+
 function walkPublic(root, relativeDir, out) {
     const absDir = path.join(root, relativeDir);
     if (!fs.existsSync(absDir)) return;
@@ -71,6 +77,8 @@ function collectPublicTextFiles(root) {
 function scanPublicTree(root) {
     const findings = [];
     for (const file of collectPublicTextFiles(root)) {
+        if (ALLOWED_SECRET_KEY_CALLER_FILES.has(file)) continue;
+
         let source;
         try {
             source = fs.readFileSync(path.join(root, ...file.split('/')), 'utf8');

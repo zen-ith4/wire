@@ -33,7 +33,7 @@ mock.module(new URL('./js/core/auth.js', PUBLIC).href, {
     namedExports: { getCurrentUser: () => ({ id: 7 }) },
 });
 mock.module(new URL('./js/core/server.js', PUBLIC).href, {
-    namedExports: { getServerEndpoint: () => 'http://127.0.0.1:5000' },
+    namedExports: { getServerEndpoint: () => 'http://127.0.0.1:5000', isRemoteServerMode: () => false },
 });
 mock.module(new URL('./js/crypto/identity-service.js', PUBLIC).href, {
     namedExports: { getCurrentIdentity: () => null },

@@ -62,6 +62,7 @@ mock.module(js('core/server.js'), {
     setServerEndpoint: () => {},
     resolveServerUrl: (url) => url,
     isNativeApp: () => false,
+    isRemoteServerMode: () => false,
   },
 });
 

@@ -83,9 +83,14 @@ function createUnlockKeyHandlers({
     }
   }
 
-  function trustedEvent(event) {
+  function trustedOrigin(event) {
     const origin = getStoreOrigin();
-    return !!(origin && isTrustedSender(event));
+    if (!origin || !isTrustedSender(event)) return null;
+    return origin;
+  }
+
+  function trustedEvent(event) {
+    return !!trustedOrigin(event);
   }
 
   function recordId(userId) {
@@ -93,7 +98,8 @@ function createUnlockKeyHandlers({
   }
 
   async function storeUnlockKey(event, claimedOrigin, userId, unlockKey) {
-    if (!trustedEvent(event)) {
+    const storeOrigin = trustedOrigin(event);
+    if (!storeOrigin) {
       return { success: false, error: 'Origin mismatch' };
     }
 
@@ -119,11 +125,23 @@ function createUnlockKeyHandlers({
     }
 
     try {
+      // Encrypt FIRST. Loading the store before this await would let the
+      // save below write a stale copy over a clear/erase that completed while
+      // encryption was pending.
+      const encrypted = await safeStorage.encryptStringAsync(unlockKey);
+
+      // Re-run the trust/origin check after the await: the sender/origin may
+      // no longer be trusted, in which case nothing is loaded or written.
+      // From here through loadStore/prune/set/saveStore there is NO await, so
+      // a concurrent clear/erase cannot be undone.
+      if (trustedOrigin(event) !== storeOrigin) {
+        return { success: false, error: 'Origin mismatch' };
+      }
+
       const store = loadStore();
       // Any record that is already unprotected must not survive a successful
       // keyring store either: prune before writing the new one.
       const pruned = pruneUnprotectedRecords(store, platform);
-      const encrypted = await safeStorage.encryptStringAsync(unlockKey);
 
       // Second line of defence: never persist the unprotected v10 format on
       // Linux, even if the backend check above was fooled.
@@ -134,7 +152,7 @@ function createUnlockKeyHandlers({
         return { success: false, error: SECURE_STORAGE_UNAVAILABLE };
       }
 
-      store[recordId(userId)] = encrypted.toString('base64');
+      store[unlockKeyRecordId(storeOrigin, userId)] = encrypted.toString('base64');
       saveStore(store);
       return { success: true };
     } catch (err) {
@@ -162,6 +180,7 @@ function createUnlockKeyHandlers({
       return null;
     }
 
+    const id = recordId(userId);
     const store = loadStore();
 
     // A record written by an unprotected backend is not safe to return, even if
@@ -171,7 +190,7 @@ function createUnlockKeyHandlers({
       try { saveStore(store); } catch (e) { /* ignore */ }
     }
 
-    const record = store[recordId(userId)];
+    const record = store[id];
 
     if (!record) {
       if (typeof debugLog === 'function') debugLog('identity-unlock-key-null reason=no-record');
@@ -192,8 +211,14 @@ function createUnlockKeyHandlers({
           const reEncrypted = await safeStorage.encryptStringAsync(unlockKey);
           if (!(platform === 'linux' && hasV10Prefix(reEncrypted))) {
             const latest = loadStore();
-            latest[recordId(userId)] = reEncrypted.toString('base64');
-            saveStore(latest);
+            // Never recreate a record that was cleared while re-encryption
+            // was pending, and never overwrite a record another operation
+            // replaced: write only if latest[id] is still the exact
+            // ciphertext that was read before decrypting.
+            if (latest[id] === record) {
+              latest[id] = reEncrypted.toString('base64');
+              saveStore(latest);
+            }
           }
         } catch (reEncryptErr) {
           console.error('Failed to re-encrypt identity unlock key:', reEncryptErr);

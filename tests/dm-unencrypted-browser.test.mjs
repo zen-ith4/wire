@@ -18,6 +18,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
 
 import {
     startRealServer,
@@ -76,14 +77,30 @@ const withDb = (fn) => {
 // values, or passwords. Request entries carry only the URL path (never a query
 // string or body), method, and status/failure text; the token is reported as a
 // boolean; server log lines are the request logger's path/status lines, never
-// request bodies; all text is redacted (test password, JWTs, bearer tokens, token
+// request bodies; browser stderr is clipped to a bounded ring buffer and redacted
+// line by line; all text is redacted (test password, JWTs, bearer tokens, token
 // query parameters, Secret/Recovery Keys, long opaque strings) and clipped before
 // it is put in the error message.
+//
+// The capture is passive: it listens to Puppeteer/CDP events and optionally reads
+// navigator.serviceWorker state and Resource Timing at the moment of failure. It
+// never intercepts, blocks, retries, or changes navigation or app behaviour.
 
 const DIAGNOSTIC_TEXT_LIMIT = 4000;
 const DIAGNOSTIC_EVENT_LIMIT = 100;
 const DIAGNOSTIC_SERVER_LOG_LIMIT = 80;
 const DIAGNOSTIC_REQUEST_TIMELINE_LIMIT = 120;
+const DIAGNOSTIC_STARTUP_REQUEST_LIMIT = 400;
+const DIAGNOSTIC_LOADING_FAILED_LIMIT = 100;
+const DIAGNOSTIC_SW_CDP_EVENT_LIMIT = 120;
+const DIAGNOSTIC_TARGET_EVENT_LIMIT = 120;
+const DIAGNOSTIC_STDERR_LINE_LIMIT = 80;
+const DIAGNOSTIC_STDERR_LINE_CHARS = 500;
+const DIAGNOSTIC_STDERR_PENDING_CHARS = 4000;
+const DIAGNOSTIC_STATE_TIMEOUT_MS = 5000;
+const DIAGNOSTIC_TIMING_TIMEOUT_MS = 3000;
+const DIAGNOSTIC_CDP_SETUP_TIMEOUT_MS = 5000;
+const DIAGNOSTIC_TARGET_TYPES = new Set(['browser', 'page', 'tab', 'service_worker', 'shared_worker', 'worker', 'webview']);
 
 function clipDiagnosticText(value, limit = DIAGNOSTIC_TEXT_LIMIT) {
     const text = String(value ?? '');
@@ -112,15 +129,350 @@ function redactDiagnosticText(value) {
 
 function diagnosticRequestPath(url) {
     try {
-        return redactDiagnosticText(new URL(url).pathname);
+        const parsed = new URL(url);
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+            return redactDiagnosticText(parsed.pathname);
+        }
+        // Never put a data:/blob: URL's path (which can contain the payload) in a
+        // diagnostic; the scheme is enough to identify the kind of request.
+        return redactDiagnosticText(parsed.protocol);
     } catch {
         return '[unparseable-url]';
     }
 }
 
-/** Listen from just before reload until the caller has finished reading the failed page. */
-function watchReload(page) {
-    const startedAt = Date.now();
+const clipRedacted = (value, limit = 300) => clipDiagnosticText(redactDiagnosticText(value), limit);
+
+function diagnosticTargetPath(url) {
+    if (!url) return null;
+    try {
+        const parsed = new URL(url);
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return diagnosticRequestPath(url);
+        return redactDiagnosticText(parsed.protocol);
+    } catch {
+        return '[unparseable-url]';
+    }
+}
+
+async function withDiagnosticTimeout(promise, timeoutMs, what) {
+    let timer;
+    try {
+        return await Promise.race([
+            promise,
+            new Promise((_, reject) => {
+                timer = setTimeout(() => reject(new Error(`${what} timed out after ${timeoutMs}ms`)), timeoutMs);
+            }),
+        ]);
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+// Chromium writes page console output (INFO:CONSOLE), network/service-worker
+// warnings and fatal errors to the browser process's stderr. Keep only a bounded,
+// redacted tail; never keep raw bytes around after the reload finishes.
+function cleanDiagnosticStderrLine(line) {
+    const cleaned = String(line ?? '')
+        .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')
+        .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ' ');
+    return clipDiagnosticText(redactDiagnosticText(cleaned.replace(/\r/g, ' ')), DIAGNOSTIC_STDERR_LINE_CHARS);
+}
+
+function createBrowserStderrCapture(page, startedAt) {
+    const state = {
+        attached: false,
+        reason: null,
+        error: null,
+        bytesSeen: 0,
+        lines: [],
+        droppedLines: 0,
+        endedAtMs: null,
+    };
+    let proc = null;
+    let stderr = null;
+    try {
+        const browser = page.browser();
+        proc = browser?.process?.() ?? null;
+        stderr = proc?.stderr ?? null;
+    } catch (err) {
+        state.reason = `could not inspect the browser process: ${clipRedacted(err?.message ?? err, 200)}`;
+    }
+    if (!proc && !state.reason) state.reason = 'browser.process() returned no local process';
+    else if (proc && !stderr) state.reason = 'browser process has no stderr stream';
+
+    const decoder = new StringDecoder('utf8');
+    let pending = '';
+    let decoderEnded = false;
+    let ended = false;
+    const atMs = () => Date.now() - startedAt;
+    const storeLine = (raw) => {
+        if (!raw) return;
+        const text = cleanDiagnosticStderrLine(raw);
+        if (!text) return;
+        if (state.lines.length >= DIAGNOSTIC_STDERR_LINE_LIMIT) {
+            state.lines.shift();
+            state.droppedLines++;
+        }
+        state.lines.push({ atMs: atMs(), text });
+    };
+    const drainPending = (flushPartial = false) => {
+        let newlineAt;
+        while ((newlineAt = pending.indexOf('\n')) >= 0) {
+            const raw = pending.slice(0, newlineAt).replace(/\r$/, '');
+            pending = pending.slice(newlineAt + 1);
+            storeLine(raw);
+        }
+        if (pending.length > DIAGNOSTIC_STDERR_PENDING_CHARS) {
+            storeLine(`${pending.slice(0, DIAGNOSTIC_STDERR_PENDING_CHARS)}…[line-part-truncated]`);
+            pending = pending.slice(DIAGNOSTIC_STDERR_PENDING_CHARS);
+        }
+        if (flushPartial && pending) {
+            storeLine(pending.replace(/\r$/, ''));
+            pending = '';
+        }
+    };
+    const finish = (flushPartial) => {
+        if (!decoderEnded) {
+            try {
+                pending += decoder.end();
+            } catch {
+                /* best effort only */
+            }
+            decoderEnded = true;
+        }
+        drainPending(flushPartial);
+    };
+    const onData = (chunk) => {
+        try {
+            if (decoderEnded) return;
+            if (typeof chunk === 'string') {
+                state.bytesSeen += Buffer.byteLength(chunk);
+                pending += decoder.write(Buffer.from(chunk));
+            } else {
+                state.bytesSeen += chunk.length;
+                pending += decoder.write(chunk);
+            }
+            drainPending(false);
+        } catch (err) {
+            state.error = clipRedacted(err?.message ?? err, 200);
+        }
+    };
+    const onEnd = () => {
+        if (ended) return;
+        ended = true;
+        state.endedAtMs = atMs();
+        finish(true);
+    };
+    const onError = (err) => {
+        state.error = clipRedacted(err?.message ?? err, 200);
+    };
+    if (stderr) {
+        state.attached = true;
+        stderr.on('data', onData);
+        stderr.on('end', onEnd);
+        stderr.on('close', onEnd);
+        stderr.on('error', onError);
+    }
+    return {
+        snapshot() {
+            try {
+                // Flush complete lines (and any partial line) without ending the
+                // decoder, so a late crash message can still arrive before stop().
+                drainPending(true);
+            } catch {
+                /* best effort only */
+            }
+            return {
+                attached: state.attached,
+                reason: state.reason,
+                error: state.error,
+                bytesSeen: state.bytesSeen,
+                lines: state.lines.slice(),
+                droppedLines: state.droppedLines,
+                endedAtMs: state.endedAtMs,
+            };
+        },
+        stop() {
+            if (!stderr) return;
+            try {
+                finish(true);
+            } catch {
+                /* best effort only */
+            }
+            try {
+                stderr.removeListener('data', onData);
+                stderr.removeListener('end', onEnd);
+                stderr.removeListener('close', onEnd);
+                stderr.removeListener('error', onError);
+            } catch {
+                /* best effort only */
+            }
+        },
+    };
+}
+
+// Read the service worker controller and registrations from the page. This is the
+// same state DevTools shows under Application -> Service Workers.
+async function readServiceWorkerState(page) {
+    return page.evaluate(async () => {
+        const out = {
+            supported: false,
+            secureContext: false,
+            controller: null,
+            registrations: [],
+            error: null,
+        };
+        try {
+            out.secureContext = window.isSecureContext === true;
+        } catch {
+            /* best effort only */
+        }
+        const sw = navigator.serviceWorker;
+        if (!sw) {
+            out.error = 'navigator.serviceWorker is unavailable';
+            return out;
+        }
+        out.supported = true;
+        try {
+            const controller = sw.controller;
+            if (controller) {
+                out.controller = { scriptURL: controller.scriptURL, state: controller.state };
+            }
+        } catch (err) {
+            out.error = `controller read failed: ${err?.message ?? err}`;
+        }
+        try {
+            const regs = await sw.getRegistrations();
+            out.registrations = regs.map((reg) => {
+                const worker = (w) => (w ? { scriptURL: w.scriptURL, state: w.state } : null);
+                return {
+                    scope: reg.scope,
+                    updateViaCache: reg.updateViaCache,
+                    installing: worker(reg.installing),
+                    waiting: worker(reg.waiting),
+                    active: worker(reg.active),
+                };
+            });
+        } catch (err) {
+            out.error = out.error
+                ? `${out.error}; getRegistrations failed: ${err?.message ?? err}`
+                : `getRegistrations failed: ${err?.message ?? err}`;
+        }
+        return out;
+    });
+}
+
+function sanitizeServiceWorkerState(raw) {
+    if (!raw || typeof raw !== 'object') {
+        return { supported: false, secureContext: false, controller: null, registrations: [], error: 'no state was read' };
+    }
+    const worker = (w) => (w
+        ? { scriptPath: diagnosticRequestPath(w.scriptURL), state: clipRedacted(w.state ?? 'unknown', 60) }
+        : null);
+    const registrations = Array.isArray(raw.registrations)
+        ? raw.registrations.map((reg) => ({
+            scopePath: diagnosticRequestPath(reg.scope),
+            updateViaCache: clipRedacted(reg.updateViaCache ?? 'unknown', 40),
+            installing: worker(reg.installing),
+            waiting: worker(reg.waiting),
+            active: worker(reg.active),
+        }))
+        : [];
+    return {
+        supported: raw.supported === true,
+        secureContext: raw.secureContext === true,
+        controller: raw.controller
+            ? {
+                scriptPath: diagnosticRequestPath(raw.controller.scriptURL),
+                state: clipRedacted(raw.controller.state ?? 'unknown', 60),
+            }
+            : null,
+        registrations,
+        ...(raw.error ? { error: clipRedacted(raw.error, 400) } : {}),
+    };
+}
+
+async function readServiceWorkerStateSafe(page) {
+    try {
+        const raw = await withDiagnosticTimeout(
+            readServiceWorkerState(page),
+            DIAGNOSTIC_STATE_TIMEOUT_MS,
+            'reading service worker state'
+        );
+        return sanitizeServiceWorkerState(raw);
+    } catch (err) {
+        return {
+            supported: null,
+            secureContext: null,
+            controller: null,
+            registrations: [],
+            readError: clipRedacted(err?.message ?? err, 300),
+        };
+    }
+}
+
+// Resource Timing is a secondary, passive signal for requests aborted before CDP
+// Network.responseReceived arrived. A non-zero workerStart means a service worker
+// controlled the fetch; transferSize 0 with responseStatus 200 is cache-storage.
+async function readResourceTimingSafe(page) {
+    try {
+        const raw = await withDiagnosticTimeout(
+            page.evaluate(() => {
+                const entries = [];
+                for (const entry of performance.getEntriesByType('resource')) {
+                    try {
+                        const parsed = new URL(entry.name);
+                        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') continue;
+                        entries.push({
+                            pathname: parsed.pathname,
+                            workerStart: entry.workerStart,
+                            responseStatus: entry.responseStatus,
+                            transferSize: entry.transferSize,
+                            deliveryType: entry.deliveryType,
+                        });
+                    } catch {
+                        /* ignore unparseable entry */
+                    }
+                }
+                return entries;
+            }),
+            DIAGNOSTIC_TIMING_TIMEOUT_MS,
+            'reading resource timing'
+        );
+        const byPath = new Map();
+        for (const entry of Array.isArray(raw) ? raw : []) {
+            if (!entry || typeof entry.pathname !== 'string') continue;
+            const path = diagnosticRequestPath(`http://diagnostic.invalid${entry.pathname.startsWith('/') ? '' : '/'}${entry.pathname}`);
+            if (byPath.has(path)) continue;
+            byPath.set(path, {
+                workerStartMs: Number.isFinite(entry.workerStart) ? Math.round(entry.workerStart * 10) / 10 : null,
+                responseStatus: Number.isFinite(entry.responseStatus) ? entry.responseStatus : null,
+                transferSize: Number.isFinite(entry.transferSize) ? entry.transferSize : null,
+                deliveryType: entry.deliveryType ? clipRedacted(entry.deliveryType, 40) : null,
+            });
+        }
+        return byPath;
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * Listen from just before reload until the caller has finished reading the failed
+ * page. Captures the existing console/page/request evidence plus:
+ * - service worker controller/registration state before and after, and CDP
+ *   ServiceWorker lifecycle/error events;
+ * - every CDP Network request during the reload and each Network.loadingFailed
+ *   with errorText, canceled, blockedReason and served-by-SW attribution;
+ * - page/worker target crash events, target lifecycle, page close, browser
+ *   disconnect and browser process exit, plus browser stderr (bounded, redacted);
+ * - Resource Timing as a fallback for aborted requests that never got response
+ *   headers.
+ * Setup is best-effort: a diagnostic channel that cannot be attached is recorded
+ * in the snapshot and never blocks or changes the reload.
+ */
+async function watchReload(page, startedAt) {
+    const watchStartedAt = startedAt ?? Date.now();
     const entries = {
         consoleErrors: [],
         pageErrors: [],
@@ -140,7 +492,7 @@ function watchReload(page) {
         if (entries[list].length < DIAGNOSTIC_EVENT_LIMIT) entries[list].push(entry);
         else dropped[list]++;
     };
-    const atMs = () => Date.now() - startedAt;
+    const atMs = () => Date.now() - watchStartedAt;
     // Diagnostics must never change the behaviour they are observing.
     const guard = (handler) => (...args) => {
         try {
@@ -149,6 +501,15 @@ function watchReload(page) {
             /* best effort only */
         }
     };
+
+    let browser = null;
+    let browserProcess = null;
+    let pageSession = null;
+    let browserSession = null;
+    let reloadAtMs = null;
+    let targetDiscoveryEnabled = false;
+
+    // ---- existing Puppeteer listeners: screens, JS errors, request timeline ----
 
     const onConsole = guard((msg) => {
         if (msg.type() !== 'error') return;
@@ -214,8 +575,404 @@ function watchReload(page) {
     page.on('response', onResponse);
     page.on('requestfailed', onRequestFailed);
 
+    // ---- crash / close / disconnect capture (page, target, browser process) ----
+
+    const crashDisconnect = {
+        pageCrashEvents: [],
+        pageClose: null,
+        inspectorTargetCrashed: [],
+        targetCrashes: [],
+        targetLifecycle: [],
+        droppedEvents: 0,
+        droppedTargetEvents: 0,
+        browserDisconnected: null,
+        browserProcessExit: null,
+        browserProcessError: null,
+        cdpErrors: [],
+    };
+
+    const onPageCrash = guard((err) => {
+        if (crashDisconnect.pageCrashEvents.length >= DIAGNOSTIC_EVENT_LIMIT) {
+            crashDisconnect.droppedEvents++;
+            return;
+        }
+        crashDisconnect.pageCrashEvents.push({
+            atMs: atMs(),
+            name: err?.name ? clipRedacted(err.name, 120) : undefined,
+            message: clipRedacted(err?.message ?? err, 600),
+            stack: err?.stack ? clipRedacted(err.stack, 1200) : undefined,
+        });
+    });
+    const onPageClose = guard(() => {
+        if (!crashDisconnect.pageClose) crashDisconnect.pageClose = { atMs: atMs() };
+    });
+    const onBrowserDisconnected = guard(() => {
+        if (!crashDisconnect.browserDisconnected) crashDisconnect.browserDisconnected = { atMs: atMs() };
+    });
+    const onProcessExit = guard((code, signal) => {
+        crashDisconnect.browserProcessExit = {
+            atMs: atMs(),
+            code: Number.isFinite(code) ? code : null,
+            signal: typeof signal === 'string' ? signal : null,
+        };
+    });
+    const onProcessError = guard((err) => {
+        crashDisconnect.browserProcessError = { atMs: atMs(), message: clipRedacted(err?.message ?? err, 300) };
+    });
+
+    page.on('error', onPageCrash);
+    page.on('close', onPageClose);
+    try {
+        browser = page.browser();
+    } catch (err) {
+        crashDisconnect.cdpErrors.push(`page.browser() failed: ${clipRedacted(err?.message ?? err, 300)}`);
+    }
+    if (browser) {
+        try {
+            browserProcess = browser.process?.() ?? null;
+        } catch (err) {
+            crashDisconnect.cdpErrors.push(`browser.process() failed: ${clipRedacted(err?.message ?? err, 300)}`);
+        }
+        if (browserProcess) {
+            browserProcess.on('exit', onProcessExit);
+            browserProcess.on('error', onProcessError);
+        }
+    }
+    // The listener must be attached before the reload: browser.on('disconnected')
+    // is emitted on disconnection, so registering it after the fact would miss it.
+    if (browser) browser.on('disconnected', onBrowserDisconnected);
+
+    const stderrCapture = createBrowserStderrCapture(page, watchStartedAt);
+
+    // ---- CDP: ServiceWorker lifecycle + Network failures + target crashes ----
+
+    const swCdp = {
+        enabled: false,
+        error: null,
+        events: [],
+        errors: [],
+        droppedEvents: 0,
+        latestRegistrations: new Map(),
+        latestVersions: new Map(),
+    };
+    const networkCdp = {
+        enabled: false,
+        error: null,
+        storedRequests: 0,
+        droppedRequests: 0,
+        droppedFailures: 0,
+        requests: [],
+        byId: new Map(),
+        loadingFailed: [],
+    };
+    const targetMap = new Map();
+
+    const onSwRegistrationUpdated = guard((params) => {
+        const registrations = Array.isArray(params?.registrations)
+            ? params.registrations.map((reg) => {
+                const entry = {
+                    registrationId: clipRedacted(reg.registrationId, 80),
+                    scopePath: diagnosticRequestPath(reg.scopeURL),
+                    isDeleted: reg.isDeleted === true,
+                };
+                swCdp.latestRegistrations.set(String(reg.registrationId ?? ''), entry);
+                return entry;
+            })
+            : [];
+        if (swCdp.events.length >= DIAGNOSTIC_SW_CDP_EVENT_LIMIT) {
+            swCdp.droppedEvents++;
+            return;
+        }
+        swCdp.events.push({ atMs: atMs(), type: 'workerRegistrationUpdated', registrations });
+    });
+    const onSwVersionUpdated = guard((params) => {
+        const versions = Array.isArray(params?.versions)
+            ? params.versions.map((version) => {
+                const entry = {
+                    versionId: clipRedacted(version.versionId, 80),
+                    registrationId: clipRedacted(version.registrationId, 80),
+                    scriptPath: diagnosticRequestPath(version.scriptURL),
+                    runningStatus: clipRedacted(version.runningStatus ?? 'unknown', 40),
+                    status: clipRedacted(version.status ?? 'unknown', 40),
+                    controlledClients: Array.isArray(version.controlledClients) ? version.controlledClients.length : null,
+                    targetId: version.targetId ? clipRedacted(version.targetId, 80) : null,
+                };
+                swCdp.latestVersions.set(String(version.versionId ?? ''), entry);
+                return entry;
+            })
+            : [];
+        if (swCdp.events.length >= DIAGNOSTIC_SW_CDP_EVENT_LIMIT) {
+            swCdp.droppedEvents++;
+            return;
+        }
+        swCdp.events.push({ atMs: atMs(), type: 'workerVersionUpdated', versions });
+    });
+    const onSwErrorReported = guard((params) => {
+        const error = params?.errorMessage ?? {};
+        const entry = {
+            atMs: atMs(),
+            type: 'workerErrorReported',
+            registrationId: clipRedacted(error.registrationId, 80),
+            versionId: clipRedacted(error.versionId, 80),
+            errorMessage: clipRedacted(error.errorMessage, 1200),
+            sourcePath: error.sourceURL ? diagnosticRequestPath(error.sourceURL) : null,
+            lineNumber: Number.isFinite(error.lineNumber) ? error.lineNumber : null,
+            columnNumber: Number.isFinite(error.columnNumber) ? error.columnNumber : null,
+        };
+        if (swCdp.errors.length >= DIAGNOSTIC_EVENT_LIMIT) {
+            swCdp.droppedEvents++;
+            return;
+        }
+        swCdp.errors.push(entry);
+    });
+    const onInspectorTargetCrashed = guard(() => {
+        if (crashDisconnect.inspectorTargetCrashed.length >= DIAGNOSTIC_EVENT_LIMIT) {
+            crashDisconnect.droppedEvents++;
+            return;
+        }
+        crashDisconnect.inspectorTargetCrashed.push({ atMs: atMs() });
+    });
+
+    const onNetworkRequestWillBeSent = guard((params) => {
+        const requestId = params?.requestId;
+        const request = params?.request;
+        if (!requestId || !request) return;
+        const record = {
+            index: networkCdp.storedRequests + 1,
+            atMs: atMs(),
+            path: diagnosticRequestPath(request.url),
+            method: clipRedacted(request.method ?? 'GET', 16),
+            resourceType: clipRedacted(params?.type ?? 'Other', 40),
+            status: null,
+            responseAtMs: null,
+            completedAtMs: null,
+            servedBySW: null,
+            servedBySWEvidence: 'unknown: no Network.responseReceived',
+            fromDiskCache: null,
+            serviceWorkerResponseSource: null,
+            loadingFailed: null,
+        };
+        if (networkCdp.storedRequests >= DIAGNOSTIC_STARTUP_REQUEST_LIMIT) {
+            networkCdp.droppedRequests++;
+            networkCdp.byId.set(requestId, { ...record, index: null, stored: false });
+            return;
+        }
+        networkCdp.storedRequests++;
+        networkCdp.requests.push(record);
+        networkCdp.byId.set(requestId, record);
+    });
+    const onNetworkResponseReceived = guard((params) => {
+        const record = networkCdp.byId.get(params?.requestId);
+        const response = params?.response;
+        if (!record || !response) return;
+        if (typeof response.url === 'string' && response.url) record.path = diagnosticRequestPath(response.url);
+        record.status = Number.isFinite(response.status) ? response.status : null;
+        record.responseAtMs = atMs();
+        if (typeof response.fromServiceWorker === 'boolean') {
+            record.servedBySW = response.fromServiceWorker;
+            record.servedBySWEvidence = 'Network.responseReceived.fromServiceWorker';
+        } else {
+            record.servedBySW = null;
+            record.servedBySWEvidence = 'unknown: response had no fromServiceWorker flag';
+        }
+        record.fromDiskCache = typeof response.fromDiskCache === 'boolean' ? response.fromDiskCache : null;
+        record.serviceWorkerResponseSource = response.serviceWorkerResponseSource
+            ? clipRedacted(response.serviceWorkerResponseSource, 60)
+            : null;
+    });
+    const onNetworkLoadingFinished = guard((params) => {
+        const record = networkCdp.byId.get(params?.requestId);
+        if (record) record.completedAtMs = atMs();
+    });
+    const onNetworkLoadingFailed = guard((params) => {
+        const record = networkCdp.byId.get(params?.requestId) ?? null;
+        const failure = {
+            atMs: atMs(),
+            path: record?.path ?? '[unknown-request]',
+            resourceType: record?.resourceType ?? clipRedacted(params?.type ?? 'Other', 40),
+            method: record?.method ?? null,
+            requestIndex: record?.index ?? null,
+            requestAtMs: record?.atMs ?? null,
+            errorText: clipRedacted(params?.errorText || 'loading failed', 200),
+            canceled: params?.canceled === true,
+            blockedReason: params?.blockedReason ? clipRedacted(params.blockedReason, 80) : null,
+            servedBySW: record ? record.servedBySW : null,
+            servedBySWEvidence: record ? record.servedBySWEvidence : 'unknown: no matching Network.requestWillBeSent',
+            responseStatus: record?.status ?? null,
+            responseAtMs: record?.responseAtMs ?? null,
+            serviceWorkerResponseSource: record?.serviceWorkerResponseSource ?? null,
+            fromDiskCache: record?.fromDiskCache ?? null,
+            resourceTiming: null,
+            swControlledAtFetch: null,
+        };
+        if (networkCdp.loadingFailed.length >= DIAGNOSTIC_LOADING_FAILED_LIMIT) {
+            networkCdp.droppedFailures++;
+        } else {
+            networkCdp.loadingFailed.push(failure);
+        }
+        if (record) {
+            record.loadingFailed = {
+                atMs: failure.atMs,
+                errorText: failure.errorText,
+                canceled: failure.canceled,
+                blockedReason: failure.blockedReason,
+            };
+        }
+    });
+
+    const targetTypeOf = (info) => clipRedacted(info?.type ?? 'unknown', 40);
+    const recordTargetLifecycle = (event, info = {}, extra = {}) => {
+        const targetType = info.targetType ?? targetTypeOf(info);
+        if (!DIAGNOSTIC_TARGET_TYPES.has(targetType)) return;
+        if (crashDisconnect.targetLifecycle.length >= DIAGNOSTIC_TARGET_EVENT_LIMIT) {
+            crashDisconnect.droppedTargetEvents++;
+            return;
+        }
+        crashDisconnect.targetLifecycle.push({
+            atMs: atMs(),
+            event,
+            targetType,
+            targetPath: info.targetPath !== undefined ? info.targetPath : diagnosticTargetPath(info.url),
+            ...(info.targetId ? { targetId: clipRedacted(info.targetId, 80) } : {}),
+            ...extra,
+        });
+    };
+    const onTargetCreated = guard((params) => {
+        const info = params?.targetInfo;
+        if (!info) return;
+        const targetType = targetTypeOf(info);
+        const targetPath = diagnosticTargetPath(info.url);
+        targetMap.set(String(info.targetId ?? ''), { targetType, targetPath });
+        recordTargetLifecycle('created', { targetId: String(info.targetId ?? ''), targetType, targetPath });
+    });
+    const onTargetInfoChanged = guard((params) => {
+        const info = params?.targetInfo;
+        if (!info) return;
+        const id = String(info.targetId ?? '');
+        const targetType = targetTypeOf(info);
+        const targetPath = diagnosticTargetPath(info.url);
+        const previous = targetMap.get(id);
+        targetMap.set(id, { targetType, targetPath });
+        if (!previous || previous.targetType !== targetType || previous.targetPath !== targetPath) {
+            recordTargetLifecycle('infoChanged', { targetId: id, targetType, targetPath });
+        }
+    });
+    const onTargetDestroyed = guard((params) => {
+        const id = String(params?.targetId ?? '');
+        const known = targetMap.get(id) ?? null;
+        targetMap.delete(id);
+        if (!known) return;
+        recordTargetLifecycle('destroyed', { targetId: id, targetType: known.targetType, targetPath: known.targetPath });
+    });
+    const onTargetCrashed = guard((params) => {
+        const id = String(params?.targetId ?? '');
+        const known = targetMap.get(id) ?? null;
+        if (crashDisconnect.targetCrashes.length >= DIAGNOSTIC_EVENT_LIMIT) {
+            crashDisconnect.droppedEvents++;
+            return;
+        }
+        crashDisconnect.targetCrashes.push({
+            atMs: atMs(),
+            targetId: id ? clipRedacted(id, 80) : null,
+            targetType: known?.targetType ?? 'unknown',
+            targetPath: known?.targetPath ?? null,
+            status: params?.status !== undefined ? clipRedacted(params.status, 120) : null,
+            errorCode: Number.isFinite(params?.errorCode) ? params.errorCode : null,
+        });
+    });
+
+    try {
+        pageSession = await withDiagnosticTimeout(
+            page.createCDPSession(),
+            DIAGNOSTIC_CDP_SETUP_TIMEOUT_MS,
+            'creating page CDP session'
+        );
+        pageSession.on('Network.requestWillBeSent', onNetworkRequestWillBeSent);
+        pageSession.on('Network.responseReceived', onNetworkResponseReceived);
+        pageSession.on('Network.loadingFinished', onNetworkLoadingFinished);
+        pageSession.on('Network.loadingFailed', onNetworkLoadingFailed);
+        pageSession.on('ServiceWorker.workerRegistrationUpdated', onSwRegistrationUpdated);
+        pageSession.on('ServiceWorker.workerVersionUpdated', onSwVersionUpdated);
+        pageSession.on('ServiceWorker.workerErrorReported', onSwErrorReported);
+        pageSession.on('Inspector.targetCrashed', onInspectorTargetCrashed);
+        const enableResults = await Promise.allSettled([
+            withDiagnosticTimeout(pageSession.send('Network.enable'), DIAGNOSTIC_CDP_SETUP_TIMEOUT_MS, 'CDP Network.enable'),
+            withDiagnosticTimeout(pageSession.send('ServiceWorker.enable'), DIAGNOSTIC_CDP_SETUP_TIMEOUT_MS, 'CDP ServiceWorker.enable'),
+            withDiagnosticTimeout(pageSession.send('Inspector.enable'), DIAGNOSTIC_CDP_SETUP_TIMEOUT_MS, 'CDP Inspector.enable'),
+        ]);
+        const enableNames = ['Network.enable', 'ServiceWorker.enable', 'Inspector.enable'];
+        enableResults.forEach((result, index) => {
+            if (result.status === 'fulfilled') {
+                if (enableNames[index] === 'Network.enable') networkCdp.enabled = true;
+                if (enableNames[index] === 'ServiceWorker.enable') swCdp.enabled = true;
+                return;
+            }
+            const message = `CDP ${enableNames[index]} failed: ${clipRedacted(result.reason?.message ?? result.reason, 300)}`;
+            crashDisconnect.cdpErrors.push(message);
+            if (enableNames[index] === 'Network.enable') networkCdp.error = message;
+            if (enableNames[index] === 'ServiceWorker.enable') swCdp.error = message;
+        });
+    } catch (err) {
+        const message = `CDP page session setup failed: ${clipRedacted(err?.message ?? err, 300)}`;
+        crashDisconnect.cdpErrors.push(message);
+        networkCdp.error = message;
+        swCdp.error = message;
+    }
+
+    try {
+        if (!browser) throw new Error('browser is unavailable');
+        const browserTarget = browser.target?.();
+        if (!browserTarget || typeof browserTarget.createCDPSession !== 'function') {
+            throw new Error('browser target does not expose createCDPSession()');
+        }
+        browserSession = await withDiagnosticTimeout(
+            browserTarget.createCDPSession(),
+            DIAGNOSTIC_CDP_SETUP_TIMEOUT_MS,
+            'creating browser CDP session'
+        );
+        browserSession.on('Target.targetCreated', onTargetCreated);
+        browserSession.on('Target.targetInfoChanged', onTargetInfoChanged);
+        browserSession.on('Target.targetDestroyed', onTargetDestroyed);
+        browserSession.on('Target.targetCrashed', onTargetCrashed);
+        await withDiagnosticTimeout(
+            browserSession.send('Target.setDiscoverTargets', { discover: true }),
+            DIAGNOSTIC_CDP_SETUP_TIMEOUT_MS,
+            'CDP Target.setDiscoverTargets'
+        );
+        targetDiscoveryEnabled = true;
+    } catch (err) {
+        crashDisconnect.cdpErrors.push(`CDP target discovery setup failed: ${clipRedacted(err?.message ?? err, 300)}`);
+    }
+
+    // Snapshot the controller/registration state before reloading, so the failure
+    // report can compare "controlled by an active worker" against "SW is gone".
+    const initialServiceWorker = await readServiceWorkerStateSafe(page);
+
     return {
+        markReloadStart() {
+            reloadAtMs = atMs();
+        },
         snapshot() {
+            let browserConnected = null;
+            try {
+                if (browser) {
+                    if (typeof browser.connected === 'boolean') browserConnected = browser.connected;
+                    else if (typeof browser.isConnected === 'function') browserConnected = browser.isConnected();
+                }
+            } catch {
+                browserConnected = null;
+            }
+            let browserProcessExit = crashDisconnect.browserProcessExit;
+            const exitCode = typeof browserProcess?.exitCode === 'number' ? browserProcess.exitCode : null;
+            const signalCode = typeof browserProcess?.signalCode === 'string' ? browserProcess.signalCode : null;
+            if (!browserProcessExit && browserProcess && (exitCode !== null || signalCode !== null)) {
+                browserProcessExit = {
+                    atMs: null,
+                    code: exitCode,
+                    signal: signalCode,
+                    observedAtSnapshot: true,
+                };
+            }
             return {
                 consoleErrors: entries.consoleErrors,
                 pageErrors: entries.pageErrors,
@@ -223,14 +980,83 @@ function watchReload(page) {
                 non2xxResponses: entries.non2xxResponses,
                 requestTimeline: entries.requestTimeline,
                 dropped,
+                reloadAtMs,
+                serviceWorkerInitial: initialServiceWorker,
+                serviceWorkerCdp: {
+                    enabled: swCdp.enabled,
+                    error: swCdp.error,
+                    events: swCdp.events,
+                    errors: swCdp.errors,
+                    latestRegistrations: [...swCdp.latestRegistrations.values()],
+                    latestVersions: [...swCdp.latestVersions.values()],
+                    droppedEvents: swCdp.droppedEvents,
+                },
+                startupRequests: networkCdp.requests,
+                loadingFailed: networkCdp.loadingFailed,
+                networkCapture: {
+                    enabled: networkCdp.enabled,
+                    error: networkCdp.error,
+                    storedRequests: networkCdp.storedRequests,
+                    totalRequests: networkCdp.storedRequests + networkCdp.droppedRequests,
+                    droppedRequests: networkCdp.droppedRequests,
+                    droppedFailures: networkCdp.droppedFailures,
+                },
+                crashDisconnect: {
+                    pageCrashEvents: crashDisconnect.pageCrashEvents,
+                    pageClose: crashDisconnect.pageClose,
+                    inspectorTargetCrashed: crashDisconnect.inspectorTargetCrashed,
+                    targetCrashes: crashDisconnect.targetCrashes,
+                    targetLifecycle: crashDisconnect.targetLifecycle,
+                    targetDiscoveryEnabled,
+                    droppedEvents: crashDisconnect.droppedEvents,
+                    droppedTargetEvents: crashDisconnect.droppedTargetEvents,
+                    browserDisconnected: crashDisconnect.browserDisconnected,
+                    browserProcessExit,
+                    browserProcessError: crashDisconnect.browserProcessError,
+                    browserConnectedAtSnapshot: browserConnected,
+                    cdpErrors: crashDisconnect.cdpErrors,
+                },
+                browserStderr: stderrCapture.snapshot(),
             };
         },
-        stop() {
+        async stop() {
             page.off('console', onConsole);
             page.off('pageerror', onPageError);
             page.off('request', onRequest);
             page.off('response', onResponse);
             page.off('requestfailed', onRequestFailed);
+            page.off('error', onPageCrash);
+            page.off('close', onPageClose);
+            if (browser) {
+                try {
+                    browser.removeListener('disconnected', onBrowserDisconnected);
+                } catch {
+                    /* best effort only */
+                }
+            }
+            if (browserProcess) {
+                try {
+                    browserProcess.removeListener('exit', onProcessExit);
+                    browserProcess.removeListener('error', onProcessError);
+                } catch {
+                    /* best effort only */
+                }
+            }
+            stderrCapture.stop();
+            if (pageSession) {
+                try {
+                    await withDiagnosticTimeout(pageSession.detach(), 2000, 'detaching page CDP session');
+                } catch {
+                    /* the page or browser may already be gone */
+                }
+            }
+            if (browserSession) {
+                try {
+                    await withDiagnosticTimeout(browserSession.detach(), 2000, 'detaching browser CDP session');
+                } catch {
+                    /* the browser may already be gone */
+                }
+            }
         },
     };
 }
@@ -292,7 +1118,7 @@ async function readVisibleReloadState(page) {
     });
 }
 
-async function collectReloadDiagnostics(page, capture, phases, stage, cause, serverLogOffset, startedAt) {
+async function collectReloadDiagnostics(page, snapshot, phases, stage, cause, serverLogOffset, startedAt) {
     let pageUrl;
     let pageClosed = false;
     try {
@@ -301,20 +1127,37 @@ async function collectReloadDiagnostics(page, capture, phases, stage, cause, ser
     } catch {
         /* the page is gone; report what we have */
     }
+    const crashDisconnect = snapshot.crashDisconnect ?? {};
+    const pageGoneBecauseOfCrashOrDisconnect =
+        pageClosed ||
+        crashDisconnect.pageClose ||
+        crashDisconnect.browserDisconnected ||
+        crashDisconnect.browserProcessExit ||
+        crashDisconnect.browserProcessError ||
+        (Array.isArray(crashDisconnect.pageCrashEvents) && crashDisconnect.pageCrashEvents.length > 0) ||
+        (Array.isArray(crashDisconnect.inspectorTargetCrashed) && crashDisconnect.inspectorTargetCrashed.length > 0) ||
+        (Array.isArray(crashDisconnect.targetCrashes) && crashDisconnect.targetCrashes.length > 0);
     let state;
     let stateTimer;
-    try {
-        const timeout = new Promise((_, reject) => {
-            stateTimer = setTimeout(() => reject(new Error('reading page state timed out')), 10000);
-        });
-        state = await Promise.race([readVisibleReloadState(page), timeout]);
-    } catch (err) {
+    if (pageGoneBecauseOfCrashOrDisconnect) {
         state = {
             url: pageUrl,
-            readError: clipDiagnosticText(redactDiagnosticText(err?.message ?? err), 300),
+            readError: 'skipped: the page crashed, closed, or the browser disconnected',
         };
-    } finally {
-        clearTimeout(stateTimer);
+    } else {
+        try {
+            const timeout = new Promise((_, reject) => {
+                stateTimer = setTimeout(() => reject(new Error('reading page state timed out')), 10000);
+            });
+            state = await Promise.race([readVisibleReloadState(page), timeout]);
+        } catch (err) {
+            state = {
+                url: pageUrl,
+                readError: clipDiagnosticText(redactDiagnosticText(err?.message ?? err), 300),
+            };
+        } finally {
+            clearTimeout(stateTimer);
+        }
     }
     let serverLogTail;
     try {
@@ -328,10 +1171,37 @@ async function collectReloadDiagnostics(page, capture, phases, stage, cause, ser
     } catch (err) {
         serverLogTail = [`could not read server log: ${clipDiagnosticText(redactDiagnosticText(err?.message ?? err), 200)}`];
     }
+    // Capture the service worker state as it stands now (or the read error if the
+    // page/target is already gone), and use Resource Timing as a fallback signal
+    // for requests aborted before CDP Network.responseReceived arrived.
+    const finalServiceWorker = pageGoneBecauseOfCrashOrDisconnect
+        ? {
+            supported: null,
+            secureContext: null,
+            controller: null,
+            registrations: [],
+            readError: 'skipped: the page crashed, closed, or the browser disconnected',
+        }
+        : await readServiceWorkerStateSafe(page);
+    let timingByPath = null;
+    if (!pageGoneBecauseOfCrashOrDisconnect && Array.isArray(snapshot.loadingFailed) && snapshot.loadingFailed.length > 0) {
+        timingByPath = await readResourceTimingSafe(page);
+        if (timingByPath) {
+            for (const failure of snapshot.loadingFailed) {
+                const timing = timingByPath.get(failure.path) || null;
+                failure.resourceTiming = timing;
+                failure.swControlledAtFetch = timing ? timing.workerStartMs > 0 : null;
+                if (timing && failure.servedBySW === null) {
+                    failure.servedBySWEvidence = `${failure.servedBySWEvidence}; resourceTiming.workerStartMs=${timing.workerStartMs} (${failure.swControlledAtFetch ? 'SW controlled the fetch' : 'no SW started'})`;
+                }
+            }
+        }
+    }
     return {
         stage,
         elapsedMs: Date.now() - startedAt,
         phases,
+        reloadAtMs: snapshot.reloadAtMs ?? null,
         cause: clipDiagnosticText(redactDiagnosticText(cause?.message ?? cause), 500),
         url: state.url ? redactDiagnosticText(state.url) : (pageUrl ? redactDiagnosticText(pageUrl) : undefined),
         pageClosed,
@@ -342,13 +1212,23 @@ async function collectReloadDiagnostics(page, capture, phases, stage, cause, ser
         tokenPresent: state.tokenPresent === true,
         bodyText: state.bodyText === undefined ? undefined : clipDiagnosticText(redactDiagnosticText(state.bodyText)),
         readError: state.readError,
-        consoleErrors: capture.consoleErrors,
-        pageErrors: capture.pageErrors,
-        failedRequests: capture.failedRequests,
-        non2xxResponses: capture.non2xxResponses,
-        requestTimeline: capture.requestTimeline,
-        dropped: capture.dropped,
+        consoleErrors: snapshot.consoleErrors,
+        pageErrors: snapshot.pageErrors,
+        failedRequests: snapshot.failedRequests,
+        non2xxResponses: snapshot.non2xxResponses,
+        requestTimeline: snapshot.requestTimeline,
+        dropped: snapshot.dropped,
         serverLogTail,
+        serviceWorker: {
+            initial: snapshot.serviceWorkerInitial ?? null,
+            final: finalServiceWorker,
+            cdp: snapshot.serviceWorkerCdp ?? null,
+        },
+        crashDisconnect: snapshot.crashDisconnect ?? null,
+        browserStderr: snapshot.browserStderr ?? null,
+        startupRequests: snapshot.startupRequests ?? [],
+        loadingFailed: snapshot.loadingFailed ?? [],
+        networkCapture: snapshot.networkCapture ?? null,
     };
 }
 
@@ -356,13 +1236,16 @@ async function collectReloadDiagnostics(page, capture, phases, stage, cause, ser
 async function reloadUser(page) {
     const startedAt = Date.now();
     const serverLogOffset = server?.logs ? server.logs().length : 0;
-    const capture = watchReload(page);
+    const capture = await watchReload(page, startedAt);
     const phases = {};
     let stage = 'starting reload';
     try {
         stage = 'page.reload';
+        const reloadStartedAt = Date.now();
+        phases.setupMs = reloadStartedAt - startedAt;
+        capture.markReloadStart();
         await page.reload({ waitUntil: 'domcontentloaded' });
-        phases.reloadMs = Date.now() - startedAt;
+        phases.reloadMs = Date.now() - reloadStartedAt;
 
         stage = 'waiting for #unlock-password';
         let unlockWaitError;
@@ -415,7 +1298,11 @@ async function reloadUser(page) {
         }
         throw err;
     } finally {
-        capture.stop();
+        try {
+            await capture.stop();
+        } catch {
+            /* diagnostics cleanup must never mask the test result */
+        }
     }
 }
 

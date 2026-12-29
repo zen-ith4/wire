@@ -64,24 +64,359 @@ const withDb = (fn) => {
     }
 };
 
+// ---------------------------------------------------------------- reload diagnostics
+//
+// A failed reload is expensive to diagnose after the fact: the page has moved on
+// (or been torn down) by the time the test ends. When reloadUser() fails, capture
+// the state that separates "the app is on the unlock/login screen" from "the app
+// never got a token/session" from "startup hung after unlock".
+//
+// Privacy: this is diagnostic output that can land in CI logs. It never records
+// request headers, request bodies, response bodies, cookies, storage values, input
+// values, or passwords. Request entries carry only the URL path (never a query
+// string or body), method, and status/failure text; the token is reported as a
+// boolean; server log lines are the request logger's path/status lines, never
+// request bodies; all text is redacted (test password, JWTs, bearer tokens, token
+// query parameters, Secret/Recovery Keys, long opaque strings) and clipped before
+// it is put in the error message.
+
+const DIAGNOSTIC_TEXT_LIMIT = 4000;
+const DIAGNOSTIC_EVENT_LIMIT = 100;
+const DIAGNOSTIC_SERVER_LOG_LIMIT = 80;
+const DIAGNOSTIC_REQUEST_TIMELINE_LIMIT = 120;
+
+function clipDiagnosticText(value, limit = DIAGNOSTIC_TEXT_LIMIT) {
+    const text = String(value ?? '');
+    return text.length > limit ? `${text.slice(0, limit)}…[truncated]` : text;
+}
+
+function redactDiagnosticText(value) {
+    let text = String(value ?? '');
+    try {
+        text = text
+            .split(PASSWORD).join('[redacted-test-password]')
+            .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, '[redacted-jwt]')
+            .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [redacted]')
+            .replace(/([?&#]token=)[^&#\s"'<>]+/gi, '$1[redacted]')
+            .replace(/([?#&]invite=)[^&#\s"'<>]+/gi, '$1[redacted]')
+            .replace(/(\/share\/)[^/?#&\s"'<>]+/gi, '$1[redacted]')
+            .replace(/\bWSK1(?:-[0-9A-HJKMNP-TV-Z]{4}){8}-[0-9A-HJKMNP-TV-Z]{2}\b/gi, '[redacted-secret-key]')
+            .replace(/\b(?:[0-9A-HJKMNP-TV-Z]{4}-){9,}[0-9A-HJKMNP-TV-Z]{2,}\b/gi, '[redacted-key-like]')
+            .replace(/(["']?(?:access_?token|refresh_?token|auth_?key|password|secret_?key|recovery_?key|unlock_?key|token)["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;}]+)/gi, '$1[redacted]')
+            .replace(/\b[A-Za-z0-9+/=_-]{40,}\b/g, '[redacted-long-token]');
+    } catch {
+        text = '[redaction-failed]';
+    }
+    return clipDiagnosticText(text);
+}
+
+function diagnosticRequestPath(url) {
+    try {
+        return redactDiagnosticText(new URL(url).pathname);
+    } catch {
+        return '[unparseable-url]';
+    }
+}
+
+/** Listen from just before reload until the caller has finished reading the failed page. */
+function watchReload(page) {
+    const startedAt = Date.now();
+    const entries = {
+        consoleErrors: [],
+        pageErrors: [],
+        failedRequests: [],
+        non2xxResponses: [],
+        requestTimeline: [],
+    };
+    const dropped = {
+        consoleErrors: 0,
+        pageErrors: 0,
+        failedRequests: 0,
+        non2xxResponses: 0,
+        requestTimeline: 0,
+    };
+    const trackedRequests = new WeakMap();
+    const push = (list, entry) => {
+        if (entries[list].length < DIAGNOSTIC_EVENT_LIMIT) entries[list].push(entry);
+        else dropped[list]++;
+    };
+    const atMs = () => Date.now() - startedAt;
+    // Diagnostics must never change the behaviour they are observing.
+    const guard = (handler) => (...args) => {
+        try {
+            handler(...args);
+        } catch {
+            /* best effort only */
+        }
+    };
+
+    const onConsole = guard((msg) => {
+        if (msg.type() !== 'error') return;
+        push('consoleErrors', {
+            atMs: atMs(),
+            text: clipDiagnosticText(redactDiagnosticText(msg.text()), 1200),
+        });
+    });
+    const onPageError = guard((err) => {
+        push('pageErrors', {
+            atMs: atMs(),
+            name: err?.name ? clipDiagnosticText(redactDiagnosticText(err.name), 120) : undefined,
+            message: clipDiagnosticText(redactDiagnosticText(err?.message ?? err), 1200),
+            stack: err?.stack ? clipDiagnosticText(redactDiagnosticText(err.stack), 1600) : undefined,
+        });
+    });
+    const onRequest = guard((request) => {
+        const path = diagnosticRequestPath(request.url());
+        let kind = null;
+        if (request.isNavigationRequest() && request.frame?.() === page.mainFrame()) kind = 'document';
+        else if (path.startsWith('/api/')) kind = 'api';
+        else if (path === '/sw.js') kind = 'sw';
+        if (!kind) return;
+        if (entries.requestTimeline.length >= DIAGNOSTIC_REQUEST_TIMELINE_LIMIT) {
+            dropped.requestTimeline++;
+            return;
+        }
+        const entry = { atMs: atMs(), kind, path, method: request.method(), status: null };
+        trackedRequests.set(request, entry);
+        entries.requestTimeline.push(entry);
+    });
+    const onResponse = guard((response) => {
+        const status = response.status();
+        const tracked = trackedRequests.get(response.request());
+        if (tracked) {
+            tracked.status = status;
+            tracked.responseAtMs = atMs();
+        }
+        if (status >= 200 && status < 300) return;
+        push('non2xxResponses', {
+            atMs: atMs(),
+            path: diagnosticRequestPath(response.url()),
+            status,
+        });
+    });
+    const onRequestFailed = guard((request) => {
+        const failure = request.failure?.();
+        const tracked = trackedRequests.get(request);
+        if (tracked) {
+            tracked.failure = clipDiagnosticText(redactDiagnosticText(failure?.errorText || 'request failed'), 200);
+            tracked.failedAtMs = atMs();
+        }
+        push('failedRequests', {
+            atMs: atMs(),
+            path: diagnosticRequestPath(request.url()),
+            failure: clipDiagnosticText(redactDiagnosticText(failure?.errorText || 'request failed'), 200),
+        });
+    });
+
+    page.on('console', onConsole);
+    page.on('pageerror', onPageError);
+    page.on('request', onRequest);
+    page.on('response', onResponse);
+    page.on('requestfailed', onRequestFailed);
+
+    return {
+        snapshot() {
+            return {
+                consoleErrors: entries.consoleErrors,
+                pageErrors: entries.pageErrors,
+                failedRequests: entries.failedRequests,
+                non2xxResponses: entries.non2xxResponses,
+                requestTimeline: entries.requestTimeline,
+                dropped,
+            };
+        },
+        stop() {
+            page.off('console', onConsole);
+            page.off('pageerror', onPageError);
+            page.off('request', onRequest);
+            page.off('response', onResponse);
+            page.off('requestfailed', onRequestFailed);
+        },
+    };
+}
+
+/** What a person would see on the page right now, plus whether a token is stored. */
+async function readVisibleReloadState(page) {
+    return page.evaluate(() => {
+        const isVisible = (el) => {
+            if (!el) return false;
+            if (el.hidden) return false;
+            const style = window.getComputedStyle(el);
+            if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return false;
+            return el.getClientRects().length > 0;
+        };
+        const app = document.getElementById('app');
+        const loginWrap = document.getElementById('login-wrap');
+        const unlockVisible = isVisible(document.getElementById('unlock-password')) || isVisible(document.getElementById('unlock-form'));
+        const loginVisible = isVisible(document.getElementById('auth-username')) || isVisible(document.getElementById('auth-form'));
+        const remoteErrorVisible = isVisible(document.getElementById('remote-error-screen'));
+        const appVisible = isVisible(app);
+        const screen = unlockVisible ? 'unlock' : loginVisible ? 'login' : 'other';
+        const screenDetail = unlockVisible
+            ? 'unlock'
+            : loginVisible
+                ? 'login'
+                : appVisible
+                    ? 'app'
+                    : remoteErrorVisible
+                        ? 'remote-error'
+                        : 'blank-or-loading';
+
+        let tokenPresent = false;
+        try {
+            for (let i = 0; i < localStorage.length; i++) {
+                const key = localStorage.key(i);
+                if (key === 'token' || (key && key.startsWith('token::'))) {
+                    if (localStorage.getItem(key)) tokenPresent = true;
+                }
+            }
+        } catch {
+            tokenPresent = false;
+        }
+
+        return {
+            url: window.location.href,
+            readyState: document.readyState,
+            screen,
+            screenDetail,
+            screenFlags: {
+                unlockVisible,
+                loginVisible,
+                appVisible,
+                loginWrapVisible: isVisible(loginWrap),
+                remoteErrorVisible,
+            },
+            bodyText: document.body ? document.body.innerText : '',
+            tokenPresent,
+        };
+    });
+}
+
+async function collectReloadDiagnostics(page, capture, phases, stage, cause, serverLogOffset, startedAt) {
+    let pageUrl;
+    let pageClosed = false;
+    try {
+        pageUrl = page.url();
+        pageClosed = typeof page.isClosed === 'function' ? page.isClosed() : false;
+    } catch {
+        /* the page is gone; report what we have */
+    }
+    let state;
+    let stateTimer;
+    try {
+        const timeout = new Promise((_, reject) => {
+            stateTimer = setTimeout(() => reject(new Error('reading page state timed out')), 10000);
+        });
+        state = await Promise.race([readVisibleReloadState(page), timeout]);
+    } catch (err) {
+        state = {
+            url: pageUrl,
+            readError: clipDiagnosticText(redactDiagnosticText(err?.message ?? err), 300),
+        };
+    } finally {
+        clearTimeout(stateTimer);
+    }
+    let serverLogTail;
+    try {
+        const fullLog = server?.logs?.() || '';
+        serverLogTail = fullLog
+            .slice(serverLogOffset || 0)
+            .split('\n')
+            .filter(Boolean)
+            .slice(-DIAGNOSTIC_SERVER_LOG_LIMIT)
+            .map((line) => clipDiagnosticText(redactDiagnosticText(line), 300));
+    } catch (err) {
+        serverLogTail = [`could not read server log: ${clipDiagnosticText(redactDiagnosticText(err?.message ?? err), 200)}`];
+    }
+    return {
+        stage,
+        elapsedMs: Date.now() - startedAt,
+        phases,
+        cause: clipDiagnosticText(redactDiagnosticText(cause?.message ?? cause), 500),
+        url: state.url ? redactDiagnosticText(state.url) : (pageUrl ? redactDiagnosticText(pageUrl) : undefined),
+        pageClosed,
+        screen: state.screen,
+        screenDetail: state.screenDetail,
+        readyState: state.readyState,
+        screenFlags: state.screenFlags,
+        tokenPresent: state.tokenPresent === true,
+        bodyText: state.bodyText === undefined ? undefined : clipDiagnosticText(redactDiagnosticText(state.bodyText)),
+        readError: state.readError,
+        consoleErrors: capture.consoleErrors,
+        pageErrors: capture.pageErrors,
+        failedRequests: capture.failedRequests,
+        non2xxResponses: capture.non2xxResponses,
+        requestTimeline: capture.requestTimeline,
+        dropped: capture.dropped,
+        serverLogTail,
+    };
+}
+
 /** Reload and unlock through the app's own screen. */
 async function reloadUser(page) {
-    await page.reload({ waitUntil: 'domcontentloaded' });
-    const locked = await page.waitForSelector('#unlock-password', { timeout: 20000 }).then(() => true, () => false);
-    if (locked) {
-        await page.type('#unlock-password', PASSWORD);
-        await page.evaluate(() => {
-            const btn = [...document.querySelectorAll('button')]
-                .find((b) => b.classList.contains('btn-primary') && /unlock/i.test(b.textContent || ''));
-            if (!btn) throw new Error('the unlock button is not on the page');
-            btn.click();
-        });
+    const startedAt = Date.now();
+    const serverLogOffset = server?.logs ? server.logs().length : 0;
+    const capture = watchReload(page);
+    const phases = {};
+    let stage = 'starting reload';
+    try {
+        stage = 'page.reload';
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        phases.reloadMs = Date.now() - startedAt;
+
+        stage = 'waiting for #unlock-password';
+        let unlockWaitError;
+        const locked = await page.waitForSelector('#unlock-password', { timeout: 20000 }).then(
+            () => true,
+            (error) => {
+                unlockWaitError = clipDiagnosticText(redactDiagnosticText(error?.message ?? error), 300);
+                return false;
+            }
+        );
+        phases.unlockFound = locked;
+        phases.unlockWaitMs = Date.now() - startedAt;
+        if (unlockWaitError) phases.unlockWaitError = unlockWaitError;
+        if (locked) {
+            stage = 'typing unlock password';
+            await page.type('#unlock-password', PASSWORD);
+            stage = 'clicking unlock';
+            await page.evaluate(() => {
+                const btn = [...document.querySelectorAll('button')]
+                    .find((b) => b.classList.contains('btn-primary') && /unlock/i.test(b.textContent || ''));
+                if (!btn) throw new Error('the unlock button is not on the page');
+                btn.click();
+            });
+            phases.unlockSubmitMs = Date.now() - startedAt;
+        }
+
+        stage = 'waiting for .nav-link[data-view="messages"]';
+        await page.waitForSelector('.nav-link[data-view="messages"]', { timeout: 60000 });
+        phases.messagesNavMs = Date.now() - startedAt;
+
+        stage = 'waiting for identity to be unlocked again';
+        await pollUntil(
+            () => page.evaluate(async () => !!(await import('/js/crypto/identity-service.js')).getCurrentIdentity()),
+            { timeout: 30000, what: 'the identity to be unlocked again' }
+        );
+        phases.identityMs = Date.now() - startedAt;
+    } catch (error) {
+        const err = error instanceof Error ? error : new Error(String(error));
+        if (!err.reloadDiagnostics) {
+            try {
+                const diagnostics = await collectReloadDiagnostics(page, capture.snapshot(), phases, stage, err, serverLogOffset, startedAt);
+                err.reloadDiagnostics = diagnostics;
+                err.message = `${err.message}\n[reload-diagnostics] ${JSON.stringify(diagnostics)}`;
+                console.error(`[reload-diagnostics] stage=${stage} ${JSON.stringify(diagnostics)}`);
+            } catch (diagnosticError) {
+                const detail = clipDiagnosticText(redactDiagnosticText(diagnosticError?.message ?? diagnosticError), 500);
+                err.message = `${err.message}\n[reload-diagnostics] collection failed: ${detail}`;
+                console.error(`[reload-diagnostics] stage=${stage} collection failed: ${detail}`);
+            }
+        }
+        throw err;
+    } finally {
+        capture.stop();
     }
-    await page.waitForSelector('.nav-link[data-view="messages"]', { timeout: 60000 });
-    await pollUntil(
-        () => page.evaluate(async () => !!(await import('/js/crypto/identity-service.js')).getCurrentIdentity()),
-        { timeout: 30000, what: 'the identity to be unlocked again' }
-    );
 }
 
 /** The device forgets this contact: pin, everything it had seen open, and the row cache. */

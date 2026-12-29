@@ -22,6 +22,7 @@
 import {
     parseSecretKey,
     formatSecretKey,
+    generateSecretKey,
     SECRET_KEY_SLOT_BYTES
 } from '../crypto/secret-key.js';
 
@@ -285,6 +286,190 @@ export async function finalizeLoginSecretKey({
     }
 
     return stored;
+}
+
+/* =========================================================
+ * Forced new Secret Key on recovery (ROADMAP 13.3d, §11.4)
+ *
+ * The recovery screen shows a freshly generated key and requires the user
+ * to re-type three randomly chosen groups before the retry `/complete` may
+ * be sent. These helpers keep the format/check logic in the allowlisted
+ * Secret Key caller module; auth.js only renders the screen and passes the
+ * slot to prepareRecoveryLogin()/initializeIdentity().
+ * ========================================================= */
+
+const SECRET_KEY_DISPLAY_RE =
+    /^WSK1(?:-[0-9A-HJKMNP-TV-Z]{4}){7}-[0-9A-HJKMNP-TV-Z]{2}$/;
+const SECRET_KEY_CHECK_GROUP_COUNT = 3;
+
+function secretKeyGroups(keyText) {
+    const text = typeof keyText === 'string' ? keyText.trim().toUpperCase() : '';
+    if (!SECRET_KEY_DISPLAY_RE.test(text)) return null;
+    return text.split('-').slice(1);
+}
+
+function normalizeCheckValue(value) {
+    return String(value == null ? '' : value)
+        .replace(/[- \t\n\r\f\v]/g, '')
+        .replace(/[a-z]/g, (c) => c.toUpperCase());
+}
+
+function randomBelow(bound) {
+    if (typeof crypto === 'undefined' || typeof crypto.getRandomValues !== 'function') {
+        throw new Error('Secure random is unavailable');
+    }
+    const limit = 256 - (256 % bound);
+    const bytes = new Uint8Array(1);
+    for (;;) {
+        crypto.getRandomValues(bytes);
+        if (bytes[0] < limit) return bytes[0] % bound;
+    }
+}
+
+/**
+ * Allocate a fresh 16-byte Secret Key slot for the forced recovery screen.
+ * The caller owns the returned buffer and must zero it. Never returns the
+ * all-zero "no Secret Key" slot.
+ */
+export function generateNewSecretKeySlot() {
+    return generateSecretKey();
+}
+
+/**
+ * Canonical display text for a 16-byte Secret Key slot. Throws for a
+ * malformed or all-zero slot.
+ */
+export function formatSecretKeySlotText(slot) {
+    return formatSecretKey(slot);
+}
+
+/**
+ * Pick three distinct groups to re-type. Group numbers are 1-based over the
+ * eight payload groups after the WSK1 prefix (Group 1 is the first four
+ * characters after WSK1; Group 8 is the final two characters).
+ */
+export function pickSecretKeyCheckGroups(keyText) {
+    const groups = secretKeyGroups(keyText);
+    if (!groups) return [];
+
+    const chosen = [];
+    while (chosen.length < SECRET_KEY_CHECK_GROUP_COUNT) {
+        const index = randomBelow(groups.length);
+        if (!chosen.includes(index)) chosen.push(index);
+    }
+    chosen.sort((a, b) => a - b);
+
+    return chosen.map((index) => ({
+        index,
+        label: `Group ${index + 1}`,
+        length: groups[index].length
+    }));
+}
+
+/**
+ * Verify all three re-typed groups. Returns false unless every selected group
+ * is present exactly once and matches after the same loose normalisation the
+ * Secret Key parser uses (spaces, dashes and lower-case are fine).
+ */
+export function verifySecretKeyCheckGroups(keyText, selections) {
+    const groups = secretKeyGroups(keyText);
+
+    if (
+        !groups ||
+        !Array.isArray(selections) ||
+        selections.length !== SECRET_KEY_CHECK_GROUP_COUNT
+    ) {
+        return false;
+    }
+
+    const seen = new Set();
+    for (const selection of selections) {
+        if (!selection || typeof selection !== 'object') return false;
+        const index = selection.index;
+        if (
+            !Number.isInteger(index) ||
+            index < 0 ||
+            index >= groups.length ||
+            seen.has(index)
+        ) {
+            return false;
+        }
+        seen.add(index);
+        if (normalizeCheckValue(selection.value) !== groups[index]) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+/**
+ * Final step after the forced retry `/complete` succeeded: record the
+ * session marker and, in bundled mode only, store the new Secret Key slot for
+ * the successful username. On a store refusal, clear the old record for that
+ * username (recovery success spent the old key), with one bounded retry for
+ * a transient IPC failure. Never calls electronAPI on web, never throws,
+ * never logs key material and does NOT zero `slot` — the caller still passes
+ * it to initializeIdentity() and zeroes it afterwards.
+ */
+export async function finalizeRecoverySecretKey({
+    electronApp = false,
+    electronAPI = undefined,
+    origin,
+    username,
+    slot = null
+} = {}) {
+    let stored = false;
+    let cleared = false;
+
+    try {
+        if (
+            electronApp === true &&
+            normalizeUsername(username) &&
+            typeof origin === 'string' &&
+            origin.length > 0
+        ) {
+            const validSlot =
+                slot instanceof Uint8Array &&
+                slot.length === SECRET_KEY_SLOT_BYTES;
+
+            if (validSlot) {
+                try {
+                    stored = await storeSavedSecretKey({
+                        electronAPI,
+                        origin,
+                        username,
+                        slot
+                    });
+                } catch {
+                    stored = false;
+                }
+            }
+
+            if (!stored) {
+                try {
+                    cleared = await clearSavedSecretKey({
+                        electronAPI,
+                        origin,
+                        username
+                    });
+                    if (!cleared) {
+                        cleared = await clearSavedSecretKey({
+                            electronAPI,
+                            origin,
+                            username
+                        });
+                    }
+                } catch {
+                    cleared = false;
+                }
+            }
+        }
+    } finally {
+        setSessionSecretKeyUsed(true);
+    }
+
+    return { stored, cleared, web: electronApp !== true };
 }
 
 /* =========================================================

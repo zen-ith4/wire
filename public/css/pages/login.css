@@ -528,3 +528,50 @@
   font-size:.95em;
   line-height:1.45;
 }
+
+/* ---------- Forced new Secret Key on recovery (roadmap 13.3d) ---------- */
+.login-card #recovery-secret-key-text{
+  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  font-size:calc(12px * var(--wire-font-scale));
+  letter-spacing:.02em;
+}
+
+.login-card .auth-secret-key p.auth-secret-key-save-once{
+  margin:0;
+  font-size:calc(13px * var(--wire-font-scale));
+  font-weight:600;
+  line-height:1.45;
+  color:var(--text);
+}
+
+.login-card .auth-secret-key p.auth-secret-key-loss{
+  margin:0;
+  padding:calc(9px * var(--wire-density-scale)) calc(11px * var(--wire-density-scale));
+  border:1px solid rgb(var(--amber) / .55);
+  border-radius:var(--radius-md);
+  background:rgb(var(--amber) / .12);
+  color:var(--text);
+  font-size:calc(12px * var(--wire-font-scale));
+  line-height:1.45;
+}
+
+#recovery-secret-key-checks{
+  display:flex;
+  flex-direction:column;
+  gap:calc(8px * var(--wire-density-scale));
+}
+
+.recovery-secret-key-check{
+  display:flex;
+  flex-direction:column;
+  gap:calc(4px * var(--wire-density-scale));
+}
+
+.login-card #recovery-secret-key-copy{
+  width:auto;
+  padding:calc(6px * var(--wire-density-scale)) calc(12px * var(--wire-density-scale));
+}
+
+.login-card #recovery-secret-key-confirm{
+  margin-top:calc(14px * var(--wire-density-scale));
+}

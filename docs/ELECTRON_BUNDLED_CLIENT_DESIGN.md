@@ -22,9 +22,12 @@ therefore **Planned** unless marked otherwise. The Phase 2 hardening (address po
 navigation lock, external-link allowlist, IPC sender checks and a default-session permission
 handler) **is** implemented; §2 and §10 say where.
 
-> **13.3a update (dark storage + IPC):** `electron-client/secret-keys.js`, the
-> three `identity:*secret-key` channels, the preload methods and erase cleanup
-> are built; there is no UI caller and `public/` is untouched. See §5.6.
+> **13.3a/13.3b/13.3d update (storage + IPC + callers):**
+> `electron-client/secret-keys.js`, the three `identity:*secret-key` channels,
+> the preload methods and erase cleanup are built (13.3a, dark at landing).
+> `public/js/core/secret-key-login.js` is the only renderer caller: login
+> read/save/forget (13.3b) and forced-recovery save/clear (13.3d). Settings,
+> onboarding and enable/rotate/disable callers remain 13.3c. See §5.6.
 
 Phase numbers are used throughout this document:
 
@@ -315,12 +318,14 @@ Not covered by this contract: how the host learns the endpoint (Phase 4), per-se
 separation beyond the endpoint-prefixed keys in §5.3 (D3), and any code that builds a
 server URL without `resolveServerUrl()`, `api()` or `fetchBlob()`.
 
-### 5.6 Secret Key storage and IPC (ROADMAP 13.3a, built dark)
+### 5.6 Secret Key storage and IPC (ROADMAP 13.3a, built; 13.3b/13.3d callers)
 
-**Built (13.3a), no UI.** The bundled app has a main-process Secret Key store
-and IPC layer, but no renderer caller and no `public/` change; the renderer
-parser and all UI wiring remain 13.3. It is separate from the identity unlock
-key.
+**Built (13.3a), dark at landing.** The bundled app has a main-process Secret
+Key store and IPC layer; 13.3b adds the login renderer caller and 13.3d adds
+the forced-recovery save/clear caller, both in
+`public/js/core/secret-key-login.js`. Settings, onboarding and enable/rotate/
+disable callers remain 13.3c, and real-keyring E2E remains open. The store is
+separate from the identity unlock key.
 
 - **Store:** `identity-secret-keys.json` under Electron's `userData` (not
   `identity-unlock-keys.json`), one record per `(origin, normalised username)`
@@ -390,8 +395,9 @@ key.
   harness has no bundled-mode E2E session and no harness change was made;
   coverage is unit tests with injected `safeStorage` plus `main.js`/`preload.js`
   wiring tests against the Electron mock (`electron-client/tests/
-  secret-keys-wiring.test.mjs`). The login/Settings callers and a real-keyring
-  E2E remain 13.3.
+  secret-keys-wiring.test.mjs`). 13.3b adds the login caller and 13.3d the
+  forced-recovery caller; Settings/lifecycle callers remain 13.3c, and a
+  real-keyring E2E remains open.
 
 ---
 

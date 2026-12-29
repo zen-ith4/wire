@@ -17,8 +17,9 @@
 //   4. the four Secret Key event kinds exist and are listed;
 //   5. production code stays inside tight allowlists: secret_key_enabled only
 //      in the schema/service/controller files that implement 13.2b,
-//      secret_key_required/secret_key_not_enabled only in
-//      services/recoveryLogin.service.js, the new_secret_key field only in the
+//      secret_key_not_enabled only in services/recoveryLogin.service.js,
+//      secret_key_required only there and in the 13.3d forced-recovery card
+//      (public/js/core/auth.js), the new_secret_key field only in the
 //      server recovery service and the client recovery-service, route-level
 //      Secret Key endpoint mentions only in routes/me.routes.js (POST/PUT
 //      behind constants.SECRET_KEY_UPGRADE_ENABLED, DELETE always mounted),
@@ -281,9 +282,14 @@ test('13.2b flag-off Secret Key: event kinds are the four 13.2b kinds and produc
         'services/securityEvents.service.js',
         'controllers/me.controller.js',
     ]);
-    // The two recovery-login refusal codes are server-side only, in the one
-    // service that returns them.
-    const allowedRecoveryCodeFiles = new Set(['services/recoveryLogin.service.js']);
+    // The recovery-login refusal codes are server-side only, except that
+    // 13.3d's forced-recovery card in auth.js matches secret_key_required to
+    // open the new-Secret-Key screen. secret_key_not_enabled stays server-only.
+    const allowedRequiredCodeFiles = new Set([
+        'services/recoveryLogin.service.js',
+        'public/js/core/auth.js',
+    ]);
+    const allowedNotEnabledCodeFiles = new Set(['services/recoveryLogin.service.js']);
     // The optional new_secret_key field exists only on the server recovery
     // login payload and in the client's forced-recovery retry.
     const allowedNewSecretKeyFiles = new Set([
@@ -312,8 +318,11 @@ test('13.2b flag-off Secret Key: event kinds are the four 13.2b kinds and produc
             if (/secret_key_enabled/.test(source) && !allowedFlagFiles.has(posix)) {
                 offenders.push({ file: posix, reason: 'mentions secret_key_enabled outside the 13.2b allowlist' });
             }
-            if (/(secret_key_required|secret_key_not_enabled)/.test(source) && !allowedRecoveryCodeFiles.has(posix)) {
-                offenders.push({ file: posix, reason: 'mentions a 13.2b recovery refusal code outside the server recovery service' });
+            if (/secret_key_required/.test(source) && !allowedRequiredCodeFiles.has(posix)) {
+                offenders.push({ file: posix, reason: 'mentions secret_key_required outside the server recovery service and the 13.3d forced-recovery card' });
+            }
+            if (/secret_key_not_enabled/.test(source) && !allowedNotEnabledCodeFiles.has(posix)) {
+                offenders.push({ file: posix, reason: 'mentions secret_key_not_enabled outside the server recovery service' });
             }
             if (/new_secret_key\b/.test(source) && !allowedNewSecretKeyFiles.has(posix)) {
                 offenders.push({ file: posix, reason: 'mentions new_secret_key outside the server/client recovery services' });

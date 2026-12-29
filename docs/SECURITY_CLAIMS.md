@@ -1520,6 +1520,14 @@ Settings UI remains 13.3c (not built).
   Key/re-type flow as 11.4. Pinned by test `recovery Secret Key UI: accounts
   without a Secret Key recover unchanged and never see the forced card` and
   the baseline `tests/recovery-login-ui-browser.test.mjs` tests.
+- **Absence allowlist stays narrow.** The 13.2b absence guard is extended by
+  one entry only: `public/js/core/auth.js` may match `secret_key_required` for
+  the 13.3d forced-recovery card. `secret_key_not_enabled` remains confined to
+  `services/recoveryLogin.service.js`, and `new_secret_key` remains absent
+  from `auth.js`. Pinned by
+  `tests/secret-key-absence.test.mjs` — test `13.2b flag-off Secret Key: event
+  kinds are the four 13.2b kinds and production mentions stay within their
+  allowlists`.
 
 Limits: the web forced flow is exercised end to end against the real server
 and Chromium; the bundled protected-save and unprotected-refusal cases use a
@@ -1552,6 +1560,7 @@ shown on the forced card; onboarding/Settings occurrences remain 13.3c.
 - `tests/recovery-secret-key-ui-browser.test.mjs` — test `recovery Secret Key UI: bundled unprotected storage refuses the new key and clears the old one`
 - `tests/recovery-secret-key-ui-browser.test.mjs` — test `recovery Secret Key UI: forced retry after ticket expiry is definitive, not ambiguous`
 - `tests/recovery-secret-key-ui-browser.test.mjs` — test `recovery Secret Key UI: accounts without a Secret Key recover unchanged and never see the forced card`
+- `tests/secret-key-absence.test.mjs` — test `13.2b flag-off Secret Key: event kinds are the four 13.2b kinds and production mentions stay within their allowlists`
 
 ## Electron unlock-key cache concurrency (13.3e)
 

@@ -2625,7 +2625,10 @@ Settings wiring, `public/` edit or `public/sw-manifest.js` rebuild); 13.3b and
   groups, `finalizeRecoverySecretKey`) and the browser suite
   `tests/recovery-secret-key-ui-browser.test.mjs` from that 409 through
   signing in with the new Secret Key on the web and bundled storage save/clear
-  cases.
+  cases. The 13.2b absence guard is extended by one narrow entry so
+  `public/js/core/auth.js` may match `secret_key_required` for the forced card;
+  `secret_key_not_enabled` stays server-only and `new_secret_key` stays out of
+  `auth.js` (`tests/secret-key-absence.test.mjs`).
 
 Scope (the server and client service layer are already in 13.2b; 13.3a/13.3b/
 13.3d have landed; this is the product work, with 13.3c still unbuilt):

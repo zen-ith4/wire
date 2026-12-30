@@ -265,7 +265,24 @@ async function fromShell(path, request) {
   const cached = await cache.match(path);
 
   if (cached) {
-    return cached;
+    /*
+     * Chromium bug 587018903 (fixed upstream in bba627ef8072):
+     * returning the cached Response directly gives the browser a streaming
+     * body. For script requests that stream can race the cached-metadata
+     * read and end as net::ERR_ABORTED after a service-worker GC. Buffer the
+     * body and hand back a complete Response instead, preserving the cached
+     * status and headers (including CSP and Content-Type).
+     *
+     * Remove this buffering once the supported Chromium build includes the
+     * fix; see docs/KNOWN_ISSUES.md.
+     */
+    const body = await cached.arrayBuffer();
+
+    return new Response(body, {
+      status: cached.status,
+      statusText: cached.statusText,
+      headers: cached.headers
+    });
   }
 
   /*

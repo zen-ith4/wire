@@ -525,3 +525,114 @@ measurements above. Raw evidence is in
   recurs, capture the full pinning/e2e logs and page/console diagnostics;
   do not change tests or product code to hide it. No security finding is
   associated with it.
+
+## Update 2026-12-30 — roadmap 14.5: buffered shell cache-hit workaround (Chromium 587018903)
+
+- **Scope:** product workaround for Chromium bug **587018903** in `public/sw.js`
+  `fromShell()`. A shell cache hit is now read with `await cached.arrayBuffer()`
+  and returned as a new `Response` with the cached `status`, `statusText` and
+  all `headers`, instead of returning the cached `Response` object. Cache
+  misses (`fetch(request)`) and every other route are unchanged, and the
+  change is limited to that cache-hit branch. New regression test file
+  `tests/sw-buffered-shell.test.mjs`; existing service-worker tests were not
+  edited. `docs/KNOWN_ISSUES.md` carries the symptom, affected path and removal
+  condition. No test Chromium or harness change; no retry, skip or flaky
+  allowlist; `tests/dm-unencrypted-browser.test.mjs` is unchanged in the
+  committed diff.
+- **Root cause and affected path:** upstream Chromium bug **587018903**.
+  `ServiceWorkerSubresourceLoader` can see body completion for a streamed
+  service-worker response before the cached metadata/side-data read finishes;
+  a major GC on the service-worker thread can then collect `FetchLoaderClient`
+  and abort the stream. Upstream fix: commit
+  `bba627ef8072e7a1ab29a448e147c8f38df4e650` ("[ServiceWorker] Reset
+  StreamWaiter before waiting on cached metadata", Chromium review
+  https://chromium-review.googlesource.com/c/chromium/src/+/8910645). The
+  pinned test browser (`@sparticuz/chromium` 158.0.1,
+  `HeadlessChrome/158.0.8127.0`) predates the fix. The affected Wire path is
+  `public/sw.js` `fromShell()` on a shell cache hit: returning the cached
+  `Response` hands Chromium a streamed body, and the observed failures are
+  cached shell `/js/...` module requests ending as `net::ERR_ABORTED` during a
+  reload in `tests/dm-unencrypted-browser.test.mjs` (`reloadUser`). The
+  workaround hypothesis is that serving a fully buffered new `Response` avoids
+  that streaming path; the acceptance evidence below is that the failure
+  disappears with the workaround and reproduces on the unbuffered code.
+- **Environment:** fresh `github/main` at `e2ffb14` (PR #68 merge), branch
+  `roadmap/14-5-sw-buffered-shell`; Node v22.23.2; pinned test browser
+  `@sparticuz/chromium` 158.0.1 (`HeadlessChrome/158.0.8127.0`) with
+  `puppeteer-core` 26.0.0 and `CHROMIUM_DIR=/home/arman/browser-check-158`;
+  same host and command for before/after; browser runs serial
+  (`--test-concurrency=1`) with no other Chromium tests running.
+- **Deterministic forced service-worker GC reproduction:**
+  - A diagnostic-only patch (kept local, reverted before commit) wraps
+    `reloadUser` in `tests/dm-unencrypted-browser.test.mjs`: it finds the
+    browser's `service_worker` target, attaches CDP, and runs a continuous
+    `HeapProfiler.collectGarbage` loop while the reload runs, capped at
+    2,000 ms so it cannot starve the rest of the test. That places a
+    service-worker major GC inside the cached shell response window.
+  - Command (before: `public/sw.js` from `github/main`; after: workaround):
+
+    ```sh
+    PATH=/home/arman/.local/share/fnm/node-versions/v22.23.2/installation/bin:$PATH \
+      CHROMIUM_DIR=/home/arman/browser-check-158 \
+      node --experimental-test-module-mocks --env-file=tests/test.env \
+      --test --test-concurrency=1 tests/dm-unencrypted-browser.test.mjs
+    ```
+
+  - Results:
+
+    | run | `public/sw.js` | result | first failed reload | aborted cached shell requests | wall |
+    |---|---|---|---|---|---|
+    | `gc-02` | main | 0/14, exit 1 | third `reloadUser`; `reloadMs` 82, stage `.nav-link[data-view="messages"]` | 19 (`net::ERR_ABORTED`) | 86.40s |
+    | `gc-before-03` | main | 0/14, exit 1 | third `reloadUser`; `reloadMs` 94 | 18 | 86.45s |
+    | `gc-before-04` | main | 0/14, exit 1 | third `reloadUser`; `reloadMs` 131 | 6 | 86.43s |
+    | `gc-after-01` | workaround | 14/14, exit 0 | none | 0 | 60.20s |
+    | `gc-after-02` | workaround | 14/14, exit 0 | none | 0 | 60.75s |
+    | `gc-after-03` | workaround | 14/14, exit 0 | none | 0 | 60.94s |
+
+    On the three before runs the first aborted requests arrived 87, 98 and
+    137 ms after reload start; `unlockWaitMs` was 20,097–20,146 ms and the
+    failing wait ended at 80,147–80,188 ms. All 19, 18 and 6 aborts were
+    `net::ERR_ABORTED` on cached shell `/js/...` modules (for example
+    `/js/crypto/keys/unlock-key-store.js` and `/js/notifications/message-sounds.js`
+    in `gc-02`); console/page errors were empty, matching the reload
+    diagnostics from PR #68. All 14 tests failed as cascades after the first
+    failed reload. On the three after runs there were 42 reloads per run (126
+    total) and 19,996 `HeapProfiler.collectGarbage` operations (104–206 per
+    reload), with zero failed requests. Raw logs are in
+    `/home/arman/kossher/sw-repro/logs/`.
+  - Baseline without forced GC: `baseline-01.log` passed 14/14 in 60.25s on
+    main. That is the expected result for a low-frequency race, so this change
+    uses the deterministic forced-GC reproduction rather than a separate
+    N>=40 series. An earlier exploratory run with an uncapped GC loop also
+    failed on its first reload (`/js/notifications/message-sounds.js`,
+    `net::ERR_ABORTED`), but the loop continued through the 80s wait and
+    starved later tests, so it is excluded from the table.
+  - Clean post-workaround run without the diagnostic patch
+    (`clean-after-01.log`) passed 14/14 in 58.09s.
+- **New regression test:** `tests/sw-buffered-shell.test.mjs` runs the real
+  `public/sw.js` fetch handler in `node:vm` with cache, fetch and event stubs
+  and checks navigation and manifest-file cache hits. Against the unmodified
+  `public/sw.js` from `github/main`, `SW-B1: cached shell navigation and
+  shell-file responses keep body bytes, status and headers` and `SW-B2:
+  buffered shell responses preserve non-UTF-8 body bytes` fail, while `SW-B3:
+  cache misses, query-string URLs and non-shell URLs keep their existing
+  behaviour` passes; with the workaround all 3 pass. SW-B1/SW-B2 check exact
+  bytes (including non-UTF-8), status/statusText, all headers (including CSP
+  and Content-Type), that the matched cached Response is consumed, and that a
+  different Response object is returned.
+- **Removal condition:** as recorded in `docs/KNOWN_ISSUES.md`, remove the
+  buffering only once the pinned test browser and the minimum supported
+  Electron/Chrome Chromium builds include upstream fix
+  `bba627ef8072e7a1ab29a448e147c8f38df4e650`. Re-run the forced-GC
+  reproduction against unbuffered `fromShell()` and confirm it no longer
+  fails, then run the full `dm-unencrypted-browser` suite and update or remove
+  SW-B1/SW-B2 (which deliberately assert the buffered copy). A flake-free
+  normal CI run is not enough to remove it because the natural failure is
+  low-frequency.
+- **Local checks on the final branch:** `tests/sw-buffered-shell.test.mjs`
+  3/3 pass; existing `tests/sw-manifest.test.mjs` plus
+  `tests/sw-flag-guard.test.mjs` 12/12 pass (15/15 together with the new
+  file); existing `tests/remote-two-origin-transport-sw.test.mjs` 5/5 pass;
+  `node scripts/build-sw-manifest.mjs --check` reports
+  `sw-manifest.js is current (version b6eb0c719b37, 192 files)`;
+  `npm run test:docs` 3/3 pass; the five fast guards (18 tests) pass.

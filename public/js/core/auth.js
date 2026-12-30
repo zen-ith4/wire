@@ -51,7 +51,13 @@ import {
   zeroSecretKeySlot,
   resetSessionSecretKeyState,
   finalizeLoginSecretKey,
-  createLoginSecretKeyController
+  createLoginSecretKeyController,
+  finalizeRecoverySecretKey,
+  generateNewSecretKeySlot,
+  formatSecretKeySlotText,
+  pickSecretKeyCheckGroups,
+  verifySecretKeyCheckGroups,
+  WEB_SECRET_KEY_WARNING
 } from './secret-key-login.js';
 
 let currentUser = null;
@@ -1979,13 +1985,17 @@ function renderTwoFactor(
 /* =========================================================
  * Recovery Key login (roadmap 11.3 + 11.4 atomic replacement)
  *
- * Four cards, all rendered into #login-wrap like the login cards:
+ * Five cards, all rendered into #login-wrap like the login cards:
  *   1. username + Recovery Key          (POST /api/auth/recovery/start)
  *   2. second factor, when the account has one (POST .../verify-2fa)
  *   3. choose a new password            (local prepare; sends nothing)
  *   4. save the NEW Recovery Key and re-type 3 groups
  *                                       (POST .../complete, which also
  *                                        installs the new record atomically)
+ *   5. save a forced NEW Secret Key and re-type 3 groups (ROADMAP 13.3d;
+ *      shown only after /complete returns 409 secret_key_required; the
+ *      Retry /complete reuses the same pending Recovery Key and the same
+ *      retained Secret Key slot)
  *
  * The old Recovery Key text only ever lives in this closure: it is not put
  * in the DOM after step 1 (the input is destroyed with the card), not stored,
@@ -2000,6 +2010,10 @@ function renderTwoFactor(
  * only if the atomic commit really happened. The pending new key/password
  * stay in memory (module-level, one per username) for a retry/restart and
  * are NOT regenerated; they are dropped on success or page close.
+ * The forced Secret Key slot lives in the same entry (never in the DOM as
+ * bytes; only its canonical text is shown), is retained across recoverable
+ * retry failures and is zeroed when the flow is completed, abandoned or
+ * superseded.
  * ========================================================= */
 
 function recoveryCardShell() {
@@ -2030,21 +2044,62 @@ function findPendingRecovery(username) {
 }
 
 function storePendingRecovery(username, pending) {
-  if (recoveryPendingEntry && recoveryPendingEntry.username !== username) {
-    clearPendingRecovery(recoveryPendingEntry.username);
+  if (recoveryPendingEntry) {
+    if (recoveryPendingEntry.username !== username) {
+      clearPendingRecovery(recoveryPendingEntry.username);
+    } else {
+      const oldPending = recoveryPendingEntry.pending;
+      if (recoveryPendingEntry.forced) {
+        zeroSecretKeySlot(recoveryPendingEntry.forced.keyBytes);
+      }
+      recoveryPendingEntry = null;
+      if (oldPending && oldPending !== pending) {
+        disposePreparedRecovery(oldPending);
+      }
+    }
   }
-  recoveryPendingEntry = { username, pending };
+  recoveryPendingEntry = { username, pending, forced: null };
+}
+
+function disposePreparedRecovery(pending) {
+  if (!pending) return;
+  void import('../crypto/recovery-service.js').then(({ disposeRecoveryLogin }) => {
+    disposeRecoveryLogin(pending);
+  }).catch(() => {});
 }
 
 function clearPendingRecovery(username) {
   if (!recoveryPendingEntry) return;
   if (username !== undefined && recoveryPendingEntry.username !== username) return;
-  const { pending } = recoveryPendingEntry;
+  const entry = recoveryPendingEntry;
   recoveryPendingEntry = null;
-  if (!pending) return;
-  void import('../crypto/recovery-service.js').then(({ disposeRecoveryLogin }) => {
-    disposeRecoveryLogin(pending);
-  }).catch(() => {});
+  if (entry.forced) {
+    zeroSecretKeySlot(entry.forced.keyBytes);
+  }
+  disposePreparedRecovery(entry.pending);
+}
+
+// Return the retained forced Secret Key slot for `pending`, creating it once
+// and reusing the exact same bytes for every retry/restart of this pending
+// recovery. Returns null when the entry no longer matches (abandoned).
+function getOrCreateForcedSecretKey(pending) {
+  const entry = recoveryPendingEntry;
+  if (!entry || entry.pending !== pending) return null;
+  if (
+    entry.forced &&
+    entry.forced.newPassword === pending.newPassword &&
+    entry.forced.keyBytes instanceof Uint8Array &&
+    entry.forced.keyBytes.length === 16
+  ) {
+    return entry.forced.keyBytes;
+  }
+  if (entry.forced) {
+    zeroSecretKeySlot(entry.forced.keyBytes);
+    entry.forced = null;
+  }
+  const keyBytes = generateNewSecretKeySlot();
+  entry.forced = { newPassword: pending.newPassword, keyBytes };
+  return keyBytes;
 }
 
 // /complete failures after which the server MAY have committed (lost
@@ -2356,7 +2411,12 @@ function renderRecoveryTwoFactor(recovery, ctx, onSuccess) {
   codeInput?.focus();
 }
 
-async function finishRecoverySignIn(data, newPassword, onSuccess) {
+async function finishRecoverySignIn(
+  data,
+  newPassword,
+  onSuccess,
+  { secretKeyBytes = null } = {}
+) {
   setToken(data.token);
 
   setCurrentUser({
@@ -2390,30 +2450,36 @@ async function finishRecoverySignIn(data, newPassword, onSuccess) {
         await onSuccess();
       }
     },
-    { rememberMe: false }
+    { rememberMe: false, secretKeyBytes }
   );
 }
 
 // Ambiguous /complete failure: the server MAY have committed the new
-// password + Recovery Key. Never say "nothing was changed"; send the user to
-// sign in with the new password (success proves the commit happened). The
-// pending key/password stay in memory so a failed sign-in can retry or
-// restart recovery without regenerating them.
-function showRecoverySignInAfterAmbiguous(ctx, onSuccess) {
+// password + Recovery Key (+ Secret Key on the forced 13.3d retry). Never say
+// "nothing was changed"; send the user to sign in with the new password
+// (success proves the commit happened). The pending key/password (and the
+// retained forced Secret Key slot) stay in memory so a failed sign-in can
+// retry or restart recovery without regenerating them.
+async function showRecoverySignInAfterAmbiguous(ctx, onSuccess, { message = null } = {}) {
   const wrappedSuccess = async () => {
     clearPendingRecovery(ctx.username);
     if (typeof onSuccess === 'function') await onSuccess();
   };
 
-  renderLogin(wrappedSuccess);
+  // renderLogin() is asynchronous (it awaits the auth config before it
+  // replaces the card), so wait for the sign-in card before filling in the
+  // username and the ambiguous-result message. Setting them synchronously
+  // would target the old card (or nothing) and lose the message.
+  await renderLogin(wrappedSuccess);
 
   const errorEl = document.getElementById('auth-error');
   if (errorEl) {
-    errorEl.textContent =
-      'The recovery request did not get a clear answer, so your new password ' +
-      'and Recovery Key may already be active. Sign in with your new password. ' +
-      'If sign-in fails, start recovery again with your old Recovery Key (it ' +
-      'still works if recovery did not finish).';
+    errorEl.textContent = typeof message === 'string' && message
+      ? message
+      : 'The recovery request did not get a clear answer, so your new password ' +
+        'and Recovery Key may already be active. Sign in with your new password. ' +
+        'If sign-in fails, start recovery again with your old Recovery Key (it ' +
+        'still works if recovery did not finish).';
   }
   const usernameInput = document.getElementById('auth-username');
   if (usernameInput && ctx.username) usernameInput.value = ctx.username;
@@ -2506,7 +2572,12 @@ function renderRecoveryNewPassword(ticketBody, ctx, onSuccess) {
   const button = form?.querySelector('button[type="submit"]');
 
   const restart = document.getElementById('recovery-restart');
-  if (restart) restart.onclick = () => renderRecoveryStart(onSuccess);
+  if (restart) {
+    restart.onclick = () => {
+      ctx.recoveryKeyText = '';
+      renderRecoveryStart(onSuccess);
+    };
+  }
   const signout = document.getElementById('recovery-signout');
   if (signout) {
     signout.onclick = () => {
@@ -2567,8 +2638,6 @@ function renderRecoveryNewPassword(ticketBody, ctx, onSuccess) {
         pending.ticketToken = ticketBody.ticket;
       }
 
-      // The old key text is no longer needed in the UI closure.
-      ctx.recoveryKeyText = '';
       if (passwordInput) passwordInput.value = '';
       if (confirmInput) confirmInput.value = '';
 
@@ -2591,6 +2660,476 @@ function renderRecoveryNewPassword(ticketBody, ctx, onSuccess) {
   };
 
   passwordInput?.focus();
+}
+
+/* ---------- Forced new Secret Key on recovery (ROADMAP 13.3d, §11.4) ---------- */
+
+const RECOVERY_SECRET_KEY_HEADING =
+  'This account had a Secret Key. Create a new one.';
+const RECOVERY_SECRET_KEY_BODY =
+  'Your old password and Secret Key stop working when you finish recovery. Nothing has changed yet.';
+const RECOVERY_SECRET_KEY_SAVE_ONCE =
+  'Save it now; it cannot be shown again.';
+const RECOVERY_SECRET_KEY_WEB_SAVE =
+  'This browser will not save it. You need it at your next sign-in. Consider changing it later in the desktop app.';
+const RECOVERY_SECRET_KEY_FORMAT_HINT =
+  'Secret Keys start with WSK1 and look like WSK1-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XX.';
+const RECOVERY_SECRET_KEY_LOSS_WARNING =
+  'If you lose your Secret Key and your password and you have no Recovery Key, your encrypted messages cannot be recovered — not by you and not by the server operator.';
+const RECOVERY_SECRET_KEY_RETYPE_PROMPT =
+  'Type these groups from your Secret Key to confirm you saved it:';
+const RECOVERY_SECRET_KEY_BUTTON =
+  'Create new Secret Key';
+const RECOVERY_SECRET_KEY_MISMATCH =
+  'Those groups do not match the Secret Key above. Check them and try again.';
+const RECOVERY_SECRET_KEY_AMBIGUOUS =
+  'We could not confirm the change. Your new password, Recovery Key and Secret Key may already be active. Keep all of them and try the new ones first.';
+const RECOVERY_SECRET_KEY_LOCAL_FAILURE =
+  'Your password, Recovery Key and Secret Key were changed, but this device could not unlock your messages. Sign in again with your new password and Secret Key.';
+
+/**
+ * Build and mount the forced new Secret Key card. The key bytes and canonical
+ * text are generated once per pending recovery and reused on every retry; the
+ * card itself shows only the text. Every node is created with DOM APIs and
+ * textContent/value; no innerHTML, href or src is written here.
+ */
+function startForcedRecoverySecretKey({
+  pending,
+  ticketBody,
+  ctx,
+  onSuccess,
+}) {
+  if (!pending || !pending.newPassword) return false;
+  const recoveryKeyText = ctx.recoveryKeyText;
+  if (typeof recoveryKeyText !== 'string' || !recoveryKeyText) return false;
+
+  let keyBytes;
+  let keyText;
+  try {
+    keyBytes = getOrCreateForcedSecretKey(pending);
+    if (!keyBytes) return false;
+    keyText = formatSecretKeySlotText(keyBytes);
+  } catch (error) {
+    console.error('Could not create a new Secret Key:', error);
+    return false;
+  }
+
+  let controller = null;
+
+  const handleConfirm = async () => {
+    let attemptPending = null;
+    let disposeAttempt = null;
+    let submitted = false;
+    let completed = false;
+
+    try {
+      const {
+        prepareRecoveryLogin,
+        submitRecoveryLogin,
+        disposeRecoveryLogin,
+      } = await import('../crypto/recovery-service.js');
+      disposeAttempt = disposeRecoveryLogin;
+
+      attemptPending = await prepareRecoveryLogin({
+        recoveryKeyText,
+        ticket: ticketBody,
+        newPassword: pending.newPassword,
+        secretKeyBytes: keyBytes,
+        reuseRecoveryKey: pending,
+        confirmSecretKey: async ({ keyText: preparedKeyText }) => {
+          if (preparedKeyText !== keyText) return '';
+          return controller?.verifyGroups() ? preparedKeyText : '';
+        },
+      });
+
+      submitted = true;
+      const data = await submitRecoveryLogin(attemptPending, {
+        ticketToken: ticketBody.ticket,
+      });
+
+      completed = true;
+      controller?.clearDisplay();
+      ctx.recoveryKeyText = '';
+
+      try {
+        try {
+          await finalizeRecoverySecretKey({
+            electronApp: isBundledClient(),
+            electronAPI: typeof window !== 'undefined' ? window.electronAPI : undefined,
+            origin: getServerEndpoint(),
+            username: data?.username || ctx.username,
+            slot: keyBytes,
+          });
+        } catch {
+          // finalizeRecoverySecretKey is written not to throw; keep the
+          // committed recovery usable even if it ever did.
+        }
+
+        await finishRecoverySignIn(
+          data,
+          pending.newPassword,
+          onSuccess,
+          { secretKeyBytes: keyBytes }
+        );
+      } finally {
+        clearPendingRecovery(ctx.username);
+        ctx.recoveryKeyText = '';
+        zeroSecretKeySlot(keyBytes);
+      }
+      return;
+    } catch (error) {
+      if (completed) {
+        // The server committed password + Recovery Key + Secret Key; only
+        // local identity restore failed. Pending state is already dropped.
+        console.error('Forced recovery identity restore failed:', error);
+        await renderLogin(onSuccess);
+        const retryErrorEl = document.getElementById('auth-error');
+        if (retryErrorEl) retryErrorEl.textContent = RECOVERY_SECRET_KEY_LOCAL_FAILURE;
+        const usernameInput = document.getElementById('auth-username');
+        if (usernameInput && ctx.username) usernameInput.value = ctx.username;
+        return;
+      }
+
+      if (error?.code === 'invalid_ticket') {
+        // Definitive expiry on the forced retry: nothing was committed. Keep
+        // the pending keys and the shown candidate key so the user can still
+        // save what they see, and let them restart or go back.
+        controller?.setError(
+          error?.message || 'This recovery has expired or was already used. Start again.'
+        );
+        controller?.setExpired();
+        return;
+      }
+
+      if (
+        submitted &&
+        error?.name === 'RecoveryLoginError' &&
+        isAmbiguousRecoveryFailure(error)
+      ) {
+        // The forced retry may have committed all three secrets. Keep the
+        // pending Recovery Key and retained Secret Key slot in memory, drop
+        // the displayed key, and never claim nothing changed.
+        controller?.clearDisplay();
+        ctx.recoveryKeyText = '';
+        void showRecoverySignInAfterAmbiguous(ctx, onSuccess, {
+          message: RECOVERY_SECRET_KEY_AMBIGUOUS,
+        }).catch((renderError) => {
+          console.error('Recovery sign-in screen failed:', renderError);
+        });
+        return;
+      }
+
+      controller?.setError(
+        error?.message || 'Recovery failed. Nothing was changed.'
+      );
+      controller?.setBusy(false);
+    } finally {
+      if (attemptPending && attemptPending !== pending && disposeAttempt) {
+        try {
+          disposeAttempt(attemptPending);
+        } catch {
+          // Best effort: pending recovery 1 is retained separately.
+        }
+      }
+    }
+  };
+
+  controller = showRecoverySecretKeyRequired({
+    ctx,
+    onSuccess,
+    keyText,
+    onConfirm: handleConfirm,
+  });
+
+  return controller !== null;
+}
+
+function showRecoverySecretKeyRequired({
+  ctx,
+  onSuccess,
+  keyText,
+  onConfirm,
+}) {
+  const wrap = recoveryCardShell();
+  if (!wrap) return null;
+
+  const selectionsMeta = pickSecretKeyCheckGroups(keyText);
+  if (selectionsMeta.length !== 3) return null;
+  const existingMark = wrap.querySelector('.login-mark');
+
+  const card = document.createElement('div');
+  card.className = 'card login-card';
+  card.id = 'recovery-secret-key-card';
+  if (existingMark) card.appendChild(existingMark.cloneNode(true));
+
+  const heading = document.createElement('h1');
+  heading.id = 'recovery-secret-key-heading';
+  heading.textContent = RECOVERY_SECRET_KEY_HEADING;
+  card.appendChild(heading);
+
+  const body = document.createElement('p');
+  body.className = 'hint';
+  body.id = 'recovery-secret-key-body';
+  body.textContent = RECOVERY_SECRET_KEY_BODY;
+  card.appendChild(body);
+
+  const secretArea = document.createElement('div');
+  secretArea.className = 'auth-secret-key';
+  card.appendChild(secretArea);
+
+  const saveOnce = document.createElement('p');
+  saveOnce.id = 'recovery-secret-key-save-once';
+  saveOnce.className = 'auth-secret-key-save-once';
+  saveOnce.textContent = RECOVERY_SECRET_KEY_SAVE_ONCE;
+  secretArea.appendChild(saveOnce);
+
+  if (!isBundledClient()) {
+    const webBox = document.createElement('div');
+    webBox.id = 'auth-secret-key-web';
+    webBox.className = 'auth-secret-key-web';
+
+    const warning = document.createElement('p');
+    warning.id = 'auth-secret-key-warning';
+    warning.className = 'auth-secret-key-warning';
+    warning.textContent = WEB_SECRET_KEY_WARNING;
+    webBox.appendChild(warning);
+
+    const webSave = document.createElement('p');
+    webSave.id = 'auth-secret-key-never-store';
+    webSave.className = 'auth-secret-key-never-store';
+    webSave.textContent = RECOVERY_SECRET_KEY_WEB_SAVE;
+    webBox.appendChild(webSave);
+
+    secretArea.appendChild(webBox);
+  }
+
+  const keyTextEl = document.createElement('textarea');
+  keyTextEl.id = 'recovery-secret-key-text';
+  keyTextEl.rows = 3;
+  keyTextEl.readOnly = true;
+  keyTextEl.autocomplete = 'off';
+  keyTextEl.spellcheck = false;
+  // Canonical key text reaches the DOM only as the textarea value.
+  keyTextEl.value = keyText;
+  secretArea.appendChild(keyTextEl);
+
+  const copyRow = document.createElement('div');
+  copyRow.className = 'settings-row-between-wide';
+  const copyBtn = document.createElement('button');
+  copyBtn.type = 'button';
+  copyBtn.id = 'recovery-secret-key-copy';
+  copyBtn.className = 'btn btn-sm';
+  copyBtn.textContent = 'Copy';
+  copyRow.appendChild(copyBtn);
+  secretArea.appendChild(copyRow);
+
+  const formatHint = document.createElement('p');
+  formatHint.id = 'recovery-secret-key-format-hint';
+  formatHint.className = 'auth-secret-key-hint';
+  formatHint.textContent = RECOVERY_SECRET_KEY_FORMAT_HINT;
+  secretArea.appendChild(formatHint);
+
+  const lossWarning = document.createElement('p');
+  lossWarning.id = 'recovery-secret-key-loss';
+  lossWarning.className = 'auth-secret-key-loss';
+  lossWarning.textContent = RECOVERY_SECRET_KEY_LOSS_WARNING;
+  secretArea.appendChild(lossWarning);
+
+  const retypePrompt = document.createElement('p');
+  retypePrompt.id = 'recovery-secret-key-retype-prompt';
+  retypePrompt.className = 'auth-secret-key-hint';
+  retypePrompt.textContent = RECOVERY_SECRET_KEY_RETYPE_PROMPT;
+  secretArea.appendChild(retypePrompt);
+
+  const checksEl = document.createElement('div');
+  checksEl.id = 'recovery-secret-key-checks';
+  secretArea.appendChild(checksEl);
+
+  const checkInputs = [];
+  for (const selection of selectionsMeta) {
+    const groupWrap = document.createElement('div');
+    groupWrap.className = 'recovery-secret-key-check';
+    const label = document.createElement('div');
+    label.className = 'settings-row-sublabel';
+    label.textContent = `Retype ${selection.label} from the key above`;
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.id = `recovery-secret-key-check-${selection.index + 1}`;
+    input.autocomplete = 'off';
+    input.setAttribute('aria-label', `Retype ${selection.label}`);
+    groupWrap.appendChild(label);
+    groupWrap.appendChild(input);
+    checksEl.appendChild(groupWrap);
+    checkInputs.push({ index: selection.index, input });
+  }
+
+  const confirmBtn = document.createElement('button');
+  confirmBtn.type = 'button';
+  confirmBtn.id = 'recovery-secret-key-confirm';
+  confirmBtn.className = 'btn btn-primary';
+  confirmBtn.textContent = RECOVERY_SECRET_KEY_BUTTON;
+  confirmBtn.disabled = true;
+  card.appendChild(confirmBtn);
+
+  const errorEl = document.createElement('div');
+  errorEl.id = 'recovery-secret-key-error';
+  errorEl.className = 'field-error';
+  card.appendChild(errorEl);
+
+  const switchRow = document.createElement('div');
+  switchRow.className = 'auth-switch';
+  const restartBtn = document.createElement('button');
+  restartBtn.type = 'button';
+  restartBtn.id = 'recovery-secret-key-restart';
+  restartBtn.className = 'btn btn-ghost btn-sm';
+  restartBtn.textContent = 'Start recovery again';
+  const signinBtn = document.createElement('button');
+  signinBtn.type = 'button';
+  signinBtn.id = 'recovery-secret-key-signin';
+  signinBtn.className = 'btn btn-ghost btn-sm';
+  signinBtn.textContent = 'Back to sign in';
+  switchRow.appendChild(restartBtn);
+  switchRow.appendChild(signinBtn);
+  card.appendChild(switchRow);
+
+  let busy = false;
+  let expired = false;
+  let cleared = false;
+  let mismatchShown = false;
+
+  function collectSelections() {
+    return checkInputs.map(({ index, input }) => ({ index, value: input.value }));
+  }
+
+  function groupsMatch() {
+    return verifySecretKeyCheckGroups(keyText, collectSelections());
+  }
+
+  function setError(message = '') {
+    errorEl.textContent = message;
+    mismatchShown = message === RECOVERY_SECRET_KEY_MISMATCH;
+  }
+
+  function refresh() {
+    if (cleared) return;
+    for (const { input } of checkInputs) {
+      input.disabled = busy || expired;
+    }
+    copyBtn.disabled = busy;
+    restartBtn.disabled = busy;
+    signinBtn.disabled = busy;
+    confirmBtn.disabled = busy || expired || !groupsMatch();
+  }
+
+  function evaluateTyping() {
+    if (busy || expired || cleared) return;
+    const allFilled = checkInputs.every(
+      ({ input }) => String(input.value || '').trim().length > 0
+    );
+    const matches = groupsMatch();
+    if (allFilled && !matches) {
+      setError(RECOVERY_SECRET_KEY_MISMATCH);
+    } else if (mismatchShown) {
+      setError('');
+    }
+    refresh();
+  }
+
+  function setBusy(value) {
+    if (cleared) return;
+    busy = value === true;
+    refresh();
+  }
+
+  function setExpired() {
+    if (cleared) return;
+    busy = false;
+    expired = true;
+    refresh();
+  }
+
+  function clearDisplay() {
+    cleared = true;
+    busy = false;
+    keyTextEl.value = '';
+    for (const { input } of checkInputs) {
+      input.value = '';
+      input.disabled = true;
+    }
+    checksEl.replaceChildren();
+    confirmBtn.disabled = true;
+    copyBtn.disabled = true;
+    restartBtn.disabled = true;
+    signinBtn.disabled = true;
+    errorEl.textContent = '';
+  }
+
+  for (const { input } of checkInputs) {
+    input.addEventListener('input', evaluateTyping);
+    input.addEventListener('change', evaluateTyping);
+  }
+
+  copyBtn.addEventListener('click', async () => {
+    if (busy || cleared) return;
+    try {
+      await navigator.clipboard.writeText(keyText);
+      const { showToast } = await import('./utils.js');
+      showToast('Secret Key copied', 'success');
+    } catch {
+      keyTextEl.focus();
+      keyTextEl.select();
+    }
+  });
+
+  restartBtn.addEventListener('click', () => {
+    if (busy || cleared) return;
+    clearDisplay();
+    ctx.recoveryKeyText = '';
+    // Keep pending Recovery Key + retained Secret Key slot so a restart with
+    // the same new password reuses both the same new Recovery Key and the
+    // same new Secret Key. Nothing has been sent by leaving this card.
+    renderRecoveryStart(onSuccess);
+  });
+
+  signinBtn.addEventListener('click', () => {
+    if (busy || cleared) return;
+    clearDisplay();
+    ctx.recoveryKeyText = '';
+    // Explicit abandon: drop pending keys too; nothing was sent by leaving.
+    clearPendingRecovery(ctx.username);
+    const wrappedSuccess = async () => {
+      if (typeof onSuccess === 'function') await onSuccess();
+    };
+    renderLogin(wrappedSuccess);
+  });
+
+  confirmBtn.addEventListener('click', () => {
+    if (busy || expired || cleared) return;
+    if (!groupsMatch()) {
+      setError(RECOVERY_SECRET_KEY_MISMATCH);
+      refresh();
+      return;
+    }
+    setError('');
+    setBusy(true);
+    void Promise.resolve(onConfirm()).catch(() => {
+      if (cleared) return;
+      setError('Recovery failed. Nothing was changed.');
+      setBusy(false);
+    });
+  });
+
+  const controller = {
+    verifyGroups: groupsMatch,
+    setError,
+    setBusy,
+    setExpired,
+    clearDisplay,
+  };
+
+  wrap.replaceChildren(card);
+  keyTextEl.focus();
+  return controller;
 }
 
 async function renderRecoveryNewKey(pending, ticketBody, ctx, onSuccess) {
@@ -2741,11 +3280,13 @@ async function renderRecoveryNewKey(pending, ticketBody, ctx, onSuccess) {
     // Keep the pending key/password in memory: if the user comes back with
     // the same new password it is reused, not regenerated. The old key is
     // still valid because /complete has not been sent.
+    ctx.recoveryKeyText = '';
     renderRecoveryStart(onSuccess);
   });
 
   signinBtn?.addEventListener('click', () => {
     const wrappedSuccess = async () => {
+      ctx.recoveryKeyText = '';
       clearPendingRecovery(ctx.username);
       if (typeof onSuccess === 'function') await onSuccess();
     };
@@ -2784,6 +3325,7 @@ async function renderRecoveryNewKey(pending, ticketBody, ctx, onSuccess) {
 
       completed = true;
       clearPendingRecovery(ctx.username);
+      ctx.recoveryKeyText = '';
       clearKeyDisplay();
 
       await finishRecoverySignIn(data, newPassword, onSuccess);
@@ -2795,7 +3337,8 @@ async function renderRecoveryNewKey(pending, ticketBody, ctx, onSuccess) {
         // The server already committed the new password and signed the user
         // in; only local identity restore failed. Say so instead of claiming
         // nothing changed, and send them to a normal sign-in retry.
-        renderLogin(onSuccess);
+        ctx.recoveryKeyText = '';
+        await renderLogin(onSuccess);
         const retryErrorEl = document.getElementById('auth-error');
         if (retryErrorEl) {
           retryErrorEl.textContent =
@@ -2806,11 +3349,46 @@ async function renderRecoveryNewKey(pending, ticketBody, ctx, onSuccess) {
         return;
       }
 
+      // ROADMAP 13.3d: an account with a Secret Key cannot finish recovery
+      // until a new one is created. The server refused the zero-slot request
+      // definitively (ticket still valid, nothing changed); show the forced
+      // new Secret Key card and retry with the same pending Recovery Key.
+      if (
+        error?.status === 409 &&
+        error?.code === 'secret_key_required' &&
+        pending.newSecretKey !== true
+      ) {
+        const entry = recoveryPendingEntry;
+        if (entry && entry.username === ctx.username && entry.pending === pending) {
+          clearKeyDisplay();
+          let started = false;
+          try {
+            started = startForcedRecoverySecretKey({
+              pending,
+              ticketBody,
+              ctx,
+              onSuccess,
+            });
+          } catch (forcedError) {
+            console.error('Forced Secret Key screen failed:', forcedError);
+          }
+          if (started) return;
+          setError('Could not create a new Secret Key screen. Start recovery again.');
+          if (confirmBtn) confirmBtn.disabled = false;
+          if (restartBtn) restartBtn.disabled = false;
+          if (signinBtn) signinBtn.disabled = false;
+          return;
+        }
+      }
+
       if (isAmbiguousRecoveryFailure(error)) {
         // Leave the pending key/password in memory and navigate to sign-in;
         // success with the new password proves the commit happened.
+        ctx.recoveryKeyText = '';
         clearKeyDisplay();
-        showRecoverySignInAfterAmbiguous(ctx, onSuccess);
+        void showRecoverySignInAfterAmbiguous(ctx, onSuccess).catch((renderError) => {
+          console.error('Recovery sign-in screen failed:', renderError);
+        });
         return;
       }
 
@@ -4026,15 +4604,13 @@ export function renderLogin(
 ) {
   // A valid invite link goes straight to the prefilled register card.
   if (invitePrefillPending) {
-    renderAuthCard(
+    return renderAuthCard(
       'register',
       onSuccess
     );
-
-    return;
   }
 
-  renderAuthCard(
+  return renderAuthCard(
     'login',
     onSuccess
   );

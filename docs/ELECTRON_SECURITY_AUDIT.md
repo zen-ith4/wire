@@ -5,12 +5,15 @@
 **Method:** code reading. Items marked [NOT VERIFIED] were not confirmed by an experiment or by reading documentation in this session.
 **Severity** reflects what a malicious or compromised SERVER can do, not API deprecations.
 
-## 13.3a update — bundled Secret Key storage (dark; not a re-audit)
+## 13.3a/13.3b/13.3d update — bundled Secret Key storage and callers (not a re-audit)
 
 The sections below are the Phase 1 audit of the server-loaded app and are kept
-as historical findings; Phase 2 and 13.3a changed the code. ROADMAP 13.3a adds
-a bundled-client Secret Key storage/IPC layer **dark**: no UI, no renderer
-caller and no `public/` change. Its inventory and rules:
+as historical findings; Phase 2, 13.3a, 13.3b and 13.3d changed the code.
+ROADMAP 13.3a added a bundled-client Secret Key storage/IPC layer dark (no UI,
+no renderer caller, no `public/` change); 13.3b adds the login read/save/forget
+caller and 13.3d adds the forced-recovery save/clear caller, both in
+`public/js/core/secret-key-login.js`. Settings/onboarding and enable/rotate/
+disable callers remain 13.3c. Its inventory and rules:
 
 - **Storage inventory:** new `identity-secret-keys.json` in Electron `userData`
   (separate from `identity-unlock-keys.json`), one base64 `safeStorage`
@@ -42,8 +45,9 @@ caller and no `public/` change. Its inventory and rules:
   origins' records via `clearSecretKeysForOrigin` (exact `<origin>::` prefix),
   reports `removed_secret_keys` and leaves other origins and the unlock-key
   file untouched; plain `server:forget` keeps records. Logout and plain forget
-  do not clear Secret Key records; the UI "Forget on this device" caller is
-  still 13.3.
+  do not clear Secret Key records; 13.3b adds the login "Forget saved Secret
+  Key" caller and 13.3d the forced-recovery store/clear caller, while the
+  Settings "Forget on this device" caller remains 13.3c.
 - **Logging / leakage:** debug lines are fixed reason tokens emitted only when
   `WIRE_E2E=1` in an unpackaged build; error logs carry only a sanitized error
   name. Key text, username, origin and ciphertext never appear in logs, errors
@@ -55,8 +59,9 @@ caller and no `public/` change. Its inventory and rules:
   real-keyring E2E is NOT VERIFIED:** the harness has no bundled-mode E2E
   session and no harness change was made; tests inject fake `safeStorage` and
   run `main.js`/`preload.js` against the Electron mock. OS keyring strength
-  remains the protection boundary (same as the unlock key), and 13.3a has no
-  UI caller. A fresh audit of the final UI/real-keyring path remains for 13.3.
+  remains the protection boundary (same as the unlock key). 13.3a landed
+  dark; 13.3b/13.3d add renderer callers but the real-keyring E2E and a fresh
+  audit of the final 13.3c UI/real-keyring path remain open.
 
 ## a) Trust model today
 

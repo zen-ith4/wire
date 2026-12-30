@@ -806,6 +806,105 @@
       "docs": [
         "docs/SECURITY_TOOLING.md"
       ]
+    },
+    {
+      "fact": "RECOVERY_SECRET_KEY_HEADING",
+      "code": "public/js/core/auth.js",
+      "regex": "RECOVERY_SECRET_KEY_HEADING =\\s+'([^']+)';",
+      "docs": [
+        "docs/SECRET_KEY_DESIGN.md",
+        "docs/SECURITY_CLAIMS.md"
+      ]
+    },
+    {
+      "fact": "RECOVERY_SECRET_KEY_BODY",
+      "code": "public/js/core/auth.js",
+      "regex": "RECOVERY_SECRET_KEY_BODY =\\s+'([^']+)';",
+      "docs": [
+        "docs/SECRET_KEY_DESIGN.md",
+        "docs/SECURITY_CLAIMS.md"
+      ]
+    },
+    {
+      "fact": "RECOVERY_SECRET_KEY_SAVE_ONCE",
+      "code": "public/js/core/auth.js",
+      "regex": "RECOVERY_SECRET_KEY_SAVE_ONCE =\\s+'([^']+)';",
+      "docs": [
+        "docs/SECRET_KEY_DESIGN.md",
+        "docs/SECURITY_CLAIMS.md"
+      ]
+    },
+    {
+      "fact": "RECOVERY_SECRET_KEY_WEB_SAVE",
+      "code": "public/js/core/auth.js",
+      "regex": "RECOVERY_SECRET_KEY_WEB_SAVE =\\s+'([^']+)';",
+      "docs": [
+        "docs/SECRET_KEY_DESIGN.md",
+        "docs/SECURITY_CLAIMS.md"
+      ]
+    },
+    {
+      "fact": "RECOVERY_SECRET_KEY_FORMAT_HINT",
+      "code": "public/js/core/auth.js",
+      "regex": "RECOVERY_SECRET_KEY_FORMAT_HINT =\\s+'([^']+)';",
+      "docs": [
+        "docs/SECRET_KEY_DESIGN.md",
+        "docs/SECURITY_CLAIMS.md"
+      ]
+    },
+    {
+      "fact": "RECOVERY_SECRET_KEY_LOSS_WARNING",
+      "code": "public/js/core/auth.js",
+      "regex": "RECOVERY_SECRET_KEY_LOSS_WARNING =\\s+'([^']+)';",
+      "docs": [
+        "docs/SECRET_KEY_DESIGN.md",
+        "docs/SECURITY_CLAIMS.md"
+      ]
+    },
+    {
+      "fact": "RECOVERY_SECRET_KEY_RETYPE_PROMPT",
+      "code": "public/js/core/auth.js",
+      "regex": "RECOVERY_SECRET_KEY_RETYPE_PROMPT =\\s+'([^']+)';",
+      "docs": [
+        "docs/SECRET_KEY_DESIGN.md",
+        "docs/SECURITY_CLAIMS.md"
+      ]
+    },
+    {
+      "fact": "RECOVERY_SECRET_KEY_BUTTON",
+      "code": "public/js/core/auth.js",
+      "regex": "RECOVERY_SECRET_KEY_BUTTON =\\s+'([^']+)';",
+      "docs": [
+        "docs/SECRET_KEY_DESIGN.md",
+        "docs/SECURITY_CLAIMS.md"
+      ]
+    },
+    {
+      "fact": "RECOVERY_SECRET_KEY_MISMATCH",
+      "code": "public/js/core/auth.js",
+      "regex": "RECOVERY_SECRET_KEY_MISMATCH =\\s+'([^']+)';",
+      "docs": [
+        "docs/SECRET_KEY_DESIGN.md",
+        "docs/SECURITY_CLAIMS.md"
+      ]
+    },
+    {
+      "fact": "RECOVERY_SECRET_KEY_AMBIGUOUS",
+      "code": "public/js/core/auth.js",
+      "regex": "RECOVERY_SECRET_KEY_AMBIGUOUS =\\s+'([^']+)';",
+      "docs": [
+        "docs/SECRET_KEY_DESIGN.md",
+        "docs/SECURITY_CLAIMS.md"
+      ]
+    },
+    {
+      "fact": "RECOVERY_SECRET_KEY_LOCAL_FAILURE",
+      "code": "public/js/core/auth.js",
+      "regex": "RECOVERY_SECRET_KEY_LOCAL_FAILURE =\\s+'([^']+)';",
+      "docs": [
+        "docs/SECRET_KEY_DESIGN.md",
+        "docs/SECURITY_CLAIMS.md"
+      ]
     }
   ]
 }

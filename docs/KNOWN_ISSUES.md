@@ -71,3 +71,51 @@ Investigation findings (roadmap 10.5, item 3; no code changed):
   `env -u APPIMAGE` workaround is needed any more, and a real packaged
   AppImage relaunch remains a manual maintainer check (see
   `docs/TLS_PINNING_DESIGN.md`, "Manual verification").
+
+## Chromium 587018903: cached service-worker shell scripts abort as `net::ERR_ABORTED` (observed 2026-12-30, roadmap 14.5; workaround in place)
+
+- **Symptom:** `tests/dm-unencrypted-browser.test.mjs` intermittently fails to
+  boot after a page reload: the reload never reaches `#unlock-password` or
+  `.nav-link[data-view="messages"]`, and the diagnostics added in PR #68 show
+  precached shell module requests failing with `net::ERR_ABORTED` even though
+  the server served `/` and the service-worker fetch events completed. In
+  roadmaps 14.1/14.2 this presented as a reload timing flake.
+- **Cause:** upstream Chromium bug **587018903**. For a service-worker response
+  delivered as a stream (the normal `cache.match()` `Response`), Chromium's
+  `ServiceWorkerSubresourceLoader` can see body completion before the cached
+  metadata/side-data read has finished; a major GC on the service-worker thread
+  can then collect `FetchLoaderClient` and abort the stream. Upstream fix:
+  commit `bba627ef8072e7a1ab29a448e147c8f38df4e650` ("[ServiceWorker] Reset
+  StreamWaiter before waiting on cached metadata", Chromium review
+  https://chromium-review.googlesource.com/c/chromium/src/+/8910645). The pinned
+  test browser, `@sparticuz/chromium` 158.0.1 (`HeadlessChrome/158.0.8127.0`),
+  predates the fix.
+- **Affected path:** `public/sw.js` `fromShell()` returned a cache-hit
+  `Response` directly, so precached shell responses used that streaming path.
+  The observed failures are `/js/...` module scripts during app start/reload.
+- **Workaround (roadmap 14.5):** `fromShell()` now buffers a cache hit with
+  `await cached.arrayBuffer()` and returns a new `Response` with the cached
+  `status`, `statusText` and all `headers` (including CSP and `Content-Type`).
+  Cache misses still call `fetch(request)`; query-string and non-shell routes
+  are unchanged. `tests/sw-buffered-shell.test.mjs` pins this contract:
+  `SW-B1: cached shell navigation and shell-file responses keep body bytes,
+  status and headers` and `SW-B2: buffered shell responses preserve non-UTF-8
+  body bytes` fail against the old direct `return cached` path, while
+  `SW-B3: cache misses, query-string URLs and non-shell URLs keep their
+  existing behaviour` checks the untouched fallback paths.
+- **Evidence:** deterministic forced service-worker GC reproduction on the same
+  machine: 3/3 runs failed on the unbuffered code, each with aborted cached
+  shell requests (`net::ERR_ABORTED`, 6, 18 and 19 modules in the three runs);
+  3/3 runs with the workaround passed all 14 `dm-unencrypted-browser` tests
+  (42 reloads per run, 126 reloads and 19,996 GC operations in total, zero
+  aborted requests). Commands, timings and logs are recorded in
+  `docs/TEST_BASELINE_2026-12.md`. The test Chromium was not changed.
+- **When to remove:** remove the buffering and this entry once the pinned test
+  browser and the minimum supported Electron/Chrome Chromium builds include the
+  upstream fix (`bba627ef8072`). Verify by re-running the forced-GC
+  reproduction against unbuffered `fromShell()` (it must stop failing), then
+  `tests/dm-unencrypted-browser.test.mjs` and
+  `tests/sw-buffered-shell.test.mjs`; update or remove `SW-B1`/`SW-B2`, which
+  deliberately assert the buffered copy. Do not remove it based only on
+  flake-free CI runs: the natural failure is low-frequency, and the forced-GC
+  reproduction is the acceptance check.

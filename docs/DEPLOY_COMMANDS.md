@@ -167,7 +167,9 @@ It also failed correctly when I temporarily changed the server to send
 `credentials: true` in CORS (then restored it).
 
 **Not covered by the script; do these by hand** (`docs/MANUAL_TEST_CHECKLIST.md`):
-sending a DM and a group message (E2EE: it needs a real client), uploads, a
+sending a DM and a group message (encrypted between clients; group membership
+is decided by the server and group confidentiality against an active server is
+not guaranteed — `docs/SECURITY_CLAIMS.md`; this needs a real client), uploads, a
 deactivated account getting 401 on media, group voice (UI is flagged off), the
 real APK update on a device (matching and mismatching hash), Capacitor and
 Electron origins.

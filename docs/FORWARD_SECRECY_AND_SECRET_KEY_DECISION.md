@@ -264,6 +264,9 @@ outside forward secrecy while a client keeps local history.
 - Groups have no forward secrecy and no option below adds it; `docs/SECURITY_CLAIMS.md`
   "Group messages: sender authentication and KDM binding" and "Group KDM key
   continuity (TOFU)" describe the current properties, not forward secrecy.
+  Group membership is decided by the server; group confidentiality against an
+  active server is not guaranteed (`docs/SECURITY_CLAIMS.md`), so the
+  database-dump facts above do not describe a live malicious server.
 
 **Recovery Key (11.2/11.3)**
 

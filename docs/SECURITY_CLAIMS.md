@@ -184,17 +184,18 @@ before any key derivation or sender-key selection.
 Group membership is decided by the server; group confidentiality against an
 active server is not guaranteed. The client accepts the server's member list
 and its epoch. The protocol binds a message to the group, sender key, sender
-and epoch, and the server checks membership and epoch when it accepts a KDM or
-message, but no client-verifiable proof ties that member list to the people the
-user approved. This limitation applies to the web client and the bundled
-Electron client alike and is separate from the "malicious server supplies the
-web client" boundary above.
+and epoch, and the server checks membership and epoch when it accepts a KDM
+(and membership when it accepts a message), but no client-verifiable proof
+ties that member list to the people the user approved. This limitation applies
+to the web client and the bundled Electron client alike and is separate from
+the "malicious server supplies the web client" boundary above.
 
 ## Group message confidentiality: what the stored-data tests support
 
-Group message text and group attachment bytes are stored as ciphertext rather
-than plaintext. The named tests below read the server's stored data and support
-only that claim; none of them tests an active server that decides membership.
+Group message text and group attachment bytes produced by the client encryption
+path are stored as ciphertext rather than plaintext. The named tests below read
+the server's stored data and support only that claim; none of them tests an
+active server that decides membership.
 
 - `tests/acceptance-no-plaintext.test.mjs` — test `control: the scanners really find a planted marker (disk, base64 spelling, logs, leak patterns)`
 - `tests/acceptance-no-plaintext.test.mjs` — test `control: the scenario reached the server (rows exist, scan covered the real files)`

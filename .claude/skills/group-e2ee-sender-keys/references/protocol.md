@@ -52,7 +52,7 @@ Plaintext = `root(32) || signPub(65)` = 97 bytes, AAD = `encodeFields("group-kdm
 **Attachment file**: raw AES-GCM ciphertext bytes (not base64) under the Sender Key encKey with a counter-derived nonce stored as `attachment_iv`; message row has `attachment_path/name/size/mime/width/height/is_voice_message` but the real name/mime/voice flag travel only inside the encrypted/signed plaintext meta (the server stores neutral values and `is_voice_message = 0`). Sending is behind `GROUP_ATTACHMENTS_UI_ENABLED = false`.
 
 ## Client storage
-IndexedDB `wire-group-crypto` (version 3): `sender-keys` (key `senderKeyId`; fields groupId, ownerUserId, epoch, isMine, `signPub` (b64), `wrappedKey{iv,ciphertext}`, `signKeyWrapped{iv,ciphertext}` only when `isMine=1`, createdAt; indexes `by_group`, `by_group_mine`), `sender-key-counters` (`{senderKeyId, counter}`, not secret), `meta` (device id), `seen-counters` (replay set, id = senderKeyId + full nonce hex, index `bySenderKey`, soft cap 100,000 per key, pruned 1 in 64 claims, oldest first). Peer pins live in a separate DB `wire-peer-trust` / store `peer-pins`. The signing private key is wrapped with AAD `encodeFields("group-sig-priv-v1", senderKeyId, ownerUserId)` and restored only if it matches the stored public key (sign-and-verify probe).
+IndexedDB `wire-group-crypto` (**version 4**): `sender-keys` (key `senderKeyId`; fields groupId, ownerUserId, epoch, isMine, `signPub` (b64), `wrappedKey{iv,ciphertext}`, `signKeyWrapped{iv,ciphertext}` only when `isMine=1`, `recipientList` (`[{userId, fingerprint}]`, sorted by userId, self included; absent on pre-15.1 rows), createdAt; indexes `by_group`, `by_group_mine`), `sender-key-counters` (`{senderKeyId, counter}`, not secret), `meta` (device id), `seen-counters` (replay set, id = senderKeyId + full nonce hex, index `bySenderKey`, soft cap 100,000 per key, pruned 1 in 64 claims, oldest first), and the 15.1 approval stores: `group-approvals-active` (key `['ownUserId','groupId','userId']`, index `by_owner_group`; fields `ownUserId`, `groupId`, `userId`, `fingerprint`, `approvedAt`, `source`) and `group-approval-history` (key `['ownUserId','groupId','userId','fingerprint']`, indexes `by_owner_group`, `by_owner_group_user`; fields `ownUserId`, `groupId`, `userId`, `fingerprint`, `firstApprovedAt`, `lastApprovedAt`, `removedAt`). Active records can be retired; history is separate and never rewritten by removal. Peer pins live in a separate DB `wire-peer-trust` / store `peer-pins`. The signing private key is wrapped with AAD `encodeFields("group-sig-priv-v1", senderKeyId, ownerUserId)` and restored only if it matches the stored public key (sign-and-verify probe).
 
 ## Server tables (SQLite)
 - `group_members(group_id, user_id, role owner|admin|member, joined_at, role_changed_at, key_epoch DEFAULT 0, PK(group_id,user_id))`
@@ -78,17 +78,29 @@ Recovery enrolment (`routes/me.routes.js`, 11.2): `GET|PUT|DELETE /api/me/recove
 
 ## Trust (TOFU) for group wraps
 - `keys/peer-trust.js`: pins per peer in IndexedDB, safety numbers (`wire-safety-number-v1`), key-change detection, `markPeerVerified`.
+- `keys/peer-trust.js` also exports `fingerprintPeerPublicKey(publicKeyB64)` = base64(SHA-256(raw 32-byte X25519 key)); the same fingerprint is pinned and stored in approvals/recipient lists.
 - `keys/peer-key-gate.js`: the single seam between "the server says this is Bob's key" and "use it". `resolveGroupPeerKey(peerId, ownUserId, ownPublicKey)` returns the exact evaluated bytes; `GroupPeerKeyChangedError` for a changed key; a per-session map of changed peers for the UI.
 - `keys/session.js` `getOrCreateGroupKdmKey` does **no cache lookup before the gate**; its cache is keyed by `(userId, publicKey)` so a rotation cannot be served a stale key.
-- Send side: `distributeSenderKey` returns `{recipients, skipped}`; a changed peer is skipped, not fatal. Receive side: a KDM from a changed peer is not unwrapped (left unacked).
+- Send side, **gate off (PR A default)**: `distributeSenderKey` returns `{recipients, skipped}`; a changed peer is skipped, not fatal. Send side, **gate on (PR B)**: all-or-nothing — wrap only from gate-resolved peer keys, skip nothing; a changed or unapproved peer blocks the whole send (`GroupSendBlockedError`, see below). Receive side: a KDM from a changed peer is not unwrapped (left unacked). Storing the sender identity fingerprint used to unwrap each sender key, and the receive-side held/collapsed/removed classification, are PR B (not in PR A).
 - UI `chat/group-key-trust.js`: banner with accept and safety-number buttons, `textContent` only. Accepting calls the same `acceptNewKey()` as DMs and triggers `ensureSenderKeyForGroup(..., {force:true})`.
+
+## Membership approval gate (15.1; code present, **disabled in PR A**)
+`GROUP_MEMBER_APPROVALS_ENFORCED = false` lives only in `groups/group-send-gate-config.js` (client build constant; no env, URL, storage or server switch). While off, the legacy path above is unchanged and no protection is claimed. While on:
+- Under the sender-key ensure lock, `prepareGroupSendGate(identity, groupId)` fetches `GET /api/groups/:id/members` with `cache:'no-store'` (fresh roster + own `key_epoch`, never the caller's cached list/epoch), rejects malformed rosters and self absent (clearing active approvals for that owner/group), then reconciles active approvals with the present ids and checks every present non-self member. Missing/malformed active approval, changed key, unavailable key, roster failure or self absent all fail closed. Self is excluded from approvals and bound to the local identity key; no server fetch for self.
+- Success yields `{ownEpoch, presentUserIds, recipientUserIds, recipientList, resolvedPeerKeys, selfFingerprint}`; `recipientList` is sorted by userId and carries id + fingerprint for every recipient including self.
+- An own key is reused only when `mine.epoch === plan.ownEpoch`, `!force`, and `recipientListsEqual(mine.recipientList, plan.recipientList)`; otherwise it rotates at `plan.ownEpoch` using exactly `resolvedPeerKeys` (no skipped recipients). A legacy own key with no `recipientList` rotates once. Any failure discards the pending key; nothing is persisted or POSTed unless the gate passed (and a POST failure discards as before).
+- `GroupSendBlockedError` carries `{groupId, reason, blocked}` (reasons listed in `group-send-blocked-error.js`). `ensureSenderKeyForGroup` throws it; `group.js` `ensureSenderKeyReady` rethrows it (and, while the constant is on, rethrows every ensure failure and does not silently return on missing membership/roster failure) so no caller encrypts or uploads.
+- Accepting a changed key records an approval for that group only; active approval for a group/member is retired when the member is absent from the fresh roster (history keeps `removedAt`), so a re-add needs a fresh confirmation. PR B adds the confirmation UI, receive-side sender-fingerprint storage and classification, and flips the constant.
 
 ## Client state machine: ensureSenderKeyForGroup(groupId, memberIds, epoch, {force})
 ```
 lock "wire-group-key-ensure:<userId>:<groupId>":
   mine = getMySenderKey(group)   // isMine=1, usable signing key, highest epoch
-  if mine && mine.epoch == epoch && !force: return false
-  pending = rotateSenderKey(identity, group, epoch, memberIds, {deferPersist:true})  // memberIds MUST include me
+  [gate off, legacy] if mine && mine.epoch == epoch && !force: return false
+  [gate off, legacy] pending = rotateSenderKey(identity, group, epoch, memberIds, {deferPersist:true})  // memberIds MUST include me
+  [gate on] plan = prepareGroupSendGate(identity, group)  // fresh roster + approvals + resolved keys under lock
+  [gate on] if mine && mine.epoch == plan.ownEpoch && !force && recipientListsEqual(mine.recipientList, plan.recipientList): return false
+  [gate on] pending = rotateSenderKey(identity, group, plan.ownEpoch, plan.recipientUserIds, {deferPersist:true, resolvedPeerKeys: plan.resolvedPeerKeys})
   try POST /kdms {epoch, recipients}  catch -> pending.discard(); throw
   await pending.commit()   // persist new key, then drop superseded own signing keys
   return true

@@ -99,7 +99,7 @@ function base64ToBytes(base64) {
     return bytes;
 }
 
-async function createGroupKdmKey(id) {
+async function createGroupKdmKey(id, resolvedPublicKey = null) {
     const { getCurrentIdentity } = await import('../identity-service.js');
     const identity = getCurrentIdentity();
 
@@ -117,27 +117,38 @@ async function createGroupKdmKey(id) {
     // user id it returns the LOCAL identity public key and never asks the
     // server (self-KDM, 2.8 S).
     //
+    // The approval gate (groups/group-send-gate.js) resolves every recipient,
+    // including self, and passes those EXACT bytes here. Derive from them
+    // without a second pin check or fetch: the gate already checked them, and
+    // a second fetch could be answered with a different key (TOCTOU). The
+    // verification code path passes nothing and still uses the pin gate.
+    //
     // Loaded lazily for the same acyclic-graph reason as before: auth.js
     // statically imports this module for clearSessionKeys(), and
     // peer-key-gate.js reaches core/api.js -> core/auth.js. The await is
     // required: no KDM may be derived before the gate has returned the bytes
     // it evaluated.
-    const { getOwnUserId, resolveGroupPeerKey } = await import('./peer-key-gate.js');
-    const ownUserId = await getOwnUserId();
-    const evaluated = await resolveGroupPeerKey(
-        id,
-        ownUserId,
-        identity.publicKey
-    );
+    let evaluatedPublicKey = resolvedPublicKey;
 
-    const cacheKey = kdmCacheKey(id, evaluated.publicKey);
+    if (!evaluatedPublicKey) {
+        const { getOwnUserId, resolveGroupPeerKey } = await import('./peer-key-gate.js');
+        const ownUserId = await getOwnUserId();
+        const evaluated = await resolveGroupPeerKey(
+            id,
+            ownUserId,
+            identity.publicKey
+        );
+        evaluatedPublicKey = evaluated.publicKey;
+    }
+
+    const cacheKey = kdmCacheKey(id, evaluatedPublicKey);
     const existing = kdmKeys.get(cacheKey);
 
     if (existing) {
         return existing;
     }
 
-    const peerPublicKey = await importX25519(evaluated.publicKey);
+    const peerPublicKey = await importX25519(evaluatedPublicKey);
     const key = await deriveSessionKeyFromPeer(
         identity.privateKey,
         peerPublicKey,
@@ -148,8 +159,15 @@ async function createGroupKdmKey(id) {
     return key;
 }
 
-export async function getOrCreateGroupKdmKey(userId) {
+export async function getOrCreateGroupKdmKey(userId, { resolvedPublicKey = null } = {}) {
     const id = normalizeUserId(userId);
+
+    // Gate-attested path: derive from the exact resolved bytes, bypassing both
+    // the pin lookup and the per-peer pending map (a pending derivation for an
+    // older key must not answer for these bytes).
+    if (resolvedPublicKey) {
+        return createGroupKdmKey(id, resolvedPublicKey);
+    }
 
     // Deliberately no cache lookup here: the pin check must run even when a
     // derived key is cached. createGroupKdmKey() reuses a derived key only

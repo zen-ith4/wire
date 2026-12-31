@@ -26,8 +26,10 @@ import { rotateSenderKey } from '../groups/rotation.js';
 import { receiveKdm } from '../groups/kdm.js';
 import { getMySenderKey } from '../groups/sender-key.js';
 import { deleteAllSenderKeysForGroup, getOrCreateDeviceId } from '../groups/sender-key-store.js';
+import { GROUP_MEMBER_APPROVALS_ENFORCED } from '../groups/group-send-gate-config.js';
+import { GroupSendBlockedError } from '../groups/group-send-blocked-error.js';
 
-export { MissingSenderKeyError, ReplayedMessageError, UnverifiedMessageError };
+export { MissingSenderKeyError, ReplayedMessageError, UnverifiedMessageError, GroupSendBlockedError };
 
 export function getGroupIdentity() {
     const identity = getCurrentIdentity();
@@ -126,6 +128,16 @@ export async function ensureSenderKeyForGroup(groupId, memberUserIds, epoch, { f
     // origin; the check is repeated inside the lock so the second tab finds
     // the first tab's key and returns.
     const run = async () => {
+        // Roadmap 15.1 PR A: the approval gate is dark unless the client
+        // constant in group-send-gate-config.js is true (PR B flips it). When
+        // enforced, the caller's member list and epoch are ignored: the gate
+        // fetches the roster and own key_epoch fresh under this lock and
+        // blocks the whole send before any rotation when anything is
+        // unapproved, changed or unavailable.
+        if (GROUP_MEMBER_APPROVALS_ENFORCED) {
+            return ensureSenderKeyForGroupEnforced(identity, groupId, { force });
+        }
+
         const mine = await getMySenderKey(identity, groupId);
 
         if (mine && mine.epoch === epoch && !force) {
@@ -167,6 +179,58 @@ export async function ensureSenderKeyForGroup(groupId, memberUserIds, epoch, { f
         return navigator.locks.request(lockName, run);
     }
     return run();
+}
+
+/**
+ * Enforced path (client constant on): the gate has already fetched and checked
+ * the fresh roster, retired stale approvals, resolved every approved member's
+ * key and bound self to the local identity key. Nothing here may encrypt,
+ * rotate or upload unless the gate returned a complete plan.
+ */
+async function ensureSenderKeyForGroupEnforced(identity, groupId, { force = false } = {}) {
+    // Loaded on demand: with the gate dark, none of peer-trust/approvals is
+    // pulled into the module graph of every group-message-crypto caller.
+    const { prepareGroupSendGate, recipientListsEqual } = await import('../groups/group-send-gate.js');
+    const plan = await prepareGroupSendGate(identity, groupId);
+    const mine = await getMySenderKey(identity, groupId);
+
+    // Gate has already run on this send (no early return before it). Reuse the
+    // current key ONLY when its epoch and its stored recipient list (member ids
+    // AND approved fingerprints, self included) exactly match the fresh plan.
+    // A removed member, a newly approved member, a changed approved key, an own
+    // key rotation or a legacy key with no list all force a rotation even when
+    // the server kept the epoch unchanged.
+    if (
+        mine
+        && Number(mine.epoch) === plan.ownEpoch
+        && !force
+        && recipientListsEqual(mine.recipientList, plan.recipientList)
+    ) {
+        return false;
+    }
+
+    const pending = await rotateSenderKey(identity, groupId, plan.ownEpoch, plan.recipientUserIds, {
+        deferPersist: true,
+        resolvedPeerKeys: plan.resolvedPeerKeys,
+    });
+
+    try {
+        if (pending.skipped?.length || pending.recipients.length !== plan.recipientUserIds.length) {
+            throw new Error('Group key distribution did not cover the confirmed member list');
+        }
+
+        await api(`/api/groups/${groupId}/kdms`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ epoch: plan.ownEpoch, recipients: pending.recipients }),
+        });
+    } catch (e) {
+        pending.discard();
+        throw e;
+    }
+
+    await pending.commit();
+    return true;
 }
 
 // Random per-browser-PROFILE id (shared by all tabs, distinct per browser

@@ -97,7 +97,9 @@ import {
     MissingSenderKeyError,
     ReplayedMessageError,
     UnverifiedMessageError,
+    GroupSendBlockedError,
 } from '../crypto/messages/group-message-crypto.js';
+import { GROUP_MEMBER_APPROVALS_ENFORCED } from '../crypto/groups/group-send-gate-config.js';
 
 // F7: the server answered 426 update_required (see core/api.js): this build is
 // older than the group E2EE protocol the server requires. Say so once instead
@@ -570,7 +572,9 @@ async function loadMembers(groupId) {
 // ensureSenderKeyForGroup() (messages/group-message-crypto.js).
 const keyEnsureInflight = new Map();
 
-function ensureSenderKeyReady(groupId, members = activeGroupMembers, { quiet = false, force = false } = {}) {
+// Exported (in addition to its internal callers) so the send-block contract can
+// be tested directly without a full composer/UI mount.
+export function ensureSenderKeyReady(groupId, members = activeGroupMembers, { quiet = false, force = false } = {}) {
     const existing = keyEnsureInflight.get(groupId);
     if (existing && !force) return existing;
 
@@ -604,20 +608,35 @@ function ensureSenderKeyReady(groupId, members = activeGroupMembers, { quiet = f
                 membership = myMembership(groupId);
             } catch (e) {
                 console.error('[group] could not resolve my membership while ensuring the Sender Key:', e);
-                return;
+                if (!GROUP_MEMBER_APPROVALS_ENFORCED) return;
+                // Gate on: do not silently return. ensureSenderKeyForGroup()
+                // will fetch the roster itself and either succeed from the
+                // fresh own key_epoch or throw a block error.
             }
         }
 
-        if (!membership) {
+        if (!membership && !GROUP_MEMBER_APPROVALS_ENFORCED) {
             console.error(`[group] no membership row for group ${groupId}; not a member, cannot set up encryption`);
             return;
         }
 
-        const memberUserIds = members.map((m) => m.user_id);
+        const memberUserIds = (Array.isArray(members) ? members : []).map((m) => m.user_id);
 
         try {
-            await ensureSenderKeyForGroup(groupId, memberUserIds, membership.key_epoch, { force });
+            await ensureSenderKeyForGroup(groupId, memberUserIds, membership?.key_epoch ?? 0, { force });
         } catch (e) {
+            const blocked = e instanceof GroupSendBlockedError || e?.code === 'GROUP_SEND_BLOCKED';
+
+            // 15.1: the caller must never continue to encrypt/upload after a
+            // blocked or failed approval check. With the gate dark this keeps
+            // the legacy "show a toast and carry on" behaviour except for an
+            // explicit block error (which the gate can only raise when the
+            // gate is active).
+            if (blocked || GROUP_MEMBER_APPROVALS_ENFORCED) {
+                console.error('[group] Sender Key check blocked the send:', e);
+                throw e;
+            }
+
             console.error('[group] failed to ensure Sender Key:', e);
             if (!quiet) showToast('Could not set up encryption for this group', 'error');
         }

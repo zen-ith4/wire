@@ -39,17 +39,40 @@ import { zero } from './codec.js';
  *   lists members whose pinned identity key changed and who were therefore
  *   not given this key (R1/D1b); they are re-wrapped after the user accepts.
  */
-export async function rotateSenderKey(identity, groupId, epoch, recipientUserIds, { deferPersist = false } = {}) {
+export async function rotateSenderKey(
+    identity,
+    groupId,
+    epoch,
+    recipientUserIds,
+    { deferPersist = false, resolvedPeerKeys = null } = {}
+) {
     if (!recipientUserIds.map(Number).includes(Number(identity.userId))) {
         throw new Error(
             'recipientUserIds must include the sender\'s own user id (self-KDM)'
         );
     }
 
+    // Approval-gate path: every recipient, self included, has an attested
+    // fingerprint and exact public key from prepareGroupSendGate(). Build the
+    // recipient list that will be stored with the key from THOSE entries, so
+    // the stored list and the actual wraps can never disagree.
+    let recipientList = null;
+
+    if (resolvedPeerKeys) {
+        const uniqueIds = [...new Set(recipientUserIds.map(Number))].sort((a, b) => a - b);
+        recipientList = uniqueIds.map((userId) => {
+            const resolved = resolvedPeerKeys.get(userId);
+            if (!resolved || typeof resolved.fingerprint !== 'string' || !resolved.fingerprint) {
+                throw new Error(`No attested fingerprint for recipient ${userId}`);
+            }
+            return { userId, fingerprint: resolved.fingerprint };
+        });
+    }
+
     // deferPersist (F1): the new key is persisted only when the caller invokes
     // the returned commit() after the KDM POST returned 201. Otherwise it is
     // persisted immediately (used by direct callers/tests).
-    const generated = await generateSenderKey(identity, groupId, epoch, { deferPersist });
+    const generated = await generateSenderKey(identity, groupId, epoch, { deferPersist, recipientList });
     const { senderKeyId, rawBytes } = generated;
 
     try {
@@ -57,7 +80,7 @@ export async function rotateSenderKey(identity, groupId, epoch, recipientUserIds
             groupId,
             fromUserId: identity.userId,
             epoch,
-        });
+        }, { resolvedPeerKeys });
 
         if (deferPersist) {
             return { senderKeyId, recipients, skipped, commit: generated.commit, discard: generated.discard };

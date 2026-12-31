@@ -203,6 +203,63 @@ accepts it. Group and DM paths share one pin store.
 - `tests/groups/group-kdm-key-pinning.test.mjs` — test `a changed key is refused and recorded; the derived-key cache cannot hide it`
 - `tests/groups/group-kdm-key-pinning.test.mjs` — test `receive holds a KDM from a changed peer before unwrapping or storing anything`
 
+## Group membership approval gate (roadmap 15.1; implemented, NOT active in PR A)
+
+PR A adds the send-side gate for per-group member-key confirmations, but **it is
+not enabled and no protection is claimed from it yet**: the build-time client
+constant `GROUP_MEMBER_APPROVALS_ENFORCED = false` in
+`public/js/crypto/groups/group-send-gate-config.js` is off in this change. It is
+not read from the server, environment, URL, user settings or storage, so no
+server response and no user action can turn it on; the gate becomes active only
+when PR B flips that literal and ships the confirmation UI and receive-side
+handling. Until then the existing send/receive behaviour above is unchanged.
+
+The tests below exercise the enforced path with the constant mocked on. They
+pin what the gate does when PR B enables it:
+
+- Every enforced send fetches a fresh roster and own `key_epoch` under the
+  sender-key Web Lock, ignoring the caller's cached member list and epoch, and
+  checks the gate before any no-op key reuse.
+- Every present non-self member needs an active local approval whose fingerprint
+  matches the key resolved through the TOFU gate. Any unapproved, changed-key or
+  unavailable member blocks ALL recipients: no Sender Key is minted, persisted,
+  wrapped or uploaded.
+- Self is never in the confirmation list and is always wrapped to the local
+  identity key; the server's key for self is never fetched. The stored Sender
+  Key records its canonical recipient list (member ids and approved
+  fingerprints, self included), and a mismatch, removal, re-add without
+  confirmation, or legacy key with no list forces a rotation even at the same
+  epoch.
+- Approvals are scoped to `(own account, group, member)`: recording approval for
+  a changed key in one group does not approve another (the accept UI that calls
+  `approveGroupMember` is PR B). Approval history is separate from the active
+  record: removal clears only the active approval, so a re-add needs a new
+  confirmation and history remains in the local store (receive-side
+  classification is PR B).
+- `ensureSenderKeyReady()` rethrows a block (and, while the gate is on, any
+  ensure failure) so callers cannot continue to encrypt or upload after a failed
+  check; it also does not silently return when the membership cache is missing
+  or loading the member list fails.
+
+- `public/js/crypto/groups/group-send-gate-config.js` — symbol `GROUP_MEMBER_APPROVALS_ENFORCED`
+- `public/js/crypto/groups/group-send-gate.js` — symbol `prepareGroupSendGate`
+- `public/js/crypto/groups/group-approvals.js` — symbol `approveGroupMembers`
+- `public/js/crypto/messages/group-message-crypto.js` — symbol `ensureSenderKeyForGroup`
+- `public/js/chat/group.js` — symbol `ensureSenderKeyReady`
+- `tests/groups/group-send-gate.test.mjs` — test `fresh roster + local self key: a send wraps approved members, stores the recipient list, and rechecks on the no-op path`
+- `tests/groups/group-send-gate.test.mjs` — test `a newly created group with only self needs no confirmation and wraps only the local identity`
+- `tests/groups/group-send-gate.test.mjs` — test `a present unapproved member blocks ALL recipients even when epoch and local key look current; confirming unlocks the send`
+- `tests/groups/group-send-gate.test.mjs` — test `a changed approved key blocks; accepting it for one group re-wraps only that group and leaves another group blocked`
+- `tests/groups/group-send-gate.test.mjs` — test `a removed member is re-keyed out at the same epoch; re-adding needs confirmation; a legacy key with no list is rotated once`
+- `tests/groups/group-send-gate.test.mjs` — test `own key rotation re-wraps self from the LOCAL key and never asks the server for it`
+- `tests/groups/group-send-gate.test.mjs` — test `roster, self and peer-key failures fail closed and retire active approvals when self is gone`
+- `tests/groups/group-approvals.test.mjs` — test `approvals are scoped to one group and one account`
+- `tests/groups/group-approvals.test.mjs` — test `reconcile retires only absent members, keeps history, and re-adding does not restore approval`
+- `tests/groups/group-send-blocked-ensure.test.mjs` — test `a block from the gate is rethrown unchanged and produces no toast`
+- `tests/groups/group-send-blocked-ensure.test.mjs` — test `with the gate on, a non-block ensure failure also rejects (no encrypt/upload fallthrough, no toast)`
+- `tests/groups/group-send-blocked-ensure.test.mjs` — test `gate on: a missing membership cache still reaches the gate and blocks (never a silent return)`
+- `tests/groups/group-send-blocked-ensure.test.mjs` — test `gate on: a loadMembers failure still reaches the gate and blocks (never a silent return)`
+
 ## Verifying a peer can make older DM rows unreadable on this device
 
 Retired peer keys the server listed at first contact are pinned flagged

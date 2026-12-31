@@ -88,12 +88,17 @@ async function importSenderKeyBytes(rawBytes) {
  * @param {object} identity unlocked identity (identity-service.js)
  * @param {number} groupId
  * @param {number} epoch
+ * @param {{deferPersist?: boolean, recipientList?: Array<{userId: number, fingerprint: string}>}} [options]
+ *   recipientList is stored with an own row generated under the approval gate:
+ *   the exact members this key was wrapped for, bound to their approved
+ *   fingerprints. A row without it is treated by the gate as having no
+ *   recipient list and is re-keyed once.
  * @returns {Promise<{senderKeyId: string, cryptoKey: CryptoKey, rawBytes: Uint8Array}>}
  *   rawBytes is returned ONLY so the caller can fan it out via
  *   kdm.js in the same tick — callers must not persist or log it,
  *   and should let it go out of scope (zero it) once KDMs are built.
  */
-export async function generateSenderKey(identity, groupId, epoch, { deferPersist = false } = {}) {
+export async function generateSenderKey(identity, groupId, epoch, { deferPersist = false, recipientList = null } = {}) {
     // The id is derived FROM the key (sender-key-id.js), so two
     // devices of one account can never mint the same id for different keys.
     const rawBytes = crypto.getRandomValues(new Uint8Array(SENDER_KEY_BYTE_LENGTH));
@@ -142,6 +147,10 @@ export async function generateSenderKey(identity, groupId, epoch, { deferPersist
         signPub: bytesToBase64(signPub),
         signKeyWrapped,
     };
+
+    if (recipientList !== null) {
+        meta.recipientList = recipientList;
+    }
     const bundle = {
         cryptoKey,
         verifyKey,
@@ -505,6 +514,7 @@ export async function getMySenderKey(identity, groupId) {
                 cryptoKey: bundle.cryptoKey,
                 signKey: bundle.signKey,
                 signPub: bundle.signPub,
+                recipientList: record.recipientList ?? null,
             };
         }
 

@@ -179,11 +179,48 @@ before any key derivation or sender-key selection.
 - `tests/database/dm-min-version-drop.test.mjs` — test `(c) previous-schema database: backup first, then column and triggers dropped, rows intact`
 - `tests/database/dm-min-version-drop.test.mjs` — test `(g) backup only when the drop will run: skipped boots create none, the drop boot creates one fresh backup`
 
+## Group membership is decided by the server
+
+Group membership is decided by the server; group confidentiality against an
+active server is not guaranteed. The client accepts the server's member list
+and its epoch. The protocol binds a message to the group, sender key, sender
+and epoch, and the server checks membership and epoch when it accepts a KDM
+(and membership when it accepts a message), but no client-verifiable proof
+ties that member list to the people the user approved. This limitation applies
+to the web client and the bundled Electron client alike and is separate from
+the "malicious server supplies the web client" boundary above.
+
+## Group message confidentiality: what the stored-data tests support
+
+Group message text and group attachment bytes produced by the client encryption
+path are stored as ciphertext rather than plaintext. The named tests below read
+the server's stored data and support only that claim; none of them tests an
+active server that decides membership.
+
+- `tests/acceptance-no-plaintext.test.mjs` — test `control: the scanners really find a planted marker (disk, base64 spelling, logs, leak patterns)`
+- `tests/acceptance-no-plaintext.test.mjs` — test `control: the scenario reached the server (rows exist, scan covered the real files)`
+- `tests/groups/group-first-send.test.mjs` — test `first send in a brand-new group works: no refresh, no settle, one member added`
+- `tests/groups/group-attachment-binding.test.mjs` — test `15 real server: a group file produced by the real encrypt path leaves only ciphertext on disk`
+- `tests/groups/group-attachment-server.test.mjs` — test `3C-2e: the REAL encrypt path leaves only ciphertext on disk (acceptance-no-plaintext style)`
+
+The generated hard test in `tests/acceptance-no-plaintext.test.mjs` is
+`no plaintext: group message text marker is absent from .db/-wal/-shm, uploads dirs and server logs`.
+It scans the database, its `-wal`/`-shm` files, upload directories and server
+logs for the group-message marker. The two `control:` tests cited above prove
+the scanner finds a planted marker and that the scenario reached the real
+server. `group-first-send` reads the stored `group_messages` row and asserts
+the plaintext is absent; the two attachment tests read the stored row and the
+uploaded file and assert only ciphertext is stored. The attachment tests call
+the real client encryption and upload path directly; sending group attachments
+from the UI is flagged off in this tree.
+
 ## Group messages: sender authentication and KDM binding
 
 A group message is signed over the group, sender key id, counter, IV,
 ciphertext, reply target and attachment slot. A KDM is AAD-bound to the group,
-sender, recipient, epoch and version.
+sender, recipient, epoch and version. These checks bind messages to keys and
+group ids; they do not authenticate membership — see "Group membership is
+decided by the server".
 
 - `public/js/crypto/groups/signing.js` — symbol `signMessage`
 - `public/js/crypto/groups/signing.js` — symbol `verifyMessage`
@@ -392,7 +429,10 @@ Scope, stated plainly (roadmap 10.4 pass):
 - **Mobile (Capacitor/APK) is out of scope for roadmaps 10.1–10.4.** No mobile
   pinning claim is made anywhere in this document.
 - **A pin secures the channel; it does not replace E2EE.** Message content
-  stays protected by E2EE whether or not a pin exists. Conversely,
+  stays protected by E2EE whether or not a pin exists; for groups, group
+  membership is decided by the server and group confidentiality against an
+  active server is not guaranteed (§ "Group membership is decided by the
+  server"). Conversely,
   `authKey` is itself a login credential — a scheme-3 account logs in with
   the derived `authKey` alone — so on an unpinned channel a MITM who
   impersonates the server can capture and replay that credential material.
@@ -1636,13 +1676,17 @@ Rows are deleted with the account (foreign-key cascade).
 
 ## What is not protected
 
-Metadata, a compromised endpoint, a server that serves modified client
+Metadata, an active server's control of group membership (group membership is
+decided by the server; group confidentiality against an active server is not
+guaranteed), a compromised endpoint, a server that serves modified client
 JavaScript (to web clients and default-mode Electron), an uncompared TOFU
 first contact, deletion/omission/reordering, post-compromise security and
 per-message forward secrecy are out of scope, as is any mobile
-(Capacitor/APK) pinning claim. The historical document records the longer
-argument; `docs/TLS_PINNING_DESIGN.md` tabulates, per adversary, exactly what
-a pin does and does not change. The 13.2b/13.2c Secret Key feature and the
+(Capacitor/APK) pinning claim. The group confidentiality tests cited above
+cover reading stored server data only, not an active server. The historical
+document records the longer argument; `docs/TLS_PINNING_DESIGN.md` tabulates,
+per adversary, exactly what a pin does and does not change. The 13.2b/13.2c
+Secret Key feature and the
 13.3a storage layer landed dark (no UI); 13.3b adds the login surface
 (optional field, web warning/label, bundled saved-key login) and 13.3d adds
 the forced-new-Secret-Key recovery screen (web warning, no web storage, exact

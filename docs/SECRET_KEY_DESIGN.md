@@ -2297,8 +2297,11 @@ Settings always shows whether a Recovery Key exists next to the Secret Key
 state, so the user can see the combination that loses data. A Secret Key does
 not replace the Recovery Key; it raises protection while the Recovery Key
 remains the recovery path. Existing guarantees for DM/group encryption,
-recovery and the server's inability to read message content are unchanged; the
-Secret Key adds no server-side decryption path and stores no escrow.
+recovery, and the server's inability to read message content from stored data
+alone are unchanged; for groups, membership is decided by the server and group
+confidentiality against an active server is not guaranteed
+(`docs/SECURITY_CLAIMS.md`). The Secret Key adds no server-side decryption
+path and stores no escrow.
 
 ### No window without a recovery path (2026-12-17; Recovery Key half shipped 11.4)
 

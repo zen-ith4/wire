@@ -106,8 +106,10 @@ a re-run, a certificate renewal, or an IP change.
   `authKey`, which is itself a login credential). A pin stops an attacker
   from impersonating the server to obtain those; it does not make a
   malicious server harmless, and it does not replace end-to-end encryption
-  (E2EE protects message content from the server, a pin protects the client
-  from a substituted server).
+  (E2EE protects DM content, and group ciphertext at rest, from the server;
+  for groups, membership is decided by the server and group confidentiality
+  against an active server is not guaranteed — `docs/SECURITY_CLAIMS.md`; a
+  pin protects the client from a substituted server).
 - Pinning does not protect a client whose own machine is compromised, and it
   does not protect against an attacker who has the server's private key
   (that is the same server identity).
@@ -527,12 +529,18 @@ cannot pin. There is no wordlist and no new dependency;
 One row per actor; every cell is either backed by a claim in
 `docs/SECURITY_CLAIMS.md` / the tests it names, or marked **not protected**.
 
+**Group membership caveat.** Group membership is decided by the server;
+group confidentiality against an active server is not guaranteed
+(`docs/SECURITY_CLAIMS.md`). References below to E2EE content protection cover
+DM content and stored group ciphertext, not an active server that controls
+membership.
+
 | Actor | Web browser (no pinning possible) | Default Electron (strict CA, no pinning) | Bundled Electron, pin stored | Bundled Electron, TOFU first contact |
 |---|---|---|---|---|
 | Passive network observer | Sees metadata (endpoints, timing, sizes); content is TLS-encrypted and message content is E2EE. **Not protected:** metadata. | Same as web. **Not protected:** metadata. | Same. The pin and any invite travel in the URL fragment, never on the wire. **Not protected:** metadata. | Same as bundled pinned. **Not protected:** metadata. |
 | Active MITM, client has no pin | On a self-signed server the browser warning is click-through: an uncompared proceed lets the MITM present its own certificate, serve its own JavaScript and capture login material including `authKey`. In domain mode CA validation stops substitution. | Normal CA validation: a substituted self-signed certificate is rejected; domain-mode substitution needs a publicly trusted certificate for the name. | n/a — this column is the pinned case below. | Can present its own key on the very first connection. If the user confirms without comparing against `tls fingerprint` out-of-band, the MITM's key is pinned (**not protected** against an uncompared TOFU). With a real comparison, detected. |
 | Active MITM vs a pinned client | n/a (browsers cannot pin; see row above). | n/a (no pins in default mode). | Cannot impersonate the server: a different SPKI is a hard reject (`-2`, no CA fallback), and bundled code arrives out-of-band, so no code substitution either. Can still block/DoS the connection. **Not protected:** availability. | After pinning, same as the pinned column. The bound confirmation refuses a key that changed between display and confirm. |
-| Malicious server operator | Serves the web client's code: can ship malicious JavaScript that exfiltrates keys. **Not protected.** | Loads the web client from the server (`loadURL(serverUrl)`), so malicious code serving applies here too. **Not protected.** | Cannot inject code (bundled out-of-band), but legitimately holds the pinned key: sees tokens/metadata and the login credential material sent to it, and can refuse service. Cannot read E2EE content as written code. Pinning does not help here. | Same as bundled pinned once connected. |
+| Malicious server operator | Serves the web client's code: can ship malicious JavaScript that exfiltrates keys. **Not protected.** | Loads the web client from the server (`loadURL(serverUrl)`), so malicious code serving applies here too. **Not protected.** | Cannot inject code (bundled out-of-band), but legitimately holds the pinned key: sees tokens/metadata and the login credential material sent to it, and can refuse service. Cannot read DM content or stored group ciphertext as written code; group membership is server-decided (caveat above). Pinning does not help here. | Same as bundled pinned once connected. |
 | Administrator | Issues fingerprints, connection strings and invites; `tls rotate --yes` changes the server identity and breaks every existing pin until clients re-pin. Trusted by design; a malicious admin is the server operator row above. | Same. | Same. The admin Connect card never contains an invite code or private key material. | Same. |
 
 ## Manual verification (maintainer checklist, added in 10.4)

@@ -103,7 +103,7 @@ Everything that depends on the bundled client is **Planned** until Phase 4 ships
 | Trigger a fake update notice | Possible: it controls `/api/version`. | `net.request` in `main.js:274`; emit at `main.js:532`. |
 | Read traffic | It terminates TLS. | Deployment-dependent. |
 | Read the encrypted identity blob | The server stores it. | `controllers/me.controller.js:619,639,756`; `public/js/crypto/identity-service.js:106`. |
-| Read message plaintext | No, for E2EE content; metadata is visible. | Existing E2EE design, unchanged. |
+| Read message plaintext | No for DM content and stored group ciphertext; metadata is visible. For groups, membership is decided by the server, so group confidentiality against an active server is not guaranteed (`docs/SECURITY_CLAIMS.md`). | Existing E2EE design, unchanged. |
 
 ### 3.2 After bundling (target)
 
@@ -114,7 +114,7 @@ Everything that depends on the bundled client is **Planned** until Phase 4 ships
 | Weaken CSP | The app sets its own CSP on every document response, regardless of server headers. `'self'` is `wire-bundled://app`, not the server. | 4 | **Planned.** No CSP injection exists in `main.js`. |
 | Reach arbitrary hosts | App-enforced `connect-src` limited to the chosen server; HTTPS/wss gate. | 4 | **Planned.** Q2 only proved fetch/WS are *possible*; it did not test a restrictive CSP. |
 | Push executable updates | Notification only; fixed in-app link; no server-supplied code or installer. | 7 | **Planned.** Today the server already supplies the whole UI. |
-| Read message plaintext | E2EE stays end-to-end; server sees ciphertext and metadata. | — | **Implemented** in the existing protocol, unchanged by bundling. |
+| Read message plaintext | DM content stays end-to-end; for groups the server sees ciphertext and metadata, but membership is decided by the server, so group confidentiality against an active server is not guaranteed (`docs/SECURITY_CLAIMS.md`). | — | **Implemented** in the existing protocol, unchanged by bundling. |
 | Read the raw private key | The server holds only an encrypted blob; decryption happens in the renderer. | — | **Implemented**, with the caveat that the blob and KDF parameters are server-supplied. Do **not** claim "keys never leave the renderer". |
 | Server code vs renderer storage / session tokens | **Impossible for server code to run in the renderer or read renderer storage:** bundled server code runs in Node on the server; renderer `localStorage`/`IndexedDB` live in the Electron renderer process and are never exposed to it. However, the server **issues and receives session tokens** (`Authorization: Bearer ${token}` in `public/js/core/auth.js:490` and `public/js/core/auth.js:548`). Bundling does not protect against a malicious server acting with those tokens — token theft and misuse remain in scope of server trust, not of client bundling. | — | **By architecture** for storage isolation; **not mitigated** for token use by a malicious server. |
 

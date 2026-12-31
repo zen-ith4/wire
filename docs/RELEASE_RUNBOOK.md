@@ -118,9 +118,11 @@ did not match the code):
 - `POST /api/auth/login` accepts only an `auth_key` derived with the scheme-3
   client KDF (raw passwords are refused with the generic 401), so a plain curl
   login cannot work; `scripts/smoke.mjs` derives it.
-- DM and group messages are end-to-end encrypted; a plaintext `curl` POST is
-  not a meaningful test. Sending messages and uploads must be tested with a real
-  client (`docs/MANUAL_TEST_CHECKLIST.md`).
+- DM and group messages are encrypted end to end between client devices, but
+  group membership is decided by the server and group confidentiality against
+  an active server is not guaranteed (`docs/SECURITY_CLAIMS.md`); a plaintext
+  `curl` POST is not a meaningful test. Sending messages and uploads must be
+  tested with a real client (`docs/MANUAL_TEST_CHECKLIST.md`).
 - A deactivated-user media check is manual (`docs/MANUAL_TEST_CHECKLIST.md`).
 
 ---

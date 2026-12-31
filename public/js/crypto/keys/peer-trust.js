@@ -63,6 +63,22 @@ function assertPublicKey(publicKeyB64, what) {
     return bytes;
 }
 
+/**
+ * The fingerprint of an identity public key: Base64(SHA-256(raw 32 X25519 bytes)).
+ *
+ * This is the same value peer-trust pins as `fingerprint` (evaluatePeerKey,
+ * mayTryRetiredKey), exposed so the group approval gate and its records bind to
+ * the SAME value instead of re-deriving a lookalike. It is not a safety number;
+ * the safety number compares two keys.
+ *
+ * @param {string} publicKeyB64
+ * @returns {Promise<string>}
+ */
+export async function fingerprintPeerPublicKey(publicKeyB64) {
+    const bytes = assertPublicKey(publicKeyB64, 'Peer public key');
+    return bytesToBase64(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)));
+}
+
 /** Byte-wise ascending, NOT base64-string order. */
 function compareBytes(a, b) {
     for (let i = 0; i < a.length; i++) {
@@ -434,8 +450,7 @@ export function countFirstContactKeys(pin) {
  * @returns {Promise<{state: string, pin: object|null, pending: object|null, fingerprint: string}>}
  */
 export async function evaluatePeerKey(peerId, currentPublicKeyB64, ctx) {
-    const bytes = assertPublicKey(currentPublicKeyB64, 'Peer public key');
-    const fingerprint = bytesToBase64(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)));
+    const fingerprint = await fingerprintPeerPublicKey(currentPublicKeyB64);
     const pin = await getPeerPin(peerId, ctx);
 
     if (!pin) {

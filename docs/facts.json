@@ -24,7 +24,18 @@
       "code": "public/js/crypto/groups/sender-key-store.js",
       "regex": "DB_VERSION = (\\d+);",
       "docs": [
-        "docs/CRYPTO_CONSTANTS.md"
+        "docs/CRYPTO_CONSTANTS.md",
+        ".claude/skills/group-e2ee-sender-keys/references/protocol.md"
+      ]
+    },
+    {
+      "fact": "GROUP_MEMBER_APPROVALS_ENFORCED",
+      "code": "public/js/crypto/groups/group-send-gate-config.js",
+      "regex": "GROUP_MEMBER_APPROVALS_ENFORCED = (true|false);",
+      "docs": [
+        "docs/SECURITY_CLAIMS.md",
+        ".claude/skills/group-e2ee-sender-keys/SKILL.md",
+        ".claude/skills/group-e2ee-sender-keys/references/protocol.md"
       ]
     },
     {

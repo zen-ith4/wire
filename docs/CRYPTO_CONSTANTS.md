@@ -8,7 +8,7 @@ the doc and the new value. `docs/facts.json` is the list.
 |---|---|
 | `KDF_ITERATIONS` | `600000` |
 | `GROUP_PROTOCOL_MIN` | `2` |
-| group Sender Key IndexedDB `DB_VERSION` | `3` |
+| group Sender Key IndexedDB `DB_VERSION` | `4` |
 | `SEEN_CAP_PER_KEY` | `100000` |
 | HKDF label `DM_V2_INFO_A2B` | `Wire-E2EE-DM-v2-a2b` |
 | `SECRET_KEY_BYTES` | `16` |

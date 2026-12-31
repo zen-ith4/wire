@@ -77,7 +77,13 @@ export function kdmAad({ groupId, fromUserId, toUserId, epoch }) {
  *   in group_key_distributions.wrapped_key; the server only ever
  *   sees this opaque string.
  */
-export async function wrapSenderKeyForRecipient(rawSenderKeyBytes, signPub, recipientUserId, context) {
+export async function wrapSenderKeyForRecipient(
+    rawSenderKeyBytes,
+    signPub,
+    recipientUserId,
+    context,
+    { resolvedPublicKey = null } = {}
+) {
     if (!(rawSenderKeyBytes instanceof Uint8Array) || rawSenderKeyBytes.length !== ROOT_LENGTH) {
         throw new KdmFormatError('Sender Key root must be 32 bytes');
     }
@@ -92,7 +98,9 @@ export async function wrapSenderKeyForRecipient(rawSenderKeyBytes, signPub, reci
 
     let envelope;
     try {
-        const wrapKey = await getOrCreateGroupKdmKey(recipientUserId);
+        // resolvedPublicKey is the gate-attested key for this recipient; when
+        // absent the session layer runs the pin check as before.
+        const wrapKey = await getOrCreateGroupKdmKey(recipientUserId, { resolvedPublicKey });
         envelope = await encryptBytes(
             wrapKey,
             payload,
@@ -130,31 +138,53 @@ export async function wrapSenderKeyForRecipient(rawSenderKeyBytes, signPub, reci
  * @param {Uint8Array} signPub
  * @param {number[]} recipientUserIds
  * @param {{groupId: number, fromUserId: number, epoch: number}} context
+ * @param {{resolvedPeerKeys?: Map<number, {publicKey: string, fingerprint: string}>}} [options]
+ *   resolvedPeerKeys is the approval gate's attested map for ALL recipients
+ *   (including self). When supplied, every recipient must be present, the
+ *   bytes used are exactly those entries, and the changed-peer skip path is
+ *   not used: a missing entry is fatal, because the gate must not silently
+ *   drop an approved member.
  * @returns {Promise<{
  *   recipients: Array<{user_id: number, wrapped_key: string}>,
  *   skipped: Array<{user_id: number, reason: string}>
  * }>} `recipients` is ready to POST as the `recipients` array to
  *   POST /api/groups/:groupId/kdms.
  */
-export async function distributeSenderKey(rawSenderKeyBytes, signPub, recipientUserIds, context) {
+export async function distributeSenderKey(rawSenderKeyBytes, signPub, recipientUserIds, context, { resolvedPeerKeys = null } = {}) {
     if (!Array.isArray(recipientUserIds) || recipientUserIds.length === 0) {
         throw new Error('At least one recipient is required');
     }
 
     const uniqueIds = [...new Set(recipientUserIds.map(Number))];
 
+    if (resolvedPeerKeys) {
+        for (const userId of uniqueIds) {
+            const resolved = resolvedPeerKeys.get(userId);
+            if (!resolved || typeof resolved.publicKey !== 'string' || !resolved.publicKey) {
+                throw new Error(`No attested public key for recipient ${userId}`);
+            }
+        }
+    }
+
     const results = await Promise.all(
         uniqueIds.map(async (userId) => {
             try {
+                const resolved = resolvedPeerKeys?.get(userId);
                 return {
                     ok: true,
                     recipient: {
                         user_id: userId,
-                        wrapped_key: await wrapSenderKeyForRecipient(rawSenderKeyBytes, signPub, userId, context),
+                        wrapped_key: await wrapSenderKeyForRecipient(
+                            rawSenderKeyBytes,
+                            signPub,
+                            userId,
+                            context,
+                            { resolvedPublicKey: resolved?.publicKey ?? null }
+                        ),
                     },
                 };
             } catch (e) {
-                if (e?.code === 'GROUP_PEER_KEY_CHANGED') {
+                if (!resolvedPeerKeys && e?.code === 'GROUP_PEER_KEY_CHANGED') {
                     return {
                         ok: false,
                         skipped: {

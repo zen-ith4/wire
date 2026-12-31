@@ -1,6 +1,6 @@
 // public/js/crypto/groups/sender-key-store.js
 //
-// Two IndexedDB object stores, deliberately kept separate:
+// IndexedDB object stores, deliberately kept separate:
 //
 // - "sender-keys": one row per Sender Key this device knows about
 //   (its own, and every other member's it has received a KDM for).
@@ -15,15 +15,29 @@
 //   monotonic integer — so it's stored unencrypted in its own store,
 //   separate from the wrapped key material, so incrementing it on
 //   every send never has to touch (and re-encrypt) the key blob.
+//
+// - "seen-counters": replay protection rows (senderKeyId, nonce).
+//
+// - "group-approvals-active" / "group-approval-history": roadmap 15.1
+//   per-group member-key confirmations and the separate history of every
+//   fingerprint ever approved (schemas and rules in group-approvals.js).
 
 const DB_NAME = 'wire-group-crypto';
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 const KEYS_STORE = 'sender-keys';
 const COUNTERS_STORE = 'sender-key-counters';
 const META_STORE = 'meta';
 // F4 replay protection: one row per (senderKeyId, nonce) this device has
 // ACCEPTED (i.e. that passed AES-GCM authentication). Keyed by the full nonce.
 const SEEN_STORE = 'seen-counters';
+// Group membership approvals (15.1): active confirmations and the separate
+// history of every fingerprint ever approved. Kept in this database so one
+// transaction can cover key rows and approvals where needed, and so the group
+// DB reset helpers cover them too. The schemas live in group-approvals.js.
+export const GROUP_APPROVALS_ACTIVE_STORE = 'group-approvals-active';
+export const GROUP_APPROVAL_HISTORY_STORE = 'group-approval-history';
+const APPROVALS_ACTIVE_STORE = GROUP_APPROVALS_ACTIVE_STORE;
+const APPROVAL_HISTORY_STORE = GROUP_APPROVAL_HISTORY_STORE;
 
 let dbPromise = null;
 
@@ -54,6 +68,23 @@ function openDatabase() {
                 const seen = db.createObjectStore(SEEN_STORE, { keyPath: 'id' });
                 seen.createIndex('bySenderKey', 'senderKeyId', { unique: false });
             }
+
+            if (!db.objectStoreNames.contains(APPROVALS_ACTIVE_STORE)) {
+                // One active confirmation per (account, group, member).
+                const active = db.createObjectStore(APPROVALS_ACTIVE_STORE, {
+                    keyPath: ['ownUserId', 'groupId', 'userId'],
+                });
+                active.createIndex('by_owner_group', ['ownUserId', 'groupId'], { unique: false });
+            }
+
+            if (!db.objectStoreNames.contains(APPROVAL_HISTORY_STORE)) {
+                // Every fingerprint ever approved for a member in a group.
+                const history = db.createObjectStore(APPROVAL_HISTORY_STORE, {
+                    keyPath: ['ownUserId', 'groupId', 'userId', 'fingerprint'],
+                });
+                history.createIndex('by_owner_group', ['ownUserId', 'groupId'], { unique: false });
+                history.createIndex('by_owner_group_user', ['ownUserId', 'groupId', 'userId'], { unique: false });
+            }
         };
 
         request.onsuccess = () => resolve(request.result);
@@ -61,6 +92,15 @@ function openDatabase() {
     });
 
     return dbPromise;
+}
+
+/**
+ * Shared connection for the other modules that store records in this database
+ * (group-approvals.js). Not for general use; tests reset it with
+ * __resetForTests().
+ */
+export async function openGroupCryptoDatabase() {
+    return openDatabase();
 }
 
 function runRequest(request) {

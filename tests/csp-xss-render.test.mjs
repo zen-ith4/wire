@@ -126,6 +126,15 @@ mock.module(jsPath('media/attachments.js'), {
 class MissingSenderKeyError extends Error {}
 class ReplayedMessageError extends Error {}
 class UnverifiedMessageError extends Error {} // Phase C3: group.js imports it
+class GroupSendBlockedError extends Error {
+    constructor(message, opts = {}) {
+        super(message);
+        this.name = 'GroupSendBlockedError';
+        this.code = 'GROUP_SEND_BLOCKED';
+        this.reason = opts.reason;
+        this.blocked = opts.blocked ?? [];
+    }
+}
 mock.module(jsPath('crypto/messages/group-message-crypto.js'), {
     namedExports: {
         encryptOutgoingGroupMessage: async (_g, t) => t,
@@ -150,6 +159,7 @@ mock.module(jsPath('crypto/messages/group-message-crypto.js'), {
         MissingSenderKeyError,
         ReplayedMessageError,
         UnverifiedMessageError,
+        GroupSendBlockedError,
     },
 });
 
